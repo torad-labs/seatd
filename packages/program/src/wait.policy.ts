@@ -1,10 +1,12 @@
 import type { CheckObjective, ExtensionPort } from "./program-data.types.ts";
+import { poolDemand, type Pools } from "./provider-contract.policy.ts";
 import { eligible, named } from "./requirements.policy.ts";
 
 type Canonicalize = (absolute: string) => string;
 interface Locks {
   readonly resources: Set<string>;
   readonly workspaces: Set<string>;
+  readonly pools: Pools;
 }
 
 function normalize(path: string): string {
@@ -32,14 +34,12 @@ function exclusive(goal: CheckObjective, holding: boolean, canonicalize: Canonic
   const single = goal.endpoint?.template;
   if (single?.workspace === "shared") workspaces.add(workspace(single.cwd, canonicalize));
   for (const cap of goal.caps ?? []) {
-    if (cap.mode !== "exclusive") continue;
-    if (cap.kind === "service") {
-      if (cap.capacity === 1) resources.add("service:" + (cap.serviceId ?? cap.id));
-    } else if (cap.endpoint.template.workspace === "shared") {
+    if (cap.mode !== "exclusive" || cap.kind === "service") continue;
+    if (cap.endpoint.template.workspace === "shared") {
       workspaces.add(workspace(cap.endpoint.template.cwd, canonicalize));
     }
   }
-  return { resources, workspaces };
+  return { resources, workspaces, pools: poolDemand(goal.caps ?? []) };
 }
 
 function contains(parent: string, child: string): boolean {
@@ -47,6 +47,10 @@ function contains(parent: string, child: string): boolean {
 }
 function conflict(held: Locks, needed: Locks): string | undefined {
   const conflicts = [...needed.resources].filter((id) => held.resources.has(id));
+  for (const [id, pool] of needed.pools) {
+    const occupied = held.pools.get(id);
+    if (occupied && occupied.clients + pool.clients > occupied.capacity) conflicts.push("service:" + id);
+  }
   for (const a of held.workspaces) {
     for (const b of needed.workspaces) {
       if (contains(a, b) || contains(b, a)) conflicts.push("workspace:" + a);
@@ -108,7 +112,14 @@ function blockedPaths(goal: CheckObjective, ports: readonly ExtensionPort[], sea
     if (lock !== undefined) {
       blocked.set(id, [id, lock]);
     } else if (child.extension) {
-      const nested = shortest(blockedPaths(child, child.extension.ports, search));
+      const pools = new Map(search.held.pools);
+      for (const [provider, pool] of needed.pools) {
+        const current = pools.get(provider);
+        if (current) pools.set(provider, { ...current, clients: current.clients + pool.clients });
+      }
+      const nested = shortest(
+        blockedPaths(child, child.extension.ports, { ...search, held: { ...search.held, pools } }),
+      );
       if (nested) blocked.set(id, [id, ...nested]);
     }
   }
@@ -124,7 +135,7 @@ function witness(
   canonicalize: Canonicalize,
 ): string[] | undefined {
   const held = exclusive(parent, true, canonicalize);
-  if (held.resources.size === 0 && held.workspaces.size === 0) return;
+  if (held.resources.size === 0 && held.workspaces.size === 0 && held.pools.size === 0) return;
   const path = shortest(blockedPaths(parent, ports, { held, canonicalize }));
   if (path) return [parent.action, ...path, parent.action];
 }

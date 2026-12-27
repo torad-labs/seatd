@@ -52,6 +52,8 @@ function declaration(objective: CheckObjective): void {
       "schemas",
       "proof",
       "proofAlternatives",
+      "requiredReceipts",
+      "members",
     ]);
     for (const effect of Object.values(objective.contract.effects)) {
       fields(effect, ["input", "outcomes", "cap"]);

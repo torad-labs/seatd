@@ -222,7 +222,12 @@ function scopedController(rule: Controller, options: RuleScopeFns): Controller {
   } else {
     nextIntent = scopedBranchIntent(intent, options);
   }
-  return { ...rule, id: options.qualify(rule.id), intent: nextIntent };
+  return {
+    ...rule,
+    id: options.qualify(rule.id),
+    ...(rule.reads && { reads: rule.reads.map((key) => options.local(key)) }),
+    intent: nextIntent,
+  };
 }
 
 function scopedReducer(reducer: Reducer, options: ReducerScopeFns): Reducer {

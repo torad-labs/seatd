@@ -2,6 +2,7 @@ import { scopedController, scopedReducer } from "./fragment-scope.policy.ts";
 import type {
   Capability,
   Controller,
+  ControllerIntent,
   Effect,
   Endpoint,
   Exit,
@@ -207,8 +208,31 @@ function mergedCapabilities(parts: readonly Fragment[]): Pick<Source, "endpoint"
   return { ...(soleEndpoint !== undefined && { endpoint: soleEndpoint }), ...(caps.length > 0 && { caps }) };
 }
 
-/** Public events, actions and payload fields keep their contract names. All private keys gain one path. */
-function compose(name: string, parts: readonly Fragment[]): Source {
+function terminates(intent: ControllerIntent): boolean {
+  switch (intent.kind) {
+    case "stop":
+      return true;
+    case "match":
+      return intent.branches.some((branch) => terminates(branch.intent));
+    case "choose":
+      return "options" in intent
+        ? Object.values(intent.options).some(terminates)
+        : terminates(intent.yes) || terminates(intent.no);
+    case "awakeable":
+      return terminates(intent.onExpire);
+    case "request":
+      return intent.reply !== undefined && terminates(intent.reply.wake);
+    default:
+      return false;
+  }
+}
+
+/** A library returns evidence. Only an explicitly selected host fragment can end the enclosing run. */
+function compose(
+  name: string,
+  parts: readonly Fragment[],
+  options: { readonly terminals?: readonly string[] } = {},
+): Source {
   const scopes = ordered(parts);
   const ids = new Set<string>();
   const initial: Record<string, StateValue> = {};
@@ -218,7 +242,16 @@ function compose(name: string, parts: readonly Fragment[]): Source {
     for (const [key, value] of Object.entries(part.source.initial).toSorted(byKey)) {
       initial[qualify(part.instance, key)] = value;
     }
-    rules.push(...part.source.rules.map((rule) => control(part, rule)));
+    const controls = part.source.rules.map((rule) => control(part, rule));
+    if (!options.terminals?.includes(part.instance)) {
+      const abort = controls.find((rule) => terminates(rule.intent));
+      if (abort)
+        throw new Error(
+          abort.id +
+            ": hidden terminal in fragment; return domain evidence or have the host grant terminal ownership",
+        );
+    }
+    rules.push(...controls);
     reducers.push(...part.source.reducers.map((row) => writer(part, row)));
   }
   return {

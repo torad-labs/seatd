@@ -41,6 +41,8 @@ function objectiveContract(source: Source): { action: string; contract: Contract
       scope: source.name,
       limit: source.limit ?? clusters?.[0]?.budget.maxActions ?? defaultLimit,
       effects,
+      ...(source.requiredReceipts && { requiredReceipts: source.requiredReceipts }),
+      ...(source.members && { members: source.members }),
       proof,
       ...(proofAlternatives.length > 0 && { proofAlternatives }),
       ...(emits && { emits }),

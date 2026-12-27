@@ -87,6 +87,13 @@ function manifest(objective: CheckObjective, value: unknown): Batch {
     throw new Error("Expected batch version 1 with finite capacity and action budget");
   }
   const slots = worklist(value.slots);
+  const members = objective.contract?.members;
+  if (
+    members &&
+    (slots.length !== members.length ||
+      slots.some((slot, index) => slot.id !== members[index]?.id || slot.subject !== members[index]?.subject))
+  )
+    throw new Error("Batch membership differs from the admitted objective");
   const total = slots.length * (requests(objective) + (objective.duties?.length ?? 0));
   if (!Number.isSafeInteger(total) || total > maxActions) {
     throw new Error(`Batch needs ${total} actions including settlement`);
@@ -158,4 +165,4 @@ function schedule(objective: CheckObjective, batch: Batch, demands: readonly Dem
 }
 
 export type { Admission, Batch, Demand, Ticket };
-export { manifest, requests, schedule };
+export { manifest, requests, schedule, worklist };

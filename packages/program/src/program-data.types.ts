@@ -16,7 +16,13 @@ interface Effect {
   readonly cap?: string;
 }
 
-interface Contract {
+interface Completion {
+  /** All successful paths require these exact application receipts, not similarly named emissions. */
+  readonly requiredReceipts?: readonly { readonly action: string; readonly outcome: string }[];
+  /** Frozen, ordered logical worklist, independent of scheduling and physical attempt IDs. */
+  readonly members?: readonly { readonly id: string; readonly subject: string }[];
+}
+interface Contract extends Completion {
   readonly scope: string;
   readonly limit: number;
   readonly effects: Readonly<Record<string, Effect>>;
@@ -110,7 +116,7 @@ interface CheckObjective extends Execution {
   readonly timeoutMs: number;
 }
 
-interface Source extends Execution {
+interface Source extends Execution, Completion {
   readonly effects?: Readonly<Record<string, Effect>>;
   readonly emits?: Readonly<Record<string, Shape>>;
   readonly awakeables?: Readonly<Record<string, Shape>>;
