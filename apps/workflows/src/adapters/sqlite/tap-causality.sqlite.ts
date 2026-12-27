@@ -1,10 +1,12 @@
 import type { Fields } from "@seatd/program/reactions";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
-import { type Decision, issuer, resolvePath } from "./causal.sqlite.ts";
+import { type Decision, issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
 import { project, select, type TapProfile } from "./tap-fields.sqlite.ts";
+import { disputes } from "./tap-verdict.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 interface Projection {
+  affectedLabels?: string[];
   fields: ReturnType<typeof project>;
   causality?: (Decision & { path: "subject" | "contributor" })[];
   restriction?: "restricted-effect" | "restricted-decision" | "restricted-report";
@@ -67,11 +69,39 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
       return { fields: redacted };
     }
     const path = resolvePath(db, run, entry);
+    const restricted = path !== undefined && "restriction" in path;
+    let origin: string | undefined;
+    if (restricted && path.restriction === "restricted-report") {
+      origin = verdictOrigin(db, run, entry);
+    } else if (path && !restricted) {
+      origin = path.operation;
+    }
+    let affectedLabels: string[] = [];
+    if (origin && owner && channels && typeof fields.subject === "string") {
+      affectedLabels = disputes(db, entry, { run, admission, owner, origin, restricted });
+      if (restricted && affectedLabels.length > 0) {
+        // Only the already public address is released, never the denied verdict.
+        return {
+          affectedLabels,
+          fields: select(grant, {
+            "input.kind": "receipt",
+            event: outcome,
+            issuer: owner,
+            suite: fields.suite,
+            operation: origin,
+            subject: fields.subject,
+            version: request.inputVersion,
+            split: "train",
+          }),
+        };
+      }
+    }
     if (path && "restriction" in path) {
       return { fields: redacted, restriction: path.restriction };
     }
     const { subject, suite, code, split } = fields;
     return {
+      ...(affectedLabels.length > 0 && { affectedLabels }),
       fields: select(grant, {
         ...project(
           grant,

@@ -79,21 +79,60 @@ function request(
 }
 
 function countStep(intent: ControllerIntent, action: string): boolean {
+  if ("onExit" in intent && intent.onExit?.some((cleanup) => cleanup.action === action)) {
+    throw new Error("Episode transitions cannot run as cleanup");
+  }
+  if (intent.kind === "awakeable" && countStep(intent.onExpire, action)) {
+    throw new Error("Episode transitions require a current observation, not a timeout");
+  }
   if (intent.kind === "request") {
+    if (intent.reply) {
+      countStep(intent.reply.wake, action);
+    }
     return action === intent.action;
   }
   if (intent.kind === "match") {
-    return intent.branches.some((branch) => countStep(branch.intent, action));
+    return intent.branches.map((branch) => countStep(branch.intent, action)).includes(true);
   }
   if (intent.kind === "choose") {
     if ("options" in intent) {
-      return Object.values(intent.options).some((exit) => countStep(exit, action));
+      return Object.values(intent.options)
+        .map((exit) => countStep(exit, action))
+        .includes(true);
     }
     const exits = [intent.yes, intent.no];
-    return exits.some((exit) => countStep(exit, action));
+    return exits.map((exit) => countStep(exit, action)).includes(true);
   }
   return false;
 }
 
+// Preserve terminal result branches, but never let a custom fallback (or
+// a menu containing a step) send another action after natural termination.
+function terminalFence(rule: Rule, action: string, incomplete: Port): Rule {
+  const terminal = expr.event("terminal");
+  if (rule.intent.kind !== "match") {
+    return guard(rule, expr.not(terminal), incomplete, "Already terminated");
+  }
+  const branches = rule.intent.branches.flatMap((branch) => {
+    if (!countStep(branch.intent, action)) {
+      return [branch];
+    }
+    let condition = terminal;
+    if (branch.guard) {
+      condition = expr.and(terminal, branch.guard);
+    }
+    const blocked = {
+      guard: condition,
+      intent: {
+        kind: "emit" as const,
+        port: incomplete.name,
+        payload: { reason: expr.lit("Already terminated") },
+      },
+    };
+    return [blocked, branch];
+  });
+  return { ...rule, intent: { kind: "match", branches } };
+}
+
 export type { Operation };
-export { countStep, fence, guard, onFailure, outcome, request };
+export { countStep, fence, guard, onFailure, outcome, request, terminalFence };
