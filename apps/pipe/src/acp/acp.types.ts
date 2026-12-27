@@ -133,6 +133,8 @@ interface SessionRecord {
 interface AcpSessionMapping {
   readonly agySessionId: string;
   readonly lastSyncedUuid: string | null;
+  /** The drawer may advance on a self-turn before the first handoff reaches the model. Replay from here until told. */
+  readonly pendingHistoryAfter?: string | null | undefined;
   /**
    * Whether `agy`'s conversation was created holding MCP servers handed over ACP by an older seatd, which it keeps
    * for good (`acp-pinned-servers.policy.ts`); absent when nothing recorded it.

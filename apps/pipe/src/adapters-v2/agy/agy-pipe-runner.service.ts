@@ -26,6 +26,8 @@ class AgyRunner {
   /** Settled once the newest process takes messages, or ended first; none once it is known which. */
   starting: PromiseWithResolvers<void> | undefined;
   /** The end of the process before the running one: two never run one conversation at once. */
+  reopening: Promise<number> | undefined;
+  generation = 0;
   ending: Promise<void> = Promise.resolve();
   /** Why the process ends, in `agy`'s own words. */
   refusal: string | undefined;
@@ -42,7 +44,11 @@ class AgyRunner {
 
   /** Starts a process on the conversation, or on a new one; rejects with `agy`'s own words when it ends first. */
   async start(): Promise<void> {
-    const run = (): Promise<void> => this.run();
+    const { generation } = this;
+    const run = (): Promise<void> => {
+      this.assertCurrent(generation);
+      return this.run();
+    };
     try {
       await startSignedIn(run, this.deps);
     } catch (error: unknown) {
@@ -124,10 +130,48 @@ class AgyRunner {
 
   /** A process that takes messages under the settings asked for. */
   async current(): Promise<void> {
+    if (this.reopening !== undefined) {
+      await this.reopening;
+    }
+    await this.acquire();
+  }
+
+  /** Re-read agy's own MCP configuration, retaining its conversation. A racing prompt joins this start. */
+  reopen(now: () => number): Promise<number> {
+    if (this.reopening !== undefined) {
+      return this.reopening;
+    }
+    const ended = this.end();
+    const { generation } = this;
+    const opening = ended
+      .then(async (): Promise<number> => {
+        this.assertCurrent(generation);
+        const at = now();
+        await this.acquire();
+        return at;
+      })
+      .finally((): void => {
+        if (this.reopening === opening) {
+          this.reopening = undefined;
+        }
+      });
+    this.reopening = opening;
+    return opening;
+  }
+
+  private assertCurrent(generation: number): void {
+    if (generation !== this.generation) {
+      throw new Error("Gemini startup was interrupted by a change of process.");
+    }
+  }
+
+  private async acquire(): Promise<void> {
     if (this.isOutdated()) {
       await this.end();
     }
+    const { generation } = this;
     await this.ending;
+    this.assertCurrent(generation);
     if (this.program === undefined) {
       await this.start();
     }
@@ -135,6 +179,10 @@ class AgyRunner {
 
   /** Ends the process, which the conversation outlives. */
   end(): Promise<void> {
+    this.generation += 1;
+    this.reopening = undefined;
+    this.starting?.reject(new Error("Gemini startup was interrupted by a change of process."));
+    this.starting = undefined;
     const { program } = this;
     if (program !== undefined) {
       this.program = undefined;

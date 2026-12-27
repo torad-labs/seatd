@@ -34,6 +34,25 @@ class AgyIntake {
     this.context.set(context.text, context);
   }
 
+  /** Keep prompt hook notes with their message until the hook or pipe claims it. */
+  tellWith(message: AgyMessage): void {
+    for (const context of message.context ?? []) {
+      if (context.isForMessage) {
+        this.tell(context);
+      }
+    }
+  }
+
+  /** Synchronous with take() and sayNext(): exactly one of the three can claim a pending message. */
+  recall(uuid: string): boolean {
+    const at = this.messages.findIndex((message) => message.uuid === uuid);
+    if (at < 0) {
+      return false;
+    }
+    this.messages.splice(at, 1);
+    return true;
+  }
+
   /** All of it, as the answer of the hook that runs before a model call. */
   take(): JsonRecord {
     const steps: JsonRecord[] = [];
@@ -41,6 +60,9 @@ class AgyIntake {
     if (marks.size !== this.held.size || [...marks].some((mark) => !this.held.has(mark))) {
       steps.push(...instructionStepsOf(this.brief, this.held));
       this.held = marks;
+    }
+    for (const message of this.messages) {
+      this.tellWith(message);
     }
     for (const context of this.context.values()) {
       steps.push(...systemStepsOf(CONTEXT_TITLE, context.text));

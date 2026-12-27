@@ -3,22 +3,25 @@ import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { accountCarried, falseEnds, runningRowFaults, toldOf, unaskedFaults } from "./_acp-stop-claims.ts";
 import { gone, startJob } from "./_acp-stop-commands.ts";
-import { isSuccess, unmadeIn } from "./_acp-stop-frames.ts";
+import { isSuccess, replyTo, unmadeIn } from "./_acp-stop-frames.ts";
 import { notingCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
   closeSession,
   control,
+  controlReply,
   conversationOf,
   heldPromptsOf,
   inSession,
   openSession,
+  requestControl,
   rowEnded,
   say,
   stop,
   turn,
 } from "./_acp-stop-scene.ts";
 import { agyDies, behindLauncher, clear, outliving } from "./_acp-stop-session-scene.ts";
+import { recordField } from "./acp-json.policy.ts";
 
 /*
  * The product check for Stop on a Gemini session in Claude Desktop (`acp-stop-product.integration.test.ts`), here
@@ -122,7 +125,7 @@ test("after a clear, the old conversation's command is accounted for, and the ne
   });
 });
 
-test("another Gemini model, and another effort, is taken while a command runs in the background: it answers, the command goes on, and its end is told", async () => {
+test("Wait preserves work and accepts messages while a model and effort change are pending until idle", async () => {
   await inSession(async (session) => {
     const command = notingCommand(session.world);
     const left = await startJob(session, { name: "left", command });
@@ -130,7 +133,13 @@ test("another Gemini model, and another effort, is taken while a command runs in
 
     const agys = session.world.agyCount();
     const picked = { subtype: "set_model", model: OTHER_MODEL };
-    expect(isSuccess(await control(session, picked))).toBe(true);
+    session.changePick = "Wait";
+    const modelRequest = requestControl(session, picked);
+    const first = await control(session, { subtype: "get_settings" });
+    expect(recordField(recordField(first, "response"), "response")?.pending).toEqual([
+      `model ${OTHER_MODEL}`,
+    ]);
+    expect(replyTo(session.world.frames, modelRequest)).toBeUndefined();
     await turn(session, "Is it still running?");
     expect(session.world.agyCount()).toBe(agys);
     expect(await conversationOf(session)).toBe(session.conversationId);
@@ -138,7 +147,13 @@ test("another Gemini model, and another effort, is taken while a command runs in
     expect(runningRowFaults(session, left)).toEqual([]);
 
     const eased = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
-    expect(isSuccess(await control(session, eased))).toBe(true);
+    const effortRequest = requestControl(session, eased);
+    const both = await control(session, { subtype: "get_settings" });
+    expect(recordField(recordField(both, "response"), "response")?.pending).toEqual([
+      `model ${OTHER_MODEL}`,
+      "effort low",
+    ]);
+    expect(replyTo(session.world.frames, effortRequest)).toBeUndefined();
     await turn(session, "And now?");
     expect(session.world.agyCount()).toBe(agys);
     expect(await unaskedFaults(session, left.job)).toEqual([]);
@@ -153,6 +168,12 @@ test("another Gemini model, and another effort, is taken while a command runs in
     expect(toldOf(session, left.row)).toEqual(["stopped"]);
     expect(await unaskedFaults(session, after.job)).toEqual([]);
     expect(runningRowFaults(session, after)).toEqual([]);
+    expect(unmadeIn(await stop(session, after.row))).toBe("");
+    await gone(session, after.job);
+    await rowEnded(session, after.row);
+    await (await session.world.agy()).cue({ cue: "endTurn" });
+    expect(isSuccess(await controlReply(session, modelRequest))).toBe(true);
+    expect(isSuccess(await controlReply(session, effortRequest))).toBe(true);
     expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });

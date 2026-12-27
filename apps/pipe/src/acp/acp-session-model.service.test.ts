@@ -4,6 +4,7 @@ import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import { ECHO_REGRESSIONS } from "./_acp-session-echo-regressions.ts";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
+import type { Violation } from "./_acp-session-invariants.ts";
 import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
 import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
 import { CLOSE_REGRESSIONS } from "./_acp-session-model-close-regressions.ts";
@@ -144,11 +145,28 @@ test("each named exception still happens, so the table never outlives the behavi
   expect(shown).toEqual(EXCEPTIONS.map(nameOf));
 });
 
+/** Every ordinary message stays in order. A deliberate promotion must be the exact requested message,
+ * satisfy the Send now contract and be the only change in order. */
+function expectedOrder(row: Regression): readonly Violation[] {
+  if (row.promoted === undefined) {
+    return [];
+  }
+  return [
+    {
+      invariant: "messages first reach agy in the order Desktop sent them",
+      subject: "a message overtook one sent before it",
+      about: row.promoted,
+    },
+  ];
+}
+
 // These two collections span unrelated failures; each trace has its own witness.
 test.each([...REGRESSIONS, ...SWEEP_REGRESSIONS].map((row) => [row.name, row] as const))(
   "%s: the sequence that showed it holds every invariant",
   async (_name, row) => {
-    expect((await runModel(row.ops, row.flags)).violations).toEqual([]);
+    const run = await runModel(row.ops, row.flags);
+    expect(run.violations, row.name).toEqual(expectedOrder(row));
+    expect(unexcused(run), row.name).toEqual([]);
   },
 );
 
@@ -175,7 +193,9 @@ const STRICT: OrderingsOfOneRule = [
 
 test.each(STRICT)("%s, with no exception", async (_rule, rows) => {
   for (const row of rows) {
-    expect((await runModel(row.ops, row.flags)).violations, row.name).toEqual([]);
+    const run = await runModel(row.ops, row.flags);
+    expect(run.violations, row.name).toEqual(expectedOrder(row));
+    expect(unexcused(run), row.name).toEqual([]);
   }
 });
 

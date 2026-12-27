@@ -97,6 +97,12 @@ async function dispatchTurnPrompt(
   options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
 ): Promise<SentTurnPrompt | undefined> {
   const { entry, pending } = options;
+  if (live.folderReady !== undefined) {
+    await live.folderReady;
+    if (state.isClosed || state.live !== live) {
+      return undefined;
+    }
+  }
   // In line with the session's MCP server changes: a brief built while one is applied would name half of it.
   await enqueueMcpMutation(state, (): Promise<void> => {
     prepareTurnDelivery(state, live);

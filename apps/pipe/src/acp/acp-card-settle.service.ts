@@ -1,5 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { closeCard } from "./acp-card-close.service.ts";
+import { closeCard, hasBlockingCard } from "./acp-card-close.service.ts";
 import {
   type CancelledBy,
   type CardOutcome,
@@ -138,7 +138,7 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
     state.interaction.settlePrompt(questionId, outcome);
     pending.resolve(decided);
   }
-  if (state.live !== undefined && state.pendingPermissions.size === 0) {
+  if (state.live !== undefined && !hasBlockingCard(state)) {
     tellSessionState(state);
   }
   return true;
@@ -187,8 +187,11 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void 
   if (!canHumanAnswerOpenCard(line) || state.pendingPermissions.size === 0) {
     return;
   }
-  for (const questionId of [...state.pendingPermissions.keys()]) {
-    withdrawCard(state, questionId, "typed-over");
+  for (const [questionId, card] of [...state.pendingPermissions]) {
+    // A settings choice belongs to the session. It never holds an agy call or consumes the user's steer.
+    if (card.kind !== "own_question" || card.isPersistent !== true) {
+      withdrawCard(state, questionId, "typed-over");
+    }
   }
   tellSessionState(state);
 }

@@ -6,6 +6,7 @@ import {
   unreadPeerMessagesOf,
 } from "./acp-peer-owed.policy.ts";
 import { PEER_MAX_LINE_BYTES } from "./acp-peer-wire.policy.ts";
+import type { AttachedFile } from "./agy-connection.types.ts";
 
 /*
  * What an opened `agy` conversation's first prompt carries of the Claude conversation it continues, and what the log
@@ -28,7 +29,11 @@ interface OwedPeers {
 }
 
 /** The conversation before, or what was said since `agy`'s last turn. */
+type Save = (file: AttachedFile) => string;
+
 interface History {
+  /** Recreate private references on the receiving connection if a first send is lost. */
+  render?(save: Save): string;
   readonly text: string;
   /** The record it was read after, which is where the session map said `agy` stood; none for a new conversation. */
   readonly after: string | null | undefined;
@@ -93,18 +98,33 @@ function handoffOf(
  */
 function handoffAfterReopen(
   untold: Handoff | undefined,
-  reopened: { readonly pendingHandoff: Handoff | undefined; readonly isResumed: boolean },
+  reopened: {
+    readonly pendingHandoff: Handoff | undefined;
+    readonly isResumed: boolean;
+    readonly save?: Save;
+  },
 ): Handoff | undefined {
   const { pendingHandoff, isResumed } = reopened;
+  const refresh = (prior: History): History => {
+    if (prior.render === undefined || reopened.save === undefined) {
+      return prior;
+    }
+    return { ...prior, text: prior.render(reopened.save) };
+  };
   if (pendingHandoff === undefined) {
-    return untold;
+    if (untold === undefined) {
+      return undefined;
+    }
+    return handoffOf(untold.history.map(refresh), untold.owed, untold.peerUuids);
   }
   if (!isResumed || untold === undefined) {
     return pendingHandoff;
   }
   const { history, owed, peerUuids } = pendingHandoff;
-  const earlier = untold.history.filter(({ after }) => !history.some((read) => read.after === after));
-  return handoffOf([...earlier, ...history], owed, peerUuids);
+  const earlier = untold.history.filter(
+    ({ after }) => !history.some((read) => (read.after ?? null) === (after ?? null)),
+  );
+  return handoffOf([...earlier.map(refresh), ...history], owed, peerUuids);
 }
 
 /**
@@ -114,6 +134,7 @@ function handoffAfterReopen(
 function openHandoffOf(
   existingTranscript: string | undefined,
   options: {
+    readonly save?: ((file: AttachedFile) => string) | undefined;
     readonly resumeId: string | undefined;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
@@ -137,17 +158,32 @@ function openHandoffOf(
       after = options.lastSyncedUuid;
       text = handoffPromptOf(existingTranscript, {
         afterUuid: after,
+        save: options.save,
         isResumed: true,
         resumedAgySessionId: options.agySessionId,
       });
     }
   } else {
     messages = owedPeerMessagesOf(records);
-    text = handoffPromptOf(existingTranscript);
+    text = handoffPromptOf(existingTranscript, { save: options.save });
   }
   const history: History[] = [];
   if (text !== undefined) {
-    history.push({ text, after });
+    const { isResumed, agySessionId } = options;
+    const render = (save: Save): string => {
+      if (isResumed) {
+        return (
+          handoffPromptOf(existingTranscript, {
+            afterUuid: after,
+            isResumed,
+            resumedAgySessionId: agySessionId,
+            save,
+          }) ?? ""
+        );
+      }
+      return handoffPromptOf(existingTranscript, { save }) ?? "";
+    };
+    history.push({ text, after, render });
   }
   const owed = owedPeerPromptOf(messages.filter(({ uuid }) => options.toGive?.has(uuid) !== true));
   return { pendingHandoff: handoffOf(history, owed?.text, owed?.peerUuids ?? []), unansweredPeers };

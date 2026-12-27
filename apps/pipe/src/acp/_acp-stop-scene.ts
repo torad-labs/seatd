@@ -61,6 +61,7 @@ interface Session {
   /** The `agy` conversation the session's calls are made in. */
   conversationId: string;
   nextRequest: number;
+  changePick?: "Wait" | "Switch now" | "Cancel changes";
   /** How many of the messages `agy` was given a test has waited for. */
   heard: number;
 }
@@ -196,7 +197,7 @@ async function openSession(ends: End[], options: WorldOptions = {}): Promise<Ses
   };
   world.observe((frame: JsonRecord): void => {
     witness(session, frame);
-    const picked = answerToCard(frame);
+    const picked = answerToCard(frame, session.changePick);
     if (picked !== undefined) {
       world.send(picked);
     }
@@ -268,12 +269,14 @@ export {
   answer,
   closeSession,
   control,
+  controlReply,
   conversationOf,
   endsTurn,
   held,
   heldPromptsOf,
   inSession,
   openSession,
+  requestControl,
   requestStop,
   rowEnded,
   say,

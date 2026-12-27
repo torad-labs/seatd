@@ -97,7 +97,9 @@ class AgyPipe {
   /** Gives `agy` a message; settled with the end of the turn it goes in. */
   async send(message: AgyMessage): Promise<AgyMessageAnswer> {
     for (const context of message.context ?? []) {
-      this.intake.tell(context);
+      if (!context.isForMessage) {
+        this.intake.tell(context);
+      }
     }
     if (this.turn.current === undefined) {
       this.output.takeSpent();
@@ -132,8 +134,10 @@ class AgyPipe {
   /** Ends the process, with the turn and all else it runs. A message sent from here on waits for the next one. */
   async endProcess(): Promise<void> {
     const turn = this.turn.close();
+    // Detach the old program before an idle callback can request a new one.
+    const ended = this.runner.end();
     this.processOver();
-    await this.runner.end();
+    await ended;
     turn?.resolve({ kind: "stopped" });
   }
 

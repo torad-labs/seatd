@@ -201,6 +201,45 @@ function isOtherLaunchPossible(state: DrawerState, record: TaskLifecycle): boole
 }
 
 /**
+ * After interruption even a denied later hook can reuse the call id without leaving a new launch record.
+ * A bare result for that id cannot retire an earlier background command while its group still runs.
+ * A named task report or Stop can settle it first. Never follow a reused task name to another row.
+ */
+function awaitOwnExit(state: DrawerState, record: TaskLifecycle, task: string): boolean {
+  const row = state.trackedTasks.get(task)?.rowId;
+  const token = launchOf(state, record);
+  if (
+    row === undefined ||
+    token === undefined ||
+    token === "conflict" ||
+    token === "ambiguous" ||
+    record.owner !== "launch" ||
+    !record.isTurnOver
+  ) {
+    return false;
+  }
+  const seen = state.deps.watchLaunch?.({ taskId: task, token });
+  if (seen === undefined) {
+    return false;
+  }
+  void seen
+    .then((gone): void => {
+      if (
+        gone &&
+        !isDrawerClosed(state) &&
+        state.trackedTasks.get(task)?.rowId === row &&
+        record.phase !== "ended"
+      ) {
+        endUnreported(state, task, "late_result_exit_seen_by_watch");
+      }
+    })
+    .catch((error: unknown): void => {
+      state.deps.log?.(`seatd-pipe: could not confirm command exit: ${describeError(error)}`);
+    });
+  return true;
+}
+
+/**
  * `agy`'s word on a call whose row has already ended: the command's own outcome, and its end, whatever its status.
  * Where a row of the call's invocation ended here with its outcome unreported, as an interrupted command's does, it
  * is told as that row's one end (`acp-task-unreported.service.ts`). Where `agy` left the command running as a task,
@@ -242,7 +281,11 @@ function endCallLate(
     return;
   }
   const task = record.alias;
-  if (task !== undefined && siblingRowOf(state, word.toolCallId) === task) {
+  if (
+    task !== undefined &&
+    siblingRowOf(state, word.toolCallId) === task &&
+    !awaitOwnExit(state, record, task)
+  ) {
     completeTrackedTask(state, task, end);
   }
 }

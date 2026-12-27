@@ -38,6 +38,8 @@ interface OwnMcpServer {
  * (`settledAt`): a grace after the turn whose start connects it began.
  */
 interface McpWatch {
+  /** Reconnecting this agy-owned server needs a fresh catalog even without a reader. */
+  readonly isNativeReconnect?: boolean;
   readonly since: number;
   readonly settledAt: number;
 }

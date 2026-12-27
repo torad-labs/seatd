@@ -100,7 +100,6 @@ const LOW = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } }
 const CHANGE = controlLine("effort", LOW);
 const REOPEN = controlLine("reopen", { subtype: "initialize" });
 const APPLIED = { outcome: "applied", order: ["b", "a"] };
-const TOO_LATE = { outcome: "too_late", order: ["a", "b"] };
 
 /**
  * While the replacement open is held, Desktop sends A for later, repeats the effort, sends B for later and presses
@@ -145,10 +144,10 @@ const FLAGS = controlLine("effort", { ...LOW, settings: { ...LOW.settings, ultra
 test.each([
   ["the change reopening agy", [CHANGE], APPLIED],
   ["the change queued behind the open", [REOPEN, CHANGE], APPLIED],
-  ["a different effort under its id", [HIGH], TOO_LATE],
-  ["a different write translated to the same effort", [FLAGS], TOO_LATE],
-  ["the same effort under a different id", [controlLine("other", LOW)], TOO_LATE],
-  ["only an already answered change", [REOPEN], TOO_LATE],
+  ["a different effort under its id", [HIGH], APPLIED],
+  ["a different write translated to the same effort", [FLAGS], APPLIED],
+  ["the same effort under a different id", [controlLine("other", LOW)], APPLIED],
+  ["only an already answered change", [REOPEN], APPLIED],
 ] as const)("Send now when Desktop repeats an effort with %s", async (_name, opening, expected) => {
   const first = scriptedAgy();
   const seen = await sendBehindChange(first, runAgyDesktop, async (stdin, harness, second) => {

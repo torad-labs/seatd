@@ -83,6 +83,8 @@ test("an undelivered resume handoff survives a failed adoption, and a turn appen
     (write) => write.mapping.lastSyncedUuid === "u-behind",
   );
   expect(adoptionWrites).toHaveLength(1);
+  expect(adoptionWrites[0]?.mapping.pendingHistoryAfter).toBe("u-old");
+  expect(harness.sessionMapWrites.at(-1)?.mapping.pendingHistoryAfter).toBeUndefined();
   expect(harness.sessionMapWrites.at(-1)?.mapping.lastSyncedUuid).not.toBe("u-behind");
 });
 

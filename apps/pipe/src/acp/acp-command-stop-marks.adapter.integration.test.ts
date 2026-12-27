@@ -103,6 +103,9 @@ test("what the person chose is sent to a command that may have been signalled be
     expect(await stops.stopCommand({ ...target, again: "SIGTERM" })).toMatchObject({ outcome: "pending" });
     // From here on the signal is known to have been sent, so the command's end is this stop's.
     expect(await Bun.file(mark).text()).toBe("sent\n");
+    // A shell may coalesce pending SIGTERMs before its trap runs. Observe the first delivery before
+    // pressing again. The final count still has to be exactly two on this group and zero on its neighbor.
+    await stopping.said.until("term");
     const second = await stops.stopCommand({ ...target, again: "SIGTERM" });
     if (second.outcome !== "pending") {
       throw new Error(`the second stop was ${second.outcome}, not pending`);

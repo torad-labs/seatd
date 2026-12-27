@@ -16,8 +16,8 @@ import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * What a person sees of a message they type while `agy` works, which stays as it is however Desktop is told the
- * message was taken in: it is given to `agy` as it arrives, Send now and a withdrawal are answered at once and stop
- * nothing, a command's result is drawn before a message steered during it, and the turn ends at `agy`'s reply only
+ * message was taken in: it is given to `agy` as it arrives, once the hook takes it, a late press does not give it twice,
+ * a command's result is drawn before a message steered during it, and the turn ends at `agy`'s reply only
  * once `agy` has read the message.
  */
 
@@ -75,7 +75,7 @@ test("a message typed while agy works is given to agy as it arrives, recorded as
   expect(seen.agy.calls.map((call) => call.method)).not.toContain("stop");
 });
 
-test("Send now on a message agy was given, or its withdrawal, is answered at once as too late, sends agy nothing, and the message stays agy's", async () => {
+test("after the hook, a late Send now or withdrawal before the echo leaves the message with its owner", async () => {
   for (const [subtype, fields, answer] of [
     ["update_queued_message", [["priority", "now"]], { outcome: "too_late" }],
     ["cancel_async_message", [], { cancelled: false }],
