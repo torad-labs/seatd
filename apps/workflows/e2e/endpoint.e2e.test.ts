@@ -69,15 +69,12 @@ test(
       const plan = compileProgram(edition, objective);
       const credentials = { id: "morning", token: daemon.token };
       const start = { ...credentials, action: "run", plan, objective, subject: "Local news" };
-      let original: Awaited<ReturnType<typeof exchange>>;
-      {
-        original = await exchange(socket, start);
-        expect(original).toMatchObject({
-          ok: true,
-          reply: { cut: { phase: "closed", disposition: "success" } },
-        });
-        expect(original).not.toHaveProperty("reply.dispatch");
-      }
+      const original = await exchange(socket, start);
+      expect(original).toMatchObject({
+        ok: true,
+        reply: { cut: { phase: "closed", disposition: "success" } },
+      });
+      expect(original).not.toHaveProperty("reply.dispatch");
 
       const log = await Bun.file(ledger).text();
       const receipts = log

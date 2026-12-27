@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { cap } from "@seatd/program/capabilities";
 import { on, program, reduce } from "@seatd/program/program";
 import {
   type CheckObjective,
@@ -7,11 +8,15 @@ import {
   type ReactionPlan,
 } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { checkChildGrants } from "./attachment-realm.policy.ts";
+import { decide } from "./choice.policy.ts";
 import { launch } from "./program.service.ts";
 import { programStatus } from "./program-status.policy.ts";
 import { advance, initial, replay } from "./reactions.policy.ts";
 import type { Entry, Input } from "./reactions.types.ts";
+import { ServicePool } from "./service-pool.service.ts";
 
 const TIMEOUT = 100;
 const LATE = 1_000_000;
@@ -198,4 +203,61 @@ test("the enclosing objective and port independently bound a nested program's gr
   expect(() => checkChildGrants({ ...objective, realmPolicy: other }, port, plan)).toThrow("howToGrant");
   expect(() => checkChildGrants(objective, { id: port.id }, plan)).toThrow("realmDenied");
   expect(() => checkChildGrants(objective, { ...port, realmPolicy: other }, plan)).toThrow("catalog");
+});
+
+test("a public observation narrows the admitted menu without exposing hidden state", async () => {
+  const source = attendedPlan();
+  const checked = await checkPlan(source);
+  const plan = { ...source, objective: checked.reply.objective };
+  const admission = launch({ plan, input: "draft", run: "choose" }, "worker");
+  const rule = plan.bank.scanned;
+  if (!rule || typeof rule.intent === "string") {
+    throw new Error("Missing scanner");
+  }
+  const offer = (moves: string[]): ReturnType<typeof decide> =>
+    decide(
+      admission,
+      { ...initial(admission, 0), values: { ok: false, privateLot: "x" } },
+      {
+        rule: { ...rule, intent: rule.intent },
+        seq: 2,
+        options: ["open", "close"],
+        view: { moves, page: "catalog" },
+      },
+    );
+  expect(offer(["close"]).cut.choice).toMatchObject({
+    options: ["close"],
+    context: { moves: ["close"], page: "catalog" },
+  });
+  expect(offer(["close"]).cut.choice?.context).not.toHaveProperty("privateLot");
+  for (const invalid of [[], ["open", "open"], ["publish"]]) {
+    expect(() => offer(invalid)).toThrow("admitted menu");
+  }
+});
+
+test("repeated withdrawal preserves the active client and expired tickets stay fenced", async () => {
+  using store = new WorkflowStore(":memory:");
+  const pool = new ServicePool(new Endpoints(store));
+  const checked = await checkPlan(attendedPlan());
+  const service = cap.service("index", {
+    mode: "shared-service",
+    revision: "r1",
+    capacity: 1,
+    queue: 1,
+    actions: ["lookup"],
+  });
+  const options = {
+    signal: new AbortController().signal,
+    deadline: Date.now() + checked.reply.objective.timeoutMs,
+  };
+  const first = await pool.acquire("first", service, options);
+  const queued = pool.acquire("second", service, options);
+  pool.release("index", "second");
+  await expect(queued).rejects.toThrow("withdrawn");
+  pool.release("index", "second");
+  expect(pool.activeRuns("index")).toEqual(["first"]);
+  pool.release("index", "first");
+  const later = await pool.acquire("first", service, options);
+  expect(later.ticketId).not.toBe(first.ticketId);
+  expect(pool.isTicketActive("index", "first", first.ticketId)).toBe(false);
 });

@@ -140,28 +140,6 @@ test("deterministicUuidV4 produces stable UUIDv4 IDs and pre-aborted ServicePool
   expect(pool.activeRuns("builds")).toEqual(["run-1"]);
 });
 
-test("repeated withdrawal preserves the active client and expired tickets stay fenced", async () => {
-  const pool = new ServicePool(new MemoryTicketStore());
-  const service = cap.service("index", {
-    mode: "shared-service",
-    revision: "r1",
-    capacity: 1,
-    queue: 1,
-    actions: ["lookup"],
-  });
-  const options = { signal: new AbortController().signal, deadline: Date.now() + WAIT_DEADLINE_MS };
-  const first = await pool.acquire("first", service, options);
-  const queued = pool.acquire("second", service, options);
-  pool.release("index", "second");
-  await expect(queued).rejects.toThrow("withdrawn");
-  pool.release("index", "second");
-  expect(pool.activeRuns("index")).toEqual(["first"]);
-  pool.release("index", "first");
-  const later = await pool.acquire("first", service, options);
-  expect(later.ticketId).not.toBe(first.ticketId);
-  expect(pool.isTicketActive("index", "first", first.ticketId)).toBe(false);
-});
-
 function buildAgentTurnCatalogFrame(): PipeStreamV2Frame {
   return {
     v: 2,

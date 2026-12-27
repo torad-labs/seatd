@@ -8,7 +8,7 @@ import { parseManagedRequest } from "./managed-pipes.ts";
 /** Only the socket is in memory; the client and receiver exchange protocol 1 frames. */
 function listen(port: MessagePort): Promise<ReturnType<typeof parseManagedRequest>> {
   return new Promise((resolve, reject) => {
-    port.onmessage = ({ data: bytes }: MessageEvent<unknown>): void => {
+    port.onmessage = ({ data: bytes }: Parameters<NonNullable<MessagePort["onmessage"]>>[0]): void => {
       if (!(bytes instanceof Uint8Array)) {
         reject(new Error("Expected a byte frame"));
         return;

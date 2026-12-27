@@ -21,6 +21,9 @@
     "land:ci": "bun scripts/land-ci.ts"
   },
   "devDependencies": {
+    "@seatd/program": "workspace:*",
+    "@seatd/gym": "workspace:*",
+    "@seatd/signals": "workspace:*",
     "@ast-grep/cli": "0.51.0",
     "@biomejs/biome": "2.5.15",
     "@types/bun": "1.4.5",

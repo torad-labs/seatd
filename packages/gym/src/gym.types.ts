@@ -1,4 +1,3 @@
-import type { Rule as SignalProfile } from "@seatd/signals/rules";
 import type {
   Capability,
   CheckObjective,
@@ -12,6 +11,7 @@ import type {
   SpecMonitor,
   StreamCapability,
 } from "@seatd/program/program";
+import type { Rule as SignalProfile } from "@seatd/signals/rules";
 
 interface Trial {
   readonly id: string;

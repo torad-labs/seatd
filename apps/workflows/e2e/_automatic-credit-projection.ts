@@ -111,7 +111,7 @@ function reproduce(history: History, fault?: SignalSubscription): { failures: nu
   let taps: Taps | undefined;
   if (fault) {
     taps = new Taps(store);
-    taps.submit({ id, action: "subscribe", profile: grant(fault) }, "host");
+    taps.submit({ id, action: "subscribe", profile: { ...grant(fault) } }, "host");
     taps.submit({ id, action: "revoke", subscriber, revision }, "host");
   }
   let failures = 0;

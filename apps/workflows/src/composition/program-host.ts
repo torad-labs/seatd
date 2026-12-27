@@ -148,7 +148,7 @@ function programHost(
         if (!status.ok) {
           throw new Error(status.error.reason);
         }
-        return { id: command.id, kind: "terminal", ...status.value };
+        return { ...status.value, id: command.id, kind: "terminal", seatKind: status.value.kind };
       });
     }
     const guarded = children.guard(command);

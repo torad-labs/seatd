@@ -1,6 +1,6 @@
 import { takeGlobalOptions } from "./global-options.policy.ts";
 
-const PLAN = /\\.(?:ts|json|plan)$/u;
+const PLAN = /\.(?:ts|json|plan)$/u;
 const ID_LENGTH = 12;
 const OPTIONS = new Set(["--root", "--json", "--id"]);
 const aliases = new Map([

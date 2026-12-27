@@ -25,7 +25,7 @@ async function reviewPrograms(home: string): Promise<{ production: ProgramPlan; 
       cmd: [process.execPath, PEER, role, home],
       io: "jsonl",
       cwd: home,
-      workspace: "shared",
+      workspace: "isolated",
     });
   const ordinary = `${home}/review.ts`;
   const campaign = `${home}/campaign.ts`;

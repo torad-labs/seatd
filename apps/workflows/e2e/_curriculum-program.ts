@@ -15,7 +15,7 @@ async function campaign(
     JSON.stringify({
       cmd: [process.execPath, PEER, socket, role],
       cwd: home,
-      workspace: "shared",
+      workspace: "isolated",
       io: "jsonl",
     });
   await Bun.write(

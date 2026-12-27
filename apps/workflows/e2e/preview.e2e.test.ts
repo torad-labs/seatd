@@ -5,8 +5,8 @@ import { bootTransportDaemon, plainPlace, removePlace } from "../../feature-daem
 import { isAlive } from "../../feature-daemon/e2e/_real-daemon.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { watchEndpoint } from "../src/composition/platform.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
+import { watchEndpoint } from "../src/composition/platform.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { exchange } from "../src/control/socket.adapter.ts";
 import { PEER } from "./_endpoint-peer.ts";

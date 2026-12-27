@@ -34,3 +34,11 @@ describe("seatd.service's restarts", () => {
     expect(await serviceValues("RestartPreventExitStatus")).toEqual([String(ROOT_REFUSED_EXIT)]);
   });
 });
+
+test("one private service starts the daemon and its internal terminal holder", async () => {
+  expect(await serviceValues("ExecStart")).toEqual(["%h/.local/lib/seatd/seatd-daemon"]);
+  expect(await serviceValues("UMask")).toEqual(["0077"]);
+  const unit = await Bun.file(UNIT).text();
+  expect(unit).toContain("Wants=seatd-holder.service");
+  expect(unit).not.toContain("seatd-workflows");
+});

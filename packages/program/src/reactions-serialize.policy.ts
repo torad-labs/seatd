@@ -1,5 +1,5 @@
-import { checkDelegation } from "./objective.policy.ts";
 import { extensionFor } from "./extension.policy.ts";
+import { checkDelegation } from "./objective.policy.ts";
 import {
   type Capability,
   type CheckObjective,

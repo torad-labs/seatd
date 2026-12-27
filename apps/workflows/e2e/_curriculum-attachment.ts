@@ -89,7 +89,7 @@ function granted(context: Context): CheckObjective {
     endpoint: {
       template: {
         id: "bench",
-        workspace: "shared",
+        workspace: "isolated",
         cwd: context.daemon.place.home,
         argv: [process.execPath, PEER, context.socket, "bench"],
         adapter: "jsonl",
@@ -204,7 +204,7 @@ function exerciseObjective(context: Context): CheckObjective {
           template: {
             id: "publisher",
             cwd: daemon.place.home,
-            workspace: "shared",
+            workspace: "isolated",
             argv: [process.execPath, PEER, context.socket, "publisher"],
             adapter: "jsonl",
             io: "jsonl",

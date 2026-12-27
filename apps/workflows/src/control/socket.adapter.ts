@@ -17,7 +17,7 @@ type Respond = (
   authenticated: () => AbortSignal,
   matches: OwnerMatch,
 ) => Promise<unknown>;
-const CLIENT_DEADLINE = 30_000;
+const CLIENT_DEADLINE = 180_000;
 
 class Peer {
   readonly closed = new AbortController();

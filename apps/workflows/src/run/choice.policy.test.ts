@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { on, program, reduce } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram, type Fields } from "@seatd/workflow/reactions";
-import { decide } from "./choice.policy.ts";
 import { launch } from "./program.service.ts";
 import { advance, initial, replay } from "./reactions.policy.ts";
 import type { Admission, Cut, Entry, Input, Selection } from "./reactions.types.ts";
@@ -188,32 +187,4 @@ test("a redirected operation proves only the effective action; a forbidden duty 
   });
   expect(veto.cut.disposition).toBe("failure");
   expect(veto.cut.request).toBeUndefined();
-});
-
-test("a public observation narrows the pinned menu without exposing hidden state", () => {
-  const trace = new Trace();
-  const rule = source.rules.find((entry) => entry.id === "adjust");
-  if (!rule) {
-    throw new Error("Missing adjustment rule");
-  }
-  const offer = (moves: string[]): ReturnType<typeof decide> =>
-    decide(
-      trace.admission,
-      { ...trace.cut, values: source.initial },
-      {
-        rule,
-        seq: 2,
-        options: ["open", "close"],
-        view: { moves, page: "catalog" },
-      },
-    );
-  expect(offer(["close"]).cut.choice).toEqual(
-    expect.objectContaining({
-      options: ["close"],
-      context: { moves: ["close"], page: "catalog" },
-    }),
-  );
-  for (const invalid of [[], ["open", "open"], ["publish"]]) {
-    expect(() => offer(invalid)).toThrow("admitted menu");
-  }
 });

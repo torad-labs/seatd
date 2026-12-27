@@ -248,13 +248,14 @@ class Attachments {
       .immediate();
     // Freeze the tree atomically above, then release children before their providers.
     const errors: unknown[] = [];
-    for (const run of stops) {
+    await stops.reduce(async (prior, run) => {
+      await prior;
       try {
         await this.managed.submit({ id: run, action: "cancel" });
       } catch (error) {
         errors.push(error);
       }
-    }
+    }, Promise.resolve());
     if (errors.length > 0) {
       throw new AggregateError(errors, "Attachment cleanup failed");
     }
