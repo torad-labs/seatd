@@ -6,6 +6,7 @@ import type {
   ReactionPlan,
   Ticket,
 } from "@seatd/program/reactions";
+import type { ChildResult } from "./child-result.types.ts";
 import type { Frontier, Observation } from "./evidence.policy.ts";
 
 interface Binding {
@@ -48,6 +49,7 @@ interface Receipt {
     readonly digest: string;
     readonly epoch: number;
     readonly settled: boolean;
+    readonly status: ChildResult["status"];
     readonly reference?: string;
   };
   readonly served?: string;
@@ -152,6 +154,8 @@ interface Proof {
 }
 
 interface Cut {
+  readonly returned?: Fields[string];
+  readonly terminalLabel?: string;
   readonly mode?: "attended" | "service" | "autonomous";
   readonly choice?: Menu;
   readonly selection?: Selection;

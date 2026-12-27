@@ -7,7 +7,7 @@ import { replay } from "../src/run/reactions.policy.ts";
 import { fixture, send } from "./_attachment.ts";
 import { writer } from "./_batch.ts";
 import { bindings } from "./_curriculum-bindings.ts";
-import { course, measurement } from "./_curriculum-evidence.ts";
+import { course } from "./_curriculum-evidence.ts";
 import { campaign } from "./_curriculum-program.ts";
 import type { Frame } from "./_curriculum-world.ts";
 
@@ -21,8 +21,8 @@ test("a crash after child application reuses its trigger and returns once to the
   const id = "edition";
   const socket = dir + "/bindings.sock";
   const sealed = dir + "/private";
-  const config = { ...course, measures: [measurement({ clean: 96, left: 14, right: 11 })] };
-  await Bun.write(sealed + "/exam.json", JSON.stringify(config.measures), { createPath: true });
+  const config = { ...course, strategies: ["identity"] as const };
+  await Bun.write(sealed + "/exam.json", JSON.stringify(config.strategies), { createPath: true });
   const providers = bindings({ id, store, daemon, socket, sealed, config, shouldReverse: false });
   const applied = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

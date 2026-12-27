@@ -1,4 +1,5 @@
 import type { ReactionPlan } from "@seatd/program/reactions";
+import type { ChildResult } from "../../run/child-result.types.ts";
 import type { Request } from "../../run/reactions.policy.ts";
 import type { Broker } from "./broker.sqlite.ts";
 import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
@@ -248,6 +249,23 @@ class Links {
       throw result;
     }
     return result;
+  }
+
+  settle(link: Link, result: ChildResult): void {
+    let state: Final = "failed";
+    if (result.status === "success") {
+      state = "returned";
+    } else if (result.status === "cancelled") {
+      state = "cancelled";
+    }
+    const changed = this.db.run(
+      `UPDATE extension_links SET pin=json_set(pin,'$.result',json(?)),state=?
+       WHERE child=? AND state=? AND epoch=? AND ${open}`,
+      [JSON.stringify(result), state, link.child, link.state, link.epoch],
+    );
+    if (!changed.changes) {
+      throw new Error("Stale child settlement");
+    }
   }
 
   complete(child: string, state: Final): void {

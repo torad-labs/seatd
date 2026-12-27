@@ -1,7 +1,10 @@
+import { matchesShape } from "@seatd/program/schema-match";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Link, Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { exportedFields } from "../run/child-result.policy.ts";
+import type { ChildResult } from "../run/child-result.types.ts";
 import { projectContractReceipt } from "../run/cluster-order.policy.ts";
 import type { Request } from "../run/reactions.policy.ts";
 
@@ -12,43 +15,43 @@ interface Context {
   journal: ReturnType<typeof reactions>;
 }
 
-function reply(ctx: Context, request: Request, result: Link | Error, reference?: string): void {
+function reply(ctx: Context, request: Request, link: Link | Error, result: ChildResult): ChildResult {
   const { run, action } = request;
   const row = ctx.rows.read(run);
   const { revision, cut } = ctx.journal.read(run);
   if (!row || row.cancelled || cut.phase !== "sent" || cut.request?.operation !== request.operation) {
-    return;
+    throw new Error("Stale child return");
   }
-  const effect = row.plan.objective.contract?.effects[action];
+  const contract = row.plan.objective.contract;
+  const effect = contract?.effects[action];
   const [success, failure] = Object.keys(effect?.outcomes ?? {});
-  let outcome = success;
-  if (reference === undefined) {
-    outcome = failure;
-  }
-  if (!outcome) {
+  const outcome = result.status === "success" ? success : failure;
+  const schema = outcome && effect?.outcomes[outcome];
+  if (!outcome || !schema) {
     throw new Error("Attachment needs a declared success and refusal continuation");
   }
-  let application = "refused:" + request.fingerprint;
-  let fields: Record<string, string>;
-  if (result instanceof Error) {
-    fields = { reason: result.message };
-  } else {
-    application = result.child;
-    fields = { child: result.child, digest: result.digest, ref: reference ?? "", reason: "Child did not complete" };
-  }
+  const fields = link instanceof Error
+    ? { reason: link.message, status: "refused" }
+    : { ...exportedFields(result), child: link.child, digest: link.digest };
   const receipt = projectContractReceipt(row, request, {
-    request, application, outcome, fields,
-    ...(!(result instanceof Error) && {
+    request, outcome, fields,
+    application: link instanceof Error ? "refused:" + request.fingerprint : link.child,
+    ...(!(link instanceof Error) && {
       attachment: {
-        child: result.child,
-        digest: result.digest,
-        epoch: result.epoch,
-        settled: ctx.rows.read(result.child)?.settled === true,
-        ...(reference !== undefined && { reference }),
+        child: link.child,
+        digest: link.digest,
+        epoch: link.epoch,
+        status: result.status,
+        settled: ctx.rows.read(link.child)?.settled === true,
+        ...(result.reference && { reference: result.reference }),
       },
     }),
   });
+  if (result.status === "success" && !matchesShape(schema, receipt.fields, { ...contract?.schemas, ...row.plan.schemas })) {
+    return reply(ctx, request, link, { status: "incomplete" });
+  }
   ctx.journal.commit(run, revision, { input: { kind: "receipt", receipt }, at: Date.now() });
+  return result;
 }
 
 /** Claim, immutable registration and the one-shot trigger are one local commit.
@@ -65,25 +68,53 @@ function claimChild(ctx: Context, request: Request): Link | undefined {
     }
     const result = ctx.links.continueRun(request, ctx.rows.broker);
     if (result instanceof Error) {
-      reply(ctx, request, result);
+      reply(ctx, request, result, { status: "failure" });
       return;
     }
     return result;
   }).immediate();
 }
 
-function returnChild(ctx: Context, link: Link, reference?: string): void {
-  ctx.store.db.transaction(() => {
-    if (ctx.links.parent(link.child)?.state !== "running") {
-      return;
+function returnChild(ctx: Context, link: Link, result: ChildResult): boolean {
+  return ctx.store.db.transaction(() => {
+    const current = ctx.links.parent(link.child);
+    if (current?.state !== link.state || current.epoch !== link.epoch || current.result ||
+        current.digest !== link.digest || current.trigger !== link.trigger || current.id !== link.id ||
+        current.port !== link.port || current.continuation !== link.continuation) {
+      return false;
     }
     const { cut } = ctx.journal.read(link.id);
-    if (cut.phase !== "sent" || cut.request?.operation !== link.trigger || cut.request.attachment?.port !== link.port) {
-      ctx.links.complete(link.child, "cancelled");
-      return;
+    const at = Date.now();
+    if (cut.phase === "closed" || cut.deadline <= at) {
+      ctx.links.settle(link, { status: "cancelled" });
+      return false;
     }
-    reply(ctx, cut.request, link, reference);
-    ctx.links.complete(link.child, reference === undefined ? "failed" : "returned");
+    if (link.continuation) {
+      if (cut.phase !== "sent" || cut.request?.operation !== link.trigger || cut.request.attachment?.port !== link.port) {
+        ctx.links.settle(link, { status: "cancelled" });
+        return false;
+      }
+      ctx.links.settle(link, reply(ctx, cut.request, link, result));
+      return true;
+    }
+    if (cut.phase !== "waiting") {
+      ctx.links.settle(link, { status: "cancelled" });
+      return false;
+    }
+    const { input: subject, version } = ctx.journal.history(link.id).admission;
+    const fact = {
+      id: link.port,
+      producer: link.port,
+      generation: 1,
+      subject,
+      version,
+      reference: result.reference ?? link.child,
+      isPositive: result.status === "success",
+      result,
+    };
+    ctx.journal.capture(link.id, { at, input: { kind: "observe", fact } });
+    ctx.links.settle(link, result);
+    return true;
   }).immediate();
 }
 

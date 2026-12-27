@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
-import { compileProgram, type CheckObjective, type ReactionPlan } from "@seatd/program/reactions";
+import { compileProgram, compileReactions, type CheckObjective, type ReactionPlan } from "@seatd/program/reactions";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { launch } from "../run/program.service.ts";
 import { replay } from "../run/reactions.policy.ts";
-import { claimChild } from "./attachment-continuation.ts";
+import { digest } from "../run/values.policy.ts";
+import { claimChild, returnChild } from "./attachment-continuation.ts";
 
 const ROOT_MS = 60_000;
 const CHILD_MS = 10_000;
@@ -28,7 +29,7 @@ function parent(): ReactionPlan {
       scope: "sample", proof: "returned", limit: 2,
       effects: {
         inspect: { input: {}, outcomes: { proposed: { artifactId: "string" } } },
-        work: { input: { artifactId: "string" }, outcomes: { returned: { child: "string" }, refused: { reason: "string" } } },
+        work: { input: { artifactId: "string" }, outcomes: { returned: { child: "string", result: "string" }, refused: { reason: "string" } } },
       },
     },
     extension: {
@@ -84,3 +85,60 @@ test("an unbound broker reference is refused on the parent journal, not forwarde
   expect(journal.history(run)).toEqual(settled);
   expect(links.list(run)).toEqual([]);
 });
+
+for (const status of ["failure", "incomplete", "cancelled", "success"] as const) {
+  test(`the issuing cut receives a typed ${status} return only once`, () => {
+    using store = new WorkflowStore(":memory:");
+    const rows = new Endpoints(store);
+    const journal = reactions(store);
+    const links = new Links(store);
+    const ctx = { store, rows, journal, links };
+    const plan = parent();
+    const run = "issue";
+    const admission = launch({ plan, run, input: "record" }, "worker");
+    const at = Date.now();
+    rows.save({ run, plan, key: "worker", started: at, subject: "record" });
+    journal.admit(admission, at);
+    journal.commit(run, 0, { at, input: { kind: "reduce" } });
+    journal.commit(run, 1, { at, input: { kind: "dispatch", binding: admission.binding } });
+    const first = journal.read(run).cut.request;
+    const objective = plan.objective.extension?.ports[0]?.child;
+    if (!first || !objective) throw new Error("Missing source grant");
+    const proposal = compileReactions("unit", [
+      { id: "open", when: "program.started", intent: "inspect" },
+      { id: "accept", when: "check.passed", intent: "success" },
+      { id: "deny", when: "check.failed", intent: "failure" },
+      { id: "lost", when: "check.unknown", intent: "uncertain" },
+      { id: "late", when: "check.expired", intent: "expired" },
+    ], { objective });
+    const operation = digest([run, first.operation]);
+    const binding = { run, operationId: operation, launchKey: "author", epoch: 1, action: first.action, realm: "author", deadlineMs: at + CHILD_MS };
+    rows.broker.registerGrant(binding);
+    rows.broker.claimBound(binding);
+    const artifact = rows.broker.completeBound(binding, { kind: "json", content: JSON.stringify({ operation, proposal }) });
+    rows.broker.revokeGrant(binding.launchKey);
+    journal.commit(run, 2, { at, input: { kind: "receipt", receipt: {
+      request: first, application: "record", outcome: "proposed", fields: { artifactId: artifact.id },
+    } } });
+    journal.commit(run, 3, { at, input: { kind: "reduce" } });
+    const request = journal.read(run).cut.request;
+    if (!request?.attachment) throw new Error("No attachment");
+    const link = claimChild(ctx, request);
+    if (!link) throw new Error("No registered child");
+    expect(claimChild(ctx, request)).toEqual(link);
+    rows.save({ run: link.child, plan: proposal, key: "runner", started: at, subject: "record", settled: true });
+    const value = "checked";
+    const result = { status, ...(status === "success" && { reference: "proof", value }) };
+    expect(returnChild(ctx, link, result)).toBe(true);
+    expect(returnChild(ctx, link, { status: "success", reference: "late", value: "wrong" })).toBe(false);
+    const { cut, revision } = journal.read(run);
+    expect(cut.receipt?.attachment?.status).toBe(status);
+    if (status === "success") {
+      expect(cut.receipt?.fields).toEqual({ child: link.child, result: value });
+    } else {
+      expect(cut.receipt).toMatchObject({ outcome: "refused", fields: { reason: status } });
+    }
+    journal.commit(run, revision, { at: Date.now(), input: { kind: "reduce" } });
+    expect(replay(journal.history(run)).disposition).toBe(status === "success" ? "success" : "failure");
+  });
+}

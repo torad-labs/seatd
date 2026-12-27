@@ -94,6 +94,7 @@ async function replayResult(
     links.some((link, index) => link.state !== "returned" || link.trigger !== returns[index]?.request.operation ||
       link.child !== returns[index]?.fields?.child || link.child !== providers.history[index]?.admission.run ||
       link.digest !== returns[index]?.attachment?.digest || !returns[index]?.attachment?.settled ||
+      link.result?.value !== returns[index]?.fields?.result || link.result?.status !== "success" ||
       returns[index]?.attachment?.reference !== providers.history[index]?.entries.at(-1)?.cut.proof)) {
     throw new Error("The parent history and settled children disagree");
   }
@@ -133,7 +134,7 @@ async function runCourse(options: Run): Promise<Result> {
   const id = "qualification";
   const socket = `${place.dir}/training.sock`;
   const sealed = `${place.dir}/sealed`;
-  await Bun.write(`${sealed}/exam.json`, JSON.stringify(options.config.measures), { createPath: true });
+  await Bun.write(`${sealed}/exam.json`, JSON.stringify(options.config.strategies), { createPath: true });
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const providers = bindings({
     config: options.config,

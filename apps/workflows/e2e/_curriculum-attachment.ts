@@ -45,7 +45,7 @@ const rules = steps.map(([when, action]) => ({
   id: "request-" + action, when, reads:["unit"], requests: [action],
   intent: {kind:"request",action,cap:"bench",reads:{unit:"unit"}},
 }));
-rules.push({id:"publish",when:"change.verified",stops:["success"],intent:{kind:"stop",disposition:"success"}});
+rules.push({id:"publish",when:"change.verified",stops:["success"],intent:{kind:"stop",disposition:"success",evidence:{op:"event",path:["verified"]}}});
 const proposal = {
   name:"drill",initial:{unit},reducers:[],rules:reverse?rules.reverse():rules,
   clusters:[{name:"practice",caps:["bench"],wires:[],budget:{maxActions:3,timeoutMs:30000},drainOrder:["bench"]}],
@@ -119,7 +119,7 @@ function granted(context: { home: string; socket: string }): CheckObjective {
       effects: {
         reset: effect("baseline.ready"),
         apply: effect("change.written"),
-        recheck: effect("change.verified"),
+        recheck: { ...effect("change.verified"), outcomes: { "change.verified": { verified: "string" } } },
       },
     },
   };
