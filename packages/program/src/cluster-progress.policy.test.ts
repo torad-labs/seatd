@@ -54,6 +54,10 @@ function job(next: "Prepared" | "Denied"): Source {
 }
 
 test("a root rule spends the redirected member's allowance before finish", () => {
+  const affordable = { ...member, budget: { ...budget, maxActions: 2 } };
+  expect(compile("program", job("Prepared"), { ...objective, clusters: [affordable] }).clusters).toEqual([
+    affordable,
+  ]);
   expect(() => compile("program", job("Prepared"), objective)).toThrow(
     "CLUSTER_BUDGET: finish → b.finish exceeds sink",
   );

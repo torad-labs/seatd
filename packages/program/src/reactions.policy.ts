@@ -118,7 +118,8 @@ function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Pu
   const effects = authorContract(contract, pinned.routes ?? []);
   const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
     purpose,
-    objective: pinned,
+    // ordered() pins the control fields, not objective-only membership.
+    objective: { ...pinned, ...(objective.clusters && { clusters: objective.clusters }) },
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
     ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
     ...(objective.caps !== undefined && { extraCaps: objective.caps }),
