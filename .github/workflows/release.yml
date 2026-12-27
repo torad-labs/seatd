@@ -58,7 +58,7 @@ jobs:
             printf 'release: v%s is already published; refusing to overwrite an existing release\n' "$version" >&2
             exit 1
           fi
-          for manifest in apps/pipe/package.json apps/cli/package.json apps/web/package.json apps/workflows/package.json; do
+          for manifest in apps/pipe/package.json apps/cli/package.json apps/web/package.json apps/programs/package.json; do
             found="$(LC_ALL=C sed -n 's/^  "version": "\([A-Za-z0-9._+-]*\)",\{0,1\}$/\1/p' "$manifest")"
             if [ "$found" != "$version" ]; then
               printf 'release: %s has version %s, expected %s\n' "$manifest" "${found:-<none>}" "$version" >&2

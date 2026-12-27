@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import type { TranslatorOutput, TranslatorStreamEvent } from "@seatd/protocol/pipe-translators.types";
-import { Translation } from "../../stream-v2/pipe-translate.service.ts";
-import type { TranslatorSession } from "../../translators-v2/pipe-translator.port.ts";
+import { Translation } from "../../stream/pipe-translate.service.ts";
+import type { TranslatorSession } from "../../translators/pipe-translator.port.ts";
 import { CATALOG, CHILD, inFolder, TEXT } from "./_journal-scene.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 

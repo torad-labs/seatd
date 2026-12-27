@@ -1,7 +1,7 @@
 import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
 
 /*
- * The models and efforts a `ccd_session.start_session` call may name (32-pipe-seats.md section 2.1). Claude Desktop
+ * The models and efforts a `ccd_session.start_session` call may name (docs/architecture.md section 2.1). Claude Desktop
  * ranks a requested model by the family word in its name (haiku, sonnet, opus, fable) and starts the session on the
  * caller's own model, saying nothing, whenever either name has none, as every gateway model's does. So the launcher
  * checks the model itself against the picker's own list, which Desktop hands every launch in `--managed-settings`,

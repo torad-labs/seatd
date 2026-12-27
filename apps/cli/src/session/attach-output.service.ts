@@ -299,7 +299,7 @@ export class OutputPump {
   /**
    * Stops reading the daemon until the terminal has caught up, or the session ends. What the seat prints
    * meanwhile waits in the daemon's queue for this attach, and past that queue's limit the daemon drops it
-   * and says so with `diverged` (09-wire-protocol.md, Limits).
+   * and says so with `diverged` (docs/agent-integration.md, Limits).
    */
   private async waitForTerminal(): Promise<void> {
     const { client, tty, ended, isEnded } = this.options;

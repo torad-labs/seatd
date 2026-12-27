@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import { hooksFileOf } from "../../adapters-v2/agy/agy-hooks-file.policy.ts";
-import type { AgyHookRun } from "../../adapters-v2/agy/agy-pipe.types.ts";
+import { hooksFileOf } from "../../drivers/agy/agy-hooks-file.policy.ts";
+import type { AgyHookRun } from "../../drivers/agy/agy-pipe.types.ts";
 import { askSession, listenForHooks } from "./agy-hook-socket.adapter.ts";
 
 const LARGE_CHARS = 2_000_000;

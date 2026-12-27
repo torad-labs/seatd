@@ -32,8 +32,8 @@
         "@seatd/screen-engine": "workspace:*",
       },
     },
-    "apps/feature-daemon": {
-      "name": "@seatd/feature-daemon",
+    "apps/daemon": {
+      "name": "@seatd/daemon",
       "dependencies": {
         "@seatd/client": "workspace:*",
         "@seatd/holder-protocol": "workspace:*",
@@ -44,6 +44,14 @@
       },
       "devDependencies": {
         "@xterm/xterm": "6.0.0",
+      },
+    },
+    "apps/holder": {
+      "name": "@seatd/holder",
+      "dependencies": {
+        "@seatd/holder-protocol": "workspace:*",
+        "@seatd/host": "workspace:*",
+        "@seatd/protocol": "workspace:*",
       },
     },
     "apps/pipe": {
@@ -63,12 +71,21 @@
         "fast-check": "4.10.3",
       },
     },
-    "apps/terminal-holder": {
-      "name": "@seatd/terminal-holder",
+    "apps/programs": {
+      "name": "@seatd/programs",
+      "version": "0.4.0",
+      "bin": {
+        "seatd-workflows": "./src/main.ts",
+      },
       "dependencies": {
-        "@seatd/holder-protocol": "workspace:*",
+        "@seatd/client": "workspace:*",
         "@seatd/host": "workspace:*",
+        "@seatd/program": "workspace:*",
         "@seatd/protocol": "workspace:*",
+      },
+      "devDependencies": {
+        "@seatd/signals": "workspace:*",
+        "typescript": "6.0.3",
       },
     },
     "apps/web": {
@@ -86,24 +103,6 @@
         "@xterm/addon-fit": "0.11.0",
         "@xterm/xterm": "6.0.0",
         "playwright": "1.64.1",
-      },
-    },
-    "apps/workflows": {
-      "name": "@seatd/workflows",
-      "version": "0.4.0",
-      "bin": {
-        "seatd-workflows": "./src/main.ts",
-      },
-      "dependencies": {
-        "@seatd/client": "workspace:*",
-        "@seatd/host": "workspace:*",
-        "@seatd/program": "workspace:*",
-        "@seatd/protocol": "workspace:*",
-        "@seatd/workflow": "workspace:*",
-      },
-      "devDependencies": {
-        "@seatd/signals": "workspace:*",
-        "typescript": "6.0.3",
       },
     },
     "packages/client": {
@@ -162,12 +161,6 @@
       "name": "@seatd/signals",
       "dependencies": {
         "@seatd/protocol": "workspace:*",
-      },
-    },
-    "packages/workflow": {
-      "name": "@seatd/workflow",
-      "dependencies": {
-        "@seatd/program": "workspace:*",
       },
     },
   },
@@ -296,9 +289,11 @@
 
     "@seatd/client": ["@seatd/client@workspace:packages/client"],
 
-    "@seatd/feature-daemon": ["@seatd/feature-daemon@workspace:apps/feature-daemon"],
+    "@seatd/daemon": ["@seatd/daemon@workspace:apps/daemon"],
 
     "@seatd/gym": ["@seatd/gym@workspace:packages/gym"],
+
+    "@seatd/holder": ["@seatd/holder@workspace:apps/holder"],
 
     "@seatd/holder-protocol": ["@seatd/holder-protocol@workspace:packages/holder-protocol"],
 
@@ -312,19 +307,15 @@
 
     "@seatd/program": ["@seatd/program@workspace:packages/program"],
 
+    "@seatd/programs": ["@seatd/programs@workspace:apps/programs"],
+
     "@seatd/protocol": ["@seatd/protocol@workspace:packages/protocol"],
 
     "@seatd/screen-engine": ["@seatd/screen-engine@workspace:packages/screen-engine"],
 
     "@seatd/signals": ["@seatd/signals@workspace:packages/signals"],
 
-    "@seatd/terminal-holder": ["@seatd/terminal-holder@workspace:apps/terminal-holder"],
-
     "@seatd/web": ["@seatd/web@workspace:apps/web"],
-
-    "@seatd/workflow": ["@seatd/workflow@workspace:packages/workflow"],
-
-    "@seatd/workflows": ["@seatd/workflows@workspace:apps/workflows"],
 
     "@tybys/wasm-util": ["@tybys/wasm-util@0.10.4", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A=="],
 

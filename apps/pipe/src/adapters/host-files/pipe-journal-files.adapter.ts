@@ -9,7 +9,7 @@ import {
   writeSync,
 } from "node:fs";
 import { journalSegmentsOf } from "@seatd/protocol/pipe-journal-segments";
-import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream.types";
 import { writeAllBytesSync } from "./append-file.adapter.ts";
 import type { LiveJournalStore } from "./pipe-journal-facade.adapter.ts";
 

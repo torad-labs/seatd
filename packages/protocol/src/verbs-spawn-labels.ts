@@ -28,7 +28,7 @@ const POLICY_LINEAGE_LABEL_PREFIX = "policyLineage.";
 const LONE_SURROGATE_PATTERN = /\p{Cs}/u;
 
 /**
- * A new episode's label as sent, refused when it holds a lone surrogate (19-contracts.md section 3.2). The
+ * A new episode's label as sent, refused when it holds a lone surrogate (docs/agent-integration.md section 3.2). The
  * daemon's store reads one back as three U+FFFD, so the episode would hold another label after a restart
  * than the one it was spawned under. `subject` names the field in the reason, which places the surrogate
  * rather than echoing the value.
@@ -83,7 +83,7 @@ function parsePolicyLineage(
 
 /**
  * `labels` as sent: at most 32 entries, each key 1 to 64 letters, digits, `.`, `_`, `-`, `:` and
- * `/`, each value a string of 1 to 1024 characters (17-evaluation-layer.md section 1.1) holding no
+ * `/`, each value a string of 1 to 1024 characters (docs/architecture.md section 1.1) holding no
  * lone surrogate. Only `labels.episodeLabel` reaches the store's label column, but every value is held
  * to that rule alike. A Map, so a key such as `__proto__` stays a key and never reaches an object's
  * prototype.
@@ -184,7 +184,7 @@ export const POLICY_LINEAGE_KEYS: readonly string[] = Object.freeze([
   "seed",
 ]);
 
-/** The most entries a spawn's `labels` may hold as sent (17-evaluation-layer.md section 1.1). */
+/** The most entries a spawn's `labels` may hold as sent (docs/architecture.md section 1.1). */
 export const MAX_LABELS = 32;
 
 /** The longest a label value may be, in characters. */
@@ -206,7 +206,7 @@ export interface SpawnArguments extends SpawnOptions, SeatPlacement, SeatClassif
   readonly episodeLabel: string | undefined;
   /**
    * The one opaque label map the episode is stamped with: `labels` as sent, with protocol 1's
-   * `episodeLabel` and `policyLineage` fields mapped into it (17-evaluation-layer.md section 1.2).
+   * `episodeLabel` and `policyLineage` fields mapped into it (docs/architecture.md section 1.2).
    */
   readonly labels: Readonly<Record<string, string>>;
   readonly extraArgs: readonly string[];
@@ -216,7 +216,7 @@ export interface SpawnArguments extends SpawnOptions, SeatPlacement, SeatClassif
 }
 
 /**
- * A label value: a string of 1 to 1024 characters (17-evaluation-layer.md section 1.1). `subject`
+ * A label value: a string of 1 to 1024 characters (docs/architecture.md section 1.1). `subject`
  * names what was sent, in the refusal's reason.
  */
 export function parseLabelValue(subject: string, value: JsonValue): ParseResult<string> {

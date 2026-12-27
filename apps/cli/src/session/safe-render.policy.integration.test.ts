@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { createRioScreenEngineFactory } from "../../../feature-daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
-import type { ViewportPaint } from "../../../feature-daemon/src/features/screen/screen.types.ts";
-import type { ScreenEngine } from "../../../feature-daemon/src/features/screen/screen-engine-factory.port.ts";
-import { paintViewport } from "../../../feature-daemon/src/features/screen/viewport.policy.ts";
+import { createRioScreenEngineFactory } from "../../../daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
+import type { ViewportPaint } from "../../../daemon/src/features/screen/screen.types.ts";
+import type { ScreenEngine } from "../../../daemon/src/features/screen/screen-engine-factory.port.ts";
+import { paintViewport } from "../../../daemon/src/features/screen/viewport.policy.ts";
 import { inSession } from "./_attach-fixture.ts";
 import { createFakeTerminal, until } from "./_fake-terminal.ts";
 import { ALTERNATE_SCROLL_OFF } from "./seat-mouse-modes.policy.ts";

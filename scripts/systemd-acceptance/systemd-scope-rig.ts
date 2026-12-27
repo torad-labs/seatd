@@ -76,8 +76,8 @@ function program(options: ScopeProofOptions, name: "seatd-daemon" | "seatd-holde
     return [`${options.binaries}/${name}`];
   }
   const entries = {
-    "seatd-daemon": "apps/feature-daemon/src/main.ts",
-    "seatd-holder": "apps/terminal-holder/src/main.ts",
+    "seatd-daemon": "apps/daemon/src/main.ts",
+    "seatd-holder": "apps/holder/src/main.ts",
     seatd: "apps/cli/src/cli/seatd-entry.ts",
   };
   return ["/usr/bin/env", "bun", `${ROOT}/${entries[name]}`];

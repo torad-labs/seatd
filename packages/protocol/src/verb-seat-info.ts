@@ -139,12 +139,12 @@ export interface SeatInfoResult
    */
   readonly launch?: SeatLaunchSection | undefined;
   /**
-   * The absolute path of the seat's turn-inbox socket, under the name the seat answers to (34-seat-inbox.md), appended
+   * The absolute path of the seat's turn-inbox socket, under the name the seat answers to (docs/harness-profiles.md), appended
    * after `launch`; undefined for a seat with none and from a daemon that predates it.
    */
   readonly inbox?: string | undefined;
   /**
-   * Claude Desktop's id for the Code session that started a pipe seat (32-pipe-seats.md section 3), appended last;
+   * Claude Desktop's id for the Code session that started a pipe seat (docs/architecture.md section 3), appended last;
    * undefined for every other seat and from a daemon that predates it.
    */
   readonly hostSession?: string | undefined;

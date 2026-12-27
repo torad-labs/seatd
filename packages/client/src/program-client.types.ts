@@ -1,0 +1,245 @@
+/**
+ * Self-contained types for the program channel on `seatd.sock`.
+ * Zero workspace-relative imports so Splice mods and external integrations can consume directly.
+ */
+
+type ProgramJsonPrimitive = string | number | boolean | null;
+type ProgramJsonValue = ProgramJsonPrimitive | ProgramJsonObject | readonly ProgramJsonValue[];
+interface ProgramJsonObject {
+  readonly [key: string]: ProgramJsonValue | undefined;
+}
+
+interface ProgramAuth {
+  readonly token: string;
+  readonly role?: string;
+}
+
+type ProgramAuthProvider = ProgramAuth | (() => ProgramAuth | Promise<ProgramAuth>);
+
+type ProgramClientErrorCode = "connect" | "disconnected" | "timeout" | "aborted" | "protocol" | "refused";
+
+interface ProgramCallOptions {
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+interface ProgramClientOptions {
+  /** Only explicit standalone legacy servers speak unprefixed frames. */
+  readonly transport?: "mux" | "dedicated";
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+type ProgramRunRequest =
+  | {
+      readonly id: string;
+      readonly argv: readonly string[];
+      readonly cwd: string;
+      readonly plan?: never;
+      readonly objective?: never;
+      readonly subject?: never;
+    }
+  | {
+      readonly argv?: never;
+      readonly cwd?: never;
+      readonly id: string;
+      readonly plan: ProgramJsonObject;
+      readonly objective?: ProgramJsonObject;
+      readonly subject?: string;
+    };
+
+interface ProgramBatchRequest {
+  readonly id: string;
+  readonly plan: ProgramJsonObject;
+  readonly objective: ProgramJsonObject;
+  readonly batch: ProgramJsonObject;
+}
+
+interface ProgramObserveRequest {
+  readonly id: string;
+  readonly observation: ProgramJsonObject;
+  readonly slotId?: string;
+}
+
+interface ProgramAnswerRequest {
+  readonly id: string;
+  readonly receipt: ProgramJsonObject;
+  readonly requestDigest?: string;
+  readonly operation?: string;
+}
+type ProgramReceiptRequest = ProgramAnswerRequest;
+
+interface ProgramRecoverRequest {
+  readonly id: string;
+  readonly receipt?: ProgramJsonObject;
+  readonly requestDigest?: string;
+  readonly operation?: string;
+}
+type ProgramReconcileRequest = ProgramRecoverRequest;
+
+interface ProgramShowRequest {
+  readonly id: string;
+  readonly slotId?: string;
+}
+
+interface ProgramCancelRequest {
+  readonly id: string;
+}
+
+interface ProgramReplayRequest {
+  readonly id: string;
+  readonly slotId?: string;
+}
+
+interface ProgramMenuRequest {
+  readonly id: string;
+}
+
+interface ProgramSelectRequest {
+  readonly id: string;
+  readonly selection: ProgramJsonObject;
+  readonly servedCheckpoint?: string;
+}
+
+interface ProgramDecisionsRequest {
+  readonly id: string;
+}
+
+interface ProgramSubscribeRequest {
+  readonly id: string;
+  readonly profile: ProgramJsonObject;
+}
+
+interface ProgramAnnotateRequest {
+  readonly id: string;
+  readonly record: ProgramJsonObject;
+}
+
+interface ProgramDeltasRequest {
+  readonly id: string;
+  readonly subscriber: string;
+  readonly revision: number;
+  readonly after: number;
+  readonly limit: number;
+}
+
+interface ProgramDeltasPage {
+  readonly deltas: readonly ProgramJsonObject[];
+  readonly through: number;
+  readonly gaps?: readonly ProgramJsonObject[];
+  readonly hasMore?: boolean;
+}
+
+interface ProgramAckRequest {
+  readonly id: string;
+  readonly subscriber: string;
+  readonly revision: number;
+  readonly through: number;
+}
+
+interface ProgramRevokeRequest {
+  readonly id: string;
+  readonly subscriber: string;
+  readonly revision: number;
+}
+
+interface ProgramAwakeableRequest {
+  readonly id: string;
+  readonly awakeableId: string;
+  readonly payload: ProgramJsonValue;
+  readonly callbackToken?: string;
+}
+
+interface ProgramKeyedRequest {
+  readonly id: string;
+  readonly scope: string;
+  readonly key: string;
+  readonly event: string;
+  readonly payload: ProgramJsonObject;
+}
+
+interface ProgramResetWorkspaceRequest {
+  readonly workspace: string;
+}
+
+interface ProgramStreamDeltasRequest {
+  readonly id: string;
+  readonly subscriber: string;
+  readonly revision: number;
+  readonly after?: number;
+}
+
+interface ProgramStreamDeltasOptions extends ProgramCallOptions {
+  readonly limit?: number;
+  readonly shouldAck?: boolean;
+}
+
+interface ProgramClient {
+  readonly socketPath: string;
+  call(action: string, fields?: ProgramJsonObject, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  run(request: ProgramRunRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  batch(request: ProgramBatchRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  observe(request: ProgramObserveRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  receipt(request: ProgramReceiptRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  reconcile(request: ProgramReconcileRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  answer(request: ProgramAnswerRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  recover(request: ProgramRecoverRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  show(request: ProgramShowRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  list(options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  cancel(request: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  replay(request: ProgramReplayRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  menu(request: ProgramMenuRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  select(request: ProgramSelectRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  decisions(request: ProgramDecisionsRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  subscribe(request: ProgramSubscribeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  annotate(request: ProgramAnnotateRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  deltas(request: ProgramDeltasRequest, options?: ProgramCallOptions): Promise<ProgramDeltasPage>;
+  streamDeltas(
+    request: ProgramStreamDeltasRequest,
+    options?: ProgramStreamDeltasOptions,
+  ): AsyncGenerator<ProgramDeltasPage, void, void>;
+  ack(request: ProgramAckRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  revoke(request: ProgramRevokeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  awakeable(request: ProgramAwakeableRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  keyed(request: ProgramKeyedRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  resetWorkspace(
+    request: ProgramResetWorkspaceRequest,
+    options?: ProgramCallOptions,
+  ): Promise<ProgramJsonValue>;
+}
+
+export type {
+  ProgramAckRequest,
+  ProgramAnnotateRequest,
+  ProgramAnswerRequest,
+  ProgramAuth,
+  ProgramAuthProvider,
+  ProgramAwakeableRequest,
+  ProgramBatchRequest,
+  ProgramCallOptions,
+  ProgramCancelRequest,
+  ProgramClient,
+  ProgramClientErrorCode,
+  ProgramClientOptions,
+  ProgramDecisionsRequest,
+  ProgramDeltasPage,
+  ProgramDeltasRequest,
+  ProgramJsonObject,
+  ProgramJsonPrimitive,
+  ProgramJsonValue,
+  ProgramKeyedRequest,
+  ProgramMenuRequest,
+  ProgramObserveRequest,
+  ProgramReceiptRequest,
+  ProgramReconcileRequest,
+  ProgramRecoverRequest,
+  ProgramReplayRequest,
+  ProgramResetWorkspaceRequest,
+  ProgramRevokeRequest,
+  ProgramRunRequest,
+  ProgramSelectRequest,
+  ProgramShowRequest,
+  ProgramStreamDeltasOptions,
+  ProgramStreamDeltasRequest,
+  ProgramSubscribeRequest,
+};

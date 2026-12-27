@@ -185,7 +185,7 @@ export function installTerminalGuard(guarded: {
 export async function runAttach(run: AttachRun): Promise<AttachExitCode> {
   // Every line has its control characters escaped, as every line `seatd` prints does, so the
   // `seatd-attach` bin holds it too: a seat name, a root path and a loss's detail can each hold one
-  // (19-contracts.md section 9). The seat's screen goes to the terminal, never through these lines. A
+  // (docs/agent-integration.md section 9). The seat's screen goes to the terminal, never through these lines. A
   // second escape, under `seatd attach`, changes nothing, since an escaped line holds no control.
   const output = terminalSafeOutput(run.environment.output);
   const setup = await settleSetup(run);

@@ -4,7 +4,7 @@ import { reportOutcome, viewOf } from "../cli/report.service.ts";
 import { actionBlock, named } from "../views/action-view.policy.ts";
 
 /*
- * `bypassOnFirstLaunch` (32-pipe-seats.md section 3): records the one-shot fact that the session's first
+ * `bypassOnFirstLaunch` (docs/architecture.md section 3): records the one-shot fact that the session's first
  * matching launch runs in bypass. The daemon holds it for ten minutes and forgets it at the matching
  * launch, so the command's work is one record and its answer says that it was taken.
  */

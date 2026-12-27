@@ -1,11 +1,11 @@
-import type { FolderPlace } from "./folder-place.service.ts";
 import { ownerNameOf } from "./git-files.policy.ts";
+import type { WorkingFolder } from "./working-folder.service.ts";
 
 /**
  * The name a seat is given: `<project>-<worktree>-<session>`, read the way the seat list groups seats, so a name
  * says where a seat works and which session runs in it, with no code in it (November 17, 2026). The
  * project is the repository's name, the worktree its branch, the session the harness session's name, which is the
- * program's until a person names the session (33-session-names.md section 1). Every launcher names seats by this
+ * program's until a person names the session (docs/architecture.md section 1). Every launcher names seats by this
  * rule, and the daemon renames a seat by it when a person renames its session.
  */
 
@@ -13,7 +13,7 @@ const UNSAFE = /[^a-z0-9_.]+/gu;
 const EDGE_DASHES = /^-+|-+$/gu;
 const TRAILING_DASHES = /-+$/u;
 const PART_LENGTH = 40;
-/** The most bytes the daemon lets a new seat's name take (19-contracts.md section 5); a name here is ASCII. */
+/** The most bytes the daemon lets a new seat's name take (docs/agent-integration.md section 5); a name here is ASCII. */
 const NAME_LENGTH = 64;
 /** The short commit a detached head shows: a code, which a name leaves out. */
 const SHORT_COMMIT = /^[0-9a-f]{7}$/u;
@@ -36,7 +36,7 @@ function fitted(name: string, room: number): string {
   return name.slice(0, room).replace(TRAILING_DASHES, "");
 }
 
-function projectOf(place: FolderPlace, cwd: string): string {
+function projectOf(place: WorkingFolder, cwd: string): string {
   if (place.kind !== "repository") {
     return lastOf(cwd, "/");
   }
@@ -47,7 +47,7 @@ function projectOf(place: FolderPlace, cwd: string): string {
   return lastOf(remote ?? place.folder, "/");
 }
 
-function worktreeOf(place: FolderPlace): string {
+function worktreeOf(place: WorkingFolder): string {
   if (place.kind !== "repository" || place.checkout === undefined || SHORT_COMMIT.test(place.checkout)) {
     return "";
   }
@@ -56,7 +56,7 @@ function worktreeOf(place: FolderPlace): string {
 
 /** Where a folder lies, as a name's first parts say it. */
 interface NamePlace {
-  readonly place: FolderPlace;
+  readonly place: WorkingFolder;
   /** The folder the seat works in, whose own name is the project's outside a repository. */
   readonly cwd: string;
 }

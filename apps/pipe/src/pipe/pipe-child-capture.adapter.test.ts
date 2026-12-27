@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PipeEventBody } from "@seatd/protocol/pipe-events";
-import { pipeEventsOf } from "../stream-v2/pipe-legacy-events.service.ts";
+import { pipeEventsOf } from "../stream/pipe-legacy-events.service.ts";
 import { type ManualPipeTimer, manualPipeTimer } from "./_manual-pipe-timer.ts";
 import { type FakeCapturedChild, fakeCapturedChild } from "./_pipe-fake-captured-child.ts";
 import { ChildCapture } from "./pipe-child-capture.adapter.ts";

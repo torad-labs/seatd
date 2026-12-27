@@ -5,8 +5,8 @@ import type {
   ServiceCapability,
   StreamCapability,
 } from "./capability-data.types.ts";
+import type { Shape } from "./field-schema.policy.ts";
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
-import type { Shape } from "./schema-v2.policy.ts";
 import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
 import { type StdioMapping, stdioFor } from "./stdio.policy.ts";
 

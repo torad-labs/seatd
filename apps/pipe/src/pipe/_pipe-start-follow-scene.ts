@@ -8,7 +8,7 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * What the start-follow tests share (32-pipe-seats.md section 2.1): an asking session's follow over in-memory start
+ * What the start-follow tests share (docs/architecture.md section 2.1): an asking session's follow over in-memory start
  * records, with Claude Desktop, the edge, a fake that records each call made on it and answers as it is told to.
  */
 

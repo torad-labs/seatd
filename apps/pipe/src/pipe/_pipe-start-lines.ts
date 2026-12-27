@@ -4,7 +4,7 @@ import { toolCallOf } from "./pipe-start-call.policy.ts";
 
 /*
  * The lines of a `ccd_session` call and its answer that the call and answer tests of the `start_session` model share
- * (32-pipe-seats.md section 2.1).
+ * (docs/architecture.md section 2.1).
  */
 
 const SERVER = "ccd_session";

@@ -22,7 +22,7 @@ function withoutTrailingSlashes(path: string): string {
   return path.replace(TRAILING_SLASHES, "");
 }
 
-/** The variable that names the root, under its seatd name and its old one (18-names.md section 3). */
+/** The variable that names the root, under its seatd name and its old one (docs/cli-reference.md section 3). */
 const ROOT_VARIABLE: VariableNames = SEATD_VARIABLE.root;
 
 /** The files a daemon keeps in its root, by the names every reader uses. */
@@ -58,7 +58,7 @@ interface DefaultRoots {
 }
 
 /**
- * What a reader found at `legacyProof` (18-names.md section 3.2): a regular file, through a link if
+ * What a reader found at `legacyProof` (docs/cli-reference.md section 3.2): a regular file, through a link if
  * it is one; nothing a root is proved by; or a path it could not look at, with the system's reason.
  */
 type ProofFinding =
@@ -117,7 +117,7 @@ function chooseDefaultRoots(env: Environment): Result<DefaultRoots, RootRefusal>
 
 /**
  * The root rule for the daemon: an explicit environment root, else the legacy root if it has a host token,
- * else the standard state root (18-names.md section 3).
+ * else the standard state root (docs/cli-reference.md section 3).
  */
 function chooseRoot(env: Environment): Result<RootChoice, RootRefusal> {
   const named = chooseNamedRoot(env);

@@ -1,4 +1,4 @@
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import { asksThePerson, DESKTOP_HOOKS, type HookAnswer, playHook } from "./_acp-desktop-hook.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import {

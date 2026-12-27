@@ -13,7 +13,7 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
  * What the launcher of a session that started another does once that session's launcher says what it started on
- * (32-pipe-seats.md section 2.1, `pipe-start-intent.policy.ts`): it has Claude Desktop record the model and effort,
+ * (docs/architecture.md section 2.1, `pipe-start-intent.policy.ts`): it has Claude Desktop record the model and effort,
  * since Desktop still holds the ones it chose and would start the session on them again after a restart. The
  * session's program is on that model already, so Desktop's `set_model` to it changes no program and stops no turn.
  * The claim is removed once Desktop has answered: until then the session's own launcher keeps it on the model it

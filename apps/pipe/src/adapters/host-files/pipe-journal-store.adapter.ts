@@ -1,12 +1,12 @@
 import { closeSync, rmSync } from "node:fs";
-import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { applyIdentityPatch, createIdentityMapping } from "../../stream-v2/pipe-identity.policy.ts";
+import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import { applyIdentityPatch, createIdentityMapping } from "../../stream/pipe-identity.policy.ts";
 import type {
   PipeIdentityMapping,
   PipeIdentityPatch,
   PipeJournalState,
-} from "../../stream-v2/pipe-journal.types.ts";
-import { createJournalBroker } from "../../stream-v2/pipe-journal-broker.memory.ts";
+} from "../../stream/pipe-journal.types.ts";
+import { createJournalBroker } from "../../stream/pipe-journal-broker.memory.ts";
 import { appendToStore, sealStore } from "./pipe-journal-append.adapter.ts";
 import { writeIdentityReceiptSync, writingFor } from "./pipe-journal-dir.adapter.ts";
 import {

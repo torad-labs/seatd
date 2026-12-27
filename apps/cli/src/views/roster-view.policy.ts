@@ -49,7 +49,7 @@ interface SeatLook {
 /** How the seat's process stands: running, and whether in another scope than the seat's, exited or ended by a signal. */
 function stateOf(row: SeatRow): string {
   if (!row.hasExited) {
-    // A pipe seat's input and output are its caller's: it runs, and has no screen to show (32-pipe-seats.md).
+    // A pipe seat's input and output are its caller's: it runs, and has no screen to show (docs/architecture.md).
     if (row.isPipe) {
       return `running pipe${scopeText(row)}`;
     }
@@ -128,7 +128,7 @@ function seatCells(seat: PlacedSeat, drawn: SeatLook): readonly (Piece | Line)[]
   const cells: (Piece | Line)[] = [named, ...stripCells(seat, drawn), stateWord(activity), stateCell(row)];
   cells.push(toned("dim", `pid ${pidOf(row)}`));
   if (row.hostSession !== undefined) {
-    // The Claude Desktop session it runs for, last, by the id that reaches it as its name does (32-pipe-seats.md).
+    // The Claude Desktop session it runs for, last, by the id that reaches it as its name does (docs/architecture.md).
     cells.push(row.episodeLabel ?? "", seat.folder ?? "", toned("dim", `desktop ${row.hostSession}`));
   } else if (seat.folder !== undefined) {
     cells.push(row.episodeLabel ?? "", seat.folder);

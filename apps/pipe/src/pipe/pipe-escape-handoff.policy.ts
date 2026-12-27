@@ -4,7 +4,7 @@ import { parseProcessStart } from "@seatd/host/process-start";
 import { ESCAPE_MARKER, type EscapeEnv, trimmedBaseOf } from "./pipe-escape.policy.ts";
 
 /*
- * The hand-off between the escape's two runs of the launcher (37-splice-bundled-seatd.md section 6.2): which
+ * The hand-off between the escape's two runs of the launcher (CONTRIBUTING.md section 6.2): which
  * environment names cross, the text they cross as, where their folder sits, and what the run inside puts back.
  * The folder is made fresh for each launch by the adapter, owner-only with an unpredictable name, and holds three
  * files: the environment's, whose unlink is the one claim that decides which of the two runs launches, and the

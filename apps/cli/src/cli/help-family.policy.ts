@@ -1,5 +1,5 @@
 import { INBOX_ACTIONS, INBOX_NOTES, INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
-import { WORKFLOW_ACTIONS, WORKFLOW_NOTES, WORKFLOW_USAGE_LINE } from "./workflow-usage.policy.ts";
+import { WORKFLOW_ACTIONS, WORKFLOW_NOTES, WORKFLOW_USAGE_LINE } from "./program-usage.policy.ts";
 import { WORKSPACE_ACTIONS, WORKSPACE_NOTES, WORKSPACE_USAGE_LINE } from "./workspace-usage.policy.ts";
 
 /*

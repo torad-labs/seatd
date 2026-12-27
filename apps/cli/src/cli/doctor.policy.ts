@@ -5,7 +5,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 const START_ORDER: readonly string[] = ["seatd-holder", "seatd-daemon"];
 
 /**
- * What `seatd doctor` checks, in order (15-fleet-commands.md §7). A check that needs an earlier one is
+ * What `seatd doctor` checks, in order (docs/cli-reference.md §7). A check that needs an earlier one is
  * skipped when that one failed, so one missing socket is one failing line and not four. `holder` is the
  * terminal holder's socket, which must be up before the daemon starts, and `systemd` is the user manager
  * a Linux seat's scope is started through. `build` is whether the daemon runs this seatd's build, with its holder's
@@ -44,8 +44,8 @@ export interface DoctorCheck {
 /**
  * The capabilities the CLI needs of a daemon: attach in both modes, `write` encodings, and the three
  * fleet groups under their seatd names, which a daemon from before 10e answers under its `fleet-*` ones
- * (18-names.md section 5). An extension's capability is never one: a daemon that runs no extension is
- * fully usable (17-evaluation-layer.md section 6).
+ * (docs/cli-reference.md section 5). An extension's capability is never one: a daemon that runs no extension is
+ * fully usable (docs/architecture.md section 6).
  */
 export const REQUIRED_CAPABILITIES: readonly Capability[] = [
   CAPABILITY.attachEventDiverged,

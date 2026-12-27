@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { appendFileSync, readFileSync } from "node:fs";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { FrameRange } from "../../stream-v2/pipe-frame-range.service.ts";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import { FrameRange } from "../../stream/pipe-frame-range.service.ts";
 import { CATALOG, CHILD, filesOf, inFolder, outputs, TEXT } from "./_journal-scene.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";

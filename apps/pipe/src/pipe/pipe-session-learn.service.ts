@@ -1,7 +1,7 @@
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 
 /*
- * Which conversation a pipe seat's running program is on when the launcher replaces it (32-pipe-seats.md section 2.1):
+ * Which conversation a pipe seat's running program is on when the launcher replaces it (docs/architecture.md section 2.1):
  * a model switch resumes it, and a clear leaves it. Claude Code moves to a new conversation on `/clear` and says so
  * on its output before its session record catches up, so the id it said last wins over a record still naming an
  * earlier one.

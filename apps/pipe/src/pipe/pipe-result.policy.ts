@@ -5,7 +5,7 @@ import { isOwnFrame, parsedSeatLine, type SeatFrame } from "./pipe-open-turn.pol
  * same line over twice, so a line that reads as a result is not always one turn ending: only the first sighting of a
  * result's identity is. The launcher's turn watch decides it here, for every launch alike, before the turn ledger
  * or the open questions hear of the line; neither decides it again, and neither can veto it. The adapter reads by the
- * same rule (`adapters-v2/claude-stream-adapter.service.ts`).
+ * same rule (`drivers/claude-stream-adapter.service.ts`).
  *
  * It is decided on the decoded line, never on how the line is spelled: `seatLineOf` sorts lines by their first bytes,
  * and a subagent's result whose `parent_tool_use_id` key is written with an escape looks like the seat's own there.

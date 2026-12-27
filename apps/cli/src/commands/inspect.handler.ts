@@ -100,7 +100,7 @@ export async function seatInfoCommand(
         launch: launchWire(result.launch),
       };
       if (result.hostSession !== undefined) {
-        // The Claude Desktop session that started a pipe seat, as the daemon appends it (32-pipe-seats.md).
+        // The Claude Desktop session that started a pipe seat, as the daemon appends it (docs/architecture.md).
         wire = { ...wire, hostSession: result.hostSession };
       }
       wire = { ...wire, ...classificationWireOf(result), ...changedScopeFields(result) };

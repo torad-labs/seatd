@@ -1,0 +1,58 @@
+# Gym and evaluation
+
+`@seatd/gym` lowers multi-role evaluations and interactive training episodes into ordinary `@seatd/program` plans and batch manifests. Replay and verification need only the compiled `ProgramPlan` and its history — never a live environment or grading process.
+
+## Core roles
+
+An `environment` separates what the participant can touch from how its work is judged:
+
+| Role | Binding mode | Responsibility |
+| --- | --- | --- |
+| `world` | `exclusive` | Resets state before each trial, serves actions or interactive `step` transitions and runs optional `cleanup` duties on exit. |
+| `participant` | rules or `partitioned` `pipe-agent` | Acts on unsealed observations and emits or applies candidate moves without seeing sealed fields or calling sealed examiner actions. |
+| `examiner` | sealed monitor + capability | Verifies the world's actual post-action state and emits `reward`, `evidence`, `end` (`"terminated"` or `"truncated"`) and `cleaned`. |
+| `services` | `shared-service` | Optional shared read/compute pools borrowed across concurrent slots in a batch. |
+
+## Mount a participant in an exercise
+
+Use `exercise` when you already have a participant program or fragment and want to run it against a fixture world in place of its production capabilities:
+
+```ts
+import { emit, on, program, stop } from "@seatd/program";
+import { exercise } from "@seatd/gym";
+
+const trial = exercise("review-sample", {
+  participant: reviewFragment,
+  input: Candidate,
+  result: Finding,
+  replaces: [Repository, Commenter],
+  world: gitFixture,
+  labels: { examiner, verified: Verified, missing: Missing },
+  limits: { turns: 6, duration: "2m" },
+});
+
+export default program({
+  name: "review-campaign",
+  ...trial,
+  rules: [
+    on({ when: "program.started", emits: [trial.open] }, (task) => emit(trial.open, task)),
+    ...trial.rules,
+    on({ when: trial.graded, stops: ["graded"], successStops: ["graded"] }, (grade) => stop("graded", grade)),
+    on({ when: trial.incomplete, stops: ["incomplete"] }, (gap) => stop("incomplete", gap)),
+  ],
+});
+```
+
+Spreading `...trial` carries the scoped initial state, capability substitutions, sealed examiner monitor and required receipts into the host program. Production capability bindings never enter the exercise grants.
+
+## Lessons: native, interactive and evaluate modes
+
+`lesson(name, { mode, environment, trials, views, capture, labels })` builds a complete `LessonPlan` (`source`, `objective` and `batch` manifest):
+
+- **`"native"`** — Dispatches one `episode` request per trial slot and settles on the verified `closed` outcome.
+- **`"interactive"`** — Drives a multi-step `reset` → `ready` → `step` → `advanced` … → `closed` loop, pinning every `step` to the exact `epoch` and `observationVersion` returned by the world.
+- **`"evaluate"`** — Uses the same world and sealed examiner for benchmark runs while mechanically rejecting any `view` with `purpose: "training"`, preventing evaluation trials from leaking into training stores.
+
+## Settling trials and replacements
+
+`trials` expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward `0` is a verified **loss**, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within `maxReplacements`; `settleTrials` and `trialCounts` compute the canonical denominator, wins, losses and unresolved slots. See [Concurrency](Concurrency.md) and [Signals and credit](Signals-and-Credit.md).

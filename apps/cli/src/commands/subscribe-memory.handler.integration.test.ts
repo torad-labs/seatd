@@ -9,7 +9,7 @@ import { runSeatd } from "../cli/seatd-run.service.ts";
  * `seatd subscribe --memory-below` against what a real daemon does not do on cue: hold a round to its deadline with
  * nothing crossed, go away, answer without holding, or be too old to offer the watch. The daemon is a stand-in on a real unix socket, which answers each
  * `waitMemory` with the next reply it was given and hangs up when there is none left. The watch itself runs against a
- * real daemon in `apps/feature-daemon/e2e/memory-watch.e2e.test.ts`.
+ * real daemon in `apps/daemon/e2e/memory-watch.e2e.test.ts`.
  */
 
 /** A seat or host token is 64 hex digits long. */

@@ -1,5 +1,5 @@
-import { newsOf } from "../adapters-v2/agy/agy-news.policy.ts";
-import { AgyOutput } from "../adapters-v2/agy/agy-pipe-output.service.ts";
+import { newsOf } from "../drivers/agy/agy-news.policy.ts";
+import { AgyOutput } from "../drivers/agy/agy-pipe-output.service.ts";
 import type { FakeAgy } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { WakeupTranscriptStep } from "./acp.types.ts";

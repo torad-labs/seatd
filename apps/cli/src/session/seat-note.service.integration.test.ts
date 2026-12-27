@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
-import { createRioScreenEngineFactory } from "../../../feature-daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
-import type { ScreenEngine } from "../../../feature-daemon/src/features/screen/screen-engine-factory.port.ts";
+import { createRioScreenEngineFactory } from "../../../daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
+import type { ScreenEngine } from "../../../daemon/src/features/screen/screen-engine-factory.port.ts";
 import { type Attach, type Attached, inSession } from "./_attach-fixture.ts";
 import { createFakeTerminal, until } from "./_fake-terminal.ts";
 import { SEAT_NOTE_QUIET_MS } from "./seat-note.service.ts";

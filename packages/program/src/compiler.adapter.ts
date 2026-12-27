@@ -6,7 +6,7 @@ import { type CheckObjective, compileProgram, type ProgramPlan, type Source } fr
 import { isRecord } from "./schema.policy.ts";
 
 const BUN_MODE = "BUN_BE_BUN";
-const SDK = "@seatd/workflow";
+const SDK = "@seatd/program";
 const MODULE_NAME = /^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/u;
 const ERROR_SEPARATOR = /[^\w.-]+/u;
 const TYPESCRIPT = /\.tsx?$/u;
@@ -40,13 +40,8 @@ function authorModule(descriptor: unknown): AuthorModule {
   if (!MODULE_NAME.test(name)) {
     throw new Error(`Expected an exact workflow module name, got ${name}`);
   }
-  if (
-    name === SDK ||
-    name.startsWith(`${SDK}/`) ||
-    name === "@seatd/program" ||
-    name.startsWith("@seatd/program/")
-  ) {
-    throw new Error(`Reserved workflow module: ${name}`);
+  if (name === SDK || name.startsWith(`${SDK}/`)) {
+    throw new Error(`Reserved program module: ${name}`);
   }
   if (abi !== 1) {
     throw new Error(`Unsupported workflow module ABI for ${name}; expected 1`);
@@ -109,11 +104,8 @@ async function projectOf(
     [`${SDK}/capabilities`, `${home}capabilities.types.ts`],
     [`${SDK}/cluster`, `${home}cluster.ts`],
     [`${SDK}/expr`, `${home}expr.policy.ts`],
-    [`${SDK}/schema-v2`, `${home}schema-v2.policy.ts`],
+    [`${SDK}/field-schema`, `${home}field-schema.policy.ts`],
   ]);
-  for (const [name, target] of [...paths]) {
-    paths.set(name.replace(SDK, "@seatd/program"), target);
-  }
   const files: Record<string, string> = {};
   const sources = new Map<string, string>();
   for (const descriptor of modules) {

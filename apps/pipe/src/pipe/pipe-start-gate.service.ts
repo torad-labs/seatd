@@ -32,7 +32,7 @@ import {
 
 /*
  * What a Desktop pipe seat's launcher does with its program's `ccd_session.start_session` calls
- * (32-pipe-seats.md section 2.1), whatever program runs under it: Claude, or a translator for another provider's
+ * (docs/architecture.md section 2.1), whatever program runs under it: Claude, or a translator for another provider's
  * model. Before Claude Desktop sees a call it checks the model asked against the picker's list and answers a name
  * the list does not hold itself, with the list; a listed one passes as the program wrote it, or with the listed id in
  * place of the same name in another letter case, with a notice left that a session of its family may be about to

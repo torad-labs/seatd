@@ -22,7 +22,7 @@ import type { WhoamiResult } from "@seatd/protocol/verb-whoami";
 import { statusActivityWire } from "./status-activity.policy.ts";
 
 /**
- * What `--json` prints as `result`: the shape the daemon put on the wire (15-fleet-commands.md §3.2, §5),
+ * What `--json` prints as `result`: the shape the daemon put on the wire (docs/cli-reference.md §3.2, §5),
  * not the typed names the client reads it into. A script that reads these keys keeps working if the
  * client library is renamed. A field the daemon left unset is `null`, as it is on the wire.
  */
@@ -128,7 +128,7 @@ export function recoverWire(result: RecoverResult): JsonObject {
   };
 }
 
-/** The caller's kind follows its seat field when the daemon sent one, behind `whoami-kind` (19-contracts.md section 4.1). */
+/** The caller's kind follows its seat field when the daemon sent one, behind `whoami-kind` (docs/agent-integration.md section 4.1). */
 export function whoamiWire(result: WhoamiResult): JsonObject {
   if (result.kind === undefined) {
     return { seat: result.seat };

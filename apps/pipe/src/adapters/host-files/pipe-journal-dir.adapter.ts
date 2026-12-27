@@ -2,8 +2,8 @@ import { chmodSync, lstatSync, mkdirSync, rmdirSync } from "node:fs";
 import { type PrivateWrite, replacePrivateFile } from "@seatd/host/files/private-file";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { isJournalHealthKind } from "../../stream-v2/pipe-identity.policy.ts";
-import type { PipeConsumerWatermark, PipeIdentityMapping } from "../../stream-v2/pipe-journal.types.ts";
+import { isJournalHealthKind } from "../../stream/pipe-identity.policy.ts";
+import type { PipeConsumerWatermark, PipeIdentityMapping } from "../../stream/pipe-journal.types.ts";
 import { readPrivateRecordSync } from "./private-record.adapter.ts";
 
 /*

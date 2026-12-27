@@ -14,7 +14,7 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * The session that asks for another, driven through its whole launcher (32-pipe-seats.md section 2.1): its program
+ * The session that asks for another, driven through its whole launcher (docs/architecture.md section 2.1): its program
  * writes `ccd_session` calls, Claude Desktop reads what the launcher lets through and answers, and the new session's
  * launcher runs its own first step on the same records.
  */

@@ -5,7 +5,7 @@ import { extraHelpWordReason, helpExtraWordOf } from "../cli/help-topic.policy.t
 import type { ColorChoice } from "../style/look.policy.ts";
 
 /*
- * Pure argv parser for `seatd inbox <action> ...` (34-seat-inbox.md).
+ * Pure argv parser for `seatd inbox <action> ...` (docs/harness-profiles.md).
  */
 
 type InboxAction = "send" | "pending" | "cancel" | "now" | "stop";

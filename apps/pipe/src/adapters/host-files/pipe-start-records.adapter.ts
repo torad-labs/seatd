@@ -19,7 +19,7 @@ import { replacePrivateFileSync } from "./replace-file.adapter.ts";
  * the user's own and closed to everyone else, a record is written whole and renamed into place, and one is read only
  * when it is a file this user's launcher could have written: no link followed, a regular file of the reader's own
  * uid at mode 0600. Removing a record is its claim: unlinking is atomic, so exactly one caller is told it removed
- * it. Bun's file API can say none of that. `11-bun-native-policy.md` lists the exception.
+ * it. Bun's file API can say none of that. `CONTRIBUTING.md` lists the exception.
  */
 
 const OWNER_ONLY = 0o600;

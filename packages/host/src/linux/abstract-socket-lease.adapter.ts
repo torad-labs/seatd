@@ -17,7 +17,7 @@ import {
  * joined to the socket's base name (`abstract-names.ts`), so two links to one folder name one lease and any path fits
  * the abstract namespace's length limit (`server/SocketServer.kt:595-612,681-718`). A lease may hold several names
  * over that digest, bound in the order given: the daemon holds `\0torad-seatd-`, which every daemon before 10e takes,
- * then seatd's own `\0seatd-lease-` (18-names.md section 4), so an older daemon and this one still exclude each
+ * then seatd's own `\0seatd-lease-` (docs/cli-reference.md section 4), so an older daemon and this one still exclude each
  * other. Holding every name is holding the lease. A bind the kernel refuses is `held`, and the names taken before it
  * are released. The kernel drops an abstract name when its last descriptor closes, so a process's death releases it.
  *

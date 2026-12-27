@@ -115,7 +115,7 @@ type GuardedFrame =
  * Schema conformance on an already-decoded payload, run before any verb's own parser. The token
  * frame skips it (`server/SocketServer.kt:1607`). A verb is registered when `isRegisteredVerb`
  * says so: the core's verbs by default, and a daemon passes its running extensions' verbs as well
- * (17-evaluation-layer.md section 6.3).
+ * (docs/architecture.md section 6.3).
  */
 function guardFrame(
   payload: JsonValue,

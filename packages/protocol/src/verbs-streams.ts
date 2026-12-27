@@ -21,7 +21,7 @@ export interface SubscribeArguments {
   readonly seat: string;
   /**
    * `exitDetail: true`, behind `exit-detail`: the exit event names how the episode ended, its pid
-   * and labels, and the seat's retained exit follows the ack (17-evaluation-layer.md section 4).
+   * and labels, and the seat's retained exit follows the ack (docs/architecture.md section 4).
    */
   readonly isExitDetailed: boolean;
   /**

@@ -69,7 +69,7 @@ beforeAll(async () => {
     [`${FEATURE}/widget.bogus.ts`]: PLAIN,
     [`${FEATURE}/widget.bogus.test.ts`]: PLAIN,
     [`${FEATURE}/widget.bogus.integration.test.ts`]: PLAIN,
-    "apps/feature-daemon/e2e/widget.bogus.e2e.test.ts": PLAIN,
+    "apps/daemon/e2e/widget.bogus.e2e.test.ts": PLAIN,
     "packages/protocol/src/frame.helper.ts": PLAIN,
     [`${FEATURE}/widget.service.ts`]: PLAIN,
     [`${FEATURE}/widget.service.test.ts`]: PLAIN,
@@ -77,7 +77,7 @@ beforeAll(async () => {
     [`${FEATURE}/result.ts`]: PLAIN,
     [`${FEATURE}/result.test.ts`]: PLAIN,
     [`${FEATURE}/result.integration.test.ts`]: PLAIN,
-    "apps/feature-daemon/e2e/send.e2e.test.ts": PLAIN,
+    "apps/daemon/e2e/send.e2e.test.ts": PLAIN,
     [`${FEATURE}/globals.d.ts`]: PLAIN,
     [BINDINGS_FILE]: sourceOf(BINDINGS),
     [CALLS_FILE]: sourceOf(CALLS),
@@ -89,7 +89,7 @@ beforeAll(async () => {
 describe("role suffixes on file names", () => {
   test("a dotted base that ends in no role is refused, a test included; the role or no dot passes", () => {
     expect(filesReportedBy(findings, ROLE_RULES)).toEqual([
-      "apps/feature-daemon/e2e/widget.bogus.e2e.test.ts",
+      "apps/daemon/e2e/widget.bogus.e2e.test.ts",
       `${FEATURE}/widget.bogus.integration.test.ts`,
       `${FEATURE}/widget.bogus.test.ts`,
       `${FEATURE}/widget.bogus.ts`,

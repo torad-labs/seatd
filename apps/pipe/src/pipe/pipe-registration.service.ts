@@ -14,7 +14,7 @@ import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
 
 /*
- * A pipe seat's hold on seatd while its program runs (32-pipe-seats.md): the reports of its start and its exit, and
+ * A pipe seat's hold on seatd while its program runs (docs/architecture.md): the reports of its start and its exit, and
  * the registration again after a restart of seatd, which leaves the program running in its scope but forgets the
  * seat. The program never waits on any of it.
  */

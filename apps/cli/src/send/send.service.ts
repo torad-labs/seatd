@@ -6,11 +6,11 @@
  * exactly as keystrokes would be. It is not a message or notice channel: nothing is delivered,
  * queued or acknowledged, and the text lands wherever the seat's prompt and cursor are.
  *
- * The daemon is found the way it finds its own root (18-names.md section 3): `$SEATD_ROOT` or
+ * The daemon is found the way it finds its own root (docs/cli-reference.md section 3): `$SEATD_ROOT` or
  * `$TORAD_FLEET_ROOT`, else `~/.torad` when a daemon has run there, else the state home's `seatd`
  * folder; the socket is `seatd.sock` in it, and the host token is read from `host.token` beside it,
  * whatever the seat's token says. The daemon lets a host token
- * hold several connections at once (15-fleet-commands.md §6), so this short-lived connection never
+ * hold several connections at once (docs/cli-reference.md §6), so this short-lived connection never
  * takes the token from another host client.
  *
  * Exit codes: 0 the text was typed; 2 bad invocation; 3 the daemon has no such seat
@@ -21,7 +21,7 @@
 import { describeFailure } from "@seatd/client/client-failure";
 import { socketPathIn } from "@seatd/client/fleet-connection";
 import { inboxSocketPathIn, sendInboxTurn } from "@seatd/client/inbox";
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { describeRootRefusal, pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
@@ -191,7 +191,7 @@ async function runSend(input: {
   readonly environment: CliEnvironment;
 }): Promise<SendExitCode> {
   // Every line has its control characters escaped, as every line `seatd` prints does: a seat name, a
-  // root path and a daemon's reason can each hold one (19-contracts.md section 9).
+  // root path and a daemon's reason can each hold one (docs/agent-integration.md section 9).
   const output = terminalSafeOutput(input.environment.output);
   const invocation = readInvocation(input.argv);
   if (invocation.kind === "help") {
@@ -207,7 +207,7 @@ async function runSend(input: {
   }
   const { isInbox, seat, words } = invocation;
 
-  const placed = await placeRoot({ rootFlag: undefined, env: input.environment.env });
+  const placed = await resolveRuntimeRoot({ rootFlag: undefined, env: input.environment.env });
   if (!placed.ok) {
     output.err(`seatd-send: ${describeRootRefusal(placed.error)}`);
     return EXIT_FAILED;

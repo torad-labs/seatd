@@ -1,7 +1,7 @@
-import type { ServerPrograms } from "../apps/feature-daemon/src/composition/server-programs.ts";
-import { runDaemonEntry as daemon } from "../apps/feature-daemon/src/daemon-entry.ts";
-import { prepareRuntime } from "../apps/workflows/src/composition/program-runtime.ts";
-import { programTransport } from "../apps/workflows/src/control/program-mux.adapter.ts";
+import type { ServerPrograms } from "../apps/daemon/src/composition/server-programs.ts";
+import { runDaemonEntry as daemon } from "../apps/daemon/src/daemon-entry.ts";
+import { prepareRuntime } from "../apps/programs/src/composition/program-runtime.ts";
+import { programTransport } from "../apps/programs/src/control/program-mux.adapter.ts";
 
 /** Both the standalone binary and the multi-call applet compose the same runtime. */
 export async function runDaemonEntry(args: readonly string[]): Promise<void> {

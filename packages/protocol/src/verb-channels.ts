@@ -41,7 +41,7 @@ export interface ChannelArguments {
 }
 
 /**
- * A wait's deadline is a waiting verb's (09-wire-protocol.md, Waiting verbs): 0 to `MAX_WAIT_MS`, the idle
+ * A wait's deadline is a waiting verb's (docs/agent-integration.md, Waiting verbs): 0 to `MAX_WAIT_MS`, the idle
  * lease, and that when absent. A caller that must wait longer, as `seatd wait-for` does, asks again.
  */
 export interface WaitForArguments extends ChannelArguments {

@@ -1,16 +1,16 @@
-import type { WorkflowProgramClient } from "./workflow-client.types.ts";
+import type { ProgramClient } from "./program-client.types.ts";
 
 export interface ProgramVerbs {
-  readonly runProgram: WorkflowProgramClient["run"];
-  readonly listPrograms: WorkflowProgramClient["list"];
-  readonly inspectProgram: WorkflowProgramClient["show"];
-  readonly stopProgram: WorkflowProgramClient["cancel"];
-  readonly replayProgram: WorkflowProgramClient["replay"];
-  readonly programMenu: WorkflowProgramClient["menu"];
-  readonly chooseProgram: WorkflowProgramClient["select"];
-  readonly programEvents: WorkflowProgramClient["deltas"];
-  readonly ackProgramEvents: WorkflowProgramClient["ack"];
-  readonly programs: WorkflowProgramClient;
+  readonly runProgram: ProgramClient["run"];
+  readonly listPrograms: ProgramClient["list"];
+  readonly inspectProgram: ProgramClient["show"];
+  readonly stopProgram: ProgramClient["cancel"];
+  readonly replayProgram: ProgramClient["replay"];
+  readonly programMenu: ProgramClient["menu"];
+  readonly chooseProgram: ProgramClient["select"];
+  readonly programEvents: ProgramClient["deltas"];
+  readonly ackProgramEvents: ProgramClient["ack"];
+  readonly programs: ProgramClient;
 }
 
 export interface SubscribeOptions {

@@ -3,7 +3,7 @@ import { isExactModel, isSameModel, pickerFormOf, windowTagOf } from "./pipe-sta
 
 /*
  * What a session's program is told, with Claude Desktop's answer to its `start_session` call, about the model and
- * effort it asked for (32-pipe-seats.md section 2.1): what the new session started on, or plainly why it is not on
+ * effort it asked for (docs/architecture.md section 2.1): what the new session started on, or plainly why it is not on
  * what was asked. One sentence in square brackets after Desktop's own words, so a program reads it as the
  * launcher's and not as Desktop's.
  */

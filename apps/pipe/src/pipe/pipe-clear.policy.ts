@@ -1,5 +1,5 @@
 /*
- * A typed clear on a session that runs on a translator (32-pipe-seats.md section 2.1). Claude Code takes `/clear`,
+ * A typed clear on a session that runs on a translator (docs/architecture.md section 2.1). Claude Code takes `/clear`,
  * `/reset` and `/new` (words after the name or not) as a clear of the conversation; Desktop recognises the same three
  * names by the same pattern. A translator would pass the words on to its model, so the launcher runs the clear itself
  * by starting a fresh translator on a new conversation, and says to Desktop what Claude Code 2.1.336 says (measured):

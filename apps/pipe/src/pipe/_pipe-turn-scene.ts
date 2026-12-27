@@ -5,7 +5,7 @@ const { isJsonRecord, recordField, stringField }: DesktopStartSession =
   pipeBindings.process.desktop.startSession;
 
 /*
- * The Desktop session the model-switch turn tests drive (32-pipe-seats.md section 2.1): plain Claude on Fable resuming
+ * The Desktop session the model-switch turn tests drive (docs/architecture.md section 2.1): plain Claude on Fable resuming
  * a session, Desktop's own lines to it, the programs' lines of a turn, and how a test reads what Desktop was sent.
  */
 

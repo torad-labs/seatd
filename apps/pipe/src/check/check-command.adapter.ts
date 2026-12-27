@@ -1,4 +1,4 @@
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { answerKeptRun } from "./check-answer.adapter.ts";
 import { type CheckArgs, parseCheckArgs } from "./check-args.policy.ts";
 import type { AgentChecks } from "./check-data.policy.ts";
@@ -232,7 +232,7 @@ async function runCheckCommand(argv: readonly string[]): Promise<number> {
     return USAGE_EXIT;
   }
   const { args } = parsed;
-  const placed = await placeRoot({ rootFlag: args.root, env: Bun.env });
+  const placed = await resolveRuntimeRoot({ rootFlag: args.root, env: Bun.env });
   if (!placed.ok) {
     process.stderr.write(`seatd-pipe --check: no seatd root: ${JSON.stringify(placed.error)}\n`);
     return USAGE_EXIT;

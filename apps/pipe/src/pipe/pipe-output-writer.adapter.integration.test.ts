@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
-import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream";
+import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { ownGroup } from "../acp/_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder, waitFor } from "../acp/_acp-owned-processes.ts";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";

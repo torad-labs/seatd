@@ -2,10 +2,10 @@ import { runAttachEntry } from "../apps/cli/src/attach-entry.ts";
 import { runSeatdEntry } from "../apps/cli/src/cli/seatd-run-entry.ts";
 import { runSeatEntry } from "../apps/cli/src/launch/seat-entry.ts";
 import { runSendEntry } from "../apps/cli/src/send/send-entry.ts";
+import { runHolderEntry } from "../apps/holder/src/holder-entry.ts";
 import { runPipeEntry } from "../apps/pipe/src/pipe-entry.ts";
-import { runHolderEntry } from "../apps/terminal-holder/src/holder-entry.ts";
+import { runProgramsEntry } from "../apps/programs/src/programs-entry.ts";
 import { runWebEntry } from "../apps/web/src/web-entry.ts";
-import { runWorkflowsEntry } from "../apps/workflows/src/workflows-entry.ts";
 import { runDaemonEntry } from "./daemon-runtime.ts";
 import { resolveMulticallDispatch } from "./multicall-dispatch.ts";
 
@@ -30,7 +30,7 @@ switch (dispatch.applet) {
     await runWebEntry(dispatch.args);
     break;
   case "workflows":
-    await runWorkflowsEntry(dispatch.args);
+    await runProgramsEntry(dispatch.args);
     break;
   case "attach":
     await runAttachEntry(dispatch.args);

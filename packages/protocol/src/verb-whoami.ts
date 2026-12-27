@@ -6,7 +6,7 @@ import type { VerbSpec } from "./verb-spec.ts";
 
 /**
  * `whoami`, whole: what it takes, what it answers, its line in the verb set's types and its spec, which
- * the protocol's table names in one line (19-contracts.md section 4.1). A change to `whoami` is written
+ * the protocol's table names in one line (docs/agent-integration.md section 4.1). A change to `whoami` is written
  * here.
  */
 
@@ -39,7 +39,7 @@ export interface WhoamiResult {
   readonly seat: string;
   /**
    * Behind `whoami-kind`, and only when the call asked: which kind of principal the caller is. A kind
-   * this build does not know reads as `unknown` (19-contracts.md section 3.3).
+   * this build does not know reads as `unknown` (docs/agent-integration.md section 3.3).
    */
   readonly kind?: OrUnknown<WhoamiKind>;
 }

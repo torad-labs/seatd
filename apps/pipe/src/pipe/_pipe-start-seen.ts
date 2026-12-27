@@ -2,7 +2,7 @@ import type { FakeProcess } from "./_pipe-host.ts";
 import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 
 /*
- * Reading what passed between a session's program and Claude Desktop in the start scenes (32-pipe-seats.md section
+ * Reading what passed between a session's program and Claude Desktop in the start scenes (docs/architecture.md section
  * 2.1, `_pipe-start-gate-scene.ts`): the calls Desktop read, and the answers the program read.
  */
 

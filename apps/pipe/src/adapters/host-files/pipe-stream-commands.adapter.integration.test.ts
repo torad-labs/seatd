@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { PEER_PATH } from "../../adapters-v2/_stdio-peer.adapter.ts";
-import { validTurns } from "../../stream-v2/pipe-live-check.service.ts";
-import { TRANSLATOR_PEER_PATH } from "../../translators-v2/_stdio-translator-peer.adapter.ts";
+import { PEER_PATH } from "../../drivers/_stdio-peer.adapter.ts";
+import { validTurns } from "../../stream/pipe-live-check.service.ts";
+import { TRANSLATOR_PEER_PATH } from "../../translators/_stdio-translator-peer.adapter.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
+const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
 interface Result {
   code: number;
   stdout: string;

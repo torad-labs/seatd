@@ -8,7 +8,7 @@ import { describeError } from "./pipe-relay-framing.policy.ts";
 import { endConsent } from "./pipe-switch-consent.service.ts";
 
 /*
- * What a model switch's replacement makes of the line it was started for (32-pipe-seats.md section 2.1). The
+ * What a model switch's replacement makes of the line it was started for (docs/architecture.md section 2.1). The
  * replacement runs in the seat once it starts, but the switch stands only once it accepts the line. Until it answers,
  * the session's messages and other switches wait while Desktop's other requests and answers go on to it. A refusal,
  * the replacement ending before it answers, or a write to its input failing while it has not answered, takes the seat

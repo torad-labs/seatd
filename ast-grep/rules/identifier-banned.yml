@@ -2,7 +2,7 @@ id: identifier-banned
 language: TypeScript
 severity: error
 message: This name says nothing about what the value is. Name it for its role.
-note: "A method may be named info, as a log level is (the Logger port in 03-layers-and-boundaries.md). A name taken from another shape is bound under a name of its own, as in `const { data: chunk } = event`."
+note: "A method may be named info, as a log level is (the Logger port in docs/architecture.md). A name taken from another shape is bound under a name of its own, as in `const { data: chunk } = event`."
 rule:
   any:
     - all:

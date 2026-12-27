@@ -2,7 +2,7 @@ import { linkSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } fr
 
 /*
  * Moves the files Claude keeps of a session to the folder of the project the session moved to. Bun has no move of its
- * own (11-bun-native-policy.md). It is done in one synchronous step, so a line appended after it finds the file in its
+ * own (CONTRIBUTING.md). It is done in one synchronous step, so a line appended after it finds the file in its
  * new place. A file takes its new name by link(2), which never replaces one already there, and only then loses the old.
  */
 

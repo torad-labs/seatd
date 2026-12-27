@@ -22,7 +22,7 @@ import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.
 
 /*
  * What a session's launcher does with Claude Desktop's answers to its program's `start_session` and `dismiss_task`
- * calls (32-pipe-seats.md section 2.1, `pipe-start-gate.service.ts`). An answer that names the new session has what
+ * calls (docs/architecture.md section 2.1, `pipe-start-gate.service.ts`). An answer that names the new session has what
  * was asked addressed to that session, and is held a short while for the session's launcher to say what it started
  * on. A proposal's answer has what was asked kept under the card it shows. Either reaches the program with one
  * plain note of what the session starts on, or why it is not what was asked.

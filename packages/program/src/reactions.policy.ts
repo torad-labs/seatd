@@ -1,3 +1,10 @@
+/**
+ * Pure compilation and independent verification of `ProgramPlan` data.
+ *
+ * `compileProgram` builds and checks a plan from a lowered `Source` and a `ProgramObjective`.
+ * `verifyProgramPlan` (`verifyReactions`) rebuilds candidate JSON against the caller's own
+ * objective before any capability, child link or batch slot is admitted.
+ */
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
@@ -223,6 +230,7 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
 
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
+const verifyProgramPlan: typeof verifyReactions = verifyReactions;
 
 export type { Batch, Ticket } from "./batch.policy.ts";
 export type {
@@ -248,8 +256,11 @@ export type {
   Outcome,
   Policy,
   PolicyMode,
+  ProgramMonitor,
+  ProgramObjective,
   ProgramPlan,
   ReactionPlan,
+  ReactionRule,
   ScopeSpec,
   Source,
   SpecMonitor,
@@ -266,5 +277,6 @@ export {
   simulateBatch,
   verifyBatch,
   verifyLink,
+  verifyProgramPlan,
   verifyReactions,
 };

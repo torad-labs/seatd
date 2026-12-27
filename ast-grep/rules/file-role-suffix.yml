@@ -5,7 +5,7 @@
 id: file-role-suffix
 language: TypeScript
 severity: error
-message: A dotted file name must end in a role suffix listed in 02-workspace-layout.md.
+message: A dotted file name must end in a role suffix listed in docs/architecture.md.
 note: Allowed are .types .machine .policy .port .repository .service .handler .adapter .memory .sqlite .contract, optionally followed by .test, .integration.test or .e2e.test.
 rule: { kind: program }
 files: ["apps/**/*.*.ts", "packages/**/*.*.ts"]
@@ -17,7 +17,7 @@ ignores:
 id: file-role-suffix-test
 language: TypeScript
 severity: error
-message: A dotted file name must end in a role suffix listed in 02-workspace-layout.md.
+message: A dotted file name must end in a role suffix listed in docs/architecture.md.
 note: A unit test of a dotted file keeps the file's role before .test, as in seat.service.test.ts.
 rule: { kind: program }
 files: ["apps/**/*.*.test.ts", "packages/**/*.*.test.ts"]
@@ -29,7 +29,7 @@ ignores:
 id: file-role-suffix-integration-test
 language: TypeScript
 severity: error
-message: A dotted file name must end in a role suffix listed in 02-workspace-layout.md.
+message: A dotted file name must end in a role suffix listed in docs/architecture.md.
 note: An integration or e2e test of a dotted file keeps the file's role before .integration.test or .e2e.test, as in tty.adapter.integration.test.ts.
 rule: { kind: program }
 files:

@@ -1,6 +1,6 @@
 # Agent integration
 
-Choose the boundary by the result you need. Use the interfaces below for direct control, such as starting a shell or sending a prompt. To make a typed result drive another operation, use the [Program SDK](workflow-sdk.md). To integrate a tool that already speaks a protocol, see [pipe adapters](pipe-adapters-v2.md). A successful message delivery is not an application receipt.
+Choose the boundary by the result you need. Use the interfaces below for direct control, such as starting a shell or sending a prompt. To make a typed result drive another operation, use the [Program SDK](program-sdk.md). To integrate a tool that already speaks a protocol, see [pipe adapters](pipe-drivers.md). A successful message delivery is not an application receipt.
 
 seatd is built to be driven by programs: AI coding agents that start and supervise other agents, orchestrators that
 run fleets of seats, and scripts that need a terminal they can read. This guide covers the three ways in, from the

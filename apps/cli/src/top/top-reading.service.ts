@@ -1,7 +1,7 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
-import { type FolderPlace, folderPlacesOf } from "@seatd/client/folder-place";
 import { GIT_FILES } from "@seatd/client/git-files";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { type WorkingFolder, workingFoldersOf } from "@seatd/client/working-folder";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
 import type { GroupStatusResult } from "@seatd/protocol/verb-group";
 import { readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
@@ -19,7 +19,7 @@ import type { TopFrame } from "./top-frame.types.ts";
  */
 
 /** Each folder's place, kept across readings. */
-type Places = Map<string, FolderPlace>;
+type Places = Map<string, WorkingFolder>;
 
 async function usageOf(client: SeatdClient): Promise<SeatUsageResult | undefined> {
   const read = await client.seatUsage();
@@ -48,7 +48,7 @@ async function groupsOf(
 async function placesFor(places: Places, rows: readonly SeatRow[]): Promise<Places> {
   const unread = rows.flatMap((row) => row.workDir ?? []).filter((folder) => !places.has(folder));
   if (unread.length > 0) {
-    for (const [folder, place] of await folderPlacesOf({ files: GIT_FILES, folders: unread })) {
+    for (const [folder, place] of await workingFoldersOf({ files: GIT_FILES, folders: unread })) {
       places.set(folder, place);
     }
   }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import { loseAgy, NEON, refusedWith } from "./_acp-adopt-helpers.ts";
 import { askedOf, scriptedAgy, startingInTurn, userLine } from "./_acp-config-scene.ts";
 import {

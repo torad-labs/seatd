@@ -1,6 +1,6 @@
 /**
  * How a pipe seat's launcher swaps the program under the seat when Claude Desktop switches to or from a model another
- * program serves (32-pipe-seats.md section 2.1). The daemon reads it from the program's profile and hands it in the
+ * program serves (docs/architecture.md section 2.1). The daemon reads it from the program's profile and hands it in the
  * seat's plan; the launcher starts the translator instead of the program while a model whose name shares `prefix` is
  * chosen, and gives the translator the flag it takes the program it stands in for by.
  */
@@ -15,7 +15,7 @@ interface PipeModelSwitch {
   readonly standInFlag: string;
 }
 /*
- * `pipeHarnessMap` (16-provider-profiles.md, "Desktop model switches from Splice's harness map"): where a program's
+ * `pipeHarnessMap` (docs/harness-profiles.md, "Desktop model switches from Splice's harness map"): where a program's
  * profile finds Splice's map of which program each Desktop model family runs on, the families seatd reads from it,
  * and, keyed by the harness id Splice's map names it by, the model-name prefixes each harness serves and how seatd
  * starts it. Splice's map at version 1 carries neither prefixes nor programs, so both are seatd's data until it does.

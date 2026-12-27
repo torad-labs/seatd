@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { startWaitDaemon } from "../commands/_wait-daemon.ts";
 import { hostPlatform } from "../composition/platform.ts";
@@ -211,24 +211,24 @@ describe("the installed client's configured root", () => {
     const home = await newRoot();
     const env = Object.fromEntries([["HOME", home]]);
     const fromHome = { rootFlag: undefined, env };
-    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: `${home}/.local/state/seatd` });
+    expect(await resolveRuntimeRoot(fromHome)).toEqual({ ok: true, value: `${home}/.local/state/seatd` });
     await Bun.write(`${home}/.torad/host.token`, TOKEN);
-    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: `${home}/.torad` });
+    expect(await resolveRuntimeRoot(fromHome)).toEqual({ ok: true, value: `${home}/.torad` });
     const config = `${home}/.config/seatd/client.json`;
     await Bun.write(config, JSON.stringify({ root: "/installed/seatd", future: true }));
-    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: "/installed/seatd" });
+    expect(await resolveRuntimeRoot(fromHome)).toEqual({ ok: true, value: "/installed/seatd" });
     await Bun.write(config, '{"root":"relative"}');
-    expect(await placeRoot(fromHome)).toEqual({
+    expect(await resolveRuntimeRoot(fromHome)).toEqual({
       ok: false,
       error: { kind: "relativeRoot", name: `${config} root`, value: "relative" },
     });
     env.SEATD_ROOT = "/env";
-    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: "/env" });
+    expect(await resolveRuntimeRoot(fromHome)).toEqual({ ok: true, value: "/env" });
     env.TORAD_FLEET_ROOT = "/other";
     expect(await connectToDaemon(fromHome)).toMatchObject({
       ok: false,
       error: { exitCode: REFUSED_EXIT, error: "NAME_CONFLICT" },
     });
-    expect(await placeRoot({ rootFlag: "/flag", env })).toEqual({ ok: true, value: "/flag" });
+    expect(await resolveRuntimeRoot({ rootFlag: "/flag", env })).toEqual({ ok: true, value: "/flag" });
   });
 });

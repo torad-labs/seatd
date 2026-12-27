@@ -196,7 +196,7 @@ export async function restartCommand(
 /**
  * `recover`: spawns fresh every declared seat that is not live. One seat's failure never stops the rest,
  * so both lists are printed either way, but a recovery with any failed seat exits 4, the class of a spawn
- * the daemon refused (15-fleet-commands.md §7), so a script reading only the exit code sees it.
+ * the daemon refused (docs/cli-reference.md §7), so a script reading only the exit code sees it.
  */
 export async function recoverCommand(context: CommandContext): Promise<number> {
   const spinner = startSpinner({

@@ -15,7 +15,7 @@ import {
 
 /*
  * What the launcher of a session Claude Desktop has just started reads off its own launch, and how it starts its
- * program by what was left for it (32-pipe-seats.md section 2.1, `pipe-start-intent.policy.ts`). A launch names its
+ * program by what was left for it (docs/architecture.md section 2.1, `pipe-start-intent.policy.ts`). A launch names its
  * family by the notes folder Desktop hands it, the folder of the session that started it or of the first session
  * of its line, and its title by the name Desktop gives its process. Nothing a record holds reaches the launch
  * unchecked: a model must be one the launch's own picker lists, an effort one of Desktop's levels.

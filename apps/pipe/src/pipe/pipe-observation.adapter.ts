@@ -1,6 +1,6 @@
 import type { PipeEvent, PipeEventBody } from "@seatd/protocol/pipe-events";
 import { openPipeEventServer } from "../adapters/host-files/pipe-events.adapter.ts";
-import { pipeEventsOf } from "../stream-v2/pipe-legacy-events.service.ts";
+import { pipeEventsOf } from "../stream/pipe-legacy-events.service.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
 interface PipeObservation {

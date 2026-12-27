@@ -45,10 +45,10 @@ const SIGNAL_CASES: readonly SourceLine[] = [
 ];
 
 test("no-raw-process-signal refuses process.kill however it is reached, outside the one adapter and the tests", async () => {
-  const production = "apps/feature-daemon/src/adapters/widgets/signal-cases.adapter.ts";
+  const production = "apps/daemon/src/adapters/widgets/signal-cases.adapter.ts";
   const adapter = "packages/host/src/posix/process-signals.adapter.ts";
-  const testFile = "apps/feature-daemon/src/adapters/widgets/signal-cases.adapter.test.ts";
-  const helper = "apps/feature-daemon/src/adapters/widgets/_signal-cases.ts";
+  const testFile = "apps/daemon/src/adapters/widgets/signal-cases.adapter.test.ts";
+  const helper = "apps/daemon/src/adapters/widgets/_signal-cases.ts";
   const sample = sourceOf(SIGNAL_CASES);
   const findings = await astGrepFindings({
     [production]: sample,

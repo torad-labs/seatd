@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createRioScreenEngineFactory } from "../../../feature-daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
+import { createRioScreenEngineFactory } from "../../../daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
 import { createFakeTerminal, until } from "../session/_fake-terminal.ts";
 import { ALTERNATE_SCROLL_OFF } from "../session/seat-mouse-modes.policy.ts";
 import { TERMINAL_RESTORE } from "../session/terminal-restore.policy.ts";

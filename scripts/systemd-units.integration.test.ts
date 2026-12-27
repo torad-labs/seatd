@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { ROOT_REFUSED_EXIT } from "../apps/feature-daemon/src/features/daemon/daemon.types.ts";
+import { ROOT_REFUSED_EXIT } from "../apps/daemon/src/features/daemon/daemon.types.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /**

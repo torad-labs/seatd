@@ -25,7 +25,7 @@ import {
 import type { VerbSpec } from "./verb-spec.ts";
 
 /**
- * `pipeSpawn` and `pipeReport` (32-pipe-seats.md). A pipe seat's caller starts the process with its own stdio and
+ * `pipeSpawn` and `pipeReport` (docs/architecture.md). A pipe seat's caller starts the process with its own stdio and
  * reports its pid, replacements, and exit. Results live in `verb-pipe-seat-results.ts`.
  */
 
@@ -44,7 +44,7 @@ const PIPE_SWAP_REPORTS_CAPABILITY = "pipe-swap-reports";
 /**
  * This daemon reaches a pipe seat's own bridge through the seat's pipe input, by the `bridge` mark in the session
  * record, whatever socket that record names. A launcher under such a daemon tells the bridge it may name the peer
- * socket it serves, so another program finds the session there (37-splice-bundled-seatd.md section 8).
+ * socket it serves, so another program finds the session there (CONTRIBUTING.md section 8).
  */
 const PIPE_PEER_SOCKET_CAPABILITY = "pipe-peer-socket";
 

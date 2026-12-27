@@ -10,7 +10,7 @@ import type { Read } from "./process-facts.port.ts";
 
 /** A budget no containment of the suite's reaches. */
 const ROOMY = 64;
-/** How long a launch may take to place its process, as long as the pipe launcher waits for it (32-pipe-seats.md). */
+/** How long a launch may take to place its process, as long as the pipe launcher waits for it (docs/architecture.md). */
 const ARRIVAL_MS = 20_000;
 /** How often a look for a launched process is made, as often as the pipe launcher looks. */
 const LOOK_MS = 10;

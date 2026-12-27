@@ -4,7 +4,7 @@ import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
 import type { ProcessFact, ProcessUse } from "@seatd/host/process-facts.port";
 import { parseProcessStart } from "@seatd/host/process-start";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
-import { createMemoryPipeJournal } from "../stream-v2/pipe-journal.memory.ts";
+import { createMemoryPipeJournal } from "../stream/pipe-journal.memory.ts";
 import { observeProcesses } from "./observe-processes.service.ts";
 
 /*

@@ -15,7 +15,7 @@ import { factOf } from "./stat-line.ts";
  * ContainmentMembership on Linux, where a seat's containment is a systemd scope's cgroup (cgroups(7)). A process is in
  * it when its own `/proc/<pid>/cgroup` names the scope at the place the leader's does. Reads are synchronous, as the
  * scan reads a scope twice and compares, and node:fs is the one way Bun reads a file synchronously
- * (11-bun-native-policy.md).
+ * (CONTRIBUTING.md).
  *
  * A seat's leader is the `systemd-run` that starts its scope: it starts where its parent is, asks systemd for the
  * scope, and is moved into it only once systemd has made it, then becomes the program. Until then its record names its

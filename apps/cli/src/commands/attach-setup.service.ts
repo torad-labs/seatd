@@ -1,7 +1,7 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import { socketPathIn } from "@seatd/client/fleet-connection";
 import { CLI_VARIABLE, chooseTokenSource } from "@seatd/client/fleet-root";
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { ERROR_CODE } from "@seatd/protocol/error-codes";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
@@ -37,7 +37,7 @@ interface AttachSetup {
   readonly token: string;
   /**
    * Whether the credential can be shown to a daemon again. A minted attach token cannot: the attach it
-   * opens spends it (19-contracts.md section 2), so an attach made with one has nothing to reconnect with.
+   * opens spends it (docs/agent-integration.md section 2), so an attach made with one has nothing to reconnect with.
    */
   readonly canShowAgain: boolean;
   readonly settings: AttachSettings;
@@ -98,7 +98,7 @@ function attachFailureLine(failure: ClientFailure): string {
  */
 export async function settleSetup(run: AttachRun): Promise<Result<AttachSetup, string>> {
   const { env } = run.environment;
-  const placed = await placeRoot({ rootFlag: run.rootFlag, env });
+  const placed = await resolveRuntimeRoot({ rootFlag: run.rootFlag, env });
   if (!placed.ok) {
     return err(`attach: ${describeRootRefusal(placed.error)}`);
   }
@@ -112,7 +112,7 @@ export async function settleSetup(run: AttachRun): Promise<Result<AttachSetup, s
     return settings;
   }
   // A token that is there but cannot be read is not a missing one: it is named, with the path and the
-  // system's cause, as every other command names it (15-fleet-commands.md section 7).
+  // system's cause, as every other command names it (docs/cli-reference.md section 7).
   const found = await findToken(chosen.value);
   if (!found.ok) {
     return err(`attach: ${found.error.reason}`);

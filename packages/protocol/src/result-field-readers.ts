@@ -59,7 +59,7 @@ export function requireBoolean(result: JsonObject, key: string): ParseResult<boo
 
 /**
  * What a reader makes of a string that is not in the closed set it reads: a value a newer peer may have
- * added, which this build cannot name (19-contracts.md section 3.3).
+ * added, which this build cannot name (docs/agent-integration.md section 3.3).
  */
 export const UNKNOWN_MEMBER = "unknown";
 
@@ -96,7 +96,7 @@ export function memberOrUnknown<Member extends string>(
 }
 
 /*
- * The fleet readers hold every field the daemon always sends to that promise (15-fleet-commands.md
+ * The fleet readers hold every field the daemon always sends to that promise (docs/cli-reference.md
  * §3.2, §4.1, §5): left out, or of the wrong type, it is a reply this build cannot read. A field the daemon
  * sends as null when it has nothing for it must still be there. The legacy readers keep their defaults.
  */

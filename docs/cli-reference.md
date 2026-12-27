@@ -1899,8 +1899,8 @@ seatd-pipe --check --v2 NEW_DIR --adapter NAME [--translator NAME] -- PROGRAM [A
 
 Runs `PROGRAM` without a PTY while registering it on the roster as a *pipe seat*: listed, stoppable, and reachable
 through the turn inbox where supported. The launcher relays standard streams and keeps an ordered,
-private [v2 journal](pipe-stream-v2.md) by default. Normal launches retain their original wire.
-Selecting an [adapter or translator](pipe-adapters-v2.md) explicitly starts a standalone driver.
+private [v2 journal](pipe-stream.md) by default. Normal launches retain their original wire.
+Selecting an [adapter or translator](pipe-drivers.md) explicitly starts a standalone driver.
 [Managed launches](managed-pipes.md) are a separate daemon operation and never fall back to unseated execution.
 
 | Option | Default | Meaning |
@@ -1918,7 +1918,7 @@ Selecting an [adapter or translator](pipe-adapters-v2.md) explicitly starts a st
 | `--sources-v2` | separate command | List automatic launches by source, including after exit. |
 | `--recover-v2 DIR` | separate command | Take the abandoned writer lease, recover whole frames and mark any loss. Does not restart the child. |
 | `--adapter NAME`, `--pipe-profile FILE` | none | Select a built-in adapter or resolved JSON profile. |
-| `--translator NAME` | filter for a selected adapter | Select a consumer protocol. See [negotiation and replay](pipe-adapters-v2.md). |
+| `--translator NAME` | filter for a selected adapter | Select a consumer protocol. See [negotiation and replay](pipe-drivers.md). |
 | `--read-v2 DIR` | separate command | Read v2 NDJSON live or after exit. Use `--after SEQ` for a cursor, `--range FROM:TO` for an inclusive range or `--snapshot [SEQ]` for state at a sequence. A last `--translator NAME` puts the frames in a consumer's words. Process coverage is partial. |
 
 Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
@@ -2302,7 +2302,7 @@ seatd replay PLAN.json history.json
 
 Build writes the plan to stdout when you omit `-o`. Source inputs evaluate trusted TypeScript. Check and test can take a source file or compiled plan. Use the original plan for replay. A matching launch can use its embedded objective; an independently supplied objective takes precedence. Never use a proposed child's own objective as its parent's grant.
 
-See [Dispatch](../wiki/Dispatch.md) for fixture input and [the Program SDK](workflow-sdk.md) for subscriptions, budgets and evidence.
+See [Dispatch](../wiki/Dispatch.md) for fixture input and [the Program SDK](program-sdk.md) for subscriptions, budgets and evidence.
 
 ## Maintenance
 

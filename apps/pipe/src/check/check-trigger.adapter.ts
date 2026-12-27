@@ -1,4 +1,4 @@
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { openToAppendSync } from "../adapters/host-files/append-file.adapter.ts";
 import { closeFileSync } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
@@ -50,7 +50,7 @@ async function startIfChanged(): Promise<void> {
   if (env[CHECK_RUN_VARIABLE] !== undefined) {
     return;
   }
-  const placed = await placeRoot({ rootFlag: undefined, env });
+  const placed = await resolveRuntimeRoot({ rootFlag: undefined, env });
   if (!placed.ok) {
     return;
   }

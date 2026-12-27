@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { buildProgram, buildSource } from "./compiler.adapter.ts";
-import { type CheckObjective, compileProgram, type Source, verifyReactions } from "./reactions.policy.ts";
+import {
+  type CheckObjective,
+  compileProgram,
+  type Source,
+  verifyProgramPlan,
+  verifyReactions,
+} from "./reactions.policy.ts";
 
 async function withTree<T>(
   files: Readonly<Record<string, string>>,
@@ -23,7 +29,7 @@ async function withTree<T>(
   return await run(directory);
 }
 
-const PROGRAM = `import { on, program } from "@seatd/workflow";
+const PROGRAM = `import { on, program } from "@seatd/program";
 export default program({
   name: "proofs", initial: {}, reducers: [],
   rules: [
@@ -64,10 +70,10 @@ test("a standalone SDK build pins the host route without changing the declared r
 
 test("buildProgram compiles unified v2 source with capabilities, cluster, and expr directly", async () => {
   const entry = `
-    import { on, program, reduce, spec } from "@seatd/workflow";
-    import { cap } from "@seatd/workflow/capabilities";
-    import { cluster } from "@seatd/workflow/cluster";
-    import { expr } from "@seatd/workflow/expr";
+    import { on, program, reduce, spec } from "@seatd/program";
+    import { cap } from "@seatd/program/capabilities";
+    import { cluster } from "@seatd/program/cluster";
+    import { expr } from "@seatd/program/expr";
     const group = cluster("desk", {
       caps: [cap.service("checker", { mode: "shared-service", revision: "1", capacity: 1, queue: 2, actions: ["verify"] })],
       wires: [],
@@ -127,24 +133,68 @@ test("buildProgram compiles unified v2 source with capabilities, cluster, and ex
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
 });
 
+test("buildProgram lowers monitor() and verifies against ProgramObjective via verifyProgramPlan", async () => {
+  const entry = `
+    import { monitor, on, port, program, stop } from "@seatd/program";
+    import { cap } from "@seatd/program";
+    const Checked = port<{ ok: boolean }>("Checked", { ok: "boolean" });
+    const Checker = cap.program("checker", {
+      cmd: ["true"],
+      actions: { verify: { input: { subject: "string" }, outcomes: { Checked: Checked.schema } } },
+    });
+    const Gate = monitor("gate", {
+      observes: ["program.started", Checked],
+      state: {},
+      initial: "idle",
+      successStates: ["passed"],
+      states: {
+        idle: { kind: "cold", on: { "program.started": "checking" } },
+        checking: {
+          kind: "hot",
+          on: { Checked: (ev) => (ev.ok ? "passed" : "failed") },
+        },
+        passed: { kind: "cold" },
+        failed: { kind: "cold" },
+      },
+    });
+    export default program({
+      name: "monitored",
+      caps: [Checker],
+      specs: [Gate],
+      initial: {},
+      rules: [
+        on({ when: "program.started", requests: [Checker.actions.verify] }, start =>
+          Checker.actions.verify({ subject: start.subject }),
+        ),
+        on({ when: Checked, stops: ["success", "failure"] }, (ev) =>
+          ev.ok ? stop("success") : stop("failure"),
+        ),
+      ],
+    });`;
+  const plan = await withTree({ "plan.ts": entry }, (tree) => buildProgram(`${tree}/plan.ts`));
+  expect(plan.specs).toHaveLength(1);
+  expect(plan.specs?.[0]?.name).toBe("gate");
+  expect(verifyProgramPlan(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+});
+
 const LIBRARY = {
   name: "@local/tiles",
   abi: 1,
-  source: `export { program, on } from "@seatd/workflow";
-    export { program as programV2 } from "@seatd/workflow/program";
-    export { fragment } from "@seatd/workflow/fragments";
-    export { cap } from "@seatd/workflow/capabilities";
-    export { cluster } from "@seatd/workflow/cluster";
-    export { expr } from "@seatd/workflow/expr";`,
+  source: `export { program, on } from "@seatd/program";
+    export { program as programV2 } from "@seatd/program/program";
+    export { fragment } from "@seatd/program/fragments";
+    export { cap } from "@seatd/program/capabilities";
+    export { cluster } from "@seatd/program/cluster";
+    export { expr } from "@seatd/program/expr";`,
 } as const;
 
 test("a supplied library shares all embedded v2 APIs without a package installation", async () => {
-  const entry = `import { program } from "@seatd/workflow";
-    import { program as programV2 } from "@seatd/workflow/program";
-    import { fragment } from "@seatd/workflow/fragments";
-    import { cap } from "@seatd/workflow/capabilities";
-    import { cluster } from "@seatd/workflow/cluster";
-    import { expr } from "@seatd/workflow/expr";
+  const entry = `import { program } from "@seatd/program";
+    import { program as programV2 } from "@seatd/program/program";
+    import { fragment } from "@seatd/program/fragments";
+    import { cap } from "@seatd/program/capabilities";
+    import { cluster } from "@seatd/program/cluster";
+    import { expr } from "@seatd/program/expr";
     import * as api from "@local/tiles";
     export default program === api.program && programV2 === api.programV2 && fragment === api.fragment && cap === api.cap && cluster === api.cluster && expr === api.expr;`;
   await withTree({ "flow.ts": entry }, async (tree) => {
@@ -197,18 +247,18 @@ test("module names, ABI and transitive imports are checked before construction",
     await expect(buildSource(path, [newer])).rejects.toThrow("ABI");
     await expect(buildSource(path, [LIBRARY, LIBRARY])).rejects.toThrow("Duplicate");
     for (const name of [
-      "@seatd/workflow",
-      "@seatd/workflow/program",
-      "@seatd/workflow/fragments",
-      "@seatd/workflow/capabilities",
-      "@seatd/workflow/cluster",
-      "@seatd/workflow/expr",
+      "@seatd/program",
+      "@seatd/program/program",
+      "@seatd/program/fragments",
+      "@seatd/program/capabilities",
+      "@seatd/program/cluster",
+      "@seatd/program/expr",
     ]) {
       await expect(buildSource(path, [{ ...LIBRARY, name }])).rejects.toThrow("Reserved");
     }
     const load = (source: string): Promise<unknown> => buildSource(path, [{ ...LIBRARY, source }]);
     await expect(load('import "unlisted";')).rejects.toThrow("unlisted");
     await expect(load('import "../../other.ts";')).rejects.toThrow("other.ts");
-    await expect(load('await import("@seatd/workflow");')).rejects.toThrow("static imports");
+    await expect(load('await import("@seatd/program");')).rejects.toThrow("static imports");
   });
 });

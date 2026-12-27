@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { PipeLineFramer } from "./pipe-line-framer.ts";
-import { decodeOutputFrameBytes } from "./pipe-stream-v2.ts";
-import type { PipeFramerTimer, PipeOutputFrameBody } from "./pipe-stream-v2.types.ts";
+import { decodeOutputFrameBytes } from "./pipe-stream.ts";
+import type { PipeFramerTimer, PipeOutputFrameBody } from "./pipe-stream.types.ts";
 
 const QUIET_MS = 100;
 const HALF_QUIET_MS = 50;

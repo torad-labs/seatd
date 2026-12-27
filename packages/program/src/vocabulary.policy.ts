@@ -1,8 +1,8 @@
 import { worklist } from "./batch.policy.ts";
+import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./field-schema.policy.ts";
 import { maximum, name, record } from "./program-checks.policy.ts";
 import type { Contract, Shape } from "./program-data.types.ts";
 import { sameShape } from "./schema-match.policy.ts";
-import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./schema-v2.policy.ts";
 
 function registerPorts(
   ports: Readonly<Record<string, Shape>> | undefined,

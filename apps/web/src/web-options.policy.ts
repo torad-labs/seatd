@@ -22,7 +22,7 @@ const MAX_TCP_PORT = 65_535;
 const ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/u;
 /**
  * The principal kinds that are not configured roles, so the daemon refuses them as role names. A copy of
- * RESERVED_ROLE_NAMES in apps/feature-daemon/src/kernel/principal.ts, since no package holds it; `host` stays out,
+ * RESERVED_ROLE_NAMES in apps/daemon/src/kernel/principal.ts, since no package holds it; `host` stays out,
  * because `host.token` is the host's own token, which a browser link may use.
  */
 const NOT_ROLE_NAMES: ReadonlySet<string> = new Set(["seat", "attach"]);

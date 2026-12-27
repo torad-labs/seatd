@@ -4,7 +4,7 @@ import type { LaunchBindings } from "./acp-task-lifecycle.types.ts";
 
 /*
  * What the session gives `agy` and takes from it: one conversation, and whichever process of `agy`'s runs it. How the
- * two speak is the adapter's (`adapters-v2/agy/agy-connection.service.ts`).
+ * two speak is the adapter's (`drivers/agy/agy-connection.service.ts`).
  */
 
 /** What `agy` takes only as it starts: a change of any holds in the process the next message starts. */

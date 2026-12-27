@@ -8,7 +8,7 @@ import {
   holderActivityRig,
   until,
   unwrap,
-} from "../apps/feature-daemon/e2e/_holder-activity-rig.ts";
+} from "../apps/daemon/e2e/_holder-activity-rig.ts";
 
 const MINUTE_MS = 60_000;
 const DAY = 1440;

@@ -1,4 +1,4 @@
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import { type Endpoint, endpointOf } from "./_acp-external-mcp-route.ts";
 import {
   controlLine,

@@ -98,7 +98,7 @@ seatd --root "$ROOT" abandon tiles second "$ORIGINAL_RUN"
 
 Abandonment requires verified retirement. It frees the place without declaring success or issuing a replacement. Do not submit the same subject under a new ID as a recovery mechanism.
 
-For a generated worklist see the [portable trial recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/trials.ts). The [batch examples](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/batch.e2e.test.ts) show two places serving twelve items, including one deliberately held open.
+For a generated worklist see the [portable trial recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/trials.ts). The [batch examples](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/batch.e2e.test.ts) show two places serving twelve items, including one deliberately held open.
 
 ---
 

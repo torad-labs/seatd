@@ -1,7 +1,7 @@
 import type { BindingRule } from "./capability-data.types.ts";
+import { compareKey, type Shape } from "./field-schema.policy.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
 import { isRecord, text } from "./schema.policy.ts";
-import { compareKey, type Shape } from "./schema-v2.policy.ts";
 
 const MAX_RULES = 32;
 const MAX_NAME = 256;

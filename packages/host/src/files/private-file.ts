@@ -32,7 +32,7 @@ import { err, ok, type Result } from "../result.ts";
  * to have its file outlast a power cut asks for none (`isSynced`).
  *
  * Bun's file API takes no creation mode, truncates in place and cannot refuse an existing file, so this is the
- * `node:fs` exception of 11-bun-native-policy.md, in one file rather than a copy in each app.
+ * `node:fs` exception of CONTRIBUTING.md, in one file rather than a copy in each app.
  */
 
 const CREATE_NEW: number = constants.O_WRONLY + constants.O_CREAT + constants.O_EXCL + constants.O_NOFOLLOW;

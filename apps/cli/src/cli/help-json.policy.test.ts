@@ -159,6 +159,7 @@ test("each family lists its page actions and the example argv selects the advert
     "batch",
     "show",
     "list",
+    "receipt",
     "answer",
     "cancel",
   ]);

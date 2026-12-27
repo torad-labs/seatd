@@ -2,7 +2,7 @@ import type { JsonObject } from "./json-value.types.ts";
 
 /**
  * A reply with the extensions' fields appended after the core's keys, in the order they answered
- * (17-evaluation-layer.md section 6.3), so the core's keys keep their places whatever an extension adds.
+ * (docs/architecture.md section 6.3), so the core's keys keep their places whatever an extension adds.
  */
 export function withExtensionFields(
   base: JsonObject,

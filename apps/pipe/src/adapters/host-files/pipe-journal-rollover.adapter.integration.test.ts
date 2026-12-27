@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { CATALOG, CHILD, filesOf, inFolder, outputs, TEXT } from "./_journal-scene.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";

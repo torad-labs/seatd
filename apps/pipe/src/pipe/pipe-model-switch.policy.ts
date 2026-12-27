@@ -3,7 +3,7 @@ import { sessionSelectorsOf } from "../acp/acp-claude-flags.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 
 /*
- * `seatd-pipe`'s model switch (32-pipe-seats.md section 2.1): Claude Desktop writes a `set_model` control line on the
+ * `seatd-pipe`'s model switch (docs/architecture.md section 2.1): Claude Desktop writes a `set_model` control line on the
  * running program's input when a person picks a model. A model whose name shares the profile's prefix belongs to the
  * translator, and every other belongs to the plain program. Pure decisions live here: parsing the control line,
  * detecting whether the launch began on the translator already, deciding whether a model crosses programs, and

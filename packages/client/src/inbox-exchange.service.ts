@@ -4,7 +4,7 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 
 /*
- * Unix socket line-exchange driver for `@seatd/client/inbox` (`<root>/inbox/<seat>.sock`, 34-seat-inbox.md).
+ * Unix socket line-exchange driver for `@seatd/client/inbox` (`<root>/inbox/<seat>.sock`, docs/harness-profiles.md).
  */
 
 const LINE_FEED = 0x0a;
@@ -23,7 +23,7 @@ interface InboxIo {
 
 /**
  * `onLine` settles the exchange by returning a `Result`, ok or refused, the moment an answer decides it: a live
- * daemon keeps the socket open after a refusal (34-seat-inbox.md section 4), so waiting for the close could wait
+ * daemon keeps the socket open after a refusal (docs/harness-profiles.md section 4), so waiting for the close could wait
  * forever. `onClosed` speaks only for a socket that closed before any answer settled the exchange.
  */
 interface InboxExchangeHandlers<Outcome> {

@@ -2,7 +2,7 @@ import { type EscapeEnv, trimmedBaseOf } from "./pipe-escape.policy.ts";
 
 /*
  * The start mark: how a program that ran and ended before the launcher saw it in its containment is told from a
- * wrapper that could not make the containment (32-pipe-seats.md section 2). Both can exit 1, so the exit says
+ * wrapper that could not make the containment (docs/architecture.md section 2). Both can exit 1, so the exit says
  * nothing. The wrapper runs the marking command only once it has made the containment, and that command leaves the
  * mark and then becomes the program, so with no mark the program never ran.
  */

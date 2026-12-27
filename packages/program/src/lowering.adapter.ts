@@ -89,7 +89,7 @@ function collectSpec(call: ts.CallExpression, ctx: Context): void {
     }
   }
 }
-const SDK_IMPORT = /^@seatd\/(?:workflow|program)(?:\/|$)/u;
+const SDK_IMPORT = /^@seatd\/program(?:\/|$)/u;
 function collectImport(statement: ts.ImportDeclaration, ctx: Context): void {
   if (
     ctx.isModule &&
@@ -118,7 +118,7 @@ function collect(source: ts.SourceFile, ctx: Context): void {
     }
   }
   function visit(node: ts.Node): void {
-    if (ts.isCallExpression(node) && method(node, ctx) === "spec") {
+    if (ts.isCallExpression(node) && ["spec", "monitor"].includes(method(node, ctx))) {
       collectSpec(node, ctx);
     }
     ts.forEachChild(node, visit);
@@ -176,7 +176,7 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   const name = method(node, ctx);
   const [arg, fn] = node.arguments;
   const { helpers } = ctx;
-  if (name === "spec" && fn && ts.isObjectLiteralExpression(fn)) {
+  if ((name === "spec" || name === "monitor") && fn && ts.isObjectLiteralExpression(fn)) {
     function transition(child: ts.Node): void {
       if (ts.isArrowFunction(child)) {
         replace(ctx, child, lower(child, { role: "spec", library: ctx.library, helpers }));
@@ -206,7 +206,7 @@ function locationKey(node: ts.Expression): string {
 function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, string>): void {
   const name = method(call, ctx);
   const [arg] = call.arguments;
-  if (!(arg && ["spec", "on", "program", "cluster", "port", "reduce"].includes(name))) {
+  if (!(arg && ["spec", "monitor", "on", "program", "cluster", "port", "reduce"].includes(name))) {
     return;
   }
   const source = call.getSourceFile();

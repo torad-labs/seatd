@@ -1,4 +1,4 @@
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
@@ -106,7 +106,7 @@ async function databaseNow(
   reservations?: SchemaReservations,
 ): Promise<DatabaseNow> {
   const unknown: DatabaseNow[] = [];
-  const root = await placeRoot({ rootFlag: sources.rootFlag, env: sources.env });
+  const root = await resolveRuntimeRoot({ rootFlag: sources.rootFlag, env: sources.env });
   if (root.ok) {
     paths.add(pathInRoot(root.value, ROOT_FILE.database));
   } else {

@@ -71,8 +71,7 @@ describe("one-atomic-replace", () => {
     const probes = Object.entries(PROBES).map(([name, source]) => [`${ADAPTERS}/${name}.adapter.ts`, source]);
     const writes: Record<string, string> = {
       ...Object.fromEntries(probes),
-      "apps/feature-daemon/src/features/widgets/widget.service.ts":
-        'import { writeFileSync } from "node:fs";\n',
+      "apps/daemon/src/features/widgets/widget.service.ts": 'import { writeFileSync } from "node:fs";\n',
       "packages/host/src/linux/state.ts": 'import * as fsp from "node:fs/promises";\n',
     };
     const findings = await astGrepFindings({ ...writes, [`${ADAPTERS}/reads.adapter.ts`]: READS });
@@ -125,7 +124,7 @@ describe("one-atomic-replace, in the files that may open", () => {
       "const unsafe = openSync;",
     ].join("\n");
     const findings = await astGrepFindings({
-      "apps/workflows/src/adapters/host-files/observation.adapter.ts": source,
+      "apps/programs/src/adapters/host-files/observation.adapter.ts": source,
     });
     const writeAccess = 3;
     const followsLinks = 4;
@@ -223,9 +222,9 @@ describe("the private-file module's boundaries", () => {
     const importsModule = (from: string): string =>
       `import { replace } from "${"../".repeat(from.split("/").length - 1)}${MODULE}";\nexport const used = replace;\n`;
     const adapter = "apps/pipe/src/adapters/host-files/state.adapter.ts";
-    const transcripts = "apps/feature-daemon/src/adapters/transcripts/state.adapter.ts";
-    const feature = "apps/feature-daemon/src/features/widgets/widget.service.ts";
-    const composition = "apps/terminal-holder/src/composition/holder-root.ts";
+    const transcripts = "apps/daemon/src/adapters/transcripts/state.adapter.ts";
+    const feature = "apps/daemon/src/features/widgets/widget.service.ts";
+    const composition = "apps/holder/src/composition/holder-root.ts";
     const violations = await dependencyViolations(
       {
         [MODULE]: writes,

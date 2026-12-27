@@ -11,7 +11,7 @@ import type { Environment } from "./cli-environment.types.ts";
  * a daemon will not start. It holds what an operator gets wrong most: the file's shape, an executable that is no
  * name, a patch of a profile nothing declares, a pattern that does not compile, and a session file path that names
  * no session or leaves its folder. It knows the built-in profiles by name only, so the daemon remains the judge of
- * everything else (16-provider-profiles.md section 3).
+ * everything else (docs/harness-profiles.md section 3).
  */
 
 type Fields = Readonly<Record<string, unknown>>;

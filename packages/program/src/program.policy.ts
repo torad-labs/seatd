@@ -1,5 +1,6 @@
 import { checkCompletion } from "./completion.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
+import { compareKey } from "./field-schema.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
   Capability,
@@ -23,7 +24,6 @@ import {
   validatePatch,
 } from "./program-checks.policy.ts";
 import { acknowledgement, destinations } from "./proof-events.policy.ts";
-import { compareKey } from "./schema-v2.policy.ts";
 import {
   checkEmitAcyclicity,
   collectActions,

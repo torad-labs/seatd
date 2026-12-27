@@ -1,5 +1,5 @@
 /*
- * What `seatd help inbox` and `seatd inbox --help` say (34-seat-inbox.md): the Turn Inbox family's synopsis,
+ * What `seatd help inbox` and `seatd inbox --help` say (docs/harness-profiles.md): the Turn Inbox family's synopsis,
  * each action's synopsis and summary, and the notes shared across actions.
  */
 

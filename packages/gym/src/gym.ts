@@ -1,3 +1,10 @@
+/**
+ * Layer-2 evaluation and environment authoring (`@seatd/gym`).
+ *
+ * Wraps unchanged `@seatd/program` fragments into isolated exercises (`exercise`),
+ * multi-turn interactive rollouts (`episode`), and seeded multi-repeat manifests (`trials`),
+ * compiling down to standard `ProgramPlan` data with sealed examiner grading.
+ */
 import { compose, fragment } from "@seatd/program/fragments";
 import {
   type CleanupIntent,

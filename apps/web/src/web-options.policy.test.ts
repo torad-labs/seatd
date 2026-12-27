@@ -37,5 +37,5 @@ test("control links require explicit authority and enforce the daemon role synta
   }
 });
 
-/** The longest role name the daemon takes (apps/feature-daemon/src/kernel/principal.ts). */
+/** The longest role name the daemon takes (apps/daemon/src/kernel/principal.ts). */
 const LONGEST_ROLE_LENGTH = 32;
