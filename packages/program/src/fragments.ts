@@ -83,19 +83,32 @@ function local(part: Fragment, key: string): string {
   return qualify(part.instance, key);
 }
 
+function positioned<T extends Controller | Reducer>(declaration: T, build: () => T): T {
+  try {
+    return build();
+  } catch (error) {
+    const marker = Object.entries(declaration).find(([key]) => key.startsWith("__source_"))?.[1];
+    if (typeof marker !== "string" || !(error instanceof Error)) throw error;
+    throw new Error(marker + ": " + error.message, { cause: error });
+  }
+}
 function control(part: Fragment, rule: Controller): Controller {
-  return scopedController(rule, {
-    qualify: (key: string) => qualify(part.instance, key),
-    identity,
-    local: (key: string) => local(part, key),
-  });
+  return positioned(rule, () =>
+    scopedController(rule, {
+      qualify: (key: string) => qualify(part.instance, key),
+      identity,
+      local: (key: string) => local(part, key),
+    }),
+  );
 }
 
 function writer(part: Fragment, reducer: Reducer): Reducer {
-  return scopedReducer(reducer, {
-    qualify: (key: string) => qualify(part.instance, key),
-    local: (key: string) => local(part, key),
-  });
+  return positioned(reducer, () =>
+    scopedReducer(reducer, {
+      qualify: (key: string) => qualify(part.instance, key),
+      local: (key: string) => local(part, key),
+    }),
+  );
 }
 
 function byKey([left]: readonly [string, unknown], [right]: readonly [string, unknown]): -1 | 0 | 1 {
@@ -231,16 +244,21 @@ function fragmentMetadata(parts: readonly Fragment[]): ReturnType<typeof metadat
   });
   const clusters = union(
     "cluster",
-    sources.flatMap((source) => source.clusters ?? []),
+    parts.flatMap((part) =>
+      (part.source.clusters ?? []).map((cluster) => ({
+        ...cluster,
+        ...(cluster.ruleIds && { ruleIds: cluster.ruleIds.map((id) => qualify(part.instance, id)) }),
+      })),
+    ),
     (entry) => entry.name,
   );
   const limit = agreement(
     "request limit",
-    sources.map((source) => source.limit),
+    sources.map((source) => ("spec" in source ? undefined : source.limit)),
   );
   const timeoutMs = agreement(
     "timeout",
-    sources.map((source) => source.timeoutMs),
+    sources.map((source) => ("spec" in source ? undefined : source.timeoutMs)),
   );
   return {
     ...metadata(sources),

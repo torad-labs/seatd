@@ -130,7 +130,7 @@ async function projectOf(
   for (const [name, source] of Object.entries(embedded)) {
     files[`${home}${name}`] = source;
   }
-  const locations = new Map<string, string>();
+  const locations = new Map<string, string>([["@tag", "__source_" + crypto.randomUUID()]]);
   const library = sourceLibrary({ dir, files, paths, sources });
   const project: Project = { dir, file, files, paths, helpers, library, locations, sources };
   for (const [target, text] of sources) {
@@ -246,7 +246,27 @@ async function constructSource(project: Project): Promise<unknown> {
     import plan from ${JSON.stringify(entry)};
     await Bun.write(Bun.stdout, JSON.stringify(plan));`,
   );
-  return construct(program, project.dir);
+  const raw = construct(program, project.dir);
+  const tag = project.locations.get("@tag");
+  if (tag && isRecord(raw)) {
+    for (const name of ["rules", "reducers", "specs"]) {
+      const rows = raw[name];
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        if (!isRecord(row)) continue;
+        const location = row[tag];
+        if (typeof location !== "string") continue;
+        const identity = name === "specs" ? row.name : row.id;
+        if (typeof identity === "string") project.locations.set("@" + identity, location);
+        if (name === "rules" && typeof row.when === "string")
+          project.locations.set("@event:" + row.when, location);
+      }
+    }
+    return JSON.parse(
+      JSON.stringify(raw, (key: string, value: unknown) => (key === tag ? undefined : value)),
+    );
+  }
+  return raw;
 }
 
 interface BuildProgramOptions {
@@ -278,7 +298,15 @@ export async function buildProgram(
     }
     const tokens = error.message.split(ERROR_SEPARATOR);
     const location =
-      tokens.map((key) => key && project.locations.get(key)).find(Boolean) ??
+      tokens.map((key) => project.locations.get("@" + key)).find(Boolean) ??
+      tokens
+        .toReversed()
+        .map((key) => project.locations.get("@event:" + key))
+        .find(Boolean) ??
+      tokens
+        .toReversed()
+        .map((key) => key && project.locations.get(key))
+        .find(Boolean) ??
       project.locations.get("") ??
       `${path}:1:1`;
     throw new Error(`${location}: ${error.message}`, { cause: error });

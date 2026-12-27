@@ -212,8 +212,26 @@ function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, st
   const source = call.getSourceFile();
   const at = source.getLineAndCharacterOfPosition(call.getStart());
   const position = `${source.fileName}:${at.line + 1}:${at.character + 1}`;
+  const tag = locations.get("@tag");
+  const declaration = (name === "on" && ts.isObjectLiteralExpression(arg)) || name === "reduce";
+  if (
+    tag &&
+    declaration &&
+    (name !== "reduce" ||
+      ts.isIdentifier(call.expression) ||
+      ctx.namespaces.has(call.expression.getText().split(".")[0] ?? ""))
+  ) {
+    const start = call.getStart();
+    ctx.edits.push({ start, end: start, value: "({...(" });
+    ctx.edits.push({
+      start: call.end,
+      end: call.end,
+      value: ")," + JSON.stringify(tag) + ":" + JSON.stringify(position) + "})",
+    });
+  }
   if (ts.isStringLiteralLike(arg)) {
     locations.set(arg.text, position);
+    if (name === "spec") locations.set("@" + arg.text, position);
   }
   if (
     name === "on" &&
@@ -263,7 +281,7 @@ function lowerSource(
   }
   visit(source);
   let result = text;
-  for (const edit of ctx.edits.toReversed()) {
+  for (const edit of ctx.edits.toSorted((left, right) => right.start - left.start)) {
     result = `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`;
   }
   return result;

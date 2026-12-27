@@ -1,3 +1,4 @@
+import { checkClusterProgress } from "./cluster-progress.policy.ts";
 import { checkCompletion } from "./completion.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
@@ -121,46 +122,6 @@ function progress(
   return actions;
 }
 
-function addExitProduced(
-  exit: Exit,
-  outcomesByAction: ReadonlyMap<string, readonly string[]>,
-  produced: Set<string>,
-): void {
-  if (exit.kind === "request" && exit.reply) {
-    produced.add(exit.reply.wake.port);
-    addExitProduced(exit.reply.wake.onExpire, outcomesByAction, produced);
-  }
-  if (exit.kind === "emit" || exit.kind === "awakeable") {
-    produced.add(exit.port);
-  } else if (exit.kind === "attach") {
-    for (const outcome of outcomesByAction.get(exit.port) ?? [exit.port]) {
-      produced.add(outcome);
-    }
-  }
-}
-
-function collectProducedEvents(
-  actions: ReadonlySet<string>,
-  controllers: Readonly<Record<string, Controller>>,
-  options: {
-    readonly reducers: Readonly<Record<string, Reducer>>;
-    readonly outcomesByAction: ReadonlyMap<string, readonly string[]>;
-  },
-): Set<string> {
-  const produced = new Set<string>(["program.started"]);
-  for (const action of actions) {
-    for (const outcome of options.outcomesByAction.get(action) ?? []) {
-      produced.add(outcome);
-    }
-  }
-  for (const [event, rule] of Object.entries(controllers)) {
-    for (const exit of possibleFromIntent(rule.intent, options.reducers[event], rule.id)) {
-      addExitProduced(exit, options.outcomesByAction, produced);
-    }
-  }
-  return produced;
-}
-
 function replyEvents(
   source: Source,
   spec: Contract,
@@ -216,10 +177,15 @@ function buildTables(
       }
     }
     const reducer = patches.get(event);
-    validatePatch(reducer, source.initial, { fields, id: rule.id });
+    validatePatch(reducer, source.initial, { fields, id: reducer?.id ?? rule.id });
     checkChoiceContext(rule.intent, source.initial, rule.id);
     for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
-      checkReads(exit, source.initial, { spec, when: rule.when });
+      try {
+        checkReads(exit, source.initial, { spec, when: rule.when });
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new Error(rule.id + ": " + error.message, { cause: error });
+      }
     }
     if (reducer) {
       reducers[event] = reducer;
@@ -267,21 +233,22 @@ function indexProgram(
     rules: Object.values(controllers),
     reducers: Object.values(reducers),
     ...(source.endpoint && { endpoint: source.endpoint }),
-    ...(source.caps && { caps: source.caps }),
-    ...(source.clusters && { clusters: source.clusters }),
+    ...(caps && { caps }),
+    ...(clusters && { clusters }),
     ...(source.specs && { specs: source.specs }),
     ...(source.scopes && { scopes: source.scopes }),
     ...(source.schemas && { schemas: source.schemas }),
   };
   const index = { source: canonical, interests, controllers, reducers };
   const actions = progress(index, spec, allScopes);
+  checkClusterProgress(index, spec, allScopes);
   checkCompletion(index, spec, allScopes);
   const outcomesByAction = new Map<string, readonly string[]>(
     Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
   );
-  const producedEvents = collectProducedEvents(actions, controllers, { reducers, outcomesByAction });
+  const roots = seedQueue(allScopes).map((item) => item.event);
   const allMonitors = [...(source.specs ?? []), ...(options?.extraSpecs ?? [])];
-  const specs = validateMonitors(allMonitors, { producedEvents, controllers, outcomesByAction });
+  const specs = validateMonitors(allMonitors, { roots, events, controllers, outcomesByAction });
   return { ...index, actions, specs };
 }
 

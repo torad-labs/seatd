@@ -66,6 +66,17 @@ interface ClusterOptions {
   readonly terminals?: readonly string[];
 }
 
+function ownedSpec(spec: ClusterSpec, source: Source): ClusterSpec {
+  const nested = source.clusters ?? [];
+  const contained = new Set(nested.flatMap((cluster) => cluster.children ?? []));
+  const children = nested
+    .map((cluster) => cluster.name)
+    .filter((name) => !contained.has(name))
+    .toSorted(compare);
+  const ruleIds = source.rules.map((rule) => rule.id).toSorted(compare);
+  return { ...spec, ...(children.length > 0 && { children }), ...(ruleIds.length > 0 && { ruleIds }) };
+}
+
 /** Compose multiple capabilities and fragments into one cluster with reverse-dependency drain order. */
 function group(
   name: string,
@@ -111,9 +122,13 @@ function group(
     return { spec: clusterSpec, caps: sortedCaps };
   }
   return {
-    spec: clusterSpec,
+    spec: ownedSpec(clusterSpec, composed),
     caps: sortedCaps,
-    source: { ...composed, caps: sortedCaps, clusters: [...(composed.clusters ?? []), clusterSpec] },
+    source: {
+      ...composed,
+      caps: sortedCaps,
+      clusters: [...(composed.clusters ?? []), ownedSpec(clusterSpec, composed)],
+    },
   };
 }
 
@@ -166,11 +181,12 @@ function cluster(name: string, options: ClusterOptions | ProgramCluster): Unit |
     }
     return { ...member, dependsOn: [...new Set([...(member.dependsOn ?? []), ...upstream])] };
   });
-  const { spec } = group(name, {
+  const { spec: base } = group(name, {
     caps,
     wires: connections,
     budget: { maxActions: budget.maxActions, timeoutMs: budget.maxWallMs },
   });
+  const spec = ownedSpec(base, source);
   return { ...source, caps, spec, clusters: [...(source.clusters ?? []), spec] };
 }
 

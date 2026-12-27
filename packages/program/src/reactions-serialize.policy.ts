@@ -1,4 +1,5 @@
 import { capsFor } from "./capabilities.policy.ts";
+import { union } from "./declarations.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { extensionFor } from "./extension.policy.ts";
 import { checkDelegation } from "./objective.policy.ts";
@@ -46,12 +47,16 @@ function buildPlanExtras(
 ): PlanExtras {
   const endpoint = endpointFor(objective, options.actions, source.endpoint);
   const caps = capsFor(objective, options.actions, source.caps);
-  const clusters = objective.clusters ?? source.clusters;
+  const clusters = union(
+    "cluster",
+    [...(objective.clusters ?? []), ...(source.clusters ?? [])],
+    (cluster) => cluster.name,
+  );
   const scopes = mergeScopes(source, objective);
   return {
     ...(endpoint !== undefined && { endpoint }),
     ...(caps !== undefined && { caps }),
-    ...(clusters !== undefined && { clusters }),
+    ...(clusters.length > 0 && { clusters }),
     ...(options.specs.length > 0 && { specs: options.specs }),
     ...(scopes.length > 0 && { scopes }),
     ...(source.schemas !== undefined && { schemas: source.schemas }),
