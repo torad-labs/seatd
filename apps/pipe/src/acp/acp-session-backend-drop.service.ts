@@ -1,6 +1,7 @@
 import type { AgentAnswer } from "./acp.types.ts";
 import forms from "./acp-agy-recovery.json" with { type: "json" };
 import { isBackendDrop } from "./acp-agy-recovery.policy.ts";
+import { hasBlockingCard } from "./acp-card-close.service.ts";
 import { watchInboxResult } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { withPromptSent } from "./acp-prompt-reads.policy.ts";
@@ -69,9 +70,7 @@ function isStillOpen(state: AcpSessionState, live: LiveSession): boolean {
  */
 function isSettled(state: AcpSessionState, live: LiveSession): boolean {
   return (
-    state.pendingPermissions.size === 0 &&
-    state.steer.openForegroundTools.size === 0 &&
-    !live.drawer.hasUnansweredTools()
+    !hasBlockingCard(state) && state.steer.openForegroundTools.size === 0 && !live.drawer.hasUnansweredTools()
   );
 }
 

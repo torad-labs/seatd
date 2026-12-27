@@ -7,14 +7,14 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
  */
 
 /**
- * What the person picks on the launcher's own card about a change that would end what still runs: its last choice,
- * which makes the change now. An ordinary call's input asks nothing.
+ * Pick the requested choice by its label. Older cards without that choice default to the last option.
  */
-function picksIn(input: JsonRecord): JsonRecord {
+function picksIn(input: JsonRecord, choice: string): JsonRecord {
   const picked = arrayField(input, "questions")
     .filter(isJsonRecord)
     .map((asked) => {
-      const now = arrayField(asked, "options").filter(isJsonRecord).at(-1);
+      const options = arrayField(asked, "options").filter(isJsonRecord);
+      const now = options.find((entry) => entry.label === choice) ?? options.at(-1);
       return [stringField(asked, "question") ?? "", stringField(now, "label") ?? ""] as const;
     });
   if (picked.length === 0) {
@@ -35,18 +35,17 @@ function isStopQuestion(input: JsonRecord): boolean {
 }
 
 /** Their answer to a card. A Stop's question they close with no choice, so it comes to what the Stop found. */
-function decisionOn(input: JsonRecord): JsonRecord {
+function decisionOn(input: JsonRecord, choice: string): JsonRecord {
   if (isStopQuestion(input)) {
     return { behavior: "deny", message: "Skipped." };
   }
-  return { behavior: "allow", updatedInput: picksIn(input) };
+  return { behavior: "allow", updatedInput: picksIn(input, choice) };
 }
 
 /**
- * Desktop's answer to a card, and nothing for any other frame. The person allows every call, once, and has a change
- * made now.
+ * Desktop's answer to a card, and nothing for any other frame. The person allows every call, once, and chooses how pending changes should proceed.
  */
-function answerToCard(frame: JsonRecord): JsonRecord | undefined {
+function answerToCard(frame: JsonRecord, choice = "Cancel changes"): JsonRecord | undefined {
   const request = recordField(frame, "request");
   if (frame.type !== "control_request" || request?.subtype !== "can_use_tool") {
     return undefined;
@@ -54,7 +53,7 @@ function answerToCard(frame: JsonRecord): JsonRecord | undefined {
   const response = wireObject([
     ["subtype", "success"],
     ["request_id", stringField(frame, "request_id") ?? ""],
-    ["response", decisionOn(recordField(request, "input") ?? {})],
+    ["response", decisionOn(recordField(request, "input") ?? {}, choice)],
   ]);
   return { type: "control_response", response };
 }

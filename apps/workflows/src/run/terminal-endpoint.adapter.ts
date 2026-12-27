@@ -186,6 +186,28 @@ function terminalChecker(
   };
 }
 
+/** A recorded exit and the holder dropping the seat are separate events during daemon reconciliation.
+ * Wait only for this episode. A replacement on the same name belongs to someone else. */
+async function awaitTerminalRelease(client: SeatdClient, live: TerminalLive, limit: Limit): Promise<void> {
+  checkTime(limit);
+  const alive = await client.alive(live.seat);
+  if (!alive.ok) {
+    throw new Error(`Terminal liveness check failed for ${live.seat}: ${alive.error.kind}`);
+  }
+  if (!alive.value.isAlive) {
+    return;
+  }
+  const current = await client.result({ seat: live.seat });
+  if (!current.ok) {
+    throw new Error(`Terminal lookup failed for ${live.seat}: ${current.error.kind}`);
+  }
+  if (current.value.episode !== live.episode) {
+    return;
+  }
+  await Bun.sleep(Math.min(RECONNECT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
+  await awaitTerminalRelease(client, live, limit);
+}
+
 async function retireTerminalEndpoint(
   root: string,
   live: TerminalLive,
@@ -198,6 +220,7 @@ async function retireTerminalEndpoint(
       if (await stopTerminal(client, live)) {
         await waitForTerminalExit(client, live, limit);
       }
+      await awaitTerminalRelease(client, live, limit);
     },
     limit,
   );

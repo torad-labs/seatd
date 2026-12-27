@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { hasBlockingCard } from "./acp-card-close.service.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -16,9 +17,9 @@ function setPermissionMode(state: AcpSessionState, requestId: string, request: J
   state.permissionMode = mode;
   tellSettings(state);
   state.desktopGrants.drop();
-  if (mode === "dontAsk" && state.pendingPermissions.size > 0) {
+  if (mode === "dontAsk" && hasBlockingCard(state)) {
     dropPendingPermissions(state, "mode-change");
-    if (state.pendingPermissions.size === 0 && state.live !== undefined && !state.isClosed) {
+    if (!hasBlockingCard(state) && state.live !== undefined && !state.isClosed) {
       tellSessionState(state);
       state.wakeup?.onTurnReadyToEnd();
     }

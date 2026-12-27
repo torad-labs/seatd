@@ -1,3 +1,4 @@
+import { hasBlockingCard } from "./acp-card-close.service.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -14,7 +15,7 @@ import { isShownRunning } from "./acp-turn-progress.service.ts";
 type SessionStateTold = "running" | "idle" | "requires_action";
 
 function sessionStateOf(state: AcpSessionState): SessionStateTold {
-  if (state.pendingPermissions.size > 0) {
+  if (hasBlockingCard(state)) {
     return "requires_action";
   }
   if (isShownRunning(state)) {

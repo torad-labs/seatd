@@ -32,6 +32,7 @@ interface AgyHookRun {
 }
 
 interface AgyMessage {
+  readonly uuid?: string;
   readonly text: string;
   /** What `agy` is told with it that the person did not say. */
   readonly context?: readonly AgyContext[] | undefined;

@@ -72,7 +72,7 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
   }, TRANSLATED);
 });
 
-test("an attached picture reaches agy intact across process boundaries", async () => {
+test("a broken image leaves the text and the next picture intact across process boundaries", async () => {
   await inSession(async (session) => {
     await answer(session, "Ready.");
     const base64Groups = 24_000;
@@ -85,12 +85,15 @@ test("an attached picture reaches agy intact across process boundaries", async (
     const text = "Describe this picture.";
     const content = [
       { type: "text", text },
+      { type: "image", source: { type: "base64", data: "!!!!" } },
       { type: "image", source },
     ];
     session.world.send({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content } });
     await held(session, text);
     const [message = ""] = await heldPromptsOf(session);
     const [saved = ""] = PICTURE_PATH.exec(message) ?? [];
+    expect(message).toContain("could not be given it");
+    expect(JSON.stringify(session.world.frames)).toContain("Attachment 1 could not be decoded");
     expect((await Bun.file(saved).bytes()).toBase64()).toBe(picture);
     await answer(session, "A picture.");
     expect(await closeSession(session)).toBe(0);

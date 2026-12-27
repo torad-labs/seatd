@@ -60,7 +60,7 @@ class AgyHandOver {
   }
 
   /** Ends the process that runs the subagent with all it runs; `ended` is told each command seen to have ended. */
-  endWithProcess(conversation: string, ended: (task: string) => void): void {
+  endWithProcess(conversation: string | undefined, ended: (task: string) => void): void {
     const { background: edges, intake, turn, log } = this.options;
     const background = this.current;
     const others = background.names().filter((name) => name !== conversation);
@@ -76,7 +76,13 @@ class AgyHandOver {
       edges.output.stopped(subagent, SUBAGENT_STOPPED);
     }
     this.options.stopCommands(commands.map(({ call }) => call));
-    intake.tell({ text: stoppedByPersonOf(conversation, others) });
+    if (conversation === undefined) {
+      intake.tell({
+        text: "The user chose to interrupt the previous Gemini process to apply pending changes. Check the results of interrupted operations before repeating them.",
+      });
+    } else {
+      intake.tell({ text: stoppedByPersonOf(conversation, others) });
+    }
     turn.follow(this.options.endProcess());
     for (const { call, task } of commands) {
       edges.commandEnds(call).then((hasEnded): void => {

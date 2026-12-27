@@ -127,11 +127,18 @@ function sessionBriefTextOf(state: AcpSessionState, parsed: ParsedMcpServers): s
 function prepareTurnDelivery(state: AcpSessionState, live: LiveSession): void {
   const { settledAt } = unwaitedWatchOf(state.deps.now());
   for (const [name, watch] of live.mcpWatches) {
-    if (watch.settledAt === Number.POSITIVE_INFINITY) {
+    if (watch.settledAt === Number.POSITIVE_INFINITY && watch.isNativeReconnect !== true) {
       live.mcpWatches.set(name, { since: watch.since, settledAt });
     }
   }
   live.connection.instruct(sessionBriefTextOf(state, state.lastParsedMcp));
 }
 
-export { ensureModelIds, mcpFolderNamesOf, prepareTurnDelivery, registerMcpServers, sessionBriefTextOf };
+export {
+  ensureModelIds,
+  isAgentsOwn,
+  mcpFolderNamesOf,
+  prepareTurnDelivery,
+  registerMcpServers,
+  sessionBriefTextOf,
+};

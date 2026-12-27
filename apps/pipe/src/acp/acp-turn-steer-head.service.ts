@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { hasBlockingCard } from "./acp-card-close.service.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { keepsOrderWithMessages } from "./acp-request-decisions.policy.ts";
@@ -35,7 +36,7 @@ function steerableHead(state: AcpSessionState): QueuedUserAction | undefined {
   const canJoin =
     state.isTurnRunning &&
     !state.isClosed &&
-    state.pendingPermissions.size === 0 &&
+    !hasBlockingCard(state) &&
     state.steer.activePrompt?.isAnswered === false &&
     state.steer.replied !== undefined;
   if (!canJoin) {

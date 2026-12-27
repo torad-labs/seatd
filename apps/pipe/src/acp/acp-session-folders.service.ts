@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { atChangeBoundary } from "./acp-change-boundary.service.ts";
 import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -75,11 +76,25 @@ async function atFolderBoundary(
     live.pendingCwd = destination;
   }
   let started: Promise<void> | undefined;
-  live.connection.atIdle((): void => {
-    if (live.pendingCwd === destination) {
-      live.pendingCwd = undefined;
-    }
-    started = commit();
+  let label = `move to ${destination}`;
+  if (destination === undefined) {
+    label = `add folder ${stringField(asked.request, "mount_path")}`;
+  }
+  atChangeBoundary(state, live, {
+    label,
+    apply: (): void => {
+      if (live.pendingCwd === destination) {
+        live.pendingCwd = undefined;
+      }
+      started = commit();
+      if (destination !== undefined) {
+        live.folderReady = started;
+      }
+    },
+    cancel: (): void =>
+      state.deps.writeLine(
+        controlError(asked.requestId, "Folder change cancelled. The current folders were kept."),
+      ),
   });
   await started;
 }

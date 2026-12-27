@@ -30,6 +30,10 @@ interface LiveSession {
   readonly drawer: TurnDrawer;
   /** The models `agy` serves, as it last listed them. */
   roster: AgyRoster;
+  /** The first turn in a moved session needs the new folder’s instructions and skills. */
+  folderReady?: Promise<void> | undefined;
+  /** Withdraw changes tied to this owner if it is lost. */
+  cancelChanges?(): void;
   /** Chosen for the next process while the current one finishes its work. */
   pendingModel?: string | undefined;
   /** Base for later relative requests until the selected folder becomes the live one. */
