@@ -12,6 +12,7 @@ type NativeSample = {
 );
 
 interface UseSchedule {
+  readonly publication: string;
   readonly learner: string;
   readonly recipe: string;
   readonly consumer: string;
@@ -22,7 +23,7 @@ interface UseSchedule {
 interface SampleDelivery {
   readonly sample: NativeSample;
   readonly snapshot: string;
-  readonly view: string;
+  readonly publication: string;
   readonly consumer: string;
   readonly split: string;
   readonly purpose: string;
@@ -126,6 +127,13 @@ class ConsumptionLedger {
         if (!match) {
           throw new Error("Changed native manifest or consumption schedule");
         }
+        const publication = identifier(input.publication);
+        // A planner can run before the exporter. An ID alone never authorizes dispatch.
+        db.run("INSERT OR IGNORE INTO scheduled_publications VALUES (?,?)", [schedule, publication]);
+        if (!db.query("SELECT 1 FROM scheduled_publications WHERE schedule=? AND delivery=?")
+          .get(schedule, publication)) {
+          throw new Error("Schedule does not match the approved publication");
+        }
         return uses.map((use) => {
           const operation = Bun.CryptoHasher.hash("sha256", JSON.stringify([schedule, use]), "hex");
           db.run("INSERT OR IGNORE INTO scheduled_uses(operation,schedule,use_id) VALUES (?,?,?)", [
@@ -146,7 +154,7 @@ class ConsumptionLedger {
     const { key, manifest } = nativeKey(input.sample);
     const delivery = JSON.stringify([
       identifier(input.snapshot),
-      identifier(input.view),
+      identifier(input.publication),
       input.consumer,
       input.purpose,
     ]);
@@ -154,13 +162,18 @@ class ConsumptionLedger {
     return db
       .transaction((): Consumption => {
         const row = db
-          .query<UseRow, [string, string, string, string]>(
-            `SELECT delivery,receipt FROM scheduled_uses JOIN sample_schedules USING(schedule)
-         JOIN native_samples USING(sample) WHERE operation=? AND sample=? AND manifest=? AND consumer=?`,
+          .query<UseRow, [string, string, string, string, string]>(
+            `SELECT u.delivery,u.receipt FROM scheduled_uses u
+         JOIN sample_schedules s USING(schedule)
+         JOIN native_samples n USING(sample)
+         JOIN scheduled_publications p USING(schedule)
+         JOIN eligible_training_publications a ON a.delivery=p.delivery
+           AND a.sample=s.sample AND a.manifest=n.manifest AND a.consumer=s.consumer
+         WHERE u.operation=? AND s.sample=? AND n.manifest=? AND s.consumer=? AND p.delivery=?`,
           )
-          .get(operation, key, manifest, input.consumer);
+          .get(operation, key, manifest, input.consumer, input.publication);
         if (!row) {
-          throw new Error("Delivery does not match a scheduled use");
+          throw new Error("Missing acknowledged active publication for scheduled use");
         }
         db.run("INSERT OR IGNORE INTO sample_deliveries VALUES (?,?)", [operation, delivery]);
         if (row.receipt !== null) {
@@ -216,4 +229,4 @@ class ConsumptionLedger {
 }
 
 export type { Consumption, NativeSample, SampleDelivery, ScheduledUse, TrainerReceipt, UseSchedule };
-export { ConsumptionLedger };
+export { ConsumptionLedger, nativeKey };

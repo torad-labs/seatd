@@ -47,7 +47,6 @@ const delta: ReactionTapDelta = {
     "receipt.fields.baselineClean": true,
     "receipt.fields.unassisted": true,
     "receipt.fields.completeContributors": true,
-    "receipt.fields.servedCheckpoint": "a",
   },
 };
 
@@ -143,7 +142,6 @@ test("an automatic report can precede its applied edges across restart without a
     reopened.register(another);
     const switched = {
       ...delta,
-      fields: { ...delta.fields, "receipt.fields.servedCheckpoint": "later" },
       causality: [left, right].map((recipient) => ({ ...recipient, checkpoint: "later" })),
     };
     reopened.ingestPage(another, { through: 1, head: 1, acknowledged: 0, deltas: [switched] });

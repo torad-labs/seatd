@@ -64,7 +64,6 @@ function evidence(cursor: number, subject: string, code: string): ReactionTapDel
       "receipt.fields.baselineClean": true,
       "receipt.fields.unassisted": true,
       "receipt.fields.completeContributors": true,
-      "receipt.fields.servedCheckpoint": pins.checkpoint,
     },
     causality: [
       { id: pins.decision, checkpoint: pins.checkpoint, mode: "model", role: "writer", actor: "writer" },
@@ -272,4 +271,71 @@ test("restart recovers the original delivery; offline relabeling cannot publish 
   } finally {
     Bun.spawnSync(["rm", "-rf", "--", directory]);
   }
+});
+
+const experience = {
+  producer: "native-reader", batch: "training", slot: "first", attempt: "attempt-1", kind: "turn", turn: "reply",
+} as const;
+
+function training(store: SqliteSignalStore) {
+  const [allocation] = allocations(store);
+  const grant = { ...issue(allocation), sample: experience };
+  const publication = publish(store, grant, { ...span, sample: experience });
+  const { consumer, sample } = grant;
+  const schedule = {
+    learner: "lineage", recipe: "recipe", uses: ["first", "second"], consumer, sample, publication,
+  };
+  const [initial, reuse] = store.consumption.plan(schedule);
+  if (!(initial && reuse)) {
+    throw new Error("Expected planned training uses");
+  }
+  const claim = { consumer, sample, publication, snapshot: "latest", purpose: "train", split: "train" };
+  return { initial, reuse, grant, claim };
+}
+
+test("a scheduled credit needs its exact acknowledged publication and is fenced by withdrawal", () => {
+  using store = new SqliteSignalStore(":memory:");
+  const { initial, reuse, grant, claim } = training(store);
+  const { consumer, publication } = claim;
+  expect(() => store.consumption.claim(initial.operation, claim)).toThrow();
+  store.exports.acknowledge(consumer, publication, "received");
+  expect(store.exports.publish(address, grant, span)).toEqual({
+    status: "excluded", reason: "unverified-native-sample",
+  });
+  const foreign = { ...experience, slot: "other" };
+  expect(() => publish(store, { ...grant, sample: foreign }, { ...span, sample: foreign })).toThrow("changed training");
+  store.register(delayed);
+  store.ingestPage(delayed, { through: 1, head: 1, acknowledged: 0, deltas: [evidence(1, "first", "valid")] });
+  const alias = publish(store, grant, { ...span, sample: experience }, delayed);
+  store.exports.acknowledge(consumer, alias, "alias");
+  expect(() => store.consumption.claim(initial.operation, { ...claim, publication: alias })).toThrow();
+  expect(store.consumption.claim(initial.operation, claim).status).toBe("dispatch");
+  correctFirst(store);
+  expect(() => store.consumption.claim(reuse.operation, claim)).toThrow();
+  expect(() => store.consumption.claim(reuse.operation, { ...claim, publication: alias })).toThrow();
+  // Correction cannot undo a previously dispatched update. Reconciliation is still legal.
+  const proof = { operation: initial.operation, receipt: "applied-before-withdrawal" };
+  expect(store.consumption.confirm(initial.operation, proof)).toEqual({ status: "confirmed", ...proof });
+});
+
+test("revocation and feed gaps invalidate pending training uses without modifying the verdict", () => {
+  using store = new SqliteSignalStore(":memory:");
+  const { initial, grant, claim } = training(store);
+  store.exports.acknowledge(claim.consumer, claim.publication, "received");
+  expect(store.exports.publish(address, { ...grant, revoked: true }, span)).toMatchObject({ reason: "revoked" });
+  expect(() => store.consumption.claim(initial.operation, claim)).toThrow();
+  expect(store.exports.withdrawals(claim.consumer)).toContainEqual({
+    delivery: claim.publication, allocation: grant.allocation,
+  });
+
+  using gapped = new SqliteSignalStore(":memory:");
+  const next = training(gapped);
+  gapped.exports.acknowledge(next.claim.consumer, next.claim.publication, "received");
+  gapped.ingestPage(address, {
+    through: 4, head: 4, acknowledged: 2, gap: { from: 3, through: 4 }, deltas: [],
+  });
+  expect(() => gapped.consumption.claim(next.initial.operation, next.claim)).toThrow();
+  expect(gapped.exports.withdrawals(next.claim.consumer)).toContainEqual({
+    delivery: next.claim.publication, allocation: next.grant.allocation,
+  });
 });

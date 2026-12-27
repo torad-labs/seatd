@@ -238,7 +238,7 @@ function episode(name: string, config: EpisodeConfig): Exercise & Budget {
     if (config.rules !== undefined || config.mode !== undefined) {
       throw new Error("An episode has one participant, not a second native or interactive controller");
     }
-    return { ...exercise(name, config), ...budget(config.limits) };
+    return { ...budget(config.limits), ...exercise(name, config) };
   }
   const { world, rules = [], mode = "interactive" } = config;
   const { start, input, result } = selectMode(config);

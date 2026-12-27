@@ -79,7 +79,6 @@ function receipt(
       "receipt.fields.baselineClean": true,
       "receipt.fields.unassisted": true,
       "receipt.fields.completeContributors": true,
-      "receipt.fields.servedCheckpoint": causality[0]?.checkpoint ?? "",
       ...fields,
     },
     causality,
@@ -239,7 +238,6 @@ test("a valid result remains labelled when attribution is not justified", () => 
   const cases: readonly [string, string | boolean, string][] = [
     ["proposed", "other", "changed-effect"],
     ["applied", "", "changed-effect"],
-    ["servedCheckpoint", "newer", "unverified-checkpoint"],
     ["baselineClean", false, "unverified-baseline"],
     ["unassisted", false, "intervention"],
     ["completeContributors", false, "incomplete-contributors"],
@@ -295,4 +293,14 @@ test("a restricted link reports only the blocker, not an exam identity or a cont
     ]);
     expect(JSON.stringify(changes)).not.toContain("private");
   }
+});
+
+test("the applying tool cannot choose or replace the serving identity", () => {
+  const store = new MemorySignalStore();
+  store.register(subscription);
+  ingest(store, receipt(1, { "receipt.fields.servedCheckpoint": "counterfeit" }));
+  expect(read(store).changes.at(-1)).toMatchObject({ kind: "allocation", recipient: winner });
+  ingest(store, receipt(2, { operation: "unverified", "receipt.fields.servedCheckpoint": winner.checkpoint },
+    [{ ...winner, mode: "unverified", checkpoint: "" }]));
+  expect(read(store).changes.at(-1)).toMatchObject({ kind: "exclusion", reason: "not-model-owned" });
 });

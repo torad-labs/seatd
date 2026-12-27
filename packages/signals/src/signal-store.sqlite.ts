@@ -296,5 +296,6 @@ export type {
   TrainerReceipt,
   UseSchedule,
 } from "./signal-consumption.sqlite.ts";
+export type { NativeGrant } from "./signal-export-samples.sqlite.ts";
 export type { OfflineView, Publication, Withdrawal } from "./signal-export.sqlite.ts";
 export { SqliteSignalStore };

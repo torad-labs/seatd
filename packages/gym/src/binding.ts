@@ -193,4 +193,4 @@ function activeBindings(caps: readonly Binding[], rules: readonly (Rule | Reduce
 }
 
 export type { Handle, Rule, Scope };
-export { activeBindings, bindRule, substitution };
+export { activeBindings, bindRule, compatible, resolve, substitution };

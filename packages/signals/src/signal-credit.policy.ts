@@ -89,8 +89,8 @@ function allocate(
     return [eligible];
   }
   const { fields } = delta;
-  if (eligible.some((edge) => edge.checkpoint !== fields["receipt.fields.servedCheckpoint"])) {
-    return [exclusion("unverified-checkpoint")];
+  if (eligible.some((edge) => edge.checkpoint !== eligible[0]?.checkpoint)) {
+    return [exclusion("mixed-checkpoints")];
   }
   if (fields["receipt.fields.unassisted"] !== true) {
     return [exclusion("intervention")];

@@ -7,6 +7,7 @@ import type {
   SignalStore,
   SignalSubscription,
   SubscriptionAddress,
+  TapDeltaPage,
   TapDeltaSource,
 } from "./signals.types.ts";
 
@@ -101,5 +102,37 @@ class SignalSubscriber {
   }
 }
 
-export type { CatchUpOptions, SubscriberOptions };
-export { SignalSubscriber };
+interface ProgramReader {
+  call(action: string, fields: Record<string, string | number>): Promise<unknown>;
+}
+
+/** Open the already-authorized projection on a SeatdClient program connection.
+ * The subscription definitions are taken only from the admitted run. */
+async function observeProgram(
+  programs: ProgramReader,
+  id: string,
+  store: SignalStore,
+  options?: SubscriberOptions,
+): Promise<{ reader: SignalSubscriber; subscriptions: readonly SignalSubscription[]; refresh(): Promise<void> }> {
+  const snapshot = await programs.call("show", { id }) as { history: { admission: { plan: BoundPlan } } };
+  const source: TapDeltaSource = {
+    async deltas({ run, subscriber, revision, after, limit }): Promise<TapDeltaPage> {
+      return await programs.call("deltas", { id: run, subscriber, revision, after, limit }) as TapDeltaPage;
+    },
+    async ack({ run, subscriber, revision, through }): Promise<{ acknowledged: number }> {
+      return await programs.call("ack", { id: run, subscriber, revision, through }) as { acknowledged: number };
+    },
+  };
+  const reader = new SignalSubscriber(source, store, options);
+  const subscriptions = await reader.follow(id, snapshot.history.admission.plan);
+  return {
+    reader,
+    subscriptions,
+    async refresh(): Promise<void> {
+      await reader.follow(id, snapshot.history.admission.plan);
+    },
+  };
+}
+
+export type { CatchUpOptions, ProgramReader, SubscriberOptions };
+export { observeProgram, SignalSubscriber };

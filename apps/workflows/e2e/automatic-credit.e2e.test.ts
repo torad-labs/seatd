@@ -16,7 +16,6 @@ import {
   address,
   chooseAsEditor,
   decisions,
-  follow,
   project,
   reproduce,
   stripped,
@@ -102,13 +101,14 @@ async function hostDispute(
     kind: outcome,
     version: request.inputVersion,
   };
-  for (const consistent of [true, false, false]) {
-    await host.programs.annotate({ id: address.run, record: { ...record, fields: { consistent } } });
-  }
+  await host.programs.annotate({
+    id: address.run,
+    record: { ...record, fields: { suite: "pair@1", code: "MISMATCH" } },
+  });
   await reader.catchUp(address);
   const correction = reader.allocations({ ...address, after, limit: 32 });
 
-  await follow(reader, address.run, history.admission.plan);
+  await reader.catchUp(address);
   return {
     changes: correction.changes,
     repeated: reader.allocations({ ...address, after: correction.through, limit: 32 }).changes,
@@ -249,7 +249,7 @@ test(
     await stripped(place.home, history);
     const bytes = JSON.stringify(history.entries);
     using store = new SqliteSignalStore(`${place.home}/consumer.sqlite`);
-    const { page, repeated, reader, subscription } = await project(host, history, store);
+    const { page, repeated, reader, subscription } = await project(host, store);
     expect(page.gaps).toEqual([{ reason: "disputed" }]);
     expect(repeated.changes).toEqual([]);
     const share = appliedCredit(history, page);

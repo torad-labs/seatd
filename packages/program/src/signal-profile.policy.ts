@@ -88,17 +88,32 @@ function bindingRules(owner: string, input: unknown, effects?: Effects): Binding
     throw new Error("Duplicate observation channel");
   }
   if (effects) {
-    for (const { on } of rules) {
+    for (const { on, credit } of rules) {
       const outcomes = Object.values(effects)
         .flatMap((effect) => Object.entries(effect.outcomes))
         .filter(([event]) => event === on);
-      if (
-        outcomes.length === 0 ||
-        outcomes.some(([, shape]) =>
-          ["code", "split", "subject", "suite"].some((field) => shape[field] !== "string"),
-        )
-      ) {
-        throw new Error(`${owner}: missing or incompatible observation outcome ${on}`);
+      if (outcomes.length === 0) {
+        throw new Error(`${owner}: missing observation outcome ${on}`);
+      }
+      const required: Record<string, "string" | "boolean"> = {
+        code: "string", split: "string", subject: "string", suite: "string",
+        unassisted: "boolean", completeContributors: "boolean",
+      };
+      if (credit.policy === "transfer@1") {
+        required.comparison = "string";
+      } else {
+        required.applied = "string";
+        required.proposed = "string";
+        required.baselineClean = "boolean";
+      }
+      if (credit.weights && Object.hasOwn(credit.weights, "$contributor")) {
+        required.contributor = "string";
+      }
+      const missing = Object.entries(required).filter(([field, type]) =>
+        outcomes.some(([, shape]) => shape[field] !== type)
+      );
+      if (missing.length > 0) {
+        throw new Error(`${owner}.${on}: missing or incompatible evidence: ${missing.map(([field, type]) => `${field}:${type}`).join(", ")}`);
       }
     }
   }
