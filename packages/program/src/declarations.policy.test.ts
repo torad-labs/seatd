@@ -1,0 +1,104 @@
+import { expect, test } from "bun:test";
+import { evalExpr } from "./expr-eval.policy.ts";
+import { compose, fragment } from "./fragments.ts";
+import { cluster, program, type Source } from "./program.types.ts";
+
+const declarations = {
+  specs: [
+    { name: "policy", observes: ["Ready"], initial: "Idle", state: {}, states: { Idle: { kind: "cold" } } },
+  ],
+  scopes: [{ kind: "keyed", id: "build", keyField: "key", events: ["Ready"], policy: "replace-by-key" }],
+  schemas: { Key: "string" },
+  emits: { Ready: { key: "string" } },
+  awakeables: { Reply: { ok: "boolean" } },
+  effects: { save: { input: {}, outcomes: { Saved: {} } } },
+  requiredReceipts: [{ action: "save", outcome: "Saved" }],
+  members: [
+    { id: "left", subject: "a" },
+    { id: "right", subject: "b" },
+  ],
+  requires: [{ id: "audit", producer: "audit", after: [], generation: 1 }],
+  mode: "attended",
+  resources: [{ id: "checkout", capacity: 1, held: true }],
+} as const;
+
+function part(name: string, overrides: Partial<Source> = {}): Source {
+  return { name, initial: {}, rules: [], reducers: [], ...declarations, ...overrides };
+}
+function nested() {
+  return cluster("unit", {
+    seats: {},
+    rules: [],
+    budget: { maxActions: 4, maxWallMs: 1000 },
+    ...declarations,
+  });
+}
+
+test("fragment composition and nested units keep independent metadata and deduplicate identical contracts", () => {
+  const parts = [fragment("one", part("reader")), fragment("two", part("writer"))];
+  expect(compose("job", parts)).toMatchObject(declarations);
+  expect(compose("job", parts.toReversed())).toEqual(compose("job", parts));
+  const host = program({ name: "host", clusters: [nested()], rules: [], ...declarations });
+  expect(host).toMatchObject(declarations);
+  expect(compose("outer", [fragment("inner", host)])).toMatchObject({
+    ...declarations,
+    clusters: host.clusters,
+  });
+});
+
+test("declarations with a shared identity cannot silently overwrite the first owner", () => {
+  const unit = nested();
+  const conflicts = [
+    { members: declarations.members.toReversed() },
+    { effects: { save: { input: {}, outcomes: { Skipped: {} } } } },
+    { emits: { Ready: { key: "number" } } },
+    { schemas: { Key: "number" } },
+    { scopes: [{ ...declarations.scopes[0], keyField: "revision" }] },
+    { specs: [{ ...declarations.specs[0], state: { active: true } }] },
+    { resources: [{ id: "checkout", capacity: 2 }] },
+    { mode: "service" },
+  ] as const;
+  for (const value of conflicts) {
+    expect(() => program({ name: "outer", clusters: [unit], rules: [], ...value })).toThrow("Conflicting");
+    const right = part("writer", value);
+    expect(() => compose("outer", [fragment("one", part("reader")), fragment("two", right)])).toThrow(
+      "Conflicting",
+    );
+  }
+});
+
+test("nested completion obligations are additive and policy references follow the fragment instance", () => {
+  const next = { action: "index", outcome: "Indexed" };
+  const policy = {
+    rule: "route",
+    visible: ["ready"],
+    mode: "rule",
+    role: "operator",
+    checkpoint: "fixed",
+    limit: 2,
+  } as const;
+  const scoped = compose("outer", [
+    fragment("a", part("source", { policy, initial: { ready: false } })),
+    fragment(
+      "b",
+      part("extra", {
+        requiredReceipts: [next],
+        effects: { index: { input: {}, outcomes: { Indexed: {} } } },
+      }),
+    ),
+  ]);
+  expect(scoped.requiredReceipts).toEqual([...declarations.requiredReceipts, next]);
+  expect(scoped.policy).toEqual({ ...policy, rule: "a.route", visible: ["a.ready"] });
+});
+
+test("legacy expression plans keep strict Boolean semantics when read by the new compiler", () => {
+  const state = { current: { id: "existing" } };
+  const scope = { state, event: {} };
+  const current = { op: "state" as const, path: ["current"] };
+  expect(evalExpr({ op: "not", arg: current }, scope)).toBe(true);
+  expect(evalExpr({ op: "and", args: [current, { op: "lit", value: true }] }, scope)).toBe(false);
+  expect(evalExpr({ op: "not", truthy: true, arg: current }, scope)).toBe(false);
+  expect(
+    evalExpr({ op: "or", operands: true, args: [current, { op: "lit", value: "fallback" }] }, scope),
+  ).toEqual(state.current);
+});

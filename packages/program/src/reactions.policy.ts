@@ -1,6 +1,7 @@
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
+import { completion } from "./declarations.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
@@ -89,14 +90,15 @@ function deriveObjective(source: Source): CheckObjective {
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   checkMode(source, objective);
   checkAttachmentPorts(source, objective);
-  const { contract, action, timeoutMs } = objective;
+  const { contract: independent, action, timeoutMs } = objective;
   if (
-    !(contract && named(action) && Number.isSafeInteger(timeoutMs)) ||
+    !(independent && named(action) && Number.isSafeInteger(timeoutMs)) ||
     timeoutMs < 1 ||
     objective.criterion !== undefined
   ) {
     throw new Error("Invalid program objective");
   }
+  const contract = { ...independent, ...completion([independent, source]) };
   if (objective.extension !== undefined || governed(objective)) {
     controlFields(source.rules, source.reducers);
   }
@@ -158,6 +160,7 @@ function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan
     const rebuilt = compileProgram(
       {
         name: candidate.name,
+        ...completion([candidate.objective?.contract ?? {}]),
         ...(candidate.endpoint && { endpoint: candidate.endpoint }),
         ...(candidate.caps && { caps: candidate.caps }),
         ...(candidate.clusters && { clusters: candidate.clusters }),

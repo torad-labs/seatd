@@ -67,7 +67,7 @@ function qualifyExpr(expression: Expr, local: (key: string) => string): Expr {
     case "var":
       return expression;
     case "not":
-      return { op: "not", arg: qualifyExpr(expression.arg, local) };
+      return { ...expression, arg: qualifyExpr(expression.arg, local) };
     case "trim":
     case "integer":
     case "len":
@@ -81,7 +81,7 @@ function qualifyExpr(expression: Expr, local: (key: string) => string): Expr {
       };
     case "and":
     case "or":
-      return { op: expression.op, args: expression.args.map((arg) => qualifyExpr(arg, local)) };
+      return { ...expression, args: expression.args.map((arg) => qualifyExpr(arg, local)) };
     case "add":
     case "sub":
     case "mul":
