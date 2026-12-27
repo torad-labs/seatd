@@ -50,6 +50,7 @@ interface Resisting {
   readonly beside: number;
   /** Ends the job once it has heard `sent` stop signals, and says how many it heard in all. */
   terms(sent: number): Promise<number>;
+  waitForTerms(sent: number): Promise<string>;
 }
 
 /** A command that goes on through its stop signal, with the row it is shown under; a second one runs beside it. */
@@ -67,13 +68,14 @@ async function resisting(
       const said = heard(shell);
       await said.until("ready");
       const termsIn = (text: string): number => text.split("\n").filter((line) => line === "term").length;
+      const waitForTerms = (sent: number): Promise<string> => said.until((text) => termsIn(text) >= sent);
       const terms = async (sent: number): Promise<number> => {
-        await said.until((text) => termsIn(text) >= sent);
+        await waitForTerms(sent);
         endGroup();
         return termsIn(await said.rest());
       };
       const row = taskRowId(world.emitted, taskOf(STEP));
-      await body(world, { row, pid: shell.pid, beside: beside.pid, terms });
+      await body(world, { row, pid: shell.pid, beside: beside.pid, terms, waitForTerms });
     } finally {
       endGroup();
     }
@@ -172,8 +174,10 @@ test("a second Stop of a command that went on through the first asks what is to 
 });
 
 test("a person who has it asked to end again, and then leaves it running, is taken at their word", async () => {
-  await resisting(async (world, { row, pid, terms }) => {
-    await world.stop(row, "stop-1");
+  await resisting(async (world, { row, pid, terms, waitForTerms }) => {
+    expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("pending"));
+    // Standard signals can coalesce until the shell runs its first trap.
+    await waitForTerms(1);
     expect(await world.stop(row, "stop-2", { choice: AGAIN })).toMatchObject(cameTo("pending"));
     expect(await world.stop(row, "stop-3", { choice: LEAVE })).toMatchObject(cameTo("left"));
     expect(listedRowsOf(world.emitted)).toContain(row);
