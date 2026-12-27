@@ -29,7 +29,6 @@ export default cluster("publication",{
     on({when:"program.started",requests:[client.actions.sample]},()=>client.actions.sample({})),
     on({when:"Observed",wakes:[Next],stops:["failure"]},()=>awakeable(Next,{deadlineMs:45000,onExpire:stop("failure")})),
     on({when:Next,requests:[client.actions.${actions}]},()=>client.actions.${actions}({})),
-    
     on({when:"Checked",stops:["success"]},()=>stop("success")),
     on({when:"Failed",stops:["failure"]},()=>stop("failure")),
   ]

@@ -7,6 +7,7 @@ import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.
 import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
+import { terminatingChecker } from "./finalizer-terminal.service.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
@@ -56,7 +57,11 @@ async function drainClusterFinalizers(
   await drainFinalizerStack({
     run: row.run,
     journal,
-    checker,
+    checker: terminatingChecker(checker, row, {
+      root: ctx.root,
+      signal: ctx.signal,
+      deadline: cleanupDeadline,
+    }),
     bindingFor(entry: FinalizerRecord): Binding {
       const actionName = finalizerAction(entry);
       const routed = resolveCapabilityAction(row.plan.caps ?? [], actionName);

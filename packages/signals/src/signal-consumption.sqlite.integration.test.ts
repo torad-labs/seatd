@@ -174,7 +174,7 @@ test("a different native view cannot retarget an existing schedule; revocation f
   using store = new SqliteSignalStore(":memory:");
   const schedule = authorize(store);
   const operations = signalConsumer({ schedule });
-  expect(planned(store, schedule)).toEqual(operations);
+  expect(operations).toEqual(planned(store, schedule));
   const [initial] = operations;
   if (!initial) {
     throw new Error("Missing initial operation");
