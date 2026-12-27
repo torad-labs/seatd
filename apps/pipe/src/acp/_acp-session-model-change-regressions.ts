@@ -166,6 +166,21 @@ const CHANGE_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON, effort: undefined },
   },
+  {
+    // ACP_MODEL_SEED=1735179794 ACP_MODEL_PATH=4546:0:0:0:3:0:0:2:13:21:20:20:26:27:27:27
+    name: "a taken message yields to a promoted opener and steers it before the next Send now's mode change",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      USER,
+      { kind: "mode", mode: "default" },
+      { kind: "send_now", pick: 0 },
+      USER,
+      { kind: "send_now", pick: 0 },
+    ],
+    flags: { model: NEON, effort: "low" },
+    promoted: "user-2",
+  },
 ];
 
 export { CHANGE_REGRESSIONS };
