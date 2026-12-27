@@ -5,11 +5,11 @@ import {
   type ConfinementBackend,
   type ConfinementLaunchSpec,
   isPathWithin,
-  normalizeAbsolutePath,
   validateConfinementSpec,
 } from "../confinement.port.ts";
 import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 import { createDarwinBrokerPair, type DarwinBrokerPair } from "./broker-channel.adapter.ts";
+import { expandPathVariants } from "./confinement-paths.adapter.ts";
 import { trackDarwinProcessTree } from "./process-tree.adapter.ts";
 
 interface DarwinConfinementOptions {
@@ -29,24 +29,6 @@ function sbplQuote(path: string): string {
     throw new Error(`confinement_invalid_spec: unsafe character in sandbox path: ${path}`);
   }
   return `"${path}"`;
-}
-
-function expandPathVariants(paths: readonly string[]): readonly string[] {
-  const expanded = new Set<string>();
-  for (const raw of paths) {
-    const normalized = normalizeAbsolutePath(raw);
-    expanded.add(normalized);
-    if (existsSync(normalized)) {
-      expanded.add(realpathSync(normalized));
-    }
-    if (normalized.startsWith("/tmp/") || normalized === "/tmp") {
-      expanded.add(`/private${normalized}`);
-    }
-    if (normalized.startsWith("/var/") || normalized === "/var") {
-      expanded.add(`/private${normalized}`);
-    }
-  }
-  return [...expanded];
 }
 
 function buildSeatbeltProfile(input: {

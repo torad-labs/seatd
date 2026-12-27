@@ -23,7 +23,7 @@ const TEST_TIMEOUT_MS = 60_000;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const EXIT = { ok: 0 } as const;
-const HEADINGS = ["Seats", "Inspect", "Messaging", "Keyboard", "Groups and workspaces", "Setup"];
+const HEADINGS = ["Programs", "Seats", "Inspect", "Messaging", "Keyboard", "Groups and workspaces", "Setup"];
 const GRID = { workspace: 40, help: 60, pipe: 50, ascii: 300, unbounded: 1000 } as const;
 /** The cells the widest uncut help line takes at least: the declare synopsis on its own page, whole. */
 const UNCUT_HELP_CELLS = 150;
@@ -31,8 +31,6 @@ const UNCUT_HELP_CELLS = 150;
 const SUMMARY_LEAD = /^ {2}(?<command>\S+) {2,}(?=\S)/u;
 const WORD_GAP = /\s+/u;
 const SEND_KEYS = /^ {2}send-keys(?: |$)/mu;
-const USAGE_SUMMARY = /^ {2}seat-usage +each seat's memory and CPU$/mu;
-const HISTORY_SUMMARY = /^ {2}activity-history +each seat's recent activity$/mu;
 const FIRST_NON_ASCII = 0x80;
 
 let dir: string;
@@ -86,29 +84,22 @@ describe("seatd help lists the commands", () => {
       expect(columns.size, heading).toBe(1);
     }
     expect(Object.fromEntries(sections)).toMatchObject({
-      declare: "Seats",
+      run: "Programs",
+      build: "Programs",
+      inspect: "Programs",
+      replay: "Programs",
       start: "Seats",
       stop: "Seats",
-      recover: "Seats",
-      isolate: "Seats",
       attach: "Seats",
       status: "Inspect",
       list: "Inspect",
-      capture: "Inspect",
-      wait: "Inspect",
-      "seat-usage": "Inspect",
-      "activity-history": "Inspect",
+      result: "Inspect",
       "send-message": "Messaging",
-      "send-keys": "Keyboard",
-      "group-status": "Groups and workspaces",
+      "send-key": "Keyboard",
       workspace: "Groups and workspaces",
       doctor: "Setup",
     });
-    expect(help).toMatch(USAGE_SUMMARY);
-    expect(help).toMatch(HISTORY_SUMMARY);
-    expect(help).toContain(
-      "Binaries: seatd-holder, then seatd-daemon; seat, seatd-attach, seatd-send, seatd-pipe, seatd-workflows.",
-    );
+    expect(help).toContain("Binaries: seatd, seat, seatd-attach, seatd-send, seatd-pipe.");
   });
 });
 

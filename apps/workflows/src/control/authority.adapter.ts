@@ -29,13 +29,6 @@ function seatEnvironment(): boolean {
   return !seat.ok || seat.value !== undefined;
 }
 
-function requireOwnerEnvironment(root: string): void {
-  const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
-  if (!source.ok || source.value.kind !== "hostFile" || seatEnvironment()) {
-    throw new Error("Start the workflow coordinator from the owner's login session, not inside a seat");
-  }
-}
-
 async function credential(root: string, role?: string): Promise<Credential> {
   const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
   if (!source.ok) {
@@ -114,7 +107,7 @@ class WorkflowRealmError extends Error {
 }
 
 export type { Credential, OwnerMatch, Principal };
-export { authenticate, credential, requireOwnerEnvironment, WorkflowRealmError };
+export { authenticate, credential, WorkflowRealmError };
 
 /** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
 export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {

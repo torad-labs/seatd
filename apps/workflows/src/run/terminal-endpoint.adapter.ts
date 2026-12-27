@@ -9,7 +9,7 @@ import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { TerminalLive } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
-import { executeTerminalAction } from "./terminal-actions.adapter.ts";
+import { executeTerminalAction, waitForTerminalExit } from "./terminal-actions.adapter.ts";
 import { digest } from "./values.policy.ts";
 
 interface TerminalSpec {
@@ -203,6 +203,7 @@ async function retireTerminalEndpoint(
         if (!killed.ok) {
           throw new Error(`Terminal kill failed for ${live.seat}: ${killed.error.kind}`);
         }
+        await waitForTerminalExit(client, live, limit);
       }
     },
     limit,

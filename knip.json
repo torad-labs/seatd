@@ -5,6 +5,9 @@
       "entry": [
         "scripts/{agent-checks,check-changed,check,build,build-native,parity,bench-screen,bench-fleet,bench-idle-daemon,upgrade-rollback-check,freeze-corpus,bump-version,product-check,agy-reply-law,desktop-requests,worth-check,sweep-acp-model}.ts",
         "scripts/seatd-multicall.ts",
+        "examples/programs/*.ts",
+        "examples/workflows/**/*.ts",
+        "integrations/campaign/workflow/plan.ts",
         "scripts/_soak-holder.ts",
         "scripts/downloads/{publish,worker}.ts",
         "scripts/lint-scope/biome-scope.ts",
@@ -20,6 +23,7 @@
       "entry": [
         "src/main.ts",
         "src/adapters/transcripts/_session-identity-program.ts",
+        "e2e/_transport-only.ts",
         "e2e/_durable-inbox-box.ts",
         "e2e/_fake-openshell-cli.ts",
         "e2e/_holder-left-by-a-throw.ts",

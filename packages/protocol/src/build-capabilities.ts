@@ -26,4 +26,5 @@ export const BUILD_HELLO_CAPABILITIES: readonly string[] = helloCapabilities([
   FLEET_CURRENT_CAPABILITY,
   WITHDRAW_MESSAGE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
+  "program-control-v1",
 ]);

@@ -23,7 +23,8 @@ function exclusive(goal: CheckObjective, isHolding: boolean): Set<string> {
       ids.add(resource.id);
     }
   }
-  if (goal.endpoint?.template.workspace === "shared") {
+  // An attached single runs under its parent’s workspace lease, not a second acquisition.
+  if (isHolding && goal.endpoint?.template.workspace === "shared") {
     ids.add(`workspace:${goal.endpoint.template.cwd}`);
   }
   for (const cap of goal.caps ?? []) {

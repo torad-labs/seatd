@@ -294,4 +294,4 @@ async function executeTerminalAction(
   };
 }
 
-export { executeTerminalAction };
+export { executeTerminalAction, waitForTerminalExit };
