@@ -55,9 +55,13 @@ for (const change of changes) {
         await Bun.write(`${home}/resume`, "continue");
         if (writer === daemon) {
           await Promise.all([original, correction]);
+        } else {
+          // Join the writer started during recovery. A WAL change can precede
+          // visibility of the final commit on a second SQLite connection.
+          await writer.host.programs.recover({ id }, { timeoutMs: LIMIT_MS });
         }
-        await observed(writer, id, "proven");
-        const { cut, history } = await snapshot(writer, id);
+        const { cut, history, endpoint } = await snapshot(writer, id);
+        expect(endpoint.fault).toBeUndefined();
         expect(cut).toMatchObject({
           phase: "closed",
           disposition: "invalidated",

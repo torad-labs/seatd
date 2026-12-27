@@ -11,6 +11,7 @@ import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
+import { snapshot } from "./_program-session.ts";
 import { peer } from "./_settlement-peer.ts";
 
 const TIMEOUT_MS = 90_000;
@@ -197,6 +198,18 @@ async function observed(
   isBatch = false,
 ): Promise<string> {
   const { root } = daemon.place;
+  if (!isBatch && target === "invalidated") {
+    return await changed(
+      root,
+      { signal: new AbortController().signal, deadline: Date.now() + TIMEOUT_MS },
+      async () => {
+        const { cut } = await snapshot(daemon, id);
+        if (cut.disposition === "invalidated") {
+          return id;
+        }
+      },
+    );
+  }
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   return await changed(
     root,
