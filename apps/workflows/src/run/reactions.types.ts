@@ -187,6 +187,7 @@ interface Cut {
   readonly receipt?: Receipt;
   readonly rule?: string;
   readonly disposition?: string;
+  readonly ruleFailure?: { readonly event: string; readonly message: string };
 }
 
 interface Entry {

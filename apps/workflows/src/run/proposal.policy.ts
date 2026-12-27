@@ -1,3 +1,4 @@
+import { isProofEvent } from "@seatd/program/reactions";
 import { evalExpr } from "@seatd/workflow/expr-eval";
 import { advanceMonitors } from "@seatd/workflow/monitor";
 import type { Choice, Controller, ControllerIntent, Exit, Fields } from "@seatd/workflow/reactions";
@@ -165,7 +166,7 @@ function applyStop(
     };
   }
   const hasProof = Boolean(next.receipt) || Boolean(plan.specs?.length) || hasAwakeableProof(next);
-  if (next.event !== plan.objective.contract?.proof || !hasProof) {
+  if (!isProofEvent(plan.objective.contract, next.event) || !hasProof) {
     throw new Error("Required evidence missing");
   }
   const remaining = plan.objective.duties?.length ?? 0;
