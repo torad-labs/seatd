@@ -18,5 +18,5 @@ Two are seats the host had frozen (their scope's `cgroup.freeze` was 1) when a v
 seatd's screen agree on the new size, but the program has not drawn since, so its last drawing stands, cut at its
 old width and with the rows under its prompt gone. They show no whole box and must never read empty.
 
-`apps/feature-daemon/src/composition/idle-composers.integration.test.ts` draws each on the real screen engine and reads
+`apps/daemon/src/composition/idle-composers.integration.test.ts` draws each on the real screen engine and reads
 it through the shipped profiles, and runs the closed loop over it.

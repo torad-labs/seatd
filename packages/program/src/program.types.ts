@@ -152,6 +152,7 @@ function monitorState(state: MonitorDefinition["states"][string]): MonitorStateS
 const monitor: typeof spec = spec;
 
 export type { Action, Binding, Operations, Port } from "./bindings.ts";
+export { callerAction } from "./bindings.ts";
 export type {
   AttachIntent,
   AwakeableIntent,

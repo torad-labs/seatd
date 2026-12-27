@@ -50,6 +50,10 @@ test(
     }
     const epoch = start.fields?.epoch;
     expect(epoch).toBeString();
+    expect(start.fields?.goalAlreadyMet).toBe(false);
+    expect(first.fields?.epoch).toBe(epoch);
+    expect(second.fields?.epoch).toBe(epoch);
+    expect(native.receipts[0]?.fields?.epoch).toBeUndefined();
     expect(JSON.parse(first.request.payload)).toMatchObject({
       arguments: { subject, epoch, observationVersion: "0" },
     });

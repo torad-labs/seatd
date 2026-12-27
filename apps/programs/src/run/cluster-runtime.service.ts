@@ -215,6 +215,7 @@ function clusterChecker(
 
   async function resolveDriver(
     request: Request,
+    isPreflight = false,
   ): Promise<{ readonly capability: Capability; readonly checker: Checker; readonly binding: Binding }> {
     const routed = resolveCapabilityAction(caps, request.action);
     if (routed === undefined) {
@@ -223,6 +224,30 @@ function clusterChecker(
     const capLive = capLives[routed.capability.id];
     if (capLive === undefined) {
       throw new Error(`Capability ${routed.capability.id} is not open`);
+    }
+    const { capability } = routed;
+    if (capability.kind === "service" && capLive.kind === "service") {
+      // Reconnect only before claiming new work. Neither delivery nor recovery
+      // may rebind an unresolved operation, including pre-upgrade claims.
+      let live = capLive;
+      if (isPreflight) {
+        const opened = await openServiceCap(ctx, row, capability, effectiveDeadline, capLive.ticketId);
+        live = opened.live;
+        ctx.rows.pinServiceLaunch(row.run, request.operation, JSON.stringify(live.binding));
+      } else {
+        const expected =
+          ctx.rows.serviceLaunch(row.run, request.operation) ?? JSON.stringify(capLive.binding);
+        const saved = ctx.rows.readServiceEndpoint(capLive.serviceId);
+        if (!saved || JSON.stringify(saved.live.binding) !== expected) {
+          throw new Error("Shared service operation belongs to a retired provider");
+        }
+        live = { ...capLive, endpointLive: saved.live, binding: saved.live.binding };
+      }
+      const checker = await serviceCheckerFor(ctx, row, capability, {
+        capLive: live,
+        deadline: effectiveDeadline,
+      });
+      return { capability, checker, binding: live.binding };
     }
     let checker = cache.get(routed.capability.id);
     if (checker === undefined) {
@@ -243,7 +268,7 @@ function clusterChecker(
       return primary.binding;
     },
     async beforeClaim(request: Request): Promise<void> {
-      const { capability } = await resolveDriver(request);
+      const { capability } = await resolveDriver(request, true);
       const lease = row.leaseBindings?.[capability.id];
       // A successful close can end the leased process before its exit receipt is read.
       // The read is fenced by the original episode; it cannot address a replacement.

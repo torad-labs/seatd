@@ -85,6 +85,9 @@ function requestFields(arg: ts.Expression, env: Environment, callee: string): st
       if (reply) {
         return fail(value, "a submission has one return port");
       }
+      if (!callee.includes(".actions.")) {
+        return fail(value, "Reply wake requires a bound action");
+      }
       const [owner, action] = callee.split(".actions.");
       const op = `${owner}.operations[${JSON.stringify(action)}]`;
       const accepted = `${op}.success??Object.keys(${op}.outcomes)[0]`;
@@ -111,7 +114,7 @@ function request({ node, env, arg, second, callee }: Call): string {
     }
   }
   const body = requestFields(arg, env, callee);
-  return `{kind:'request',action:${callee}.key,cap:${callee}.owner,reads:{},${body}${suffix}}`;
+  return `{kind:'request',action:${callee}.key,...(${callee}.owner!==undefined && {cap:${callee}.owner}),reads:{},${body}${suffix}}`;
 }
 function dispositionFor(label: string, call: Call): string {
   if (["success", "failure", "graduated", "exhausted"].includes(label)) {
@@ -252,7 +255,14 @@ function intent(raw: ts.Expression, env: Environment): string {
     return fail(node);
   }
   const call = { node, env, arg, callee, second };
-  if (callee.includes(".actions.")) {
+  const requests = env.signature.get("requests");
+  if (
+    callee.includes(".actions.") ||
+    (ts.isIdentifier(node.expression) &&
+      requests &&
+      ts.isArrayLiteralExpression(requests) &&
+      requests.elements.some((ref) => ref.getText() === callee))
+  ) {
     return request(call);
   }
   if (callee === "stop") {

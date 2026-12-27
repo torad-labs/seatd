@@ -242,7 +242,7 @@ function lessonSource(name: string, config: LessonConfig, body: ReturnType<typeo
   });
 }
 
-/** Compose a multi-role Gym lesson lowering directly to a unified ProgramPlan v2 Source + CheckObjective. */
+/** Compose a multi-role Gym lesson lowering directly to a unified ProgramPlan Source + CheckObjective. */
 function lesson(name: string, config: LessonConfig): LessonPlan {
   if (!isPresent(name)) {
     throw new Error("Lesson requires a non-empty name");

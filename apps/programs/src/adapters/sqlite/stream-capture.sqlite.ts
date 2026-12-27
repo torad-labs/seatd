@@ -1,7 +1,8 @@
 import type { Frontier, Observation } from "../../run/evidence.policy.ts";
+import { missingPorts } from "../../run/keyed-coverage.policy.ts";
 import type { Admission } from "../../run/reactions.types.ts";
 import type { StreamObservation } from "../../run/stream-observer.adapter.ts";
-import { routeStream } from "../../run/stream-routing.policy.ts";
+import { affectedByGap, routeStream } from "../../run/stream-routing.policy.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 
 function referenceOf(obs: StreamObservation): string {
@@ -39,9 +40,10 @@ function streamMatcher(
   plan: Admission["plan"],
   ports: readonly StreamPort[],
   capturedPorts: ReadonlySet<string>,
-): (obs: StreamObservation) => StreamPort | undefined {
+  required: ReadonlySet<string>,
+): (obs: StreamObservation) => StreamPort | "gap" | undefined {
   const streams = plan.caps?.filter((cap) => cap.kind === "daemon-stream") ?? [];
-  return (obs: StreamObservation): StreamPort | undefined => {
+  return (obs: StreamObservation): StreamPort | "gap" | undefined => {
     // Bind to the declared producer first. A shared transport name must
     // never let one stream satisfy another stream's evidence obligation.
     const stream = streams.find((cap) => cap.id === obs.capId);
@@ -60,6 +62,16 @@ function streamMatcher(
     const targets = ports.filter(
       ({ producer }) => producer === obs.capId || (unambiguous && producer === obs.source),
     );
+    if (
+      obs.kind === "gap" &&
+      affectedByGap(
+        stream,
+        targets.filter((port) => required.has(port.id) && !capturedPorts.has(port.id)),
+        obs,
+      )
+    ) {
+      return "gap";
+    }
     return routeStream(stream, targets, { observation: obs, captured: capturedPorts });
   };
 }
@@ -84,7 +96,8 @@ function captureStreamObservations(
   const { version, plan } = journal.admission(run);
 
   const capturedPorts = new Set(mailbox.map(({ fact }) => fact.id));
-  const matchPort = streamMatcher(plan, ports, capturedPorts);
+  const required = new Set(missingPorts(cut.frontier).map((port) => port.id));
+  const matchPort = streamMatcher(plan, ports, capturedPorts, required);
   const references = new Set(mailbox.map(({ fact }) => fact.reference));
   const received = new Map<string, number>();
   for (const { fact } of mailbox) {
@@ -96,6 +109,13 @@ function captureStreamObservations(
   for (const obs of observations) {
     const reference = referenceOf(obs);
     const matched = matchPort(obs);
+    if (matched === "gap") {
+      // Keep the diagnostic and the failed cut in the same transaction as the
+      // raw cursor. A later event cannot repair the missing part of this cut.
+      const input = { kind: "invalidate", reason: "withdrawn", version, gap: reference } as const;
+      journal.capture(run, { input, at });
+      return { stored: stored + 1, acknowledged: acknowledged + 1, lastStoredCursor: cursorOf(obs) };
+    }
     if (matched && !references.has(reference)) {
       const { id, producer, generation } = matched;
       const key = `${producer}:${generation}`;

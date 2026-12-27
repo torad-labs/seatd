@@ -1,4 +1,4 @@
-import { on, program, reduce, type RequestIntent, spec, stop } from "@seatd/program";
+import { on, program, reduce, callerAction, spec, stop } from "@seatd/program";
 import { expr } from "@seatd/program/expr";
 import { checked, receipt } from "./checks.ts";
 import { study } from "./sessions.ts";
@@ -35,7 +35,13 @@ const approvalAndReceipt = spec("approval-and-receipt", {
 });
 
 // These are caller-owned effects, not operations on a managed endpoint.
-const draft: RequestIntent = { kind: "request", action: "draft", reads: { topic: "topic" } };
+const initial = { topic: "", draft: "", channel: "", hasFindings: false, approved: false };
+const draft = callerAction("draft",study.draft.input);
+const review = callerAction("astra.review",study["astra.review"].input);
+const approval = callerAction("approval",study.approval.input);
+const lock = callerAction("lock",study.lock.input);
+const measure = callerAction("measure",study.measure.input);
+const verify = callerAction("receipt",receipt.input);
 
 export default program({
   name: "research",
@@ -43,7 +49,7 @@ export default program({
   limit: 16,
   timeoutMs: 21_600_000,
   specs: [approvalAndReceipt],
-  initial: { topic: "", draft: "", channel: "", hasFindings: false, approved: false },
+  initial,
   reducers: [
     reduce("program.started", (_, event) => ({ topic: event.subject })),
     reduce("draft.done", (_, event) => ({ draft: event.text })),
@@ -52,58 +58,14 @@ export default program({
     reduce("measure.done", (_, event) => ({ channel: event.channel })),
   ],
   rules: [
-    {
-      id: "draft",
-      when: "program.started",
-      reads: ["topic"],
-      requests: ["draft"],
-      intent: draft,
-    },
-    {
-      id: "review",
-      when: "draft.done",
-      reads: ["draft"],
-      requests: ["astra.review"],
-      intent: { kind: "request", action: "astra.review", reads: { draft: "draft" } },
-    },
-    {
-      id: "after-review",
-      when: "review.done",
-      reads: ["hasFindings", "topic", "draft"],
-      requests: ["draft", "approval"],
-      intent: {
-        kind: "choose",
-        field: "hasFindings",
-        yes: draft,
-        no: { kind: "request", action: "approval", reads: { draft: "draft" } },
-      },
-    },
-    {
-      id: "after-approval",
-      when: "approval.done",
-      reads: ["approved", "draft", "topic"],
-      requests: ["lock", "draft"],
-      intent: {
-        kind: "choose",
-        field: "approved",
-        yes: { kind: "request", action: "lock", reads: { draft: "draft" } },
-        no: draft,
-      },
-    },
-    {
-      id: "measure",
-      when: "lock.done",
-      reads: ["draft"],
-      requests: ["measure"],
-      intent: { kind: "request", action: "measure", reads: { draft: "draft" } },
-    },
-    {
-      id: "verify-receipt",
-      when: "measure.done",
-      reads: ["channel"],
-      requests: ["receipt"],
-      intent: { kind: "request", action: "receipt", reads: { channel: "channel" } },
-    },
+    on<unknown,typeof initial>({id:"draft",when:"program.started",reads:["topic"],requests:[draft]},(_,ctx)=>draft({topic:ctx.state.topic})),
+    on<unknown,typeof initial>({id:"review",when:"draft.done",reads:["draft"],requests:[review]},(_,ctx)=>review({draft:ctx.state.draft})),
+    on<unknown,typeof initial>({id:"after-review",when:"review.done",reads:["hasFindings","topic","draft"],requests:[draft,approval]},
+      (_,ctx)=>ctx.state.hasFindings?draft({topic:ctx.state.topic}):approval({draft:ctx.state.draft})),
+    on<unknown,typeof initial>({id:"after-approval",when:"approval.done",reads:["approved","draft","topic"],requests:[lock,draft]},
+      (_,ctx)=>ctx.state.approved?lock({draft:ctx.state.draft}):draft({topic:ctx.state.topic})),
+    on<unknown,typeof initial>({id:"measure",when:"lock.done",reads:["draft"],requests:[measure]},(_,ctx)=>measure({draft:ctx.state.draft})),
+    on<unknown,typeof initial>({id:"verify-receipt",when:"measure.done",reads:["channel"],requests:[verify]},(_,ctx)=>verify({channel:ctx.state.channel})),
     on({ when: checked, stops: ["success", "failure"] }, event =>
       event.ok ? stop("success") : stop("failure"),
     ),

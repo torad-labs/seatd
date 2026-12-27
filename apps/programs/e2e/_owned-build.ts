@@ -13,11 +13,15 @@ if (Bun.main === buildPeer) {
     const marker = `${home}/${head}-${crypto.randomUUID()}`;
     await Bun.write(`${marker}.started`, String(process.pid));
     if (head !== "new") {
-      await changed(home, { deadline: Date.now() + deadlineMs, signal: new AbortController().signal }, async () => {
-        if (await Bun.file(`${home}/release-${head}`).exists()) {
-          return true;
-        }
-      });
+      await changed(
+        home,
+        { deadline: Date.now() + deadlineMs, signal: new AbortController().signal },
+        async () => {
+          if (await Bun.file(`${home}/release-${head}`).exists()) {
+            return true;
+          }
+        },
+      );
     }
     // This effect must never happen for a displaced build, even when its
     // gate opens later. A surviving sibling proves that the gate still works.

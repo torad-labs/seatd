@@ -1,7 +1,6 @@
-import { isControlKind } from "@seatd/protocol/pipe-actions";
 import { pin } from "./endpoint.policy.ts";
 import type { BindingMode, Capability, CheckObjective, Endpoint } from "./program.types.ts";
-import { named } from "./requirements.policy.ts";
+import { named, reservedAction } from "./requirements.policy.ts";
 import { text } from "./schema.policy.ts";
 
 const BINDING_MODES = new Set<BindingMode>([
@@ -102,7 +101,7 @@ function pinEndpointCapability(
   }
   if (entry.kind === "pipe-agent") {
     for (const action of endpoint.actions) {
-      if (isControlKind(action) || LAUNCHER_CONTROL_ACTIONS.has(action) || !AGENT_TURN_ACTIONS.has(action)) {
+      if (reservedAction(action) || LAUNCHER_CONTROL_ACTIONS.has(action) || !AGENT_TURN_ACTIONS.has(action)) {
         throw new Error(`${entry.id}: pipe-agent only permits prompt, steer, or cancelTurn (${action})`);
       }
     }
@@ -166,7 +165,7 @@ function collectCapabilityActions(
   unqualifiedCounts: Map<string, number>,
 ): void {
   for (const action of actionsOf(cap)) {
-    if (isControlKind(action) || (cap.kind === "pipe-agent" && LAUNCHER_CONTROL_ACTIONS.has(action))) {
+    if (reservedAction(action) || (cap.kind === "pipe-agent" && LAUNCHER_CONTROL_ACTIONS.has(action))) {
       throw new Error(`${cap.id}: reserved capability action ${action}`);
     }
     qualified.add(`${cap.id}.${action}`);
@@ -179,13 +178,13 @@ function isActionAuthorized(
   qualified: ReadonlySet<string>,
   unqualifiedCounts: ReadonlyMap<string, number>,
 ): boolean {
-  if (isControlKind(action)) {
+  if (reservedAction(action)) {
     return false;
   }
   if (qualified.has(action)) {
     const dot = action.indexOf(".");
     const bare = action.slice(dot + 1);
-    return !isControlKind(bare);
+    return !reservedAction(bare);
   }
   return unqualifiedCounts.get(action) === 1;
 }

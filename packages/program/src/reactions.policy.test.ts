@@ -123,9 +123,10 @@ function checkRules(action: string): Subscription[] {
 test("cleanup duties also need action coverage; ordinary requests cannot claim control actions", () => {
   const duties = [{ id: "receipt", action: "archive", after: [] }];
   expect(() => compileProgram(source, { ...objective, duties, endpoint })).toThrow("archive");
-  const rules = checkRules("interrupt");
-  const goal = { action: "interrupt", timeoutMs: 1000, endpoint: { ...endpoint, actions: ["interrupt"] } };
-  expect(() => compileReactions("control", rules, { objective: goal })).toThrow("reserved");
+  for (const action of ["interrupt", "program.cancel"]) {
+    const goal = { action, timeoutMs: 1000, endpoint: { ...endpoint, actions: [action] } };
+    expect(() => compileReactions("control", checkRules(action), { objective: goal })).toThrow("reserved");
+  }
 });
 
 test("reserve the full contract for every slot, not just concurrent slots", () => {

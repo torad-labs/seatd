@@ -13,4 +13,4 @@ Each file is the last 600 characters of the screen, as the monitor kept them, so
 name is a neutral one of the same length, and private text is replaced by neutral text of the same width; the
 rows a program draws (spinner, token count, input box, footer) and the question's words are as they were.
 
-`apps/feature-daemon/src/composition/busy-screens.integration.test.ts` reads each through the shipped Claude profile.
+`apps/daemon/src/composition/busy-screens.integration.test.ts` reads each through the shipped Claude profile.

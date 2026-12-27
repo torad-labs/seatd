@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { cap } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
-import { type ClusterSpec, compileProgram, compileReactions, type ProgramPlan, type SpecMonitor } from "@seatd/program/reactions";
+import {
+  type ClusterSpec,
+  compileProgram,
+  compileReactions,
+  type ProgramPlan,
+  type SpecMonitor,
+} from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -35,27 +41,47 @@ function respond(db: WorkflowStore, outcome: string): void {
 }
 
 function monitored(): ProgramPlan {
-  const specs: SpecMonitor[] = [{
-    name: "commit", observes: ["program.started", ready, saved], initial: "idle", state: {},
-    successStates: ["confirmed"],
-    states: {
-      idle: { kind: "cold", on: { [ready]: "pending" } },
-      pending: { kind: "hot", on: { [saved]: "confirmed" } },
-      confirmed: { kind: "cold" },
+  const specs: SpecMonitor[] = [
+    {
+      name: "commit",
+      observes: ["program.started", ready, saved],
+      initial: "idle",
+      state: {},
+      successStates: ["confirmed"],
+      states: {
+        idle: { kind: "cold", on: { [ready]: "pending" } },
+        pending: { kind: "hot", on: { [saved]: "confirmed" } },
+        confirmed: { kind: "cold" },
+      },
     },
-  }];
-  return compileProgram(program({
-    name: "document", initial: {}, reducers: [], specs,
-    rules: [
-      on({ id: "begin", when: "program.started" }, ({ request }) => request("prepare", {})),
-      on({ id: "wait", when: ready }, ({ awakeable, stop }) =>
-        awakeable(saved, { deadlineMs: windowMs, onExpire: stop("failure") })),
-      on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
-    ],
-  }), { action: "prepare", timeoutMs, specs,
-    contract: { scope: "document", limit: 1, proof: saved, awakeables: { [saved]: {} },
-      effects: { prepare: { input: {}, outcomes: { [ready]: {} } } } },
-  });
+  ];
+  return compileProgram(
+    program({
+      name: "document",
+      initial: {},
+      reducers: [],
+      specs,
+      rules: [
+        on({ id: "begin", when: "program.started" }, ({ request }) => request("prepare", {})),
+        on({ id: "wait", when: ready }, ({ awakeable, stop }) =>
+          awakeable(saved, { deadlineMs: windowMs, onExpire: stop("failure") }),
+        ),
+        on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
+      ],
+    }),
+    {
+      action: "prepare",
+      timeoutMs,
+      specs,
+      contract: {
+        scope: "document",
+        limit: 1,
+        proof: saved,
+        awakeables: { [saved]: {} },
+        effects: { prepare: { input: {}, outcomes: { [ready]: {} } } },
+      },
+    },
+  );
 }
 
 for (const expires of [false, true]) {
@@ -85,7 +111,8 @@ for (const expires of [false, true]) {
       expect(journal.read(run).cut).toEqual(failed);
     } else {
       expect(step(db, answer, wake.deadline - 1)).toMatchObject({
-        disposition: "success", monitors: { commit: { state: "confirmed" } },
+        disposition: "success",
+        monitors: { commit: { state: "confirmed" } },
       });
     }
     expect(await replayProgram(journal.history(run))).toEqual(journal.read(run).cut);
@@ -110,7 +137,15 @@ for (const id of ["lint", "review"]) {
     using db = new WorkflowStore(":memory:");
     const journal = reactions(db);
     journal.admit(alternatives(false), 0);
-    const fact = { id, producer: id, generation: 1, version: 1, subject: admission.input, reference: id, isPositive: true };
+    const fact = {
+      id,
+      producer: id,
+      generation: 1,
+      version: 1,
+      subject: admission.input,
+      reference: id,
+      isPositive: true,
+    };
     journal.capture(run, { at: 1, input: { kind: "observe", fact } });
     journal.capture(run, { at: 1, input: { kind: "observe", fact } });
     const joined = step(db, { kind: "reduce" });
@@ -128,30 +163,56 @@ for (const id of ["lint", "review"]) {
 }
 
 function borrowed(): ProgramPlan {
-  const caps = [cap.service("shared", {
-    mode: "shared-service", revision: "stable", capacity: 2, queue: 1, actions: ["load", "sample", "verify"],
-  })];
-  const members = { caps: ["shared"], wires: [], drainOrder: ["shared"], budget: { maxActions: 1, timeoutMs } };
+  const caps = [
+    cap.service("shared", {
+      mode: "shared-service",
+      revision: "stable",
+      capacity: 2,
+      queue: 1,
+      actions: ["load", "sample", "verify"],
+    }),
+  ];
+  const members = {
+    caps: ["shared"],
+    wires: [],
+    drainOrder: ["shared"],
+    budget: { maxActions: 1, timeoutMs },
+  };
   const clusters: ClusterSpec[] = [
     { ...members, name: "first", ruleIds: ["sample"] },
     { ...members, name: "second", ruleIds: ["verify"] },
   ];
-  return compileProgram(program({
-    name: "study", initial: {}, reducers: [], caps, clusters,
-    rules: [
-      on({ id: "root", when: "program.started" }, ({ request }) => request("shared.load", {})),
-      on({ id: "sample", when: "Loaded" }, ({ request }) => request("shared.sample", {})),
-      on({ id: "verify", when: "Sampled" }, ({ request }) => request("shared.verify", {})),
-      on({ id: "done", when: "Verified" }, ({ stop }) => stop("success")),
-    ],
-  }), { caps, clusters, timeoutMs, action: "shared.load", contract: {
-    scope: "study", limit: 3, proof: "Verified",
-    effects: {
-      "shared.load": { input: {}, outcomes: { Loaded: {} } },
-      "shared.sample": { input: {}, outcomes: { Sampled: {} } },
-      "shared.verify": { input: {}, outcomes: { Verified: {} } },
+  return compileProgram(
+    program({
+      name: "study",
+      initial: {},
+      reducers: [],
+      caps,
+      clusters,
+      rules: [
+        on({ id: "root", when: "program.started" }, ({ request }) => request("shared.load", {})),
+        on({ id: "sample", when: "Loaded" }, ({ request }) => request("shared.sample", {})),
+        on({ id: "verify", when: "Sampled" }, ({ request }) => request("shared.verify", {})),
+        on({ id: "done", when: "Verified" }, ({ stop }) => stop("success")),
+      ],
+    }),
+    {
+      caps,
+      clusters,
+      timeoutMs,
+      action: "shared.load",
+      contract: {
+        scope: "study",
+        limit: 3,
+        proof: "Verified",
+        effects: {
+          "shared.load": { input: {}, outcomes: { Loaded: {} } },
+          "shared.sample": { input: {}, outcomes: { Sampled: {} } },
+          "shared.verify": { input: {}, outcomes: { Verified: {} } },
+        },
+      },
     },
-  } });
+  );
 }
 
 test("a root request uses one root action, leaving both shared borrowers their own allowance", async () => {

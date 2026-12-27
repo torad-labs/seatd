@@ -25,7 +25,10 @@ function ownedInvocation(row: Lifetime, request: Request, deadline: number): Inv
     if (live?.kind !== "pipe-tool") {
       throw new Error("Missing original command owner");
     }
-    return { spec: { run, key: capLaunchKey(row.key, member.id), endpoint: member.endpoint, deadline }, live };
+    return {
+      spec: { run, key: capLaunchKey(row.key, member.id), endpoint: member.endpoint, deadline },
+      live,
+    };
   }
   if (plan.endpoint && row.live && !row.ticket && !request.ticket) {
     return { spec: { run, key: row.key, endpoint: plan.endpoint, deadline }, live: row.live };
@@ -52,22 +55,40 @@ async function interruptInvocation(
   }
   const launch = await inspectEndpoint(root, spec, live, limit);
   const { launchKey, episode, assignment, seat, source, child, generation } = launch;
-  if (!episode || !assignment || !source || child === undefined || generation === undefined) {
+  if (!(episode && assignment && source) || child === undefined || generation === undefined) {
     throw new Error("Missing displaced command fence");
   }
   await verifyAssignment(root, launch, assignment, limit);
   const target = payloadOf(request).id;
   const id = digest(["program.cancel", target]);
-  const { receipt } = await command(root, {
-    op: "action", launchKey, episode, task: assignment,
-    action: {
-      source, sender: seat, expectedGeneration: generation, expectedChild: child,
-      workId: `${assignment.id}:${assignment.attempt}`,
-      class: "ordinary", kind: "program.cancel", id, payload: { target },
+  const { receipt } = await command(
+    root,
+    {
+      op: "action",
+      launchKey,
+      episode,
+      task: assignment,
+      action: {
+        source,
+        sender: seat,
+        expectedGeneration: generation,
+        expectedChild: child,
+        workId: `${assignment.id}:${assignment.attempt}`,
+        class: "ordinary",
+        kind: "program.cancel",
+        id,
+        payload: { target },
+      },
     },
-  }, limit);
-  if (!receipt || receipt.id !== id || receipt.sender !== seat || receipt.generation !== generation ||
-      receipt.outcome === "refused") {
+    limit,
+  );
+  if (
+    !receipt ||
+    receipt.id !== id ||
+    receipt.sender !== seat ||
+    receipt.generation !== generation ||
+    receipt.outcome === "refused"
+  ) {
     throw new Error("Displaced command interruption was not admitted");
   }
 }

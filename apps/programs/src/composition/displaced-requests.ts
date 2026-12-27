@@ -65,7 +65,8 @@ function displaced(entries: readonly Entry[]): Map<string, Displacement> {
       ) {
         // A turn in a different scope is not authority to interrupt the old
         // operation. Only an actual replacement of its owning epoch is.
-        const replaced = input.kind === "keyed" &&
+        const replaced =
+          input.kind === "keyed" &&
           prior.activeScopeId === input.scope &&
           prior.keyedScopes?.[input.scope]?.activeKey !== input.key &&
           entry.cut.keyedScopes?.[input.scope]?.activeKey === input.key;
@@ -79,7 +80,12 @@ function displaced(entries: readonly Entry[]): Map<string, Displacement> {
 async function reconcileRequest(
   ctx: SettlementContext,
   row: Lifetime,
-  { live, request, dispatch, replaced }: { live: NonNullable<Lifetime["live"]>; request: Request; dispatch: number; replaced: boolean },
+  {
+    live,
+    request,
+    dispatch,
+    replaced,
+  }: { live: NonNullable<Lifetime["live"]>; request: Request; dispatch: number; replaced: boolean },
 ): Promise<void> {
   const { run, plan, key } = row;
   const { signal } = ctx.host;

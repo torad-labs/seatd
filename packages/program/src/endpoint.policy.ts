@@ -1,7 +1,6 @@
-import { isControlKind } from "@seatd/protocol/pipe-actions";
 import { checkProgramEnv } from "@seatd/protocol/program-stdio";
 import type { CheckObjective, ConfinementSpec, Endpoint, EndpointTemplate } from "./program.types.ts";
-import { named } from "./requirements.policy.ts";
+import { named, reservedAction } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
 import { bindingRules, checkObservations } from "./signal-profile.policy.ts";
 import { checkStdio, pinStdio } from "./stdio.policy.ts";
@@ -249,7 +248,7 @@ function requireActions(endpoint: Endpoint, objective: CheckObjective, requests:
     }
   }
   for (const action of required) {
-    if (isControlKind(action) || !endpoint.actions.includes(action)) {
+    if (reservedAction(action) || !endpoint.actions.includes(action)) {
       throw new Error(`${endpoint.template.id}: reserved or missing endpoint action ${action}`);
     }
   }

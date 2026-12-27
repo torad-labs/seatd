@@ -332,7 +332,9 @@ export default program({name:"results",initial:{low:false,total:0},effects:{
 ]});`);
   const patch = plan.reducers?.reported?.compute;
   const intent = plan.bank.reported?.intent;
-  if (typeof intent === "string" || intent?.kind !== "match") throw new Error("Expected result guard");
+  if (typeof intent === "string" || intent?.kind !== "match") {
+    throw new Error("Expected result guard");
+  }
   const guard = computed(intent.branches[0]?.guard);
   const state = { total: 7 };
   for (const event of [{ scores: [] }, { scores: [], errors: null }]) {
@@ -345,4 +347,29 @@ export default program({name:"results",initial:{low:false,total:0},effects:{
   expect(evalExpr(guard, zero)).toBe(true);
   expect(evalExpr(computed(patch?.low), zero)).toBe(true);
   expect(evalExpr(computed(patch?.total), zero)).toBe(state.total);
+});
+
+test("a caller-owned action keeps the external name without acquiring a capability", async () => {
+  const source = `
+import { callerAction, on, program, stop } from "@seatd/program";
+const review=callerAction("desk.review",{subject:"string"});
+export default program({name:"external",limit:1,timeoutMs:5000,
+ effects:{"desk.review":{input:review.input,outcomes:{Approved:{}}}},
+ rules:[
+   on({when:"program.started",requests:[review]},start=>review({subject:start.subject})),
+   on({when:"Approved",stops:["success"]},()=>stop("success"))
+ ]});`;
+  const plan = await fixture(source, (path) => buildProgram(path));
+  const request = plan.bank["program.started"]?.intent;
+  expect(request).toMatchObject({
+    kind: "request",
+    action: "desk.review",
+    payload: { subject: { op: "event", path: ["subject"] } },
+  });
+  expect(request).not.toHaveProperty("cap");
+  expect(plan.caps ?? []).toEqual([]);
+  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+  await expect(
+    fixture(source.replace("requests:[review]", "requests:[]"), (path) => buildProgram(path)),
+  ).rejects.toThrow();
 });

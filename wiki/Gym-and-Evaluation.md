@@ -45,13 +45,20 @@ export default program({
 
 Spreading `...trial` carries the scoped initial state, capability substitutions, sealed examiner monitor and required receipts into the host program. Production capability bindings never enter the exercise grants.
 
-## Lessons: native, interactive and evaluate modes
+For a wrapped participant, set `mode: "interactive"` alongside `limits: { turns: 6, duration: "2m" }` to use the world's `reset` and `apply` protocol. Limits alone do not give an ordinary action named `apply` interactive semantics. A world-only `episode` defaults to interactive mode; use `mode: "native"` for a single `episode` action.
+
+Declare `goalAlreadyMet: "boolean"` on reset success. After injecting the task, the world must report `goalAlreadyMet: false` and nonempty strings for `epoch` and `observationVersion`. Each `apply` uses the current pair and returns the same epoch, a previously unused nonempty version and a boolean `terminal`. A nonterminal result at the turn limit is incomplete, not a scored loss.
+
+## Lessons: native, interactive, collect and evaluate modes
 
 `lesson(name, { mode, environment, trials, views, capture, labels })` builds a complete `LessonPlan` (`source`, `objective` and `batch` manifest):
 
 - **`"native"`** — Dispatches one `episode` request per trial slot and settles on the verified `closed` outcome.
 - **`"interactive"`** — Drives a multi-step `reset` → `ready` → `step` → `advanced` … → `closed` loop, pinning every `step` to the exact `epoch` and `observationVersion` returned by the world.
+- **`"collect"`** — Uses the interactive loop to collect observations.
 - **`"evaluate"`** — Uses the same world and sealed examiner for benchmark runs while mechanically rejecting any `view` with `purpose: "training"`, preventing evaluation trials from leaking into training stores.
+
+In non-native lessons and `interactive(recipe)`, `ready` must report the same eligible reset baseline. Each `step` uses the latest pair. Both `advanced` and `closed` must return the reset epoch and a new, nonempty `observationVersion`. Reusing an earlier version or changing epochs invalidates the observation.
 
 ## Settling trials and replacements
 

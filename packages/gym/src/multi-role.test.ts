@@ -12,7 +12,7 @@ import {
 } from "./_lesson.ts";
 import { capture, environment, lesson, trials } from "./gym.ts";
 
-test("four-role environment lowers to unified ProgramPlan v2 with K3 world, shared service, and sealed examiner", () => {
+test("four-role environment lowers to unified ProgramPlan with K3 world, shared service, and sealed examiner", () => {
   const env = makeFourRoleEnvironment();
   expect(env.cluster.drainOrder.at(-1)).toBe("practice-world");
   expect(env.routes).toContainEqual({ action: "certify", forbid: true });

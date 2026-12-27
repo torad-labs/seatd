@@ -147,6 +147,20 @@ test("sibling rules borrow one service without consuming each other's action bud
     "parent",
     "second",
   ]);
+  const enclosing = cluster("enclosing", {
+    seats: {},
+    clusters: [second],
+    budget: { maxActions: 2, maxWallMs: longestWallMs },
+    rules: [on({ id: "parent-load", when: "program.started" }, ({ request }) => request("shared.load", {}))],
+  });
+  const delegated = compile("program", enclosing);
+  expect(clustersForAction(delegated, "shared.load", "parent-load").map((unit) => unit.name)).toEqual([
+    "enclosing",
+  ]);
+  expect(clustersForAction(delegated, "shared.store", "publish").map((unit) => unit.name)).toEqual([
+    "enclosing",
+    "second",
+  ]);
   const siblings = compile("program", program({ name: "sibling", clusters: [second, first], rules: [] }));
   expect(siblings.objective.timeoutMs).toBe(longestWallMs);
 });

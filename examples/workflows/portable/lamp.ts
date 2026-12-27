@@ -1,11 +1,12 @@
 import { compose, fragment } from "@seatd/program/fragments";
-import { on, port, program, reduce, type Source, stop } from "@seatd/program";
+import { callerAction, on, port, program, reduce, type Source, stop } from "@seatd/program";
 
 const meter = {
   input: { lamp: "string" },
   outcomes: { measured: { lit: "boolean" } },
 } as const;
 
+const inspect = callerAction("inspect",meter.input);
 const measured = port<{ lit: boolean }>("measured", meter.outcomes.measured);
 
 // A measurement reports a fact. Only the caller decides whether darkness is acceptable.
@@ -14,13 +15,7 @@ const lamp = program({
   initial: { lamp: "" },
   reducers: [reduce("program.started", (_, start) => ({ lamp: start.subject }))],
   rules: [
-    {
-      id: "sample",
-      when: "program.started",
-      reads: ["lamp"],
-      requests: ["inspect"],
-      intent: { kind: "request", action: "inspect", reads: { lamp: "lamp" } },
-    },
+    on<unknown,{lamp:string}>({id:"sample",when:"program.started",reads:["lamp"],requests:[inspect]},(_,ctx)=>inspect({lamp:ctx.state.lamp})),
   ],
 });
 
