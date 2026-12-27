@@ -103,20 +103,20 @@ describe("the SQLite episode label in a database an older seatd wrote", () => {
       // A seatd.db as the seatd before migration 5 left it: a labeled episode that ended, and one
       // still open when that daemon stopped.
       writeOlderDatabase(path, SCHEMA_BEFORE_LABEL_INDEX, [
-        { seat: "eli-1", label: "ep-ended", isEnded: true },
-        { seat: "eli-2", label: "ep-open", isEnded: false },
+        { seat: "lab-1", label: "ep-ended", isEnded: true },
+        { seat: "lab-2", label: "ep-open", isEnded: false },
       ]);
 
       using seatd = openSeatdDatabase({ path });
       const episodes = openEpisodes(seatd.database);
 
       expect(episodes.hasLabel("ep-ended")).toBe(false);
-      expect(() => episodes.open(labeledEpisode("eli-1", "ep-ended"))).not.toThrow();
+      expect(() => episodes.open(labeledEpisode("lab-1", "ep-ended"))).not.toThrow();
       expect(episodes.hasLabel("ep-open")).toBe(true);
-      expect(() => episodes.open(labeledEpisode("eli-3", "ep-open"))).toThrow();
+      expect(() => episodes.open(labeledEpisode("lab-3", "ep-open"))).toThrow();
       expect(episodes.listOpen().map((open) => `${open.seat}: ${open.label}`)).toEqual([
-        "eli-2: ep-open",
-        "eli-1: ep-ended",
+        "lab-2: ep-open",
+        "lab-1: ep-ended",
       ]);
     } finally {
       removeOwnDatabase(path);
@@ -127,13 +127,13 @@ describe("the SQLite episode label in a database an older seatd wrote", () => {
     const path = ownDatabasePath("sqlite-episodes");
     try {
       writeOlderDatabase(path, SCHEMA_BEFORE_LABELS_COLUMN, [
-        { seat: "eli-1", label: "ep-old", isEnded: true },
+        { seat: "lab-1", label: "ep-old", isEnded: true },
       ]);
 
       using seatd = openSeatdDatabase({ path });
       const episodes = openEpisodes(seatd.database);
       const fresh = episodes.open({
-        ...labeledEpisode("eli-2", "ep-new"),
+        ...labeledEpisode("lab-2", "ep-new"),
         labels: { episodeLabel: "ep-new", run: "r-1" },
       });
 

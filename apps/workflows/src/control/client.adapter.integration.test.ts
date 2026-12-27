@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { on, program } from "@seatd/workflow/program";
 import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
@@ -8,9 +9,13 @@ import { client } from "./client.adapter.ts";
 import { exchange } from "./socket.adapter.ts";
 import { MAX_PLAN_BYTES } from "./workflow-frames.policy.ts";
 
+function echo(request: JsonValue): Promise<JsonValue> {
+  return Promise.resolve(request);
+}
+
 test("attaching sends the child as a plan, separate from starting it or inspecting its own links", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const file = `${dir.path}/child.json`;
   const child = { version: 3, objective: { name: "lint" } };
@@ -32,7 +37,7 @@ test("attaching sends the child as a plan, separate from starting it or inspecti
 
 test("handoff uses the successor credential only for readiness, activation and later triggers", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const role = "builder";
   const token = "b".repeat(HOST_TOKEN.length);
   await Bun.write(`${dir.path}/${role}.token`, token);
@@ -119,7 +124,7 @@ test("a plan no run would take does not pass a check, which says how large it is
 
 test("the program socket receives the selected slot and the exact abandoned run", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const selected = [...root, "--slot", "0"];
   const slot = { id: "lot", slotId: "0" };
@@ -154,7 +159,7 @@ test("the program socket receives the selected slot and the exact abandoned run"
 
 test("the host grants a reader on one run, annotates an operation and revokes that revision", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const id = "release";
   const host = { id, token: HOST_TOKEN };
@@ -180,7 +185,7 @@ test("the host grants a reader on one run, annotates an operation and revokes th
 
 test("reading, acknowledging and choosing use the caller's credential outside the selection", async () => {
   using dir = replayDirectory();
-  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {}, (request) => Promise.resolve(request));
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
   const root = ["--root", dir.path];
   const role = "audit";
   const token = "a".repeat(HOST_TOKEN.length);

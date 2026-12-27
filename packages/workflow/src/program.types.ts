@@ -1,1 +1,124 @@
-export * from "@seatd/program";
+import {
+  attach as programAttach,
+  awakeable as programAwakeable,
+  cap as programCap,
+  choose as programChoose,
+  cluster as programCluster,
+  emit as programEmit,
+  exits as programExits,
+  movePort as programMovePort,
+  on as programOn,
+  port as programPort,
+  program as programProgram,
+  reduce as programReduce,
+  scope as programScope,
+  spec as programSpec,
+  stop as programStop,
+} from "@seatd/program";
+
+const exits: typeof programExits = programExits;
+const on: typeof programOn = programOn;
+const program: typeof programProgram = programProgram;
+const reduce: typeof programReduce = programReduce;
+const spec: typeof programSpec = programSpec;
+const cap: typeof programCap = programCap;
+const port: typeof programPort = programPort;
+const scope: typeof programScope = programScope;
+const attach: typeof programAttach = programAttach;
+const awakeable: typeof programAwakeable = programAwakeable;
+const choose: typeof programChoose = programChoose;
+const emit: typeof programEmit = programEmit;
+const movePort: typeof programMovePort = programMovePort;
+const stop: typeof programStop = programStop;
+const cluster: typeof programCluster = programCluster;
+
+export type {
+  Action,
+  AttachIntent,
+  AwakeableIntent,
+  AwakeableOptions,
+  BinaryChoice,
+  Binding,
+  BindingMode,
+  Capability,
+  CapabilityKind,
+  CheckObjective,
+  Choice,
+  CleanupIntent,
+  ClusterBudget,
+  ClusterSpec,
+  ClusterWire,
+  ConfinementSpec,
+  Contract,
+  Controller,
+  ControllerIntent,
+  Criterion,
+  Duty,
+  Effect,
+  EmitIntent,
+  EmitOptions,
+  Endpoint,
+  EndpointCapability,
+  EndpointCatalog,
+  EndpointTemplate,
+  EventName,
+  EvidencePort,
+  Exit,
+  Expr,
+  Extension,
+  ExtensionPort,
+  FieldSchema,
+  Fields,
+  GuardedBranch,
+  Handles,
+  KeyedScopeSpec,
+  MatchIntent,
+  MenuChoice,
+  MenuChoiceOptions,
+  MonitorRuntimeState,
+  MonitorStateKind,
+  MonitorStateSpec,
+  MonitorTransition,
+  Operations,
+  Outcome,
+  Policy,
+  PolicyMode,
+  Port,
+  ProgramData,
+  ProgramPlan,
+  ReactionPlan,
+  RealmPolicy,
+  Reducer,
+  RequestIntent,
+  RequestOptions,
+  Route,
+  Scalar,
+  SchemaNode,
+  SchemaRegistry,
+  ScopeSpec,
+  ServiceCapability,
+  Shape,
+  Source,
+  SpecMonitor,
+  StateValue,
+  StopIntent,
+  StreamCapability,
+  Subscription,
+} from "@seatd/program";
+export {
+  attach,
+  awakeable,
+  cap,
+  choose,
+  cluster,
+  emit,
+  exits,
+  movePort,
+  on,
+  port,
+  program,
+  reduce,
+  scope,
+  spec,
+  stop,
+};

@@ -2,16 +2,17 @@ import { compose, type Fragment, fragment } from "@seatd/program/fragments";
 import {
   type Binding,
   type CleanupIntent,
-  type ControllerIntent,
+  type Fields,
   type Port,
   port,
   type Reducer,
+  type Route,
   type Shape,
   type Source,
 } from "@seatd/program/program";
-import { bindRule, type Handle, type Rule, type Scope, substitution } from "./binding.ts";
+import { activeBindings, bindRule, type Handle, type Rule, type Scope, substitution } from "./binding.ts";
 import { capture } from "./dialect.ts";
-import { type GradingSuite, grading, project } from "./grading.ts";
+import { type Assessment, type GradingSuite, grading, project } from "./grading.ts";
 import type { CaptureClass, CaptureSpec } from "./gym.types.ts";
 import { isPositive, isPresent } from "./roles.ts";
 
@@ -36,20 +37,61 @@ interface ExerciseConfig<T = unknown> extends Common {
   readonly limits?: Limits;
 }
 
-const milliseconds = new Map([["ms", 1], ["s", 1000], ["m", 60_000], ["h", 3_600_000]]);
+interface Budget {
+  timeoutMs: number;
+  limit: number;
+}
 
-function budget(limits: Limits) {
-  const match = /^([1-9]\d*)(ms|s|m|h)$/u.exec(limits.duration);
-  const timeoutMs = Number(match?.[1]) * (milliseconds.get(match?.[2] ?? "") ?? 0);
-  if (!isPositive(timeoutMs) || !isPositive(limits.turns)) {
+interface Grants {
+  allowed: Map<string, string>;
+  caps: Binding[];
+}
+
+interface Trial<T = unknown> extends Pick<Assessment, "graded" | "incomplete"> {
+  open: Port<T>;
+  caps: Binding[];
+  specs: Assessment["monitor"][];
+  capture?: CaptureSpec;
+}
+
+interface Expansion<T> extends Trial<T>, Grants {
+  gradingRules: Rule[];
+  routes: Route[];
+  sealed: Set<string>;
+}
+
+interface Exercise<T = unknown> extends Trial<T>, Partial<Budget> {
+  initial: Fields;
+  rules: (Rule | Reducer)[];
+}
+
+const SECOND = 1000;
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const milliseconds = new Map([
+  ["ms", 1],
+  ["s", SECOND],
+  ["m", MINUTE],
+  ["h", HOUR],
+]);
+const durationPattern = /^(?<amount>[1-9]\d*)(?<unit>ms|s|m|h)$/u;
+
+function budget(limits: Limits): Budget {
+  const groups = durationPattern.exec(limits.duration)?.groups;
+  const timeoutMs = Number(groups?.amount) * (milliseconds.get(groups?.unit ?? "") ?? 0);
+  if (!(isPositive(timeoutMs) && isPositive(limits.turns))) {
     throw new Error("Expected positive turn and duration bounds");
   }
   return { timeoutMs, limit: limits.turns + 2 };
 }
 
-function bindings(config: Common, production: readonly Handle[]) {
+function bindings(config: Common, production: readonly Handle[]): Grants {
   const { world, builder, services = [], labels } = config;
-  const grants = [world, ...(builder ? [builder] : []), ...services];
+  const grants = [world];
+  if (builder) {
+    grants.push(builder);
+  }
+  grants.push(...services);
   const allowed = new Map<string, string>();
   const reserved = new Set(production.map((binding) => binding.id));
   const caps: Binding[] = [];
@@ -69,40 +111,10 @@ function bindings(config: Common, production: readonly Handle[]) {
   return { allowed, caps };
 }
 
-function requested(intent: ControllerIntent, used: Set<string>): void {
-  if (intent.kind === "request") {
-    used.add(intent.action);
-  } else if (intent.kind === "match") {
-    for (const branch of intent.branches) {
-      requested(branch.intent, used);
-    }
-  } else if (intent.kind === "choose") {
-    const options = "options" in intent ? Object.values(intent.options) : [intent.yes, intent.no];
-    for (const option of options) {
-      requested(option, used);
-    }
-  } else if (intent.kind === "awakeable") {
-    requested(intent.onExpire, used);
-  }
-}
-
-/** Only ordinary requests have subscriptions. A cleanup is a finalizer, not another episode. */
-function activeBindings(caps: readonly Binding[], rules: readonly (Rule | Reducer)[]): Binding[] {
-  const used = new Set<string>();
-  for (const rule of rules) {
-    if ("intent" in rule) {
-      requested(rule.intent, used);
-    }
-  }
-  return caps.map((binding) => {
-    const operations = Object.entries(binding.operations).filter(([key]) => used.has(`${binding.id}.${key}`));
-    return { ...binding, operations: Object.fromEntries(operations) };
-  });
-}
-
 function cleanup(world: Handle, input: Port): readonly CleanupIntent[] {
-  const operation = world.operations.cleanup;
-  if (!operation) {
+  const operations: Partial<typeof world.operations> = world.operations;
+  const { cleanup: operation } = operations;
+  if (operation === undefined) {
     return [];
   }
   for (const field of Object.keys(operation.input)) {
@@ -113,19 +125,33 @@ function cleanup(world: Handle, input: Port): readonly CleanupIntent[] {
   return [{ action: `${world.id}.cleanup`, cap: world.id, payload: project(operation.input) }];
 }
 
-function expansion<T>(name: string, config: Common, options: {
-  readonly input: Port<T>;
-  readonly result: Port;
-  readonly production: readonly Handle[];
-}) {
+function expansion<T>(
+  name: string,
+  config: Common,
+  options: {
+    readonly input: Port<T>;
+    readonly result: Port;
+    readonly production: readonly Handle[];
+  },
+): Expansion<T> {
   const { input, result, production } = options;
   const open = port<T>(`${name}.open`, input.schema);
   const { allowed, caps } = bindings(config, production);
   const assessment = grading(name, open, result, config.labels);
   const { graded, incomplete, monitor } = assessment;
   const { verified, missing } = config.labels;
-  const sealed = new Set([open.name, graded.name, incomplete.name, verified.name, missing.name, "program.started"]);
-  const captureSpec = config.capture;
+  const sealed = new Set([
+    open.name,
+    graded.name,
+    incomplete.name,
+    verified.name,
+    missing.name,
+    "program.started",
+  ]);
+  let captureSpec = config.capture;
+  if (captureSpec && !("classes" in captureSpec)) {
+    captureSpec = capture(captureSpec);
+  }
   const routes = substitution(production, config.world);
   return {
     open,
@@ -137,7 +163,7 @@ function expansion<T>(name: string, config: Common, options: {
     routes,
     allowed,
     sealed,
-    ...(captureSpec && { capture: "classes" in captureSpec ? captureSpec : capture(captureSpec) }),
+    ...(captureSpec && { capture: captureSpec }),
   };
 }
 
@@ -180,9 +206,14 @@ function scopedRules(source: Source, scope: Scope): (Rule | Reducer)[] {
   return [...rules, ...reducers];
 }
 
-function exercise<T>(name: string, config: ExerciseConfig<T>) {
+function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const { result, input, replaces } = config;
-  const production = "id" in replaces ? [replaces] : replaces;
+  let production: readonly Handle[];
+  if ("id" in replaces) {
+    production = [replaces];
+  } else {
+    production = replaces;
+  }
   if (!isPresent(name) || production.length === 0 || input.name === result.name) {
     throw new Error("Expected a named exercise with distinct ports and production bindings");
   }
@@ -213,7 +244,12 @@ function exercise<T>(name: string, config: ExerciseConfig<T>) {
     when: trial.open.name,
     emits: [entry],
     ports: { [entry]: input.schema },
-    intent: { kind: "emit", port: entry, payload: project(input.schema), ...(onExit.length > 0 && { onExit }) },
+    intent: {
+      kind: "emit",
+      port: entry,
+      payload: project(input.schema),
+      ...(onExit.length > 0 && { onExit }),
+    },
   };
   const bound = scopedRules(
     { ...scoped, ...(participant.emits && { emits: participant.emits }) },
@@ -229,5 +265,5 @@ function exercise<T>(name: string, config: ExerciseConfig<T>) {
   };
 }
 
-export type { Common, ExerciseConfig, GradingSuite, Limits };
-export { activeBindings, budget, cleanup, exercise, expansion };
+export type { Budget, Common, Exercise, ExerciseConfig, Limits };
+export { budget, cleanup, exercise, expansion };

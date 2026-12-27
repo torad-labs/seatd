@@ -38,14 +38,14 @@ test("process identity stands alone; a reachable socket publishes the protocol a
   const identity = { procStart: "32713329", pidDomain: "boot-1" };
   const anonymous = { procStart: undefined, pidDomain: undefined };
   const socket = { messagingSocketPath: SOCKET, peerProtocol: 1 };
-  const named = { name: " qgre-lead ", since: NAMED_AT };
+  const named = { name: " demo-lead ", since: NAMED_AT };
   const records = [
     ["socket", { ...identity, socketPath: SOCKET }, { ...identity, ...socket }],
     ["no socket", { ...identity, socketPath: undefined }, identity],
     [
       "named socket",
       { ...anonymous, socketPath: SOCKET, named },
-      { ...socket, name: "qgre-lead", nameSince: NAMED_AT },
+      { ...socket, name: "demo-lead", nameSince: NAMED_AT },
     ],
     ["name with no socket", { ...anonymous, socketPath: undefined, named }, {}],
     ["missing name", { ...anonymous, socketPath: SOCKET, named: { ...named, name: undefined } }, socket],

@@ -38,6 +38,7 @@ import { finishRecordedDone } from "./seat-done.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 import { serverAwaitingBlocks } from "./server-awaiting-blocks.ts";
 import { daemonSeatsOf, featurePortsOf, hostTokenOf } from "./server-bridges.ts";
+import { programExtensions, type ServerPrograms, serverWithPrograms } from "./server-programs.ts";
 import { workspaceServiceOf } from "./workspaces.ts";
 
 /**
@@ -194,10 +195,7 @@ export function signalsOf(given: ShutdownSignals | undefined, stack: AsyncDispos
 
 /** What the server is built from. */
 export interface ServerWiringDeps {
-  readonly programs?: {
-    wrap(wire: Bun.SocketHandler<undefined>): Bun.SocketHandler<undefined>;
-    prepare(): Promise<Disposable & { start(): Disposable }>;
-  } | undefined;
+  readonly programs?: ServerPrograms | undefined;
   /** The live harness profiles, and the longest name a new seat may have under the root (its inbox socket). */
   readonly config: Pick<DaemonConfig, "harnesses" | "seatLimits">;
   readonly base: RootBase;
@@ -258,54 +256,16 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
     listener: createUnixSocketListener({ seal: sealSocketFile, inspect, wrap: deps.programs?.wrap }),
     features: {
       ...features,
-      extensions: deps.programs
-        ? [...features.extensions, { capabilities: ["program-control-v1"], verbs: new Map() }]
-        : features.extensions,
+      extensions: programExtensions(features.extensions, deps.programs),
       launchControl: launchControlOf(base),
     },
     clock: base.clock,
     logger: base.logger,
   });
   const lease = createHeldLease(base.host.lease, stack);
-  const runtime = new DisposableStack();
-  let prepared: { start(): Disposable } | undefined;
-  deferStep(stack, "the program host", async (): Promise<void> => runtime.dispose());
-  deferStep(stack, "the server", async (): Promise<void> => {
-    await server.close();
-  });
   return {
     lease,
-    server: {
-      ...server,
-      async listen(path: AbsolutePath) {
-        const bound = await server.listen(path);
-        if (bound.ok && deps.programs) {
-          try {
-            prepared = runtime.use(await deps.programs.prepare());
-          } catch (error) {
-            await server.close();
-            return { ok: false as const, error: { reason: String(error) } };
-          }
-        }
-        return bound;
-      },
-      startPrograms(): void {
-        if (prepared) {
-          runtime.use(prepared.start());
-        }
-      },
-      refuseVerbs(): void {
-        runtime.dispose();
-        server.refuseVerbs();
-      },
-      closeAdmission(): void {
-        runtime.dispose();
-        for (const extension of features.extensions) {
-          extension.shutdown?.();
-        }
-        server.closeAdmission();
-      },
-    },
+    server: serverWithPrograms(server, deps.programs, { extensions: features.extensions, stack }),
   };
 }
 

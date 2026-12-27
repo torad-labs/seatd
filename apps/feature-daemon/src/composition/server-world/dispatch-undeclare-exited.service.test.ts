@@ -13,7 +13,7 @@ import {
 
 /*
  * A seat that exits on its own stays in `list`, among the newest natural exits, so a person can see how it ended. An
- * undeclare is its owner saying the seat is gone (19-contracts.md section 3.2): qgre's qgre-main-cloudrift-image exited
+ * undeclare is its owner saying the seat is gone (19-contracts.md section 3.2): demo's demo-main-cloudrift-image exited
  * 0, its lead undeclared and stopped it, and `list` still showed it exited 0 with no way to clear it.
  */
 

@@ -166,7 +166,7 @@ describe("systemd group slices: reading a running slice", () => {
     await cgroupHolding(stand, {
       files: USE_FILES,
       scopes: [
-        "seatd-spawn-eli-0000000a.scope",
+        "seatd-spawn-lab-0000000a.scope",
         "app-seatd-space-programs.slice/seatd-spawn-builder-0000000b.scope",
         "app-seatd-space-programs.slice/app-seatd-space-programs-deep.slice/seatd-spawn-0000000c.scope",
         "app-seatd-space-programs.slice/run-u12.scope",
@@ -191,7 +191,7 @@ describe("systemd group slices: reading a running slice", () => {
     expect<readonly { readonly scope: string; readonly group: string }[]>(sortedScopes(read)).toEqual([
       { scope: "seatd-spawn-0000000c.scope", group: "space-programs-deep" },
       { scope: "seatd-spawn-builder-0000000b.scope", group: "space-programs" },
-      { scope: "seatd-spawn-eli-0000000a.scope", group: "space" },
+      { scope: "seatd-spawn-lab-0000000a.scope", group: "space" },
     ]);
     expect(await stand.asked()).toEqual([SHOW_ARGUMENTS]);
   });

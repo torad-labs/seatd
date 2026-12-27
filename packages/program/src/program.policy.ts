@@ -1,4 +1,3 @@
-import { sameShape } from "./schema-match.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
@@ -23,7 +22,6 @@ import {
   record,
   validatePatch,
 } from "./program-checks.policy.ts";
-import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./schema-v2.policy.ts";
 import {
   checkEmitAcyclicity,
   collectActions,
@@ -31,60 +29,7 @@ import {
   validateClusters,
   validateScopes,
 } from "./scopes.policy.ts";
-
-function registerPorts(
-  ports: Readonly<Record<string, Shape>> | undefined,
-  events: Map<string, Shape>,
-  options: { readonly kind: string; readonly registry: SchemaRegistry },
-): void {
-  if (ports === undefined) {
-    return;
-  }
-  record(ports);
-  for (const [port, shape] of Object.entries(ports)) {
-    if (events.has(port) || port.startsWith("check.")) {
-      throw new Error(`${port}: ambiguous or reserved ${options.kind} port`);
-    }
-    validateShape(shape, options.registry);
-    events.set(port, shape);
-  }
-}
-
-function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
-  const { scope, effects, proof, limit, emits, awakeables } = spec;
-  name(scope);
-  name(proof);
-  record(effects);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
-    throw new Error("Expected finite request budget");
-  }
-  const registry = validateSchemaRegistry({ ...spec.schemas, ...extraSchemas });
-  const events = new Map<string, Shape>([["program.started", { subject: "string" }]]);
-  for (const [action, effect] of Object.entries(effects)) {
-    validateShape(effect.input, registry);
-    record(effect.outcomes);
-    if (Object.keys(effect.outcomes).length === 0) {
-      throw new Error(`${action}: no outcomes`);
-    }
-    for (const [event, shape] of Object.entries(effect.outcomes)) {
-      const previous = events.get(event);
-      if (
-        (previous && (event === "program.started" || event === proof || !sameShape(previous, shape))) ||
-        event.startsWith("check.")
-      ) {
-        throw new Error(`${action}: ambiguous or reserved outcome ${event}`);
-      }
-      validateShape(shape, registry);
-      events.set(event, shape);
-    }
-  }
-  registerPorts(emits, events, { kind: "emit", registry });
-  registerPorts(awakeables, events, { kind: "awakeable", registry });
-  if (!events.has(proof) || proof === "program.started") {
-    throw new Error("Expected an independently produced proof");
-  }
-  return events;
-}
+import { vocabulary } from "./vocabulary.policy.ts";
 
 function bind<T extends { id: string; when: string }>(
   rules: readonly T[],
@@ -227,8 +172,9 @@ function buildTables(
       throw new Error(`${source.name} → ${event}: missing resolution`);
     }
     for (const key of rule.reads ?? []) {
-      if (!Object.hasOwn(source.initial, key))
-        throw new Error(rule.id + ": undeclared or sealed state read " + key);
+      if (!Object.hasOwn(source.initial, key)) {
+        throw new Error(`${rule.id}: undeclared or sealed state read ${key}`);
+      }
     }
     const reducer = patches.get(event);
     validatePatch(reducer, source.initial, { fields, id: rule.id });
@@ -300,4 +246,4 @@ function indexProgram(
 }
 
 export type { Indexes };
-export { indexProgram, vocabulary };
+export { indexProgram };

@@ -76,7 +76,7 @@ async function arriveEach(world: SeatWorld, left: number): Promise<void> {
 describe("the quiesce", () => {
   test("answers a held caller quiesced at once, keeps nothing for it, and answers every caller after it quiesced though a slot opens", async () => {
     const world = createSeatWorld({ maxSeats: 1 });
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const timersBefore = world.clock.pendingTimers;
     const held = await holdOne(world);
     world.seats.endWaits();
@@ -118,7 +118,7 @@ describe("a question to the host", () => {
 
   test("is asked when a seat ends while the survivor set is unknown, so the slot it frees is found at once", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     // The daemon's scan and the caller's own both fail, so the caller is held with the survivor set unknown.
     world.scopes.failNextScans(2);
     await world.seats.scanForeignScopes();
@@ -132,7 +132,7 @@ describe("a question to the host", () => {
   test("is asked once for two hundred callers arriving within one period, not once for each", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
     world.scopes.seedSurvivor(OLD_SCOPE);
-    await world.spawned(spawnRequest("eli-1"));
+    await world.spawned(spawnRequest("lab-1"));
     const before = { ...world.scopes.asked };
     await arriveEach(world, ARRIVALS);
     expect({
@@ -145,7 +145,7 @@ describe("a question to the host", () => {
 describe("a question to the host while a scan another path began is in flight", () => {
   test("that does not need a scan already in flight does not wait on it, and adds no further ask", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
-    await world.spawned(spawnRequest("eli-1"));
+    await world.spawned(spawnRequest("lab-1"));
     await world.seats.scanForeignScopes();
     const held = await holdOne(world);
     // A scan another path started is out, though nothing the host could say about it frees a slot.
@@ -167,7 +167,7 @@ describe("a question to the host while a scan another path began is in flight", 
     await world.seats.scanForeignScopes();
     // A spawn refused at the ceiling scans, and its slow answer lists the survivor as it runs.
     const scan = world.scopes.holdNextScan();
-    const refused = world.seats.spawn(spawnRequest("eli-1"));
+    const refused = world.seats.spawn(spawnRequest("lab-1"));
     await until(() => world.scopes.asked.scans === 2);
     const arriving = startWait(world);
     await settle();

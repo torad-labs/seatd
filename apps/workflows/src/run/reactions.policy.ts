@@ -6,7 +6,7 @@ import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
-import { idleWindow } from "./program-status.policy.ts";
+import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
@@ -33,10 +33,10 @@ function verifyTicket({ ticket, plan }: Admission): void {
 
 function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState> | undefined {
   const keyedEntries = (plan.scopes ?? []).filter((entry) => entry.kind === "keyed");
-  if (keyedEntries.length === 0) {
-    return undefined;
+  if (keyedEntries.length > 0) {
+    return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
   }
-  return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
+  return undefined;
 }
 
 function initial(admission: Admission, at: number): Cut {
@@ -77,19 +77,13 @@ function initial(admission: Admission, at: number): Cut {
     state: {},
   };
   if (requires?.length) {
-    return idleWindow({ ...base, phase: "waiting", frontier: { ports: requires, mailbox: [], consumed: [] } });
+    return idleWindow({
+      ...base,
+      phase: "waiting",
+      frontier: { ports: requires, mailbox: [], consumed: [] },
+    });
   }
   return base;
-}
-
-function terminal(event: string): "uncertain" | "expired" | "failure" {
-  if (event === "check.unknown") {
-    return "uncertain";
-  }
-  if (event === "check.expired") {
-    return "expired";
-  }
-  return "failure";
 }
 
 function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; at: number }): Cut {
@@ -258,12 +252,7 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
 
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
-  const resuming =
-    before.deadline === Number.MAX_SAFE_INTEGER &&
-    (before.mode === "service" || before.mode === "attended") &&
-    step.input.kind !== "invalidate";
-  const current = resuming ? { ...before, deadline: step.at + admission.objective.timeoutMs } : before;
-  return idleWindow(transition(admission, current, step));
+  return idleWindow(transition(admission, resumeWindow(admission, before, step), step));
 }
 
 function transition(admission: Admission, before: Cut, step: StepOptions): Cut {

@@ -1,5 +1,5 @@
-import type { Fields } from "@seatd/program/reactions";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import type { Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
@@ -26,15 +26,10 @@ function parsePayload(raw: string): ParsedRequestPayload {
   if (!isJsonObjectValue(parsed)) {
     return {};
   }
-  let subject: string | undefined;
-  if (typeof parsed.subject === "string") {
-    ({ subject } = parsed);
-  }
-  let args: Readonly<Record<string, unknown>> | undefined;
-  if (isJsonObjectValue(parsed.arguments)) {
-    args = parsed.arguments;
-  }
-  return { ...(subject !== undefined && { subject }), ...(args !== undefined && { arguments: args }) };
+  return {
+    ...(typeof parsed.subject === "string" && { subject: parsed.subject }),
+    ...(isJsonObjectValue(parsed.arguments) && { arguments: parsed.arguments }),
+  };
 }
 
 function optionalString(record: Readonly<Record<string, unknown>>, key: string): string | undefined {
@@ -86,15 +81,11 @@ async function runLogOutput(
       throw new Error(`Terminal logOutput path outside workspace confinement: ${rawPath}`);
     }
   }
-  let maxBytes: number | undefined;
-  if (typeof args.maxBytes === "number") {
-    ({ maxBytes } = args);
-  }
   const reply = await client.call("logOutput", {
     args: {
       seat: live.seat,
       ...(canonicalPath !== undefined && { path: canonicalPath }),
-      ...(maxBytes !== undefined && { maxBytes }),
+      ...(typeof args.maxBytes === "number" && { maxBytes: args.maxBytes }),
     },
     read: readLogOutputResult,
   });
@@ -187,7 +178,13 @@ async function waitForTerminalExit(
   return await poll();
 }
 
-function outcomeForExitCode(exitCode: number | undefined): "terminal.ok" | "terminal.failed" {
+function recordExit(
+  fields: Record<string, Fields[string]>,
+  exitCode: number | undefined,
+): "terminal.ok" | "terminal.failed" {
+  if (exitCode !== undefined) {
+    fields.exitCode = exitCode;
+  }
   if (exitCode === 0) {
     return "terminal.ok";
   }
@@ -203,14 +200,12 @@ async function runLifecycleVerb(
   if (bare === "waitExit") {
     const exited = await waitForTerminalExit(client, live, limit);
     fields.state = exited.state;
-    if (exited.exitCode !== undefined) {
-      fields.exitCode = exited.exitCode;
-    }
+    const outcome = recordExit(fields, exited.exitCode);
     const final = await client.readScreen(live.seat);
     if (final.ok && "frame" in final.value) {
       fields.screen = final.value.frame.slice(-SCREEN_PREVIEW_LIMIT);
     }
-    return outcomeForExitCode(exited.exitCode);
+    return outcome;
   }
   if (bare === "result") {
     const seatResult = await client.result({ seat: live.seat, episode: live.episode });
@@ -221,11 +216,7 @@ async function runLifecycleVerb(
     if (seatResult.value.state !== "exited") {
       return "terminal.ok";
     }
-    const exitCode = seatResult.value.end?.exitCode;
-    if (exitCode !== undefined) {
-      fields.exitCode = exitCode;
-    }
-    return outcomeForExitCode(exitCode);
+    return recordExit(fields, seatResult.value.end?.exitCode);
   }
   if (bare === "kill" || bare === "stop" || bare === "close") {
     const killed = await client.call("killEpisode", {
@@ -273,7 +264,7 @@ async function runTerminalVerb(
     await runInspectScreen(client, live, { args, limit, fields });
     return "terminal.ok";
   }
-  const lifecycleOutcome = await runLifecycleVerb(client, live, { bare, limit, fields });
+  const lifecycleOutcome = await runLifecycleVerb(client, live, options);
   if (lifecycleOutcome !== undefined) {
     return lifecycleOutcome;
   }

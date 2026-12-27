@@ -4,11 +4,18 @@ type Policy = NonNullable<CheckObjective["realmPolicy"]>;
 type Grant = Policy["grants"][number];
 
 function covers(held: Grant, requested: Grant): boolean {
-  if (held.target !== requested.target || (held.partition !== undefined && held.partition !== requested.partition)) {
+  if (
+    held.target !== requested.target ||
+    (held.partition !== undefined && held.partition !== requested.partition)
+  ) {
     return false;
   }
-  return held.mode === requested.mode || requested.mode === "observe" || held.mode === "admin" ||
-    (held.mode === "exclusive" && requested.mode !== "admin");
+  return (
+    held.mode === requested.mode ||
+    requested.mode === "observe" ||
+    held.mode === "admin" ||
+    (held.mode === "exclusive" && requested.mode !== "admin")
+  );
 }
 
 function requireSubset(request: Policy | undefined, ceiling: Policy | undefined, port: string): void {
@@ -37,7 +44,11 @@ function checkMemberGrants(plan: ReactionPlan): void {
   }
 }
 
-function checkChildGrants(parent: CheckObjective, port: { readonly id: string; readonly realmPolicy?: Policy }, plan: ReactionPlan): void {
+function checkChildGrants(
+  parent: CheckObjective,
+  port: { readonly id: string; readonly realmPolicy?: Policy },
+  plan: ReactionPlan,
+): void {
   requireSubset(plan.objective.realmPolicy, parent.realmPolicy, port.id);
   requireSubset(plan.objective.realmPolicy, port.realmPolicy, port.id);
   checkMemberGrants(plan);

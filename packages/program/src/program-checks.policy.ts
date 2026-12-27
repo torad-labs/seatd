@@ -169,6 +169,12 @@ function possibleFromMenu(
   ruleId: string,
 ): readonly Exit[] {
   name(intent.port);
+  if (
+    intent.fromView !== undefined &&
+    (intent.fromView !== true || intent.defaultOption !== undefined || intent.context.length > 0)
+  ) {
+    throw new Error(`${ruleId}: view menus use only the current observation and offered moves`);
+  }
   const optionEntries = Object.entries(intent.options);
   if (optionEntries.length < minMenuOptions || optionEntries.length > maximum) {
     throw new Error(`${ruleId}: choice menu requires 2 to ${maximum} options`);

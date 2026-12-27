@@ -17,7 +17,7 @@ describe("pipeControl setModel client helper", () => {
     const reply = {
       ok: true,
       result: {
-        seat: "eli",
+        seat: "lab",
         kind: "setModel",
         model: "claude-antigravity--gem-4-carbon",
         via: "desktop",
@@ -28,10 +28,10 @@ describe("pipeControl setModel client helper", () => {
     const { daemon, seen } = startRecordingDaemon([reply], CONTROL_HELLO);
     const client = await connectTo(daemon);
     try {
-      expect(await client.setModel("eli", "claude-antigravity--gem-4-carbon")).toEqual({
+      expect(await client.setModel("lab", "claude-antigravity--gem-4-carbon")).toEqual({
         ok: true,
         value: {
-          seat: "eli",
+          seat: "lab",
           kind: "setModel",
           model: "claude-antigravity--gem-4-carbon",
           via: "desktop",
@@ -43,7 +43,7 @@ describe("pipeControl setModel client helper", () => {
         {
           verb: "pipeControl",
           args: {
-            seat: "eli",
+            seat: "lab",
             acceptUncertain: true,
             action: { kind: "setModel", model: "claude-antigravity--gem-4-carbon" },
           },
@@ -59,7 +59,7 @@ describe("pipeControl setModel client helper", () => {
     const { daemon, seen } = startRecordingDaemon([], helloWith(["write-enc"]));
     const client = await connectTo(daemon);
     try {
-      const result = await client.setModel("eli", "claude-opus-4-6");
+      const result = await client.setModel("lab", "claude-opus-4-6");
       expect(result).toMatchObject({
         ok: false,
         error: { kind: "refused", reason: expect.stringContaining(PIPE_CONTROL_CAPABILITY) },
@@ -78,7 +78,7 @@ describe("pipeControl answerQuestion client helper", () => {
       {
         ok: true,
         result: {
-          seat: "eli",
+          seat: "lab",
           kind: "answerQuestion",
           status: "answered",
           requestId: "req-1",
@@ -89,7 +89,7 @@ describe("pipeControl answerQuestion client helper", () => {
       {
         ok: true,
         result: {
-          seat: "eli",
+          seat: "lab",
           kind: "answerQuestion",
           status: "not-pending",
           reason: "no pending AskUserQuestion on seat",
@@ -100,11 +100,11 @@ describe("pipeControl answerQuestion client helper", () => {
     const client = await connectTo(daemon);
     try {
       expect(
-        await client.answerQuestion("eli", { toolUseId: "toolu_1", answers: { question: "Yes" } }),
+        await client.answerQuestion("lab", { toolUseId: "toolu_1", answers: { question: "Yes" } }),
       ).toEqual({
         ok: true,
         value: {
-          seat: "eli",
+          seat: "lab",
           kind: "answerQuestion",
           status: "answered",
           requestId: "req-1",
@@ -112,10 +112,10 @@ describe("pipeControl answerQuestion client helper", () => {
           behavior: "allow",
         },
       });
-      expect(await client.answerQuestion("eli", { deny: true })).toEqual({
+      expect(await client.answerQuestion("lab", { deny: true })).toEqual({
         ok: true,
         value: {
-          seat: "eli",
+          seat: "lab",
           kind: "answerQuestion",
           status: "not-pending",
           reason: "no pending AskUserQuestion on seat",
@@ -125,14 +125,14 @@ describe("pipeControl answerQuestion client helper", () => {
         {
           verb: "pipeControl",
           args: {
-            seat: "eli",
+            seat: "lab",
             acceptUncertain: true,
             action: { kind: "answerQuestion", toolUseId: "toolu_1", answers: { question: "Yes" } },
           },
         },
         {
           verb: "pipeControl",
-          args: { seat: "eli", acceptUncertain: true, action: { kind: "answerQuestion", deny: true } },
+          args: { seat: "lab", acceptUncertain: true, action: { kind: "answerQuestion", deny: true } },
         },
       ]);
     } finally {

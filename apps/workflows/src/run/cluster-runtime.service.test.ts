@@ -140,10 +140,14 @@ test("deterministicUuidV4 produces stable UUIDv4 IDs and pre-aborted ServicePool
   expect(pool.activeRuns("builds")).toEqual(["run-1"]);
 });
 
-test("withdrawal fences late and repeated service tickets and preserves a different client", async () => {
+test("repeated withdrawal preserves the active client and expired tickets stay fenced", async () => {
   const pool = new ServicePool(new MemoryTicketStore());
   const service = cap.service("index", {
-    mode: "shared-service", revision: "r1", capacity: 1, queue: 1, actions: ["lookup"],
+    mode: "shared-service",
+    revision: "r1",
+    capacity: 1,
+    queue: 1,
+    actions: ["lookup"],
   });
   const options = { signal: new AbortController().signal, deadline: Date.now() + WAIT_DEADLINE_MS };
   const first = await pool.acquire("first", service, options);

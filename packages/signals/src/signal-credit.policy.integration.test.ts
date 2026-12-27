@@ -1,13 +1,21 @@
 import { expect, test } from "bun:test";
-import { bindSignals, parseSignalRules, type Rule } from "./signal-rules.policy.ts";
+import { parseSignalRules, type Rule } from "./signal-rules.policy.ts";
 import { MemorySignalStore } from "./signal-store.memory.ts";
-import type { ReactionTapDelta, ScalarMap, SignalRecipient, SignalStore, TapDelta } from "./signals.types.ts";
+import type {
+  AllocationPage,
+  ReactionTapDelta,
+  ScalarMap,
+  SignalRecipient,
+  SignalStore,
+  SignalSubscription,
+  TapDelta,
+} from "./signals.types.ts";
 
 const rule: Rule = {
   on: "inspection.finished",
   issuer: "inspector",
   suite: "format@1",
-  translate: { GOOD: "pass", BAD: "fail" },
+  translate: { good: "pass", bad: "fail" },
   label: "inspection@1",
   values: { pass: 1, fail: 0 },
   credit: { via: "operation.decision", role: "editor", policy: "isolated@1" },
@@ -18,13 +26,31 @@ const delayed: Rule = {
   issuer: "auditor",
   suite: "repeat@1",
   label: "regression@1",
-  translate: { REPEATED: "regressed" },
+  translate: { repeated: "regressed" },
   values: { regressed: -1 },
 };
 const address = { run: "run", subscriber: "learning", revision: 1 };
-const subscription = bindSignals({ ...address, retention: 128, signals: [rule, delayed] });
+// A producer publishes a JSON binding; the subscriber must be able to replay it without the producer.
+function binding(signals: readonly Rule[] = [rule, delayed]): SignalSubscription {
+  const producer = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      "-e",
+      `import { bindSignals } from "@seatd/signals";
+      const declaration = await Bun.stdin.json();
+      console.log(JSON.stringify(bindSignals(declaration)));`,
+    ],
+    cwd: import.meta.dir,
+    stdin: new TextEncoder().encode(JSON.stringify({ ...address, retention: 128, signals })),
+  });
+  if (!producer.success) {
+    throw new Error(producer.stderr.toString());
+  }
+  return JSON.parse(producer.stdout.toString());
+}
+const subscription = binding();
 const winner = { id: "d2", actor: "worker", role: "editor", checkpoint: "release-2" };
-const contributor = { ...winner, id: "d3", checkpoint: "release-3" };
+const contributor: SignalRecipient = { ...winner, id: "d3", checkpoint: "release-3" };
 const THIRD = 3;
 const FOURTH = 4;
 
@@ -46,7 +72,7 @@ function receipt(
       subject: "document-2",
       suite: rule.suite,
       issuer: rule.issuer,
-      code: "GOOD",
+      code: "good",
       split: "train",
       ...fields,
     },
@@ -59,7 +85,7 @@ function ingest(store: SignalStore, ...deltas: TapDelta[]): void {
   store.ingestPage(address, { acknowledged: 0, head: through, through, deltas });
 }
 
-function read(store: SignalStore, after = 0) {
+function read(store: SignalStore, after = 0): AllocationPage {
   return store.page({ ...address, after, limit: 32 });
 }
 
@@ -69,10 +95,10 @@ test("a delayed verdict follows the applied decision rather than the latest chec
   const first = { ...winner, id: "d1", checkpoint: "release-1" };
   ingest(
     store,
-    receipt(1, { operation: "change-1", subject: "document-1", code: "BAD" }, [first]),
+    receipt(1, { operation: "change-1", subject: "document-1", code: "bad" }, [first]),
     receipt(2, {}, [winner, winner]),
     receipt(THIRD, { operation: "change-3", subject: "document-3" }, [contributor]),
-    receipt(FOURTH, { issuer: delayed.issuer, suite: delayed.suite, action: delayed.on, code: "REPEATED" }),
+    receipt(FOURTH, { issuer: delayed.issuer, suite: delayed.suite, action: delayed.on, code: "repeated" }),
   );
   expect(read(store).changes.filter(({ kind }) => kind === "allocation")).toMatchObject([
     { rule: rule.label, recipient: first, value: 0 },
@@ -83,16 +109,19 @@ test("a delayed verdict follows the applied decision rather than the latest chec
 });
 
 test("an ineligible counter-report disputes the same unit in either order, never an adjacent version", () => {
-  for (const reverse of [true, false]) {
+  for (const reports of [
+    [receipt(1, {}), receipt(2, { code: "bad" }, [])],
+    [receipt(1, { code: "bad" }, []), receipt(2, {})],
+  ]) {
     const store = new MemorySignalStore();
     store.register(subscription);
-    const good = receipt(reverse ? 2 : 1, {});
-    const bad = receipt(reverse ? 1 : 2, { code: "BAD" }, []);
-    ingest(store, ...(reverse ? [bad, good] : [good, bad]), receipt(THIRD, { version: 2 }));
+    ingest(store, ...reports, receipt(THIRD, { version: 2 }));
     const page = read(store);
     const active = page.changes.filter(({ version }) => version === 1);
     expect(active.at(-1)).toMatchObject({ kind: "exclusion", reason: "disputed", sign: 1 });
-    expect(active.filter(({ kind }) => kind === "allocation").reduce((sum, change) => sum + change.sign, 0)).toBe(0);
+    expect(
+      active.filter(({ kind }) => kind === "allocation").reduce((sum, change) => sum + change.sign, 0),
+    ).toBe(0);
     expect(page.changes.at(-1)).toMatchObject({ version: 2, kind: "allocation", value: 1 });
     ingest(store, receipt(FOURTH, {}));
     expect(read(store, page.through).changes).toEqual([]);
@@ -104,7 +133,7 @@ test("a restricted report cannot disclose or contradict the learning unit", () =
   store.register(subscription);
   ingest(store, receipt(1, {}));
   const before = read(store);
-  ingest(store, receipt(2, { split: "exam", code: "BAD" }, [contributor]));
+  ingest(store, receipt(2, { split: "exam", code: "bad" }, [contributor]));
   expect(read(store, before.through).changes).toMatchObject([
     { kind: "exclusion", reason: "restricted-split", operation: "", subject: "" },
   ]);
@@ -113,7 +142,7 @@ test("a restricted report cannot disclose or contradict the learning unit", () =
 test("unapproved reports cannot label a decision; incomplete groups cannot redistribute a missing share", () => {
   const store = new MemorySignalStore();
   const credit = { ...rule.credit, policy: "shared@1", weights: { d2: THIRD, d3: 1 } } as const;
-  store.register(bindSignals({ ...address, retention: 128, signals: [{ ...rule, credit }] }));
+  store.register(binding([{ ...rule, credit }]));
   ingest(store, receipt(1, { issuer: "client" }));
   const first = read(store);
   expect(first.changes).toMatchObject([{ kind: "exclusion", reason: "unapproved-source" }]);
@@ -133,7 +162,7 @@ test("binding checks grants, mappings, policy and denominators before subscribin
     const credit = { ...rule.credit, policy: "shared@1", weights };
     expect(() => parseSignalRules([{ ...rule, credit }], subscription.fields)).toThrow();
   }
-  expect(parseSignalRules(subscription.signals, subscription.fields)).toEqual(subscription.signals);
+  expect(parseSignalRules(subscription.signals, subscription.fields)).toEqual([...subscription.signals]);
 });
 
 test("an authorized correction retracts only its version and does not cross a delayed channel", () => {
@@ -142,7 +171,7 @@ test("an authorized correction retracts only its version and does not cross a de
   ingest(
     store,
     receipt(1, {}),
-    receipt(2, { issuer: delayed.issuer, suite: delayed.suite, action: delayed.on, code: "REPEATED" }),
+    receipt(2, { issuer: delayed.issuer, suite: delayed.suite, action: delayed.on, code: "repeated" }),
   );
   const original = read(store);
   const withdrawal = {

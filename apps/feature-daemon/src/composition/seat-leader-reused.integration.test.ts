@@ -74,7 +74,7 @@ describe("a seat whose leader ended unheard, its pid now a fork's of the process
     const lives = createProcessSignalsMemory();
     const membership = createCgroupMembership(host);
     const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives, membership });
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(seat.seat);
     // The leader ended with its holder lost, so no exit was heard; systemd collected its emptied scope.
     world.processOf(seat).loseReports();
@@ -85,7 +85,7 @@ describe("a seat whose leader ended unheard, its pid now a fork's of the process
     expect(membership.membership({ id: scopeOf(world, seat), leader: seat.pid }, seat.pid)).toBe("entering");
 
     expect(await world.seats.kill(seat.seat)).toEqual({ ok: true, value: undefined });
-    const next = await world.spawned(spawnRequest("eli-2"));
+    const next = await world.spawned(spawnRequest("lab-2"));
 
     expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
     expect(world.seats.list().map((row) => row.pid)).toEqual([next.pid]);

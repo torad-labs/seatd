@@ -1,8 +1,5 @@
 import { type AuthorModule, buildProgram } from "@seatd/program/compiler";
-import {
-  type CheckObjective,
-  type ReactionPlan,
-} from "@seatd/program/reactions";
+import type { CheckObjective, ReactionPlan } from "@seatd/program/reactions";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
 import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
 
@@ -54,7 +51,11 @@ function pathOf(path: string): string {
   return Bun.fileURLToPath(Bun.pathToFileURL(path));
 }
 
-async function compile(path: string, objective?: CheckObjective, modules: readonly AuthorModule[] = []): Promise<ReactionPlan> {
+async function compile(
+  path: string,
+  objective?: CheckObjective,
+  modules: readonly AuthorModule[] = [],
+): Promise<ReactionPlan> {
   const plan = await buildProgram(path, objective, { modules });
   requireFit(plan);
   return plan;
@@ -63,7 +64,10 @@ async function compile(path: string, objective?: CheckObjective, modules: readon
 async function author(path: string, options: Options): Promise<unknown> {
   const { spec, output, map } = options;
   const modules = await libraries(options.modules);
-  const objective = spec === undefined ? undefined : await read<CheckObjective>(spec);
+  let objective: CheckObjective | undefined;
+  if (spec !== undefined) {
+    objective = await read<CheckObjective>(spec);
+  }
   const plan = await compile(path, objective, modules);
   const bytes = JSON.stringify(plan);
   if (map !== undefined) {

@@ -142,8 +142,15 @@ async function client(argv: readonly string[]): Promise<unknown> {
   if (slotId !== undefined) {
     selectSlot(words, spec);
   }
-  if (slotId !== undefined || programRoot !== undefined || spec !== undefined || served(words) ||
-    action === "check" || action === "test" || action === "replay") {
+  if (
+    slotId !== undefined ||
+    programRoot !== undefined ||
+    spec !== undefined ||
+    served(words) ||
+    action === "check" ||
+    action === "test" ||
+    action === "replay"
+  ) {
     return await routeProgram(words, { role, path, programRoot, spec, id, output, slotId });
   }
   return await remote(words, { id, output, path, role });

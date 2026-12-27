@@ -17,7 +17,9 @@ import {
   trials as createTrials,
   view as createView,
 } from "./dialect.ts";
-
+import { episode as createEpisode } from "./episode.ts";
+import { exercise as createExercise } from "./exercise.ts";
+import type { GradingSuite } from "./grading.ts";
 import type {
   BatchManifest,
   CaptureClass,
@@ -37,10 +39,16 @@ import type {
   TrialsPlan,
   ViewSpec,
 } from "./gym.types.ts";
-import type { GradingSuite } from "./grading.ts";
-import { results, validReceipt } from "./trial-results.ts";
 import { lesson as createLesson } from "./lesson.ts";
 import { environment as createEnvironment, isPositive, slotsFor } from "./roles.ts";
+import {
+  type Attempt,
+  type AttemptReceipt,
+  validReceipt as isReceipt,
+  results as orderedResults,
+  settleTrials as settle,
+  type TrialOutcome,
+} from "./trial-results.ts";
 
 const MAX_REQUESTS = 64;
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
@@ -163,7 +171,10 @@ function trials(name: string, config: TrialsConfig): TrialsPlan {
 function labels(rules: readonly LabelRule[]): readonly LabelRule[];
 function labels(suite: GradingSuite): GradingSuite;
 function labels(input: GradingSuite | readonly LabelRule[]): GradingSuite | readonly LabelRule[] {
-  return "examiner" in input ? input : createLabels(input);
+  if ("examiner" in input) {
+    return input;
+  }
+  return createLabels(input);
 }
 
 function capture(classes: readonly CaptureClass[], options?: { readonly retention?: number }): CaptureSpec {
@@ -188,10 +199,29 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   return createLesson(name, config);
 }
 
-export { episode } from "./episode.ts";
+const exercise: typeof createExercise = createExercise;
+const episode: typeof createEpisode = createEpisode;
+
+function results(batch: BatchManifest, receipts: readonly Receipt[]): Receipt[] {
+  return orderedResults(batch, receipts);
+}
+
+function validReceipt(slot: Slot, row: unknown): row is Receipt {
+  return isReceipt(slot, row);
+}
+
+function settleTrials(
+  plan: TrialsPlan,
+  admitted: readonly Attempt[],
+  receipts: readonly AttemptReceipt[],
+  stoppedAfter?: number,
+): TrialOutcome {
+  return settle(plan, admitted, receipts, stoppedAfter);
+}
+
 export type { EpisodeConfig } from "./episode.ts";
-export { exercise } from "./exercise.ts";
-export type { ExerciseConfig, GradingSuite } from "./exercise.ts";
+export type { ExerciseConfig } from "./exercise.ts";
+export type { GradingSuite } from "./grading.ts";
 export type {
   BatchManifest,
   BuilderRole,
@@ -219,9 +249,12 @@ export type {
   ViewSpec,
   WorldRole,
 } from "./gym.types.ts";
+export type { Attempt, AttemptReceipt, TrialOutcome } from "./trial-results.ts";
 export {
   capture,
   environment,
+  episode,
+  exercise,
   interactive,
   labels,
   lesson,
@@ -231,12 +264,10 @@ export {
   reduceTrials,
   reset,
   results,
+  settleTrials,
   step,
   trials,
   validReceipt,
   view,
   wrap,
 };
-
-export type { Attempt, AttemptReceipt, TrialOutcome } from "./trial-results.ts";
-export { settleTrials } from "./trial-results.ts";

@@ -16,7 +16,7 @@ import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 const TEST_TIMEOUT_MS = 30_000;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-const LAUNCHED = "eli-1";
+const LAUNCHED = "lab-1";
 const TWO_NAME_READS_MS = 5000;
 const REAL_SETTLE_MS = 5;
 const RENAMED = "seatd-dev-composer";
@@ -52,9 +52,9 @@ describe("seatRename on a running seat", () => {
     unwrap(await daemon.host.sendMessage({ seat: LAUNCHED, text: "the old name still reaches it" }));
 
     // The old name still addresses this seat, so neither name is free for another one.
-    unwrap(await daemon.host.spawn({ seat: "eli-2", provider: "claude" }));
-    expect(refusalOf(await daemon.host.seatRename("eli-2", RENAMED)).error).toBe("DECLARATION_EXISTS");
-    expect(refusalOf(await daemon.host.seatRename("eli-2", LAUNCHED)).error).toBe("DECLARATION_EXISTS");
+    unwrap(await daemon.host.spawn({ seat: "lab-2", provider: "claude" }));
+    expect(refusalOf(await daemon.host.seatRename("lab-2", RENAMED)).error).toBe("DECLARATION_EXISTS");
+    expect(refusalOf(await daemon.host.seatRename("lab-2", LAUNCHED)).error).toBe("DECLARATION_EXISTS");
     expect(refusalOf(await daemon.host.seatRename("ghost", "anything")).error).toBe("UNKNOWN_SEAT");
     expect(refusalOf(await daemon.host.spawn({ seat: RENAMED, provider: "claude" })).error).toBe(
       "SPAWN_FAILED",
@@ -229,11 +229,11 @@ test("a person's /rename to a name another seat is declared under is counted pas
 
 describe("the name a launch's own arguments set", () => {
   test("the launch's own title leaves the seat alone until a person changes it", async () => {
-    const { daemon, transcript } = await resumedClaudeSeat(customTitle("eli"), ["-n", "eli"]);
+    const { daemon, transcript } = await resumedClaudeSeat(customTitle("lab"), ["-n", "lab"]);
     // The starter's own flag names the session, so seatd adds none of its own.
     const { args } = lastSpecOf(daemon.recording, "builder-a");
     expect(args).toContain("-n");
-    expect(args).toContain("eli");
+    expect(args).toContain("lab");
     expect(args).not.toContain("--name");
     daemon.root.clock.advance(TWO_NAME_READS_MS);
     await Bun.sleep(REAL_SETTLE_MS);

@@ -15,9 +15,9 @@ import {
  * under still reaches it, and once the process ends its next episode runs under the new name.
  */
 
-const LAUNCHED = seatNamed("eli-1");
+const LAUNCHED = seatNamed("lab-1");
 const RENAMED = seatNamed("seatd-dev-composer");
-const OTHER = seatNamed("eli-2");
+const OTHER = seatNamed("lab-2");
 
 const NO_CHANGE: RespawnChange = {
   argv: undefined,
@@ -26,7 +26,7 @@ const NO_CHANGE: RespawnChange = {
   unsetEnv: undefined,
   shouldRemainOnExit: undefined,
   outputLog: undefined,
-  requester: spawnRequest("eli-1").requester,
+  requester: spawnRequest("lab-1").requester,
 };
 
 /** The bytes past the 64 a new seat's name may take. */
@@ -34,9 +34,9 @@ const TOO_LONG_NAME_BYTES = 65;
 /** The longest name a root on a Mac under /Users/tester leaves its inbox socket room for. */
 const ROOT_LONGEST_NAME_BYTES = 59;
 
-/** `eli-1` spawned and called `seatd-dev-composer`, or the test fails with the refusal. */
+/** `lab-1` spawned and called `seatd-dev-composer`, or the test fails with the refusal. */
 async function renamedSeat(world: SeatWorld): Promise<Awaited<ReturnType<SeatWorld["spawned"]>>> {
-  const spawned = await world.spawned(spawnRequest("eli-1"));
+  const spawned = await world.spawned(spawnRequest("lab-1"));
   const renamed = world.seats.rename(LAUNCHED, RENAMED);
   if (!renamed.ok) {
     throw new Error(`rename refused: ${JSON.stringify(renamed.error)}`);
@@ -47,7 +47,7 @@ async function renamedSeat(world: SeatWorld): Promise<Awaited<ReturnType<SeatWor
 describe("a running seat renamed", () => {
   test("owns both names against spawn and rename while its process keeps its launch identity", async () => {
     const world = createSeatWorld();
-    const spawned = await world.spawned(spawnRequest("eli-1"));
+    const spawned = await world.spawned(spawnRequest("lab-1"));
     expect(world.seats.rename(LAUNCHED, RENAMED)).toEqual({
       ok: true,
       value: { seat: LAUNCHED, from: LAUNCHED, to: RENAMED },
@@ -72,7 +72,7 @@ describe("a running seat renamed", () => {
     });
 
     // Both names are just as exclusive for a rename as for a spawn.
-    await world.spawned(spawnRequest("eli-2"));
+    await world.spawned(spawnRequest("lab-2"));
     expect(world.seats.rename(OTHER, RENAMED)).toEqual({
       ok: false,
       error: { kind: "nameTaken", name: RENAMED },
@@ -86,7 +86,7 @@ describe("a running seat renamed", () => {
       error: { kind: "nameRefused" },
     });
     await world.seats.kill(OTHER);
-    expect(world.seats.rename(OTHER, seatNamed("eli-3"))).toEqual({
+    expect(world.seats.rename(OTHER, seatNamed("lab-3"))).toEqual({
       ok: false,
       error: { kind: "seatGone", seat: OTHER },
     });

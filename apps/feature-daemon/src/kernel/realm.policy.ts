@@ -101,18 +101,17 @@ function intersectGrants(
   for (const left of first) {
     for (const right of second) {
       if (
-        right.target !== left.target ||
-        (left.partition !== undefined && right.partition !== undefined && left.partition !== right.partition)
+        right.target === left.target &&
+        (left.partition === undefined || right.partition === undefined || left.partition === right.partition)
       ) {
-        continue;
+        const mode = intersectMode(left.mode, right.mode);
+        const partition = left.partition ?? right.partition;
+        result.push({
+          target: left.target,
+          mode,
+          ...(partition !== undefined && { partition }),
+        });
       }
-      const mode = intersectMode(left.mode, right.mode);
-      const partition = left.partition ?? right.partition;
-      result.push({
-        target: left.target,
-        mode,
-        ...(partition !== undefined && { partition }),
-      });
     }
   }
   return result;
@@ -129,7 +128,7 @@ function intersectScoped(tokenRealm: ScopedRealm, peerRealm: ScopedRealm): Scope
   return {
     kind: "scoped",
     realmId: peerRealm.realmId,
-    ...((tokenRealm.explicitOnly || peerRealm.explicitOnly) && { explicitOnly: true }),
+    ...((tokenRealm.explicitOnly ?? peerRealm.explicitOnly) && { explicitOnly: true }),
     seat,
     revision: Math.max(tokenRealm.revision, peerRealm.revision),
     ...(workspaceDir !== undefined && { workspaceDir }),

@@ -129,8 +129,12 @@ export async function stopCommand(command: CommandOf<"stop">, run: StopRun): Pro
         return client.kill(command.seat, command.episodeLabel);
       }
       const seat = await client.stop(command.seat);
-      if (!seat.ok && seat.error.kind === "refused" && seat.error.error === "UNKNOWN_SEAT" &&
-        client.hasCapability("program-control-v1")) {
+      if (
+        !seat.ok &&
+        seat.error.kind === "refused" &&
+        seat.error.error === "UNKNOWN_SEAT" &&
+        client.hasCapability("program-control-v1")
+      ) {
         const identity = await client.whoami();
         if (identity.ok && identity.value.kind === "host") {
           const ids = await client.listPrograms();

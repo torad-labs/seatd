@@ -1,11 +1,20 @@
 import { buildProgram } from "@seatd/program/compiler";
 
+import type { ProgramPlan } from "@seatd/program/reactions";
+
 const peer = Bun.fileURLToPath(new URL("./_automatic-credit-peer.ts", import.meta.url));
 
-async function repair(home: string) {
-  const path = home + "/repair.ts";
-  const config = JSON.stringify({ cmd: [process.execPath, peer, home], io: "jsonl", workspace: "shared", cwd: home });
-  await Bun.write(path, `
+async function repair(home: string): Promise<ProgramPlan> {
+  const path = `${home}/repair.ts`;
+  const config = JSON.stringify({
+    cmd: [process.execPath, peer, home],
+    io: "jsonl",
+    workspace: "shared",
+    cwd: home,
+  });
+  await Bun.write(
+    path,
+    `
 import { cap, choose, on, port, program, reduce, stop } from "@seatd/program";
 
 const subject = { subject:"string" };
@@ -58,7 +67,8 @@ export default program({
     on({when:Done,stops:["success"]},result=>stop("success",result)),
   ],
 });
-`);
+`,
+  );
   return await buildProgram(path);
 }
 

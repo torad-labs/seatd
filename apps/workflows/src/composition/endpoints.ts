@@ -8,17 +8,19 @@ import {
 } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
-import { programStatus } from "../run/program-status.policy.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
+import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { admit } from "./endpoint-admission.ts";
+import type { Controller, Host } from "./endpoint-host.types.ts";
 import {
   applyRunInput,
   clusterContext,
   currentRow,
   isMultiCap,
   resetWorkspace,
+  type SettlementContext,
   scheduleDeadline,
   settleRun,
   startLeaseRenewals,
@@ -28,24 +30,10 @@ import type { Command } from "./programs.ts";
 
 const STREAM_POLL_INTERVAL_MS = 10;
 
-interface Host {
-  signal: AbortSignal;
-  changed(run: string): void;
-  failed(error: unknown): void;
-}
-interface Controller {
-  submit(command: Command): Promise<unknown> | undefined;
-  wake(id: string): void;
-}
-interface Context {
+interface Context extends SettlementContext {
   store: WorkflowStore;
-  rows: Endpoints;
-  servicePool: ServicePool;
   renewals: Map<string, ReturnType<typeof setInterval>>;
-  journal: ReturnType<typeof reactions>;
-  root: string;
   host: Host;
-  timers: Map<string, ReturnType<typeof setTimeout>>;
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
 }
 
@@ -123,31 +111,60 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
   return advanceCluster(ctx, updated, bound.primary, signal);
 }
 
-function outcome(ctx: Context, row: Lifetime): unknown {
-  if (row.live) {
-    const { cut } = ctx.journal.read(row.run);
-    return { cut, ...(cut.mode && programStatus(cut)) };
+async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
+  if (ctx.host.signal.aborted) {
+    return;
   }
-  return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
+  const { run: id, plan } = row;
+  await settleRun(ctx, row, deadline);
+  const latest = currentRow(ctx, id);
+  if (latest.settled) {
+    clearInterval(ctx.renewals.get(id));
+    ctx.renewals.delete(id);
+  } else if (latest.live) {
+    const { cut } = ctx.journal.read(id);
+    if (cut.deadline === Number.MAX_SAFE_INTEGER && !plan.caps?.some((cap) => cap.kind === "daemon-stream")) {
+      scheduleDeadline(ctx, id, cut.deadline, (runId) => wake(ctx, runId));
+    }
+  }
+}
+
+function recordFailure(
+  ctx: Context,
+  id: string,
+  options: { readonly error: unknown; readonly isBackground: boolean },
+): void {
+  const { error, isBackground } = options;
+  const latest = currentRow(ctx, id);
+  ctx.rows.save({ ...latest, fault: String(error) });
+  if (latest.live) {
+    ctx.host.changed(id);
+  }
+  if (!isBackground) {
+    throw error;
+  }
 }
 
 async function processLifetime(
   ctx: Context,
   row: Lifetime,
-  signal: AbortSignal,
-  options?: { readonly isBackground?: boolean },
+  options: { readonly signal: AbortSignal; readonly isBackground: boolean },
 ): Promise<unknown> {
+  const { signal, isBackground } = options;
   const { run: id, key, plan, started } = row;
-  const due = row.live ? ctx.journal.read(id).cut.deadline : started + plan.objective.timeoutMs;
-  const deadline = due === Number.MAX_SAFE_INTEGER ? Date.now() + plan.objective.timeoutMs : due;
+  const due = (row.live && ctx.journal.read(id).cut.deadline) ?? started + plan.objective.timeoutMs;
+  let deadline = due;
+  if (due === Number.MAX_SAFE_INTEGER) {
+    deadline = Date.now() + plan.objective.timeoutMs;
+  }
   scheduleDeadline(ctx, id, due, (runId) => wake(ctx, runId));
   if (!ctx.renewals.has(id)) {
     ctx.renewals.set(id, startLeaseRenewals(ctx, id, ctx.host.signal));
   }
   const singleCtx = {
     ...ctx,
-    scheduleWake(runId: string, due: number): void {
-      scheduleDeadline(ctx, runId, due, (target) => wake(ctx, target));
+    scheduleWake(runId: string, when: number): void {
+      scheduleDeadline(ctx, runId, when, (target) => wake(ctx, target));
     },
   };
   try {
@@ -160,38 +177,15 @@ async function processLifetime(
     }
   } catch (error) {
     if (!signal.aborted) {
-      const latest = currentRow(ctx, id);
-      ctx.rows.save({ ...latest, fault: String(error) });
-      if (latest.live) {
-        ctx.host.changed(id);
-      }
-      if (options?.isBackground !== true) {
-        throw error;
-      }
+      recordFailure(ctx, id, { error, isBackground });
     }
   } finally {
-    if (!ctx.host.signal.aborted) {
-      await settleRun(ctx, row, deadline);
-      const latest = currentRow(ctx, id);
-      if (latest.settled) {
-        clearInterval(ctx.renewals.get(id));
-        ctx.renewals.delete(id);
-      } else if (latest.live) {
-        const { cut } = ctx.journal.read(id);
-        if (cut.deadline === Number.MAX_SAFE_INTEGER && !plan.caps?.some((cap) => cap.kind === "daemon-stream")) {
-          scheduleDeadline(ctx, id, cut.deadline, (runId) => wake(ctx, runId));
-        }
-      }
-    }
+    await finishLifetime(ctx, row, deadline);
   }
   return outcome(ctx, currentRow(ctx, id));
 }
 
-function resume(
-  ctx: Context,
-  row: Lifetime,
-  options?: { readonly isBackground?: boolean },
-): Promise<unknown> {
+function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unknown> {
   const prior = ctx.active.get(row.run);
   if (prior) {
     return prior.result;
@@ -201,7 +195,9 @@ function resume(
   }
   const stop = new AbortController();
   const signal = AbortSignal.any([ctx.host.signal, stop.signal]);
-  const result = processLifetime(ctx, row, signal, options).finally(() => ctx.active.delete(row.run));
+  const result = processLifetime(ctx, row, { signal, isBackground }).finally(() =>
+    ctx.active.delete(row.run),
+  );
   ctx.active.set(row.run, { stop, result });
   return result;
 }
@@ -212,7 +208,7 @@ function wake(ctx: Context, id: string): void {
   }
   const row = ctx.rows.read(id);
   if (row && !row.settled) {
-    void resume(ctx, row, { isBackground: true }).catch((error: unknown) => {
+    void resume(ctx, row, true).catch((error: unknown) => {
       if (!ctx.host.signal.aborted) {
         const latest = ctx.rows.read(id);
         if (latest !== undefined && !latest.settled) {
@@ -254,17 +250,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     throw new Error("Unknown endpoint");
   }
   if (action === "show") {
-    if (!row.live) {
-      return Promise.resolve({ endpoint: row });
-    }
-    const artifact = ctx.rows.broker.artifact(id) ?? ctx.rows.broker.boundArtifact(id);
-    return Promise.resolve({
-      endpoint: row,
-      history: ctx.journal.history(id),
-      ...ctx.journal.read(id),
-      ...(row.plan.objective.mode && programStatus(ctx.journal.read(id).cut)),
-      ...(artifact && { artifact }),
-    });
+    return Promise.resolve(showEndpoint(ctx, row));
   }
   if (action === "replay") {
     return Promise.resolve(replay(ctx.journal.history(id)));

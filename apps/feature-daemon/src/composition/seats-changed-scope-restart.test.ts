@@ -72,7 +72,7 @@ describe("what a moved pipe seat had, once its launcher registers it with the ne
       const { world, pipe } = await movedPipe({ leftBehind });
       const next = await nextDaemonOver(world, pipe, leftBehind);
       await registeredWith(next, { ...pipe, pid: CALLER_PID });
-      expect((await next.seats.spawn(spawnRequest("eli-2"))).ok, leftBehind).toBe(false);
+      expect((await next.seats.spawn(spawnRequest("lab-2"))).ok, leftBehind).toBe(false);
       expect(next.seats.liveCount(), leftBehind).toBe(1);
     }
   });
@@ -80,7 +80,7 @@ describe("what a moved pipe seat had, once its launcher registers it with the ne
   test("is its slot, which what stayed in its scope holds until then", async () => {
     const { world, pipe } = await movedPipe({ leftBehind: "something" });
     const next = await nextDaemonOver(world, pipe, "something");
-    expect((await next.seats.spawn(spawnRequest("eli-2"))).ok).toBe(false);
+    expect((await next.seats.spawn(spawnRequest("lab-2"))).ok).toBe(false);
     await registeredWith(next, { ...pipe, pid: CALLER_PID });
     expect(next.seats.isAlive(SEAT)).toBe(true);
   });

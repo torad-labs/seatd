@@ -63,9 +63,9 @@ describe("the refusals the log tells", () => {
       capabilities: SESSION_CAPABILITIES,
       nameMaxBytes: LONG_NAME_BYTES,
     });
-    await world.seats.spawn(spawnRequest("eli", { provider: "missing-program" }));
-    await world.seats.spawn(spawnRequest("eli-long"));
-    await world.seats.spawn(spawnRequest("eli", { limits: { tasksMax: 1 } }));
+    await world.seats.spawn(spawnRequest("lab", { provider: "missing-program" }));
+    await world.seats.spawn(spawnRequest("lab-long"));
+    await world.seats.spawn(spawnRequest("lab", { limits: { tasksMax: 1 } }));
     expect(fieldsOf(world)).toEqual([
       { kind: "providerUntrusted", requester: "gym" },
       { kind: "nameRefused", requester: "gym" },
@@ -75,9 +75,9 @@ describe("the refusals the log tells", () => {
 
   test("a cap above the daemon's ceiling, and any spawn while the daemon drains", async () => {
     const world = createSeatWorld({ isCapping: true });
-    await world.seats.spawn(spawnRequest("eli-1", { limits: { memoryMax: ABOVE_EVERY_CEILING } }));
+    await world.seats.spawn(spawnRequest("lab-1", { limits: { memoryMax: ABOVE_EVERY_CEILING } }));
     await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS });
-    await world.seats.spawn(spawnRequest("eli-2"));
+    await world.seats.spawn(spawnRequest("lab-2"));
     expect(fieldsOf(world)).toEqual([
       { kind: "capAboveCeiling", requester: "gym" },
       { kind: "shuttingDown", requester: "gym" },
@@ -103,15 +103,15 @@ describe("the occupancy a capacity refusal tells", () => {
     world.scopes.seedSurvivor(OLD_SCOPE);
     world.scopes.failNextScans(1);
     await world.seats.scanForeignScopes();
-    await world.spawned(spawnRequest("eli-1"));
-    await world.seats.spawn(spawnRequest("eli-2"));
+    await world.spawned(spawnRequest("lab-1"));
+    await world.seats.spawn(spawnRequest("lab-2"));
     expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "2/2" }]);
   });
 
   test("leaves out the scope a launch would take over, which holds its slot already", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 3 });
-    await world.spawned(spawnRequest("eli-1"));
-    await world.spawned(spawnRequest("eli-2"));
+    await world.spawned(spawnRequest("lab-1"));
+    await world.spawned(spawnRequest("lab-2"));
     world.scopes.seedSurvivor(PIPE_SCOPE);
     world.scopes.seedSurvivor(OTHER_SCOPE);
     await world.seats.scanForeignScopes();
@@ -136,7 +136,7 @@ describe("the conflicts the log does not tell", () => {
     const bridge = bridgeOf(world);
     const old = await world.spawned(spawnRequest(SEAT, { episodeLabel: "ep-1" }));
     expect((await world.seats.spawn(spawnRequest(SEAT))).ok).toBe(false);
-    expect((await world.seats.spawn(spawnRequest("eli-2", { episodeLabel: "ep-1" }))).ok).toBe(false);
+    expect((await world.seats.spawn(spawnRequest("lab-2", { episodeLabel: "ep-1" }))).ok).toBe(false);
     const held = await bridge.start(startOf(SEAT, "claude"));
     world.processOf(old).exit(NATURAL_EXIT);
     await until(() => !bridge.isAlive(SEAT));
@@ -172,7 +172,7 @@ describe("what a line holds", () => {
     }
     const world = createSeatWorld();
     await world.seats.spawn(
-      spawnRequest("eli-1", {
+      spawnRequest("lab-1", {
         provider: "missing-program",
         workDir: workDir.value,
         extraArgs: ["--secret-argument"],

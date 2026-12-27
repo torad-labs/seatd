@@ -129,7 +129,7 @@ async function bootPlainDaemon(
   }
   const env: Record<string, string> = Object.fromEntries([
     ...Object.entries(Bun.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined && !FOREIGN.test(entry[0]),
+      (pair): pair is [string, string] => pair[1] !== undefined && !FOREIGN.test(pair[0]),
     ),
     ["HOME", place.home],
     ["SEATD_TERMINAL_HOLDER", "off"],
@@ -176,7 +176,10 @@ async function bootPlainDaemon(
 }
 
 /** Failure-injection fixtures drop only the writer while the PTY transport stays alive. */
-export function bootTransportDaemon(place: PlainPlace, settings: Readonly<Record<string, string>>): Promise<PlainDaemon> {
+export function bootTransportDaemon(
+  place: PlainPlace,
+  settings: Readonly<Record<string, string>>,
+): Promise<PlainDaemon> {
   return bootPlainDaemon(place, settings, "e2e/_transport-only.ts");
 }
 

@@ -1,4 +1,11 @@
-import ts from "typescript";
+const TREE = /^[a-f0-9]{40,64}$/u;
+const ASSIGNMENT_ERROR = /verify\.ts\(1,14\): error TS2322:/u;
+const workspace: string = Bun.fileURLToPath(new URL("../../../", import.meta.url));
+
+interface Reply {
+  outcome: string;
+  fields: Record<string, string | boolean>;
+}
 
 interface Frame {
   id: string;
@@ -6,101 +13,187 @@ interface Frame {
   arguments: { subject: string; contributor?: string; patch?: string };
 }
 
-const root = Bun.argv[2];
-if (!root) throw new Error("Expected a private repository");
-const repo = root + "/patches";
+function privateRoot(): string {
+  const [, , directory] = Bun.argv;
+  if (!directory) {
+    throw new Error("Expected a private repository");
+  }
+  return directory;
+}
+
+const root: string = privateRoot();
+const repo: string = `${root}/patches`;
 
 function git(...args: string[]): string {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: root,
-    env: { HOME: root, PATH: Bun.env.PATH, GIT_CONFIG_NOSYSTEM: "1" },
+    env: Object.fromEntries([
+      ["HOME", root],
+      ["PATH", Bun.env.PATH],
+      ["GIT_CONFIG_NOSYSTEM", "1"],
+    ]),
   });
-  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr.toString());
+  }
   return result.stdout.toString().trim();
 }
 
 // Only the fixture writes this repository. Keep each immutable tree, including the rejected patch.
-async function apply(output: string | number | null) {
-  await Bun.write(repo + "/output.json", JSON.stringify({ output }));
-  await Bun.write(repo + "/candidate.ts", "export const output: number = " + JSON.stringify(output) + ";");
+async function apply(value: string | number | null): Promise<string> {
+  await Bun.write(`${repo}/output.json`, JSON.stringify({ output: value }));
+  await Bun.write(`${repo}/candidate.ts`, `export const output: number = ${JSON.stringify(value)};`);
   git("-C", repo, "add", "--", "output.json", "candidate.ts");
   return git("-C", repo, "write-tree");
 }
 
-function read(tree: string, path: string) {
-  if (!/^[a-f0-9]{40,64}$/u.test(tree)) throw new Error("Invalid tree");
-  return git("-C", repo, "show", tree + ":" + path);
+function read(tree: string, path: string): string {
+  if (!TREE.test(tree)) {
+    throw new Error("Invalid tree");
+  }
+  return git("-C", repo, "show", `${tree}:${path}`);
 }
 
 function output(tree: string): unknown {
   return JSON.parse(read(tree, "output.json")).output;
 }
 
-async function compile(tree: string, strictNullChecks: boolean) {
-  const path = root + "/verify.ts";
-  const bytes = read(tree, "candidate.ts");
-  await Bun.write(path, bytes);
-  const program = ts.createProgram([path], { noLib: true, types: [], strictNullChecks, noEmit: true });
-  const file = program.getSourceFile(path);
-  if (!file || file.text !== bytes || program.getSyntacticDiagnostics(file).length) {
-    throw new Error("No complete source for this verification");
+async function compile(tree: string, isStrict: boolean): Promise<"OK" | "TYPE_ERROR"> {
+  const path = `${root}/verify.ts`;
+  await Bun.write(path, read(tree, "candidate.ts"));
+  // Use the workspace compiler. Only the candidate assignment can be evidence of a failed build.
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      "--bun",
+      "x",
+      "--no-install",
+      "tsc",
+      "--ignoreConfig",
+      "--noEmit",
+      "--pretty",
+      "false",
+      "--lib",
+      "es5",
+      "--typeRoots",
+      repo,
+      "--strictNullChecks",
+      String(isStrict),
+      path,
+    ],
+    { cwd: workspace },
+  );
+  if (result.exitCode === 0) {
+    return "OK";
   }
-  return program.getSemanticDiagnostics(file).length ? "TYPE_ERROR" : "OK";
+  const diagnostics = result.stdout.toString().trim();
+  if (ASSIGNMENT_ERROR.test(diagnostics) && !diagnostics.includes("\n")) {
+    return "TYPE_ERROR";
+  }
+  throw new Error(`Unexpected compiler failure: ${diagnostics} ${result.stderr.toString()}`);
 }
 
-function report(outcome: string, subject: string, suite: string, code: string) {
+function report(outcome: string, subject: string, { suite, code }: { suite: string; code: string }): Reply {
   return { outcome, fields: { subject, suite, code, split: "train" } };
 }
 
-async function serve({ name, arguments: input }: Frame) {
-  const { subject, contributor, patch } = input;
-  if (name === "open") {
-    git("init", "--quiet", repo);
-    const baseline = await apply(1);
-    if ((await compile(baseline, true)) !== "OK") throw new Error("Broken baseline");
-    return { outcome: "candidate.ready", fields: { baseline, patch: "text" } };
+async function editTree({ subject, patch }: Frame["arguments"]): Promise<Reply> {
+  if (!patch || output(subject) !== 1) {
+    throw new Error("Missing assignment or changed baseline");
   }
-  if (name === "edit") {
-    if (!patch || output(subject) !== 1) throw new Error("Missing assignment or changed baseline");
-    const candidates = new Map<string, string | number | null>([["text", "0"], ["empty", null], ["zero", 0]]);
-    const candidate = candidates.get(patch);
-    if (candidate === undefined) throw new Error("Unknown edit");
-    const tree = await apply(candidate);
-    const code = await compile(tree, false);
-    const next = code === "TYPE_ERROR" ? "empty" : "zero";
-    return {
-      outcome: "build.finished",
-      fields: { subject: tree, suite: "compile@1", code, split: "train", next, complete: candidate === 0, checked: false },
-    };
+  const candidates = new Map<string, string | number | null>([
+    ["text", "0"],
+    ["empty", null],
+    ["zero", 0],
+  ]);
+  const candidate = candidates.get(patch);
+  if (candidate === undefined) {
+    throw new Error("Unknown edit");
   }
-  if (name === "propose") {
-    if (!patch) throw new Error("Missing repair proposal");
-    return { outcome: "candidate.ready", fields: { baseline: subject, patch } };
+  const tree = await apply(candidate);
+  const code = await compile(tree, false);
+  let next = "zero";
+  if (code === "TYPE_ERROR") {
+    next = "empty";
+  }
+  return {
+    outcome: "build.finished",
+    fields: {
+      subject: tree,
+      suite: "compile@1",
+      code,
+      split: "train",
+      next,
+      complete: candidate === 0,
+      checked: false,
+    },
+  };
+}
+
+function compare(name: string, { subject, contributor }: Frame["arguments"]): Reply {
+  if (!contributor) {
+    throw new Error("Missing second tree");
   }
   if (name === "regression") {
-    if (!contributor || typeof output(contributor) !== "number") throw new Error("Missing baseline");
-    const regressed = typeof output(subject) !== "number";
-    return report("regression.checked", subject, "repro@1", regressed ? "REPRODUCED" : "CLEAR");
+    if (typeof output(contributor) !== "number") {
+      throw new Error("Missing baseline");
+    }
+    let code = "CLEAR";
+    if (typeof output(subject) !== "number") {
+      code = "REPRODUCED";
+    }
+    return report("regression.checked", subject, { suite: "repro@1", code });
   }
-  if (name === "combine") {
-    if (!contributor) throw new Error("Missing second tree");
-    const paired = Number(output(contributor)) === Number(output(subject));
-    const result = report("comparison.checked", subject, "pair@1", paired ? "MATCH" : "MISMATCH");
-    return { ...result, fields: { ...result.fields, contributor } };
+  let code = "MISMATCH";
+  if (Number(output(contributor)) === Number(output(subject))) {
+    code = "MATCH";
   }
-  if (name === "recheck") {
-    // A stricter independent compiler contradicts the initial claim for the same tree and suite.
-    const result = report("build.finished", subject, "compile@1", await compile(subject, true));
-    return { ...result, fields: { ...result.fields, next: "", complete: true, checked: true } };
+  const result = report("comparison.checked", subject, { suite: "pair@1", code });
+  return { ...result, fields: { ...result.fields, contributor } };
+}
+
+async function serve({ name, arguments: input }: Frame): Promise<Reply> {
+  const { subject, patch } = input;
+  switch (name) {
+    case "open": {
+      git("init", "--quiet", repo);
+      const baseline = await apply(1);
+      if ((await compile(baseline, true)) !== "OK") {
+        throw new Error("Broken baseline");
+      }
+      return { outcome: "candidate.ready", fields: { baseline, patch: "text" } };
+    }
+    case "edit":
+      return await editTree(input);
+    case "propose":
+      if (patch === undefined || patch === "") {
+        throw new Error("Missing repair proposal");
+      }
+      return { outcome: "candidate.ready", fields: { baseline: subject, patch } };
+    case "regression":
+    case "combine":
+      return compare(name, input);
+    case "recheck": {
+      // A stricter independent compiler contradicts the initial claim for the same tree and suite.
+      const result = report("build.finished", subject, {
+        suite: "compile@1",
+        code: await compile(subject, true),
+      });
+      return { ...result, fields: { ...result.fields, next: "", complete: true, checked: true } };
+    }
+    case "finish":
+      if (output(subject) !== 0) {
+        throw new Error("Not the corrected tree");
+      }
+      return { outcome: "repair.complete", fields: { subject } };
+    default:
+      throw new Error("Unknown operation");
   }
-  if (name === "finish") {
-    if (output(subject) !== 0) throw new Error("Not the corrected tree");
-    return { outcome: "repair.complete", fields: { subject } };
-  }
-  throw new Error("Unknown operation");
 }
 
 for await (const line of console) {
   const frame: Frame = JSON.parse(line);
-  await Bun.stdout.write(JSON.stringify({ id: frame.id, ...(await serve(frame)) }) + "\n");
+  await Bun.stdout.write(`${JSON.stringify({ id: frame.id, ...(await serve(frame)) })}\\n`);
 }
+
+export {};

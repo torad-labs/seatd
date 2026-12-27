@@ -109,13 +109,13 @@ test("matches a marker and leaves out an excluded folder whichever form, NFC or 
 test("matches a marker in a compatibility form, fullwidth or a ligature, and excludes by the canonical form alone", async () => {
   // NFKC reads ｚｅｐｈｙｒｉｎｅ as zephyrine and ﬁ as fi, for markers. An exclusion reads NFC alone, so neither the
   // ligature ﬁles/ excludes files/, nor data/ the fullwidth ｄａｔａ/: no public file is left out by a lookalike.
-  const markers = ["exclude ﬁles/", "exclude data/", "person zephyrine", "tool glimmerfix"].join("\n");
+  const markers = ["exclude ﬁles/", "exclude data/", "person zephyrine", "tool shimmerfix"].join("\n");
   const result: Outcome = await exportOf(new Map([["keep.txt", "kept\n"]]), {
     args: ["--markers", ".docs/compatible.txt"],
     async prepare(tree: string): Promise<void> {
       await Bun.write(`${tree}/.docs/compatible.txt`, `${markers}\n`);
       await committedFile(tree, { path: "notes/wide.md", bytes: "by ｚｅｐｈｙｒｉｎｅ\n" });
-      await committedFile(tree, { path: "notes/ligature.md", bytes: "the glimmerﬁx tool\n" });
+      await committedFile(tree, { path: "notes/ligature.md", bytes: "the shimmerﬁx tool\n" });
       await committedFile(tree, { path: "files/public.md", bytes: "public\n" });
       await committedFile(tree, { path: "ｄａｔａ/public.md", bytes: "public\n" });
     },

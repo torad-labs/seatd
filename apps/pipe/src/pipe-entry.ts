@@ -1,9 +1,9 @@
 import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { runStdio } from "./adapters-v2/program-stdio.adapter.ts";
 import { buildAdapterCommand } from "./adapters/host-files/adapter-build.adapter.ts";
 import { findSource, listSources } from "./adapters/host-files/pipe-sources.adapter.ts";
+import { runStdio } from "./adapters-v2/program-stdio.adapter.ts";
 import { runCheckCommand } from "./check/check-command.adapter.ts";
 import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
 import { runCheckRecorder } from "./check/check-recorder.adapter.ts";
@@ -94,15 +94,19 @@ function sourceCommand(args: readonly string[]): 0 | 1 | 2 {
   }
 }
 
+async function subscribe(args: readonly string[]): Promise<number> {
+  if (args.length !== SUBSCRIBE_ARGUMENTS || !args[1]?.startsWith("/")) {
+    process.stderr.write("usage: seatd-pipe --subscribe /absolute/events/directory\n");
+    return USAGE_EXIT;
+  }
+  return await subscribeToPipe(args[1]);
+}
+
 /** `seatd-pipe`: the launcher, or one of the translators it starts itself as, by the first argument. */
 async function runPipeCommand(args: readonly string[]): Promise<number> {
   sayStarterMismatch(args);
   if (args[0] === "--subscribe") {
-    if (args.length !== SUBSCRIBE_ARGUMENTS || !args[1]?.startsWith("/")) {
-      process.stderr.write("usage: seatd-pipe --subscribe /absolute/events/directory\n");
-      return USAGE_EXIT;
-    }
-    return await subscribeToPipe(args[1]);
+    return await subscribe(args);
   }
   if (args[0] === "--program-stdio") {
     return await runStdio(args.slice(1));

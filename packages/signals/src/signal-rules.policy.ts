@@ -248,7 +248,8 @@ async function attachSignals(
   await deployment.subscribe({ id: run, profile: { id: subscriber, reader, revision, retention, fields } });
 }
 
-export type { RawSignalSubscription, Rule };
+export type { Rule } from "./signals.types.ts";
+export type { RawSignalSubscription };
 export {
   attachSignals,
   bindSignals,

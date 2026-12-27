@@ -1,30 +1,49 @@
-import type { CheckObjective, ControllerIntent, RealmPolicy, Source } from "./program.types.ts";
+import type { CheckObjective, Contract, ControllerIntent, RealmPolicy, Source } from "./program.types.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
 
-function deriveObjective(source: Source): CheckObjective {
+const defaultTimeoutMs = 60_000;
+const defaultLimit = 64;
+function objectiveContract(source: Source): { action: string; contract: Contract } {
   const effects = source.effects ?? {};
   const start = source.rules.find((rule) => rule.when === "program.started")?.intent;
-  const action = start?.kind === "request" ? start.action : Object.keys(effects)[0];
+  let [action] = Object.keys(effects);
+  if (start?.kind === "request") {
+    ({ action } = start);
+  }
   const proof = source.rules.find((rule) =>
     possibleFromIntent(
       rule.intent,
-      source.reducers.find((item) => item.when === rule.when),
+      source.reducers.find((reducer) => reducer.when === rule.when),
       rule.id,
     ).some(
       (exit) => exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
     ),
   )?.when;
-  if (!action || !proof)
-    throw new Error(source.name + ": expected a declared action and reachable successful terminal proof");
+  if (!(action && proof)) {
+    throw new Error(`${source.name}: expected a declared action and reachable successful terminal proof`);
+  }
+  const { emits, awakeables, schemas, clusters } = source;
+  return {
+    action,
+    contract: {
+      scope: source.name,
+      limit: source.limit ?? clusters?.[0]?.budget.maxActions ?? defaultLimit,
+      effects,
+      proof,
+      ...(emits && { emits }),
+      ...(awakeables && { awakeables }),
+      ...(schemas && { schemas }),
+    },
+  };
+}
+function deriveObjective(source: Source): CheckObjective {
   const {
     caps,
     clusters,
     specs,
     scopes,
     endpoint,
-    emits,
-    awakeables,
-    schemas,
+
     mode,
     resources,
     realmPolicy,
@@ -33,8 +52,8 @@ function deriveObjective(source: Source): CheckObjective {
     requires,
   } = source;
   return {
-    action,
-    timeoutMs: source.timeoutMs ?? clusters?.[0]?.budget.timeoutMs ?? 60000,
+    ...objectiveContract(source),
+    timeoutMs: source.timeoutMs ?? clusters?.[0]?.budget.timeoutMs ?? defaultTimeoutMs,
     mode: mode ?? "autonomous",
     ...(caps && { caps }),
     ...(clusters && { clusters }),
@@ -46,37 +65,32 @@ function deriveObjective(source: Source): CheckObjective {
     ...(realmPolicy && { realmPolicy }),
     ...(extension && { extension }),
     ...(requires && { requires }),
-    contract: {
-      scope: source.name,
-      limit: source.limit ?? clusters?.[0]?.budget.maxActions ?? 64,
-      effects,
-      proof,
-      ...(emits && { emits }),
-      ...(awakeables && { awakeables }),
-      ...(schemas && { schemas }),
-    },
   };
 }
 
 function isManual(intent: ControllerIntent): boolean {
-  if (intent.kind === "match") return intent.branches.some((branch) => isManual(branch.intent));
+  if (intent.kind === "match") {
+    return intent.branches.some((branch) => isManual(branch.intent));
+  }
   return intent.kind === "choose" && "options" in intent && intent.defaultOption === undefined;
 }
 function checkMode(source: Source, objective: CheckObjective): void {
   const mode = objective.mode ?? "autonomous";
-  if (!["autonomous", "attended", "service"].includes(mode)) throw new Error("Unknown execution mode");
-  if (source.mode && source.mode !== mode)
+  if (!["autonomous", "attended", "service"].includes(mode)) {
+    throw new Error("Unknown execution mode");
+  }
+  if (source.mode && source.mode !== mode) {
     throw new Error("Execution mode differs from independent objective");
+  }
   if (mode === "autonomous") {
     const manual = source.rules.find(
       (rule) => isManual(rule.intent) && (!objective.policy || objective.policy.mode === "human"),
     );
-    if (manual || objective.policy?.mode === "human")
+    if (manual || objective.policy?.mode === "human") {
       throw new Error(
-        "UNBOUNDED_PARK: autonomous → " +
-          (manual?.when ?? objective.policy?.rule) +
-          " → human choice; declare attended mode",
+        `UNBOUNDED_PARK: autonomous → ${manual?.when ?? objective.policy?.rule} → human choice; declare attended mode`,
       );
+    }
   }
 }
 function requireSubset(
@@ -115,8 +129,10 @@ function requireSubset(
 function checkDelegation(goal: CheckObjective): void {
   requireSubset(goal.endpoint?.template.realmPolicy, goal.realmPolicy, goal.action);
   for (const cap of goal.caps ?? []) {
-    if (cap.kind !== "daemon-stream")
+    if (cap.kind !== "daemon-stream") {
       requireSubset(cap.endpoint?.template.realmPolicy, goal.realmPolicy, cap.id);
+    }
   }
 }
+
 export { checkDelegation, checkMode, deriveObjective, requireSubset };

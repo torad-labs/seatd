@@ -8,7 +8,8 @@ import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import { accepted, lineAdapter, refused } from "./pipe-adapter.service.ts";
-import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
+import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
+import type { Evidence } from "./pipe-evidence.service.ts";
 import { framed, recordOf } from "./pipe-lines.policy.ts";
 
 const actionSchema: PayloadSchema = {
@@ -36,6 +37,47 @@ function programCatalog(io: "stdio" | "jsonl", actions: readonly string[]): Adap
   };
 }
 
+function receiveReply(
+  io: "stdio" | "jsonl",
+  source: Evidence,
+  { pending, id, reply }: { pending: Map<string, Fields>; id: string; reply: Fields },
+): readonly AdapterFact[] {
+  const { fields, served } = reply;
+  const request = pending.get(id);
+  if (!request) {
+    return [];
+  }
+  if (io === "stdio" && reply.event === "started") {
+    return [source.fact("process.started", { id, pid: reply.pid })];
+  }
+  const facts: AdapterFact[] = [];
+  let { outcome } = reply;
+  if (io === "stdio") {
+    const { exitCode, outputDigest } = reply;
+    if (!(Number.isInteger(exitCode) && isName(outputDigest))) {
+      return [];
+    }
+    facts.push(source.fact("process.exited", { id, exitCode, outputDigest }));
+    outcome = "process.failed";
+    if (exitCode === 0) {
+      outcome = "process.ok";
+    }
+  }
+  if (!isName(outcome) || (fields !== undefined && !isObject(fields))) {
+    return [];
+  }
+  const receipt = {
+    request,
+    application: `${io}:${id}`,
+    outcome,
+    ...(fields !== undefined && { fields }),
+    ...(served !== undefined && { served }),
+  };
+  facts.push(source.fact("application", { id, receipt }));
+  pending.delete(id);
+  return facts;
+}
+
 /** Keep fences in the launcher. A peer supplies only the result of an outstanding operation. */
 function programAdapter(io: "stdio" | "jsonl", actions: unknown): PipeAdapter {
   if (!(Array.isArray(actions) && actions.length > 0 && actions.every(isName))) {
@@ -60,50 +102,23 @@ function programAdapter(io: "stdio" | "jsonl", actions: unknown): PipeAdapter {
         }
         pending.set(id, request);
         const { ticket } = request;
-        const client = isObject(ticket) ? { namespace: ticket.client, snapshot: ticket.revision } : undefined;
+        let client: Fields | undefined;
+        if (isObject(ticket)) {
+          client = { namespace: ticket.client, snapshot: ticket.revision };
+        }
         return accepted([
           framed({ id, name, arguments: body.arguments ?? {}, subject: body.subject, client }),
         ]);
       },
-      line(line: string, stream): readonly AdapterFact[] {
+      line(line: string, stream?: ProgramOutput["stream"]): readonly AdapterFact[] {
         if (stream === "stderr") {
           return [];
         }
         const reply = recordOf(line);
-        if (!reply || !isName(reply.id)) {
+        if (!(reply && isName(reply.id))) {
           return [];
         }
-        const { id, fields, served } = reply;
-        const request = pending.get(id);
-        if (!request) {
-          return [];
-        }
-        if (io === "stdio" && reply.event === "started") {
-          return [source.fact("process.started", { id, pid: reply.pid })];
-        }
-        const facts: AdapterFact[] = [];
-        let { outcome } = reply;
-        if (io === "stdio") {
-          const { exitCode, outputDigest } = reply;
-          if (!Number.isInteger(exitCode) || !isName(outputDigest)) {
-            return [];
-          }
-          facts.push(source.fact("process.exited", { id, exitCode, outputDigest }));
-          outcome = exitCode === 0 ? "process.ok" : "process.failed";
-        }
-        if (!isName(outcome) || (fields !== undefined && !isObject(fields))) {
-          return [];
-        }
-        const receipt = {
-          request,
-          application: `${io}:${id}`,
-          outcome,
-          ...(fields !== undefined && { fields }),
-          ...(served !== undefined && { served }),
-        };
-        facts.push(source.fact("application", { id, receipt }));
-        pending.delete(id);
-        return facts;
+        return receiveReply(io, source, { pending, id: reply.id, reply });
       },
     };
   });

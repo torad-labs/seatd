@@ -13,10 +13,10 @@ const NON_STRING_CAPABILITY = 123;
 
 describe("pipeInput argument extensions", () => {
   test("parses legacy launcher arguments with no control fields", () => {
-    const parsed = parsePipeInput({ seat: "eli", token: "tok", written: "1-1" });
+    const parsed = parsePipeInput({ seat: "lab", token: "tok", written: "1-1" });
     expect(parsed).toEqual({
       ok: true,
-      value: { seat: "eli", token: "tok", written: "1-1", unwritten: undefined },
+      value: { seat: "lab", token: "tok", written: "1-1", unwritten: undefined },
     });
   });
 
@@ -28,7 +28,7 @@ describe("pipeInput argument extensions", () => {
       note: "switched",
     };
     const args: PipeInputArguments = {
-      seat: "eli",
+      seat: "lab",
       token: "tok",
       written: undefined,
       capabilities: ["desktop-set-model", "pipe-set-model", "answer-question"],
@@ -44,20 +44,20 @@ describe("pipeInput argument extensions", () => {
 
   test("round-trips why a line was handed back unwritten, and refuses a reason that is not words", () => {
     const args: PipeInputArguments = {
-      seat: "eli",
+      seat: "lab",
       token: "tok",
       written: undefined,
       unwritten: "1-2",
       unwrittenReason: "a clear typed in the session runs first",
     };
     expect(parsePipeInput(pipeInputArgumentsOf(args))).toEqual({ ok: true, value: args });
-    expect(parsePipeInput({ seat: "eli", token: "tok", unwritten: "1-2", unwrittenReason: 1 }).ok).toBe(
+    expect(parsePipeInput({ seat: "lab", token: "tok", unwritten: "1-2", unwrittenReason: 1 }).ok).toBe(
       false,
     );
   });
 
   test("launchers retain known capabilities, ignore future ones and reject non-strings", () => {
-    const launcher = { seat: "eli", token: "tok" };
+    const launcher = { seat: "lab", token: "tok" };
     const expected = { ...launcher, written: undefined, unwritten: undefined };
     for (const capability of ["desktop-set-model", "child-seats-changed"] as const) {
       const capabilities = [capability, "future-cap"];
@@ -71,12 +71,12 @@ describe("pipeInput argument extensions", () => {
 });
 
 test("round-trips a replacement generation and refuses one that is not a non-negative integer", () => {
-  const args: PipeInputArguments = { seat: "eli", token: "tok", written: undefined, replacement: 0 };
+  const args: PipeInputArguments = { seat: "lab", token: "tok", written: undefined, replacement: 0 };
   expect(parsePipeInput(pipeInputArgumentsOf(args))).toEqual({ ok: true, value: args });
   const later: PipeInputArguments = { ...args, replacement: 3 };
   expect(parsePipeInput(pipeInputArgumentsOf(later))).toEqual({ ok: true, value: later });
-  expect(parsePipeInput({ seat: "eli", token: "tok", replacement: -1 }).ok).toBe(false);
-  expect(parsePipeInput({ seat: "eli", token: "tok", replacement: "1" }).ok).toBe(false);
+  expect(parsePipeInput({ seat: "lab", token: "tok", replacement: -1 }).ok).toBe(false);
+  expect(parsePipeInput({ seat: "lab", token: "tok", replacement: "1" }).ok).toBe(false);
 });
 
 describe("pipeInput control results", () => {

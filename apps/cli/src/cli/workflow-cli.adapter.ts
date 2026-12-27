@@ -11,7 +11,10 @@ const PROGRAM_HELP = new Map([
   ["replay", "seatd replay RUN-ID | seatd replay PLAN.json HISTORY.json"],
   ["inspect", "seatd inspect ID"],
   ["choose", "seatd choose ID [SELECTION.json] [--role ROLE]"],
-  ["events", "seatd events ID [deltas] SUBSCRIBER REVISION AFTER LIMIT | seatd events ID ack SUBSCRIBER REVISION THROUGH"],
+  [
+    "events",
+    "seatd events ID [deltas] SUBSCRIBER REVISION AFTER LIMIT | seatd events ID ack SUBSCRIBER REVISION THROUGH",
+  ],
 ]);
 
 declare const SEATD_MULTICALL: boolean | undefined;
@@ -54,6 +57,60 @@ function workflowHelp(argv: readonly string[], prefix: GlobalTake): GlobalTake |
   }
 }
 
+function actionArgs(command: string, args: string[]): boolean {
+  if (command === "choose") {
+    let action = "menu";
+    if (args[1] !== undefined && !args[1].startsWith("--")) {
+      action = "select";
+    }
+    args.unshift(action);
+  } else if (command === "events") {
+    const id = args.shift();
+    if (id === undefined) {
+      return false;
+    }
+    let action = "deltas";
+    if (args[0] === "ack") {
+      action = "ack";
+    }
+    if (args[0] === action) {
+      args.shift();
+    }
+    args.unshift(action, id);
+  } else {
+    if (args.length === 0) {
+      return false;
+    }
+    args.unshift(command);
+  }
+  return true;
+}
+
+function programCommand(
+  prefix: GlobalTake,
+  args: string[],
+  environment: CliEnvironment,
+): "send" | number | undefined {
+  const [command = ""] = prefix.rest;
+  let name = command;
+  if (command === "help") {
+    name = args[0] ?? "";
+  }
+  const usage = PROGRAM_HELP.get(name);
+  if (usage === undefined) {
+    return;
+  }
+  if (command === "help" || prefix.isHelp || args[0] === "--help" || args[0] === "-h") {
+    environment.output.out(usage);
+    return 0;
+  }
+  if (!actionArgs(command, args)) {
+    environment.output.err(usage);
+    return 2;
+  }
+  return "send";
+}
+
 /** Only family help is seatd's. The client gets the action and all its operands verbatim, including option-like data. */
 export async function runWorkflowCli(
   argv: readonly string[],
@@ -72,33 +129,9 @@ export async function runWorkflowCli(
     return;
   }
   if (command !== "workflow") {
-    const usage = PROGRAM_HELP.get(command === "help" ? args[0] ?? "" : command);
-    if (!usage) {
-      return;
-    }
-    if (command === "help" || prefix.isHelp || args[0] === "--help" || args[0] === "-h") {
-      environment.output.out(usage);
-      return 0;
-    }
-    if (command === "run" && args.length === 0) {
-      environment.output.err(usage);
-      return 2;
-    }
-    if (command === "choose") {
-      args.unshift(args[1] === undefined || args[1].startsWith("--") ? "menu" : "select");
-    } else if (command === "events") {
-      const id = args.shift();
-      if (!id) {
-        environment.output.err(usage);
-        return 1;
-      }
-      const ack = args[0] === "ack";
-      if (ack || args[0] === "deltas") {
-        args.shift();
-      }
-      args.unshift(ack ? "ack" : "deltas", id);
-    } else {
-      args.unshift(command);
+    const result = programCommand(prefix, args, environment);
+    if (result !== "send") {
+      return result;
     }
   }
   // Workflow results are already JSON. Leading color switches affect help only, never a case or file name.

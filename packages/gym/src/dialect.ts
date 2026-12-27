@@ -59,7 +59,14 @@ function generated(name: string, config: PrepareConfig, generator: string): Prep
   }
   const source = program({
     name,
-    initial: { source: config.source, split: config.split, seed: config.seed, generator, digest: "", manifest: "" },
+    initial: {
+      source: config.source,
+      split: config.split,
+      seed: config.seed,
+      generator,
+      digest: "",
+      manifest: "",
+    },
     reducers: [
       reduce({ id: "pinInput", when: "sealed" }, { digest: "digest" }),
       reduce({ id: "pinAudit", when: "audited" }, { manifest: "manifest" }),
@@ -89,8 +96,14 @@ function generated(name: string, config: PrepareConfig, generator: string): Prep
         input: { source: "string", split: "string", seed: "string", generator: "string" },
         outcomes: { sealed: { digest: "string" }, invalid: {} },
       },
-      audit: { input: { digest: "string", split: "string" }, outcomes: { audited: { manifest: "string" }, rejected: {} } },
-      publish: { input: { digest: "string", manifest: "string" }, outcomes: { published: {}, unpublished: {} } },
+      audit: {
+        input: { digest: "string", split: "string" },
+        outcomes: { audited: { manifest: "string" }, rejected: {} },
+      },
+      publish: {
+        input: { digest: "string", manifest: "string" },
+        outcomes: { published: {}, unpublished: {} },
+      },
     },
   });
   return {

@@ -63,7 +63,7 @@ describe("a running seat renamed while another process holds the database's writ
   test("a locked write never changes the live name or the last committed rename", async () => {
     const path = newSeatdFile(cleanup);
     const daemon = daemonOver(path);
-    await daemon.world.spawned(spawnRequest("eli-1"));
+    await daemon.world.spawned(spawnRequest("lab-1"));
 
     {
       using _locked = holdWriteLock(path);

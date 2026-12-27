@@ -20,8 +20,13 @@ const MAX_ENTRIES = 32;
 const MAX_LENGTH = 256;
 const profileKeys = ["on", "issuer", "suite", "translate", "label", "values", "credit"];
 
-function name(input: JsonValue | undefined): string {
-  if (typeof input !== "string" || !input.trim() || input.length > MAX_LENGTH || input.includes("\0")) {
+function name(input: unknown): string {
+  if (
+    typeof input !== "string" ||
+    input.trim().length === 0 ||
+    input.length > MAX_LENGTH ||
+    input.includes("\0")
+  ) {
     throw new Error("Expected bounded profile identifier");
   }
   return input;
@@ -34,7 +39,7 @@ function dictionary<T extends string | number>(
   if (!isJsonObjectValue(input)) {
     throw new Error("Expected profile dictionary");
   }
-  const keys = Object.keys(input).toSorted();
+  const keys = Object.keys(input).toSorted((a, b) => Number(a > b) - Number(a < b));
   if (keys.length === 0 || keys.length > MAX_ENTRIES) {
     throw new Error("Expected bounded profile dictionary");
   }
@@ -49,7 +54,10 @@ function score(input: JsonValue): number {
 }
 
 function parseCredit(input: JsonValue | undefined): Rule["credit"] {
-  if (!isJsonObjectValue(input) || Object.keys(input).some((key) => !["via", "role", "policy", "weights"].includes(key))) {
+  if (
+    !isJsonObjectValue(input) ||
+    Object.keys(input).some((key) => !["via", "role", "policy", "weights"].includes(key))
+  ) {
     throw new Error("Invalid credit declaration");
   }
   const { via, policy } = input;

@@ -78,7 +78,7 @@ describe("a renamed pipe seat's name after a restart, before its caller register
   test("is held by no seat, and a seat that took the name meanwhile keeps it", async () => {
     const first = createSeatWorld({ isCapping: true, holding: HOLDING });
     // Both worlds mint tokens by the same count: a seat first here keeps the next world's first token off the pipe's.
-    await first.spawned(spawnRequest("eli-2"));
+    await first.spawned(spawnRequest("lab-2"));
     const seat = await renamedPipe(first);
     const next = await restartedOver(first, RESTART, [seat.scope]);
     expect(next.seats.isNameTaken(RENAMED)).toBe(false);
@@ -135,10 +135,10 @@ describe("a pipe seat's rename through the daemon's renaming", () => {
     const followed = await renames.rename(SEAT, { to: RENAMED, cause: "session" });
     expect(followed).toEqual({ ok: false, error: { kind: "pipeSeat", seat: SEAT } });
     expect(rows(world)).toEqual([[SEAT, SEAT]]);
-    await world.spawned(spawnRequest("eli-2"));
-    expect(world.seats.rename(SEAT, seatNamed("eli-2"))).toEqual({
+    await world.spawned(spawnRequest("lab-2"));
+    expect(world.seats.rename(SEAT, seatNamed("lab-2"))).toEqual({
       ok: false,
-      error: { kind: "nameTaken", name: seatNamed("eli-2") },
+      error: { kind: "nameTaken", name: seatNamed("lab-2") },
     });
     expect(rows(world)).toContainEqual([SEAT, SEAT]);
     expect(world.seatNames.list()).toEqual([]);

@@ -27,11 +27,11 @@ function fieldsOf(world: SeatWorld): readonly unknown[] {
 describe("a program the holder could not start", () => {
   test("logs only the kind and requester of a failed launch burst, not its reason or a successful start", async () => {
     const world = createSeatWorld();
-    await world.spawned(spawnRequest("eli-2"));
+    await world.spawned(spawnRequest("lab-2"));
     expect(refusalLines(world)).toEqual([]);
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
       world.launcher.failNextSpawn(LAUNCH_REASON);
-      const answer = await world.seats.spawn(spawnRequest("eli-1"));
+      const answer = await world.seats.spawn(spawnRequest("lab-1"));
       expect(answer.ok, `attempt ${attempt}`).toBe(false);
     }
     expect(refusalLines(world)).toEqual([

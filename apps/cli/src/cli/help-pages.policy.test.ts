@@ -42,9 +42,19 @@ test("the one-screen summary locates every topic and executable in order", () =>
   const headingAt = headings.map((heading) => lines.indexOf(heading));
   expect(headingAt.every((index) => index >= 0)).toBe(true);
   expect([...headingAt].sort((a, b) => a - b)).toEqual(headingAt);
-  for (const topic of ["start", "stop", "attach", "list", "workspace", "inbox", "workflow", "attemptLeases", "taskSignals"]) {
+  for (const topic of [
+    "start",
+    "stop",
+    "attach",
+    "list",
+    "workspace",
+    "inbox",
+    "workflow",
+    "attemptLeases",
+    "taskSignals",
+  ]) {
     const internal = ["workflow", "attemptLeases", "taskSignals", "pipeSpawn"].includes(topic);
-    expect(topicLineCount(summary, canonicalNameOf(topic)), topic).toBe(internal ? 0 : 1);
+    expect(topicLineCount(summary, canonicalNameOf(topic)), topic).toBe(Number(!internal));
   }
   expect(summary).toContain("  send-key ");
   const binaries = lines.find((line) => line.startsWith("Binaries:")) ?? "";
@@ -52,7 +62,18 @@ test("the one-screen summary locates every topic and executable in order", () =>
     expect(binaries).toContain(name);
   }
   expect(binaries).not.toContain("seatd-workflows");
-  for (const name of ["run", "build", "check", "test", "replay", "ps", "inspect", "send", "choose", "events"]) {
+  for (const name of [
+    "run",
+    "build",
+    "check",
+    "test",
+    "replay",
+    "ps",
+    "inspect",
+    "send",
+    "choose",
+    "events",
+  ]) {
     expect(topicLineCount(summary, name)).toBe(1);
   }
   expect(lines.at(-1)).toBe("Run 'seatd help <command>' for flags and examples. See docs/architecture.md");

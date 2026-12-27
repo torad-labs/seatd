@@ -14,10 +14,10 @@ const ITEM: JsonObject = {
   attachments: [{ path: "/tmp/photo.png", name: "photo.png" }, { path: "/tmp/notes.txt" }],
   at: "2026-11-24T18:02:11.412Z",
 };
-const FOUND: JsonObject = { seat: "eli", id: "m1", answers: [ACCEPTED], item: ITEM };
+const FOUND: JsonObject = { seat: "lab", id: "m1", answers: [ACCEPTED], item: ITEM };
 const FOUND_READ: InboxStatusResult = {
   kind: "found",
-  seat: "eli",
+  seat: "lab",
   id: "m1",
   answers: [ACCEPTED],
   sent: {
@@ -29,11 +29,11 @@ const FOUND_READ: InboxStatusResult = {
 
 describe("inboxStatus's arguments", () => {
   test("an item is addressed by seat and id together", () => {
-    const address = { seat: "eli", id: "m1" };
+    const address = { seat: "lab", id: "m1" };
     expect<unknown>(INBOX_STATUS_VERB.parseArguments(address)).toEqual(accepts(address));
     expect<unknown>(INBOX_STATUS_VERB.parseArguments({ id: "m1" })).toEqual(refusal("missing seat"));
-    expect<unknown>(INBOX_STATUS_VERB.parseArguments({ seat: "eli" })).toEqual(refusal("missing id"));
-    expect<unknown>(INBOX_STATUS_VERB.parseArguments({ seat: "eli", id: "" })).toEqual(
+    expect<unknown>(INBOX_STATUS_VERB.parseArguments({ seat: "lab" })).toEqual(refusal("missing id"));
+    expect<unknown>(INBOX_STATUS_VERB.parseArguments({ seat: "lab", id: "" })).toEqual(
       refusal("id must not be empty"),
     );
   });

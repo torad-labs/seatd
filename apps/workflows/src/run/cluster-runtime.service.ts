@@ -3,6 +3,7 @@ import { ensureDirectory } from "../adapters/host-files/confined-path.adapter.ts
 import {
   capLaunchKey,
   deterministicUuidV4,
+  isolateLiveOf,
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,
@@ -10,7 +11,6 @@ import {
 import {
   acquireLeaseIfExclusive,
   type ClusterRuntimeContext,
-  isolateLiveOf,
   openServiceCap,
   openTerminalWithLease,
   serviceCheckerFor,

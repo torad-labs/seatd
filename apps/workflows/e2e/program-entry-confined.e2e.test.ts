@@ -4,37 +4,48 @@ import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { runConfinedOs } from "../src/run/confined-os.adapter.ts";
 import { createHostFixture } from "./_confined-k3.ts";
 
+const CREDENTIALS = /SEATD_BROKER_FD|SEATD_ROOT|SEATD_TOKEN/u;
 const LIMIT_MS = 20_000;
 
-test("a bare confined binary receives data, not a broker credential, and cannot select its verdict", async () => {
-  const fixture = await createHostFixture();
-  try {
-    using store = new WorkflowStore(fixture.seatdRoot + "/workflows.sqlite");
-    const broker = new Broker(store.db);
-    const binding = {
-      run: "plain", realm: "private", launchKey: "convert", epoch: 1,
-      action: "convert", operationId: "convert-1", deadlineMs: Date.now() + LIMIT_MS,
-    };
-    const launch = {
-      workspace: fixture.workspace,
-      deniedPaths: [fixture.seatdRoot, fixture.graderDir],
-      homeDir: fixture.fakeHome,
-      argv: ["/usr/bin/tr", "a-z", "A-Z"],
-      stdin: '{"outcome":"failed"}\n',
-    };
-    const result = await runConfinedOs(broker, { binding, launch });
-    expect(result.stdout).toBe('{"OUTCOME":"FAILED"}\n');
-    expect(JSON.parse(result.artifact?.content ?? "null")).toMatchObject({
-      outcome: "process.ok", fields: { exitCode: 0, stdout: result.stdout },
-    });
-    expect(broker.boundArtifact(binding.run, binding.operationId)).toEqual(result.artifact);
-    const environment = await runConfinedOs(broker, {
-      binding: { ...binding, launchKey: "environment", operationId: "environment-1" },
-      launch: { ...launch, argv: ["/usr/bin/env"], stdin: "" },
-    });
-    expect(environment.exitCode).toBe(0);
-    expect(environment.stdout).not.toMatch(/SEATD_BROKER_FD|SEATD_ROOT|SEATD_TOKEN/u);
-  } finally {
-    fixture.cleanup();
-  }
-}, LIMIT_MS);
+test(
+  "a bare confined binary receives data, not a broker credential, and cannot select its verdict",
+  async () => {
+    const fixture = await createHostFixture();
+    try {
+      using store = new WorkflowStore(`${fixture.seatdRoot}/workflows.sqlite`);
+      const broker = new Broker(store.db);
+      const binding = {
+        run: "plain",
+        realm: "private",
+        launchKey: "convert",
+        epoch: 1,
+        action: "convert",
+        operationId: "convert-1",
+        deadlineMs: Date.now() + LIMIT_MS,
+      };
+      const launch = {
+        workspace: fixture.workspace,
+        deniedPaths: [fixture.seatdRoot, fixture.graderDir],
+        homeDir: fixture.fakeHome,
+        argv: ["/usr/bin/tr", "a-z", "A-Z"],
+        stdin: '{"outcome":"failed"}\n',
+      };
+      const result = await runConfinedOs(broker, { binding, launch });
+      expect(result.stdout).toBe('{"OUTCOME":"FAILED"}\n');
+      expect(JSON.parse(result.artifact?.content ?? "null")).toMatchObject({
+        outcome: "process.ok",
+        fields: { exitCode: 0, stdout: result.stdout },
+      });
+      expect(broker.boundArtifact(binding.run, binding.operationId)).toEqual(result.artifact);
+      const environment = await runConfinedOs(broker, {
+        binding: { ...binding, launchKey: "environment", operationId: "environment-1" },
+        launch: { ...launch, argv: ["/usr/bin/env"], stdin: "" },
+      });
+      expect(environment.exitCode).toBe(0);
+      expect(environment.stdout).not.toMatch(CREDENTIALS);
+    } finally {
+      fixture.cleanup();
+    }
+  },
+  LIMIT_MS,
+);

@@ -4,8 +4,8 @@ import {
   AUTH_DEADLINE_MS,
   FRAME_HEADER_BYTES,
   MAX_FRAME_BYTES,
-  PROGRAM_PREFACE,
   MAX_UNAUTHENTICATED_CONNECTIONS,
+  PROGRAM_PREFACE,
 } from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
@@ -239,76 +239,5 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
   }
 }
 
-export { exchange, serve };
 export type { Respond };
-
-type Handler = Bun.SocketHandler<undefined>;
-
-/** Pin the connector at accept, not after the client has had time to pass its fd.
- * Until a selector arrives the normal Wire-1 authentication limit and deadline apply. */
-export function programTransport(root: string): {
-  wrap(wire: Handler): Handler;
-  bind(respond: Respond): Disposable;
-} {
-  const identities = new WeakMap<Bun.Socket, ReturnType<typeof capturePeer>>();
-  const peers = new Map<Bun.Socket, ControlPeer>();
-  const inspect = controlInspector();
-  let active: Handler | undefined;
-  return {
-    bind(respond) {
-      active = handlers(peers, respond, root, identities);
-      return {
-        [Symbol.dispose]() {
-          active = undefined;
-          for (const [socket, peer] of peers) {
-            peer.closed.abort();
-            clearTimeout(peer.deadline);
-            socket.terminate();
-          }
-          peers.clear();
-        },
-      };
-    },
-    wrap(wire) {
-      const selected = new WeakMap<Bun.Socket, Handler>();
-      return {
-        open(socket) {
-          identities.set(socket, capturePeer(socket, inspect));
-          wire.open?.(socket);
-        },
-        data(socket, bytes) {
-          let handler = selected.get(socket);
-          if (handler === undefined) {
-            if (bytes[0] === PROGRAM_PREFACE) {
-              wire.close?.(socket, 0);
-              if (!active) {
-                socket.terminate();
-                return;
-              }
-              handler = active;
-              selected.set(socket, handler);
-              handler.open?.(socket);
-              bytes = bytes.subarray(1);
-            } else {
-              handler = wire;
-              selected.set(socket, handler);
-            }
-            identities.delete(socket);
-          }
-          if (bytes.length > 0) {
-            handler.data?.(socket, bytes);
-          }
-        },
-        drain(socket) {
-          (selected.get(socket) ?? wire).drain?.(socket);
-        },
-        close(socket, code) {
-          (selected.get(socket) ?? wire).close?.(socket, code);
-        },
-        error(socket, error) {
-          (selected.get(socket) ?? wire).error?.(socket, error);
-        },
-      };
-    },
-  };
-}
+export { exchange, handlers, serve };

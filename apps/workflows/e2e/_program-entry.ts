@@ -24,7 +24,7 @@ export default program({ name:"lookup", caps:[upper,match], rules:[
 
 export function preview(home: string, namespace: string): string {
   const peer = Bun.fileURLToPath(new URL("./_native-binding-peer.ts", import.meta.url));
-  const ledger = home + "/builds";
+  const ledger = `${home}/builds`;
   const cwd = JSON.stringify(home);
   const provider = [process.execPath, peer, "lines", ledger];
   return `

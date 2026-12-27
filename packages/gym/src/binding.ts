@@ -8,6 +8,7 @@ import type {
   Effect,
   Exit,
   Expr,
+  Reducer,
   Route,
   Shape,
 } from "@seatd/program/program";
@@ -58,14 +59,16 @@ interface Scope {
 
 function resolve(action: string, scope: Scope): { action: string; cap: string } {
   const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, action);
-  const cap = target === undefined ? undefined : scope.allowed.get(target);
-  if (!(target && cap)) {
-    throw new Error(`Forbidden or unbound exercise action: ${action}`);
+  if (target !== undefined && target.length > 0) {
+    const cap = scope.allowed.get(target);
+    if (cap !== undefined && cap.length > 0) {
+      return { action: target, cap };
+    }
   }
-  return { action: target, cap };
+  throw new Error(`Forbidden or unbound exercise action: ${action}`);
 }
 
-function cleanups(entries: readonly CleanupIntent[] | undefined, scope: Scope) {
+function cleanups(entries: readonly CleanupIntent[] | undefined, scope: Scope): { onExit?: CleanupIntent[] } {
   if (!entries) {
     return {};
   }
@@ -81,8 +84,9 @@ function bindExit(exit: Exit, scope: Scope): Exit {
     const target = resolve(exit.action, scope);
     if (target.action === scope.fence?.action) {
       const { epoch, observationVersion } = scope.fence;
-      const reads = Object.fromEntries(Object.entries(exit.reads)
-        .filter(([key]) => key !== "epoch" && key !== "observationVersion"));
+      const reads = Object.fromEntries(
+        Object.entries(exit.reads).filter(([key]) => key !== "epoch" && key !== "observationVersion"),
+      );
       return {
         ...exit,
         ...target,
@@ -128,7 +132,7 @@ function bindRule(rule: Rule, scope: Scope): Rule {
   if (scope.sealed.has(rule.when)) {
     throw new Error(`Participant cannot subscribe to sealed port: ${rule.when}`);
   }
-  const local = (key: string) => scope.locals.get(key) ?? key;
+  const local = (key: string): string => scope.locals.get(key) ?? key;
   const ports = Object.entries(rule.ports ?? {}).map(([key, shape]) => [local(key), shape]);
   return {
     ...rule,
@@ -141,5 +145,41 @@ function bindRule(rule: Rule, scope: Scope): Rule {
   };
 }
 
+function requested(intent: ControllerIntent, used: Set<string>): void {
+  if (intent.kind === "request") {
+    used.add(intent.action);
+  } else if (intent.kind === "match") {
+    for (const branch of intent.branches) {
+      requested(branch.intent, used);
+    }
+  } else if (intent.kind === "choose") {
+    let options: ControllerIntent[];
+    if ("options" in intent) {
+      options = Object.values(intent.options);
+    } else {
+      options = [intent.yes, intent.no];
+    }
+    for (const option of options) {
+      requested(option, used);
+    }
+  } else if (intent.kind === "awakeable") {
+    requested(intent.onExpire, used);
+  }
+}
+
+/** Only ordinary requests have subscriptions. A cleanup is a finalizer, not another episode. */
+function activeBindings(caps: readonly Binding[], rules: readonly (Rule | Reducer)[]): Binding[] {
+  const used = new Set<string>();
+  for (const rule of rules) {
+    if ("intent" in rule) {
+      requested(rule.intent, used);
+    }
+  }
+  return caps.map((binding) => {
+    const operations = Object.entries(binding.operations).filter(([key]) => used.has(`${binding.id}.${key}`));
+    return { ...binding, operations: Object.fromEntries(operations) };
+  });
+}
+
 export type { Handle, Rule, Scope };
-export { bindRule, substitution };
+export { activeBindings, bindRule, substitution };

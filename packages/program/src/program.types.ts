@@ -1,154 +1,80 @@
 import {
-  assemble,
-  controller,
-  type Context,
   type AuthoredRule,
-  type Signature,
+  assemble,
+  type Context,
+  controller,
   type Definition,
+  movePort as finiteMenu,
+  attach as lowerAttach,
+  awakeable as lowerAwakeable,
+  choose as lowerChoose,
+  emit as lowerEmit,
+  stop as lowerStop,
   type MonitorDefinition,
+  type Signature,
 } from "./authoring.ts";
-import { eventName, type Port } from "./bindings.ts";
-import type { RealmPolicy } from "./capabilities.types.ts";
-import type { Capability, ClusterSpec, Endpoint, ScopeSpec, SpecMonitor } from "./capabilities.types.ts";
-import type { Expr, Fields } from "./expr.policy.ts";
+import { cap as capabilities, eventName, port as makePort, type Port } from "./bindings.ts";
+import { scope as scopes } from "./capabilities.types.ts";
+import { cluster as makeCluster } from "./cluster.ts";
 import { buildController, type Handles } from "./program-builders.ts";
-import type { Controller, ControllerIntent, Reducer } from "./program-intents.types.ts";
-import type { SchemaRegistry, Shape } from "./schema-v2.policy.ts";
+import {
+  type Contract,
+  type Controller,
+  type ControllerIntent,
+  type Expr,
+  type Fields,
+  type MonitorStateSpec,
+  exits as outcomes,
+  type Reducer,
+  type Source,
+  type SpecMonitor,
+} from "./program-data.types.ts";
 
-interface Effect {
-  readonly input: Shape;
-  readonly outcomes: Readonly<Record<string, Shape>>;
-  readonly cap?: string;
-}
-
-interface Contract {
-  readonly scope: string;
-  readonly limit: number;
-  readonly effects: Readonly<Record<string, Effect>>;
-  readonly emits?: Readonly<Record<string, Shape>>;
-  readonly awakeables?: Readonly<Record<string, Shape>>;
-  readonly schemas?: SchemaRegistry;
-  readonly proof: string;
-}
-
-interface Duty {
-  readonly id: string;
-  readonly action: string;
-  readonly after: readonly string[];
-}
-
-interface EvidencePort {
-  readonly id: string;
-  readonly producer: string;
-  readonly generation: number;
-  readonly after: readonly string[];
-  readonly anyOf?: readonly string[];
-}
-
-interface Criterion {
-  readonly fields: readonly string[];
-  readonly limit: number;
-}
-
-interface ExtensionPort {
-  readonly realmPolicy?: RealmPolicy;
-  readonly id: string;
-  readonly child: CheckObjective;
-  readonly actions: readonly string[];
-  readonly successor?: string;
-  readonly reserveMs: number;
-}
-
-interface Extension {
-  readonly maxProposals: number;
-  readonly maxActions: number;
-  readonly maxChildren: number;
-  readonly maxDepth: number;
-  readonly ports: readonly ExtensionPort[];
-}
-
-type PolicyMode = "rule" | "control" | "shadow" | "human" | "model";
-
-interface Policy {
-  readonly rule: string;
-  readonly role: string;
-  readonly checkpoint: string;
-  readonly visible: readonly string[];
-  readonly limit: number;
-  readonly mode: PolicyMode;
-}
-
-interface Route {
-  readonly action: string;
-  readonly redirect?: string;
-  readonly intercept?: string;
-  readonly forbid?: true;
-}
-
-/** The launchers' contract, supplied independently of the program being checked. */
-interface Execution {
-  readonly mode?: "autonomous" | "attended" | "service";
-  readonly resources?: readonly { readonly id: string; readonly capacity: number; readonly held?: boolean }[];
-  readonly realmPolicy?: RealmPolicy;
-}
-interface CheckObjective extends Execution {
-  readonly policy?: Policy;
-  readonly routes?: readonly Route[];
-  readonly extension?: Extension;
-  readonly endpoint?: Endpoint;
-  readonly caps?: readonly Capability[];
-  readonly clusters?: readonly ClusterSpec[];
-  readonly specs?: readonly SpecMonitor[];
-  readonly scopes?: readonly ScopeSpec[];
-  readonly contract?: Contract;
-  readonly criterion?: Criterion;
-  readonly requires?: readonly EvidencePort[];
-  readonly duties?: readonly Duty[];
-  readonly action: string;
-  readonly timeoutMs: number;
-}
-
-interface Source extends Execution {
-  readonly effects?: Readonly<Record<string, Effect>>;
-  readonly emits?: Readonly<Record<string, Shape>>;
-  readonly awakeables?: Readonly<Record<string, Shape>>;
-  readonly timeoutMs?: number;
-  readonly limit?: number;
-  readonly policy?: Policy;
-  readonly extension?: Extension;
-  readonly requires?: readonly EvidencePort[];
-  readonly endpoint?: Endpoint;
-  readonly caps?: readonly Capability[];
-  readonly clusters?: readonly ClusterSpec[];
-  readonly specs?: readonly SpecMonitor[];
-  readonly scopes?: readonly ScopeSpec[];
-  readonly schemas?: SchemaRegistry;
-  readonly name: string;
-  readonly initial: Fields;
-  readonly rules: readonly Controller[];
-  readonly reducers: readonly Reducer[];
-}
-
+const exits: typeof outcomes = outcomes;
+const cap: typeof capabilities = capabilities;
+const port: typeof makePort = makePort;
+const cluster: typeof makeCluster = makeCluster;
+const scope: typeof scopes = scopes;
+const attach: typeof lowerAttach = lowerAttach;
+const awakeable: typeof lowerAwakeable = lowerAwakeable;
+const choose: typeof lowerChoose = lowerChoose;
+const emit: typeof lowerEmit = lowerEmit;
+const movePort: typeof finiteMenu = finiteMenu;
+const stop: typeof lowerStop = lowerStop;
 function on(
   signature: Omit<Controller, "intent">,
   handler: (constructors: Handles) => ControllerIntent,
 ): Controller;
 function on<T = Fields>(
   signature: Signature<T>,
-  handler: (data: T, ctx: Context) => ControllerIntent,
+  handler: (event: T, ctx: Context) => ControllerIntent,
 ): AuthoredRule;
 function on(
-  signature: Omit<Controller, "intent"> | Signature<unknown>,
-  handler:
-    | ((constructors: Handles) => ControllerIntent)
-    | ((data: never, ctx: Context) => ControllerIntent)
-    | ControllerIntent,
+  ...args: [
+    Signature<unknown> | Omit<Controller, "intent">,
+    ((event: never, ctx: Context) => ControllerIntent) | ControllerIntent,
+  ]
 ): Controller {
-  if (typeof handler !== "function") return controller(signature as Signature<unknown>, handler);
-  if (!signature.id) throw new Error("Compile typed handlers with buildProgram");
-  return buildController(
-    signature as Omit<Controller, "intent">,
-    handler as (constructors: Handles) => ControllerIntent,
+  if (isConstructorRule(args)) {
+    return buildController(args[0], args[1]);
+  }
+  const [signature, handler] = args;
+  if (typeof handler === "function" || !isAuthored(signature)) {
+    throw new Error("Compile typed handlers with buildProgram");
+  }
+  return controller(signature, handler);
+}
+function isAuthored(
+  signature: Signature<unknown> | Omit<Controller, "intent">,
+): signature is Signature<unknown> {
+  return signature.requests?.every((request) => typeof request !== "string") ?? true;
+}
+function isConstructorRule(
+  args: readonly [Signature<unknown> | Omit<Controller, "intent">, unknown],
+): args is [Omit<Controller, "intent">, (constructors: Handles) => ControllerIntent] {
+  const [signature, handler] = args;
+  return (
+    typeof handler === "function" && typeof signature.when === "string" && typeof signature.id === "string"
   );
 }
 function reduce<T = Fields, S = Readonly<Record<string, number>>>(
@@ -165,10 +91,12 @@ function reduce(
   patch: Reducer["patch"] | ((state: never, event: never) => Fields),
   options?: { readonly compute?: Readonly<Record<string, Expr>> },
 ): Reducer {
-  if (typeof patch === "function") throw new Error("Compile typed reducers with buildProgram");
+  if (typeof patch === "function") {
+    throw new Error("Compile typed reducers with buildProgram");
+  }
   if (typeof signature === "string" || "name" in signature) {
     const when = eventName(signature);
-    return { id: "reduce." + when, when, patch: {}, ...options };
+    return { id: `reduce.${when}`, when, patch: {}, ...options };
   }
   return { ...signature, patch, ...options };
 }
@@ -178,121 +106,120 @@ function program(source: Definition): Source {
 function spec(contract: Contract): Contract;
 function spec(name: string, definition: MonitorDefinition): SpecMonitor;
 function spec(contractOrName: Contract | string, definition?: MonitorDefinition): Contract | SpecMonitor {
-  if (typeof contractOrName !== "string") return contractOrName;
-  if (!definition) throw new Error("Expected monitor definition");
+  if (typeof contractOrName !== "string") {
+    return contractOrName;
+  }
+  if (!definition) {
+    throw new Error("Expected monitor definition");
+  }
   return {
     name: contractOrName,
     ...definition,
     observes: definition.observes.map(eventName),
-    states: definition.states as SpecMonitor["states"],
+    states: Object.fromEntries(
+      Object.entries(definition.states).map(([key, state]) => [key, monitorState(state)]),
+    ),
   };
 }
-const exits = {
-  "check.passed": "success",
-  "check.failed": "failure",
-  "check.unknown": "uncertain",
-  "check.expired": "expired",
-} as const;
-type Outcome = keyof typeof exits;
-type EventName = "program.started" | Outcome;
-
-interface Subscription {
-  readonly id: string;
-  readonly when: EventName;
-  readonly intent: string;
+function monitorState(state: MonitorDefinition["states"][string]): MonitorStateSpec {
+  const { on: transitions, ...rest } = state;
+  if (!transitions) {
+    return rest;
+  }
+  const rows: Record<string, NonNullable<MonitorStateSpec["on"]>[string]> = {};
+  for (const [event, target] of Object.entries(transitions)) {
+    if (typeof target === "function") {
+      throw new Error("Compile typed monitors with buildProgram");
+    }
+    rows[event] = target;
+  }
+  return { ...rest, on: rows };
 }
 
-interface ProgramData {
-  readonly name: string;
-  readonly subscriptions: Readonly<Record<string, string>>;
-  readonly initial?: Fields;
-  readonly reducers?: Readonly<Record<string, Reducer>>;
-  readonly bank: Readonly<Record<string, Subscription | Controller>>;
-  readonly objective: CheckObjective;
-}
-
-/** Single unified composable Program v2 schema (no v3-v6 version silos). */
-interface ProgramPlan extends ProgramData {
-  readonly version: 2;
-  readonly endpoint?: Endpoint;
-  readonly caps?: readonly Capability[];
-  readonly clusters?: readonly ClusterSpec[];
-  readonly schemas?: SchemaRegistry;
-  readonly specs?: readonly SpecMonitor[];
-  readonly scopes?: readonly ScopeSpec[];
-}
-
-type ReactionPlan = ProgramPlan;
-
-export type {
-  BindingMode,
-  Capability,
-  CapabilityKind,
-  ClusterBudget,
-  ClusterSpec,
-  ClusterWire,
-  ConfinementSpec,
-  Endpoint,
-  EndpointCapability,
-  EndpointCatalog,
-  EndpointTemplate,
-  KeyedScopeSpec,
-  MonitorRuntimeState,
-  MonitorStateKind,
-  MonitorStateSpec,
-  MonitorTransition,
-  ScopeSpec,
-  ServiceCapability,
-  SpecMonitor,
-  StreamCapability,
-} from "./capabilities.types.ts";
-export type { Expr, Fields, Scalar, StateValue } from "./expr.policy.ts";
-export type { Handles } from "./program-builders.ts";
+export type { Action, Binding, Operations, Port } from "./bindings.ts";
 export type {
   AttachIntent,
   AwakeableIntent,
   AwakeableOptions,
   BinaryChoice,
+  BindingMode,
+  Capability,
+  CapabilityKind,
+  CheckObjective,
   Choice,
   CleanupIntent,
+  ClusterBudget,
+  ClusterSpec,
+  ClusterWire,
+  ConfinementSpec,
+  Contract,
   Controller,
   ControllerIntent,
-  EmitIntent,
-  EmitOptions,
-  Exit,
-  GuardedBranch,
-  MatchIntent,
-  MenuChoice,
-  MenuChoiceOptions,
-  Reducer,
-  RequestIntent,
-  RequestOptions,
-  StopIntent,
-} from "./program-intents.types.ts";
-export type { FieldSchema, SchemaNode, SchemaRegistry, Shape } from "./schema-v2.policy.ts";
-export type {
-  CheckObjective,
-  Contract,
   Criterion,
   Duty,
   Effect,
+  EmitIntent,
+  EmitOptions,
+  Endpoint,
+  EndpointCapability,
+  EndpointCatalog,
+  EndpointTemplate,
   EventName,
   EvidencePort,
+  Exit,
+  Expr,
   Extension,
   ExtensionPort,
+  FieldSchema,
+  Fields,
+  GuardedBranch,
+  Handles,
+  KeyedScopeSpec,
+  MatchIntent,
+  MenuChoice,
+  MenuChoiceOptions,
+  MonitorRuntimeState,
+  MonitorStateKind,
+  MonitorStateSpec,
+  MonitorTransition,
   Outcome,
   Policy,
   PolicyMode,
   ProgramData,
   ProgramPlan,
   ReactionPlan,
+  RealmPolicy,
+  Reducer,
+  RequestIntent,
+  RequestOptions,
   Route,
+  Scalar,
+  SchemaNode,
+  SchemaRegistry,
+  ScopeSpec,
+  ServiceCapability,
+  Shape,
   Source,
+  SpecMonitor,
+  StateValue,
+  StopIntent,
+  StreamCapability,
   Subscription,
+} from "./program-data.types.ts";
+export {
+  attach,
+  awakeable,
+  cap,
+  choose,
+  cluster,
+  emit,
+  exits,
+  movePort,
+  on,
+  port,
+  program,
+  reduce,
+  scope,
+  spec,
+  stop,
 };
-export { exits, on, program, reduce, spec };
-
-export { cap, port, type Port, type Action, type Binding, type Operations } from "./bindings.ts";
-export { scope, type RealmPolicy } from "./capabilities.types.ts";
-export { attach, awakeable, choose, emit, stop } from "./authoring.ts";
-export { cluster } from "./cluster.ts";

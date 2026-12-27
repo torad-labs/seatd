@@ -17,9 +17,9 @@ describe("a full fleet", () => {
   test("only the surviving pipe seat can reuse its slot, leaving the fleet full", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: MAX_SEATS });
     world.scopes.seedSurvivor(PIPE_SCOPE);
-    await world.spawned(spawnRequest("eli-1"));
-    await world.spawned(spawnRequest("eli-2"));
-    const before = await world.seats.spawn(spawnRequest("eli-3"));
+    await world.spawned(spawnRequest("lab-1"));
+    await world.spawned(spawnRequest("lab-2"));
+    const before = await world.seats.spawn(spawnRequest("lab-3"));
     expect(before.ok === false && before.error.kind).toBe("capacityExhausted");
     const adopted = await world.seats.pipes.adopt({
       requester: { kind: "host" },
@@ -35,7 +35,7 @@ describe("a full fleet", () => {
     expect(spawned).toMatchObject({ ok: true, value: { seat: SEAT, pid: CALLER_PID, token: KEPT_TOKEN } });
     expect(world.seats.summary(SEAT)).toMatchObject({ scope: PIPE_SCOPE, isPipe: true });
     expect(world.seats.liveCount()).toBe(MAX_SEATS);
-    const after = await world.seats.spawn(spawnRequest("eli-4"));
+    const after = await world.seats.spawn(spawnRequest("lab-4"));
     expect(after.ok === false && after.error.kind).toBe("capacityExhausted");
   });
 });

@@ -26,22 +26,30 @@ import type {
   WaitingCallConnection,
   WaitingCallRequest,
 } from "./seatd-client.types.ts";
-import { connectWorkflows } from "./workflow-client.service.ts";
 import { verbsOf } from "./seatd-client-verbs.service.ts";
 import { openSeatdConnection, type SeatdConnection } from "./seatd-connection.service.ts";
 import { signalLeaderVerbsOf } from "./signal-leader-verbs.service.ts";
 import { submitDraftVerbsOf } from "./submit-draft-verbs.service.ts";
 import { subscribeEventsVerbsOf } from "./subscribe-events-verbs.service.ts";
+import { connectWorkflows } from "./workflow-client.service.ts";
+import type { WorkflowCallOptions, WorkflowJsonValue, WorkflowShowRequest } from "./workflow-client.types.ts";
 
 /** The client over a connection: the verbs, what the connection knows about itself, and its capabilities. */
 function clientOver(connection: SeatdConnection, options: SeatdClientOptions): SeatdClient {
   const lifetime = new AbortController();
-  const programs = connectWorkflows(options.socketPath, { token: options.token }, { signal: lifetime.signal });
+  const programs = connectWorkflows(
+    options.socketPath,
+    { token: options.token },
+    { signal: lifetime.signal },
+  );
   return {
     programs,
     runProgram: programs.run,
     listPrograms: programs.list,
-    inspectProgram: ({ id }, callOptions) => programs.call("inspect", { id }, callOptions),
+    inspectProgram: (
+      { id }: WorkflowShowRequest,
+      callOptions?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => programs.call("inspect", { id }, callOptions),
     stopProgram: programs.cancel,
     replayProgram: programs.replay,
     programMenu: programs.menu,

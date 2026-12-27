@@ -31,7 +31,8 @@ function matchingGrant(
   options: { readonly partition: string | undefined; readonly requiredMode: BindingMode },
 ): RealmTargetGrant | undefined {
   const matches = grants.filter(
-    (grant) => grant.target === target && (grant.partition === undefined || grant.partition === options.partition),
+    (grant) =>
+      grant.target === target && (grant.partition === undefined || grant.partition === options.partition),
   );
   return matches.find((grant) => bindingModeAllows(grant.mode, options.requiredMode)) ?? matches[0];
 }

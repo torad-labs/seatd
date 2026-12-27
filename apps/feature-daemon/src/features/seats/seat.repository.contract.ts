@@ -46,17 +46,17 @@ export function runSeatRepositoryContract(name: string, create: () => SeatReposi
       const repository = create();
       expect(repository.count()).toBe(0);
       expect(repository.live()).toEqual([]);
-      expect(repository.get(seatNamed("eli-1"))).toBeUndefined();
-      const record = recordFor("eli-1", FIRST_PID);
+      expect(repository.get(seatNamed("lab-1"))).toBeUndefined();
+      const record = recordFor("lab-1", FIRST_PID);
       repository.put(record);
       expect(repository.get(record.seat)).toEqual(record);
       expect(repository.count()).toBe(1);
-      const replacement = recordFor("eli-1", REPLACEMENT_PID);
+      const replacement = recordFor("lab-1", REPLACEMENT_PID);
       repository.put(replacement);
       expect(repository.count()).toBe(1);
       expect(repository.get(record.seat)).toEqual(replacement);
 
-      repository.remove(seatNamed("eli-9"));
+      repository.remove(seatNamed("lab-9"));
       expect(repository.get(record.seat)).toEqual(replacement);
       repository.remove(record.seat);
       expect(repository.get(record.seat)).toBeUndefined();
@@ -66,13 +66,13 @@ export function runSeatRepositoryContract(name: string, create: () => SeatReposi
 
     test("live lists records in the order they were first put", () => {
       const repository = create();
-      repository.put(recordFor("eli-2", OTHER_SEAT_PID));
-      repository.put(recordFor("eli-1", FIRST_PID));
-      repository.put(recordFor("eli-2", OTHER_SEAT_REPLACEMENT_PID));
+      repository.put(recordFor("lab-2", OTHER_SEAT_PID));
+      repository.put(recordFor("lab-1", FIRST_PID));
+      repository.put(recordFor("lab-2", OTHER_SEAT_REPLACEMENT_PID));
       expect(repository.live().map((record) => record.pid)).toEqual([OTHER_SEAT_REPLACEMENT_PID, FIRST_PID]);
       expect(repository.count()).toBe(2);
-      repository.remove(seatNamed("eli-2"));
-      expect(repository.live()).toEqual([recordFor("eli-1", FIRST_PID)]);
+      repository.remove(seatNamed("lab-2"));
+      expect(repository.live()).toEqual([recordFor("lab-1", FIRST_PID)]);
     });
   });
 }

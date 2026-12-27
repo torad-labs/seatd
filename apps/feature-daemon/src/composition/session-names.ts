@@ -142,7 +142,7 @@ function personNameOfSeat(state: NamesState, seat: SeatName): string | undefined
     return undefined;
   }
   // The name the launch's own arguments set is the launch speaking, never a person's naming: a seat its starter
-  // launched with `-n eli` keeps the name it was declared as while the session's newest is still eli. A restart
+  // launched with `-n lab` keeps the name it was declared as while the session's newest is still lab. A restart
   // holds too, since the adoption reads the same launch from the holder's tag (33-session-names.md section 2).
   const launched = state.parts.seats.summary(seat)?.launch?.argv;
   if (launched !== undefined && launchNameIn(session.naming, launched) === person) {

@@ -9,14 +9,14 @@ export const TOKEN_LENGTH = 64;
 export const TOKEN = "a".repeat(TOKEN_LENGTH);
 /** The seat's name and token as every seat gets them, under seatd's names and the old ones alike. */
 export const IDENTITY: ReadonlyArray<readonly [string, string]> = [
-  ["SEATD_SEAT", "eli-1"],
-  ["TORAD_SEAT", "eli-1"],
+  ["SEATD_SEAT", "lab-1"],
+  ["TORAD_SEAT", "lab-1"],
   ["SEATD_SEAT_TOKEN", TOKEN],
   ["TORAD_SEAT_TOKEN", TOKEN],
 ];
 
 export const base: SpawnEnvRequest = {
-  seatName: "eli-1",
+  seatName: "lab-1",
   callerEnv: {},
   seatToken: TOKEN,
   model: undefined,

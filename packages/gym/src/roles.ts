@@ -18,16 +18,8 @@ import type {
   WorldRole,
 } from "./gym.types.ts";
 
-type Order = -1 | 0 | 1;
-
-function compareText(left: string, right: string): Order {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
+function compareText(left: string, right: string): number {
+  return Number(left > right) - Number(left < right);
 }
 
 function isPositive(value: number): boolean {
@@ -46,7 +38,10 @@ function slotsFor(name: string, trialList: readonly Trial[], maxSteps: number, r
     }
     seen.add(id);
     return Array.from({ length: repeats }, (_, slot) => {
-      const key = repeats === 1 ? id : `${id}.${slot}`;
+      let key = id;
+      if (repeats !== 1) {
+        key = `${id}.${slot}`;
+      }
       const subject = JSON.stringify({
         batch: name,
         id: key,

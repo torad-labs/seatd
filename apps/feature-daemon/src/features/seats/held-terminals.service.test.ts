@@ -21,7 +21,7 @@ import { readSeatTag } from "./seat-tag.policy.ts";
 describe("seats in the terminal holder", () => {
   test("a tagged terminal delivers early output in order and carries bytes both ways until release", async () => {
     const world = await connected();
-    const pending = world.holding.launcher.spawn(specFor("eli-1"));
+    const pending = world.holding.launcher.spawn(specFor("lab-1"));
     const [terminal] = world.holder.terminals;
     if (terminal === undefined) {
       throw new Error("the terminal did not start");
@@ -48,7 +48,7 @@ describe("seats in the terminal holder", () => {
         ]),
       );
       const tag = readSeatTag(terminal.spawn.tag);
-      expect(tag.ok && tag.value.token).toBe("token-of-eli-1");
+      expect(tag.ok && tag.value.token).toBe("token-of-lab-1");
 
       terminal.emit(encoder.encode("hello"));
       process.write(encoder.encode("typed"), "caller");
@@ -62,7 +62,7 @@ describe("seats in the terminal holder", () => {
 describe("the terminal a held seat is told it has", () => {
   test("a held terminal is never named dumb: a caller's dumb TERM is left behind", async () => {
     const world = await connected();
-    const spec = specFor("eli-1");
+    const spec = specFor("lab-1");
     const env = Object.fromEntries([...Object.entries(spec.env), ["TERM", "dumb"]]);
     const started = await world.holding.launcher.spawn({ ...spec, env });
     if (!started.ok) {
@@ -92,14 +92,14 @@ describe("a spawn the terminal holder does not start", () => {
 
   test("a failed launch reports the unavailable link before takeover and the holder's reason after it", async () => {
     const world = createWorld();
-    expect(await world.holding.launcher.spawn(specFor("eli-1"))).toEqual({
+    expect(await world.holding.launcher.spawn(specFor("lab-1"))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "the terminal holder is unreachable" },
     });
     expect(world.holder.terminals).toEqual([]);
     expect((await world.holding.takeOver()).ok).toBe(true);
     world.holder.failNextSpawn("no such file");
-    expect(await world.holding.launcher.spawn(specFor("eli-1"))).toEqual({
+    expect(await world.holding.launcher.spawn(specFor("lab-1"))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "no such file" },
     });
@@ -110,7 +110,7 @@ describe("a spawn the terminal holder does not start", () => {
 describe("the holder's own stop, a second controller and a detach", () => {
   test("a holder that stops tells the seats first, then every exit follows", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     world.holder.stop();
     await settle();
@@ -120,7 +120,7 @@ describe("the holder's own stop, a second controller and a detach", () => {
 
   test("a controller that takes the holder over leaves this daemon driving nothing", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     await world.holder.connect({
       output: () => undefined,
       exited: () => undefined,
@@ -138,12 +138,12 @@ describe("the holder's own stop, a second controller and a detach", () => {
 
   test("a detach leaves every terminal held for the next daemon, and refuses new spawns", async () => {
     const world = await connected();
-    const { process } = await spawned(world, "eli-1");
+    const { process } = await spawned(world, "lab-1");
     world.holding.detach();
     process[Symbol.dispose]();
     expect(world.holder.isControlled).toBe(false);
     expect(world.holder.terminals.map((terminal) => terminal.pid)).toEqual([process.pid]);
-    const refused = await world.holding.launcher.spawn(specFor("eli-2"));
+    const refused = await world.holding.launcher.spawn(specFor("lab-2"));
     expect(refused.ok).toBe(false);
   });
 });

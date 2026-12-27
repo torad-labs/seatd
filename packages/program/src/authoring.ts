@@ -1,8 +1,8 @@
 import { type Action, type Binding, type EventRef, eventName, type Port } from "./bindings.ts";
 import type { Capability, ClusterSpec, MonitorStateSpec, SpecMonitor } from "./capabilities.types.ts";
-import type { Fields } from "./expr.policy.ts";
+import type { Expr, Fields } from "./expr.policy.ts";
+import type { Effect, Source } from "./program-data.types.ts";
 import type { Controller, ControllerIntent, Exit, Reducer } from "./program-intents.types.ts";
-import type { Effect, Source } from "./program.types.ts";
 import type { Shape } from "./schema-v2.policy.ts";
 
 interface Signature<T> {
@@ -11,7 +11,7 @@ interface Signature<T> {
   readonly reads?: readonly string[];
   readonly requests?: readonly Action[];
   readonly emits?: readonly EventRef[];
-  readonly chooses?: readonly EventRef[];
+  readonly chooses?: readonly (string | (Port & { readonly accepted?: Port }))[];
   readonly wakes?: readonly EventRef[];
   readonly attaches?: readonly EventRef[];
   readonly stops?: readonly string[];
@@ -33,7 +33,7 @@ interface Definition extends Omit<Source, "caps" | "clusters" | "initial" | "red
   readonly reducers?: readonly Reducer[];
   readonly rules: readonly (AuthoredRule | Reducer)[];
 }
-interface MonitorDefinition extends Omit<SpecMonitor, "observes" | "states"> {
+interface MonitorDefinition extends Omit<SpecMonitor, "name" | "observes" | "states"> {
   readonly observes: readonly EventRef[];
   readonly states: Readonly<
     Record<
@@ -43,22 +43,57 @@ interface MonitorDefinition extends Omit<SpecMonitor, "observes" | "states"> {
           Record<
             string,
             | NonNullable<MonitorStateSpec["on"]>[string]
-            | ((data: Fields, state: Fields) => string | { to: string; state: Fields })
+            | ((event: Fields, state: Fields) => string | { to: string; state: Fields })
           >
         >;
       }
     >
   >;
 }
-function emit<T>(_port: Port<T> | string, _data: T): Exit {
+function emit<T>(_port: Port<T> | string, _event: T): Exit {
   throw new Error("Lower emit at build time");
 }
 function stop(_name: string, _evidence?: unknown): Exit {
   throw new Error("Lower stop at build time");
 }
+/** A view can narrow this finite menu, never create a new destination or action. */
+function movePort(
+  name: string,
+  accepted: Port,
+  moves: readonly string[],
+): Port & {
+  readonly accepted: Port;
+  offer(): ControllerIntent;
+} {
+  if (accepted.schema.move !== "string" || new Set(moves).size !== moves.length) {
+    throw new Error(`${name}: expected distinct moves and a string move field`);
+  }
+  const options = Object.fromEntries(
+    moves.map((move): [string, Exit] => {
+      const payload = Object.fromEntries(
+        Object.keys(accepted.schema).map((key): [string, Expr] => {
+          if (key === "move") {
+            return [key, { op: "lit", value: move }];
+          }
+          return [key, { op: "event", path: [key] }];
+        }),
+      );
+      return [move, { kind: "emit", port: accepted.name, payload }];
+    }),
+  );
+  return {
+    name,
+    schema: {},
+    accepted,
+    offer: () => ({ kind: "choose", port: name, context: [], fromView: true, options }),
+  };
+}
+
 function choose(
   _port: EventRef,
-  _options: { context: readonly string[]; options: Readonly<Record<string, Exit>>; defaultOption?: string },
+  _options:
+    | { context: readonly string[]; options: Readonly<Record<string, Exit>>; defaultOption?: string }
+    | { context: { readonly moves: readonly string[] }; options: readonly string[] },
 ): ControllerIntent {
   throw new Error("Lower choose at build time");
 }
@@ -69,26 +104,116 @@ function awakeable(_port: EventRef, _options: { deadlineMs: number; onExpire: Ex
   throw new Error("Lower awakeable at build time");
 }
 
+function declaredPorts(sig: Signature<unknown>): { emissions: EventRef[]; ports: Record<string, Shape> } {
+  const ports: Record<string, Shape> = {};
+  const emissions = [...(sig.emits ?? [])];
+  for (const ref of sig.chooses ?? []) {
+    if (typeof ref !== "string" && ref.accepted) {
+      emissions.push(ref.accepted);
+    }
+  }
+  for (const ref of [...emissions, ...(sig.wakes ?? [])]) {
+    if (typeof ref !== "string") {
+      ports[ref.name] = ref.schema;
+    }
+  }
+  return { emissions, ports };
+}
 function controller(sig: Signature<unknown>, intent: ControllerIntent): AuthoredRule {
   const when = eventName(sig.when);
-  const ports: Record<string, Shape> = {};
-  for (const ref of [...(sig.emits ?? []), ...(sig.wakes ?? [])])
-    if (typeof ref !== "string") ports[ref.name] = ref.schema;
+  const { emissions, ports } = declaredPorts(sig);
   return {
-    id: sig.id ?? "on." + when,
+    id: sig.id ?? `on.${when}`,
     when,
     intent,
     ...(sig.reads && { reads: sig.reads }),
     ...(sig.stops && { stops: sig.stops }),
     ...(sig.requests && { requests: sig.requests.map((action) => action.key) }),
-    ...(sig.emits && { emits: sig.emits.map(eventName) }),
+    ...(emissions.length > 0 && { emits: emissions.map(eventName) }),
     ...(sig.chooses && { chooses: sig.chooses.map(eventName) }),
     ...(sig.wakes && { wakes: sig.wakes.map(eventName) }),
     ...(sig.attaches && { attaches: sig.attaches.map(eventName) }),
-    ...(Object.keys(ports).length && { ports }),
+    ...(Object.keys(ports).length > 0 && { ports }),
   };
 }
 
+function declareCapability(member: Capability | Binding, effects: Record<string, Effect>): Capability {
+  if (!("declaration" in member)) {
+    return member;
+  }
+  for (const [key, op] of Object.entries(member.operations)) {
+    effects[`${member.id}.${key}`] = { input: op.input, outcomes: op.outcomes, cap: member.id };
+  }
+  return member.declaration;
+}
+function mergeDistinct(target: object, source: object, kind: string): void {
+  for (const key of Object.keys(source)) {
+    if (Object.hasOwn(target, key)) {
+      throw new Error(`Duplicate cluster ${kind}: ${key}`);
+    }
+  }
+  Object.assign(target, source);
+}
+interface CollectedRules {
+  state: Fields;
+  controls: Controller[];
+  patches: Reducer[];
+  emits: Record<string, Shape>;
+  awakeables: Record<string, Shape>;
+}
+function addControl(rule: AuthoredRule, result: CollectedRules): void {
+  const { ports, ...control } = rule;
+  for (const key of rule.emits ?? []) {
+    result.emits[key] = ports?.[key] ?? {};
+  }
+  for (const key of rule.wakes ?? []) {
+    result.awakeables[key] = ports?.[key] ?? {};
+  }
+  result.controls.push(control);
+}
+function collectRules({
+  initial,
+  reducers,
+  rules,
+  effects,
+  units,
+}: {
+  initial: Fields;
+  reducers: readonly Reducer[];
+  rules: Definition["rules"];
+  effects: Record<string, Effect>;
+  units: readonly Unit[];
+}): CollectedRules {
+  const emits: Record<string, Shape> = {};
+  const awakeables: Record<string, Shape> = {};
+  const controls: Controller[] = [];
+  const patches = [...reducers];
+  const state = { ...initial };
+  for (const unit of units) {
+    mergeDistinct(state, unit.initial, "state");
+    mergeDistinct(effects, unit.effects ?? {}, "action");
+    Object.assign(emits, unit.emits);
+    Object.assign(awakeables, unit.awakeables);
+    controls.push(...unit.rules);
+    patches.push(...unit.reducers);
+  }
+  const result: CollectedRules = { state, controls, patches, emits, awakeables };
+  for (const rule of rules) {
+    if ("patch" in rule) {
+      patches.push(rule);
+    } else {
+      addControl(rule, result);
+    }
+  }
+
+  return result;
+}
+function clusterSpecs(member: ClusterSpec | Unit): readonly ClusterSpec[] {
+  if ("spec" in member) {
+    return member.clusters ?? [];
+  }
+  return [member];
+}
 function assemble(def: Definition): Source {
   const {
     caps = [],
@@ -100,59 +225,35 @@ function assemble(def: Definition): Source {
     scopes = [],
     ...base
   } = def;
-  const units = clusters.filter((item): item is Unit => "spec" in item);
+  const units = clusters.filter((member): member is Unit => "spec" in member);
   const effects: Record<string, Effect> = {};
-  const declarations = caps.map((item) => {
-    if (!("declaration" in item)) return item;
-    for (const [key, op] of Object.entries(item.operations))
-      effects[item.id + "." + key] = { input: op.input, outcomes: op.outcomes, cap: item.id };
-    return item.declaration;
-  });
+  const declarations = caps.map((member) => declareCapability(member, effects));
   const allCaps = [...declarations, ...units.flatMap((unit) => unit.caps ?? [])];
   const allSpecs = [...specs, ...units.flatMap((unit) => unit.specs ?? [])];
   const allScopes = [...scopes, ...units.flatMap((unit) => unit.scopes ?? [])];
-  const emits: Record<string, Shape> = {};
-  const awakeables: Record<string, Shape> = {};
-  const controls: Controller[] = [];
-  const patches = [...reducers];
-  const state = { ...initial };
-  for (const unit of units) {
-    for (const name of Object.keys(unit.initial))
-      if (Object.hasOwn(state, name)) throw new Error("Duplicate cluster state: " + name);
-    for (const action of Object.keys(unit.effects ?? {}))
-      if (Object.hasOwn(effects, action)) throw new Error("Duplicate cluster action: " + action);
-    Object.assign(state, unit.initial);
-    Object.assign(effects, unit.effects);
-    Object.assign(emits, unit.emits);
-    Object.assign(awakeables, unit.awakeables);
-    controls.push(...unit.rules);
-    patches.push(...unit.reducers);
-  }
-  for (const rule of rules) {
-    if ("patch" in rule) {
-      patches.push(rule);
-      continue;
-    }
-    const { ports, ...control } = rule;
-    for (const key of rule.emits ?? []) emits[key] = ports?.[key] ?? {};
-    for (const key of rule.wakes ?? []) awakeables[key] = ports?.[key] ?? {};
-    controls.push(control);
-  }
+  const { state, controls, patches, emits, awakeables } = collectRules({
+    initial,
+    reducers,
+    rules,
+    effects,
+    units,
+  });
   return {
     ...base,
     initial: state,
     rules: controls,
     reducers: patches,
-    ...(allCaps.length && { caps: allCaps }),
-    ...(clusters.length && {
-      clusters: clusters.flatMap((item) => ("spec" in item ? (item.clusters ?? []) : [item])),
+    ...(allCaps.length > 0 && { caps: allCaps }),
+    ...(clusters.length > 0 && {
+      clusters: clusters.flatMap(clusterSpecs),
     }),
-    ...(allSpecs.length && { specs: allSpecs }),
-    ...(allScopes.length && { scopes: allScopes }),
-    ...(Object.keys(effects).length && { effects }),
-    ...(Object.keys(emits).length && { emits }),
-    ...(Object.keys(awakeables).length && { awakeables }),
+    ...(allSpecs.length > 0 && { specs: allSpecs }),
+    ...(allScopes.length > 0 && { scopes: allScopes }),
+    ...(Object.keys(effects).length > 0 && { effects }),
+    ...(Object.keys(emits).length > 0 && { emits }),
+    ...(Object.keys(awakeables).length > 0 && { awakeables }),
   };
 }
+
 export type { AuthoredRule, Context, Definition, MonitorDefinition, Signature, Unit };
-export { assemble, attach, awakeable, choose, controller, emit, stop };
+export { assemble, attach, awakeable, choose, controller, emit, movePort, stop };

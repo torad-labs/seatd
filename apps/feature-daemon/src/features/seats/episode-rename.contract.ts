@@ -38,7 +38,7 @@ export function renameTests(create: () => EpisodeRepository): void {
   test("a renamed seat's ended episode is recorded under its new name, so a drain's resume finds it there", () => {
     const repository = create();
     const ran = repository.open({
-      seat: seatNamed("eli-1"),
+      seat: seatNamed("lab-1"),
       label: undefined,
       provider: "/usr/bin/claude",
       pid: SEAT_PID,
@@ -56,7 +56,7 @@ export function renameTests(create: () => EpisodeRepository): void {
     expect(repository.get(ran)?.seat).toBe(seatNamed("seatd-dev-composer"));
     expect(repository.listShutDownSince(DRAIN_AT)).toEqual([seatNamed("seatd-dev-composer")]);
     expect(repository.latestEndOf(seatNamed("seatd-dev-composer"))).toBe("daemonShutdown");
-    expect(repository.latestEndOf(seatNamed("eli-1"))).toBeUndefined();
+    expect(repository.latestEndOf(seatNamed("lab-1"))).toBeUndefined();
     repository.renameSeat(episodeIdOf(NEVER_OPENED_ROW), seatNamed("ghost"));
     expect(repository.get(episodeIdOf(NEVER_OPENED_ROW))).toBeUndefined();
   });

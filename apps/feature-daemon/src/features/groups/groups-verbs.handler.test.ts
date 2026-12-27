@@ -254,21 +254,21 @@ describe("groupStatus", () => {
   });
 
   test("answers each scope in the group and the groups nested in it, with the seat this daemon runs in it", async () => {
-    const { groups, status } = world({ seatsByScope: { "seatd-spawn-eli-0000000a.scope": "eli" } });
-    groups.place("seatd-spawn-eli-0000000a.scope", groupNamed("space-programs"));
+    const { groups, status } = world({ seatsByScope: { "seatd-spawn-lab-0000000a.scope": "lab" } });
+    groups.place("seatd-spawn-lab-0000000a.scope", groupNamed("space-programs"));
     groups.place("seatd-spawn-other-0000000b.scope", groupNamed("space"));
     groups.place("seatd-spawn-elsewhere-0000000c.scope", groupNamed("spaces"));
     expect(await status("space")).toMatchObject({
       result: {
         isActive: true,
         seats: [
-          { seat: "eli", group: "space-programs", scope: "seatd-spawn-eli-0000000a.scope" },
+          { seat: "lab", group: "space-programs", scope: "seatd-spawn-lab-0000000a.scope" },
           { group: "space", scope: "seatd-spawn-other-0000000b.scope" },
         ],
       },
     });
     expect(await status("space-programs")).toMatchObject({
-      result: { seats: [{ seat: "eli", group: "space-programs", scope: "seatd-spawn-eli-0000000a.scope" }] },
+      result: { seats: [{ seat: "lab", group: "space-programs", scope: "seatd-spawn-lab-0000000a.scope" }] },
     });
   });
 });

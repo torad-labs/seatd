@@ -47,22 +47,22 @@ function writeRowsOfSchema20(older: Database): void {
     "INSERT INTO daemon_runs (pid, started_at, ended_at, end_kind) VALUES (4242, 1000, 1900, 'graceful')",
   );
   older.run(
-    "INSERT INTO episodes (daemon_run_id, seat, label, provider, pid, started_at) VALUES (1, 'eli-1', 'ep-1', '/usr/bin/claude', 111, 1000)",
+    "INSERT INTO episodes (daemon_run_id, seat, label, provider, pid, started_at) VALUES (1, 'lab-1', 'ep-1', '/usr/bin/claude', 111, 1000)",
   );
   older.run(
-    "INSERT INTO journal (at, kind, seat, episode_id, body) VALUES (1200, 'attach_write', 'eli-1', 1, '{}')",
+    "INSERT INTO journal (at, kind, seat, episode_id, body) VALUES (1200, 'attach_write', 'lab-1', 1, '{}')",
   );
   older.run(
-    "INSERT INTO seat_declarations (seat, provider, work_dir, declared_at, updated_at) VALUES ('eli-1', '/usr/bin/claude', '/tmp', 1000, 1000)",
+    "INSERT INTO seat_declarations (seat, provider, work_dir, declared_at, updated_at) VALUES ('lab-1', '/usr/bin/claude', '/tmp', 1000, 1000)",
   );
-  older.run("INSERT INTO seat_names (seat, name, episode_id) VALUES ('eli-1', 'eli-renamed', 1)");
+  older.run("INSERT INTO seat_names (seat, name, episode_id) VALUES ('lab-1', 'lab-renamed', 1)");
   older.run(`
     INSERT INTO message_outbox
       (message_id, sender, recipient, text, normalized_hash, idempotency_key, state, enqueued_at, updated_at, delivery, failure_reason)
     VALUES
-      ('out-1', 'the-lead', 'eli-1', 'the-lead: ship it', 'the-lead: ship it', 'k-1', 'confirmed', 1100, 1300, 'terminal', NULL),
-      ('out-2', 'host', 'eli-1', 'deploy', 'deploy', NULL, 'queued', 1400, 1400, 'channel', NULL),
-      ('out-3', 'eli-2', 'eli-1', 'eli-2: hi', 'eli-2: hi', 'k-3', 'failed', 1500, 1600, 'terminal', 'seat-gone')
+      ('out-1', 'the-lead', 'lab-1', 'the-lead: ship it', 'the-lead: ship it', 'k-1', 'confirmed', 1100, 1300, 'terminal', NULL),
+      ('out-2', 'host', 'lab-1', 'deploy', 'deploy', NULL, 'queued', 1400, 1400, 'channel', NULL),
+      ('out-3', 'lab-2', 'lab-1', 'lab-2: hi', 'lab-2: hi', 'k-3', 'failed', 1500, 1600, 'terminal', 'seat-gone')
   `);
 }
 
@@ -247,7 +247,7 @@ describe("migration 21's table", () => {
       {
         using first = openSeatdDatabase({ path });
         first.database.run(
-          "INSERT INTO turn_inbox (seat, id, message_id, origin, sender, text, item, text_hash, run, stage, answers, seam, admitted_at, updated_at) VALUES ('eli-1', 'k-1', 'm-1', 'socket', 'chat-app', 'hi', '{}', 'h', 900, 'waiting', '[]', '{}', 1000, 1000)",
+          "INSERT INTO turn_inbox (seat, id, message_id, origin, sender, text, item, text_hash, run, stage, answers, seam, admitted_at, updated_at) VALUES ('lab-1', 'k-1', 'm-1', 'socket', 'chat-app', 'hi', '{}', 'h', 900, 'waiting', '[]', '{}', 1000, 1000)",
         );
       }
       using reopened = openSeatdDatabase({ path });
@@ -256,7 +256,7 @@ describe("migration 21's table", () => {
         reopened.database
           .query<Cells, []>("SELECT seq, seat, id, message_id AS messageId FROM turn_inbox")
           .all(),
-      ).toEqual([{ seq: 1, seat: "eli-1", id: "k-1", messageId: "m-1" }]);
+      ).toEqual([{ seq: 1, seat: "lab-1", id: "k-1", messageId: "m-1" }]);
     });
   });
 });

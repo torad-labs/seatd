@@ -147,7 +147,8 @@ function applyProfiles(awards: Map<string, AwardEntry>, view: ViewState, delta: 
   for (const rule of signals) {
     const evaluated = evaluateProfile(rule, delta, {
       run,
-      read: (id) => [...(view.members.get(id)?.values() ?? [])].map(({ record }) => JSON.parse(record)),
+      read: (id: string) =>
+        [...(view.members.get(id)?.values() ?? [])].map(({ record }) => JSON.parse(record)),
     });
     if (evaluated) {
       updateLedger(awards, view, { rule, evaluated });

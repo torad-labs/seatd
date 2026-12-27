@@ -17,7 +17,7 @@ import { isRunning, lineageOf, startRealHolder, stopHolderProcess, waitUntil } f
  * the next of three chunks, so the second answer shows the process kept its place across the restart.
  */
 
-const SEAT = "eli-1";
+const SEAT = "lab-1";
 
 // Each test starts a real holder and boots two daemons over it, which took over Bun's default 5 s at a load near 170.
 const TEST_TIMEOUT_MS = 30_000;

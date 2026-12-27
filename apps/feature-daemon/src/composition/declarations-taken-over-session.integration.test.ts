@@ -35,7 +35,7 @@ import { createSeatControlBridge } from "./seat-control-bridge.ts";
  * daemon's own, wired as the root wires them; the record and the transcripts are files on disk.
  */
 
-const WORK_DIR = "/home/m/eli";
+const WORK_DIR = "/home/m/lab";
 /** The session the launch resumed, which the declaration the earlier daemon left names. */
 const LAUNCHED = "cfb182dd-0000-4000-8000-000000000001";
 /** The session Claude Code runs, which only its record names. */

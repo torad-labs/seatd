@@ -33,17 +33,17 @@ export function runSeatNameRepositoryContract(label: string, make: () => SeatNam
     test("keeps a pipe seat's rename as one its caller registers the process again for", () => {
       const names = make();
       names.put({ ...held("desk", "desk-reviews", 1), isPipe: true });
-      names.put(held("eli-1", "seatd-dev-composer", 2));
+      names.put(held("lab-1", "seatd-dev-composer", 2));
       expect(names.list().map((entry) => [entry.seat, entry.isPipe])).toEqual([
         [seatNamed("desk"), true],
-        [seatNamed("eli-1"), false],
+        [seatNamed("lab-1"), false],
       ]);
     });
 
     test("renames are listed oldest first; replacing and removing a rename affects only that launch name", () => {
       const names = make();
-      const first = held("eli-2", "seatd-dev-perf", 1);
-      const second = held("eli-1", "seatd-dev-composer", 2);
+      const first = held("lab-2", "seatd-dev-perf", 1);
+      const second = held("lab-1", "seatd-dev-composer", 2);
       names.put(first);
       names.put(second);
       expect(names.list()).toEqual([first, second]);

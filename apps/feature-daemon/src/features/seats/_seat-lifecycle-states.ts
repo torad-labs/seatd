@@ -24,8 +24,8 @@ const MINUTE_MS = 60_000;
 /** How long before the seat spawned its spawn was requested, in ms. */
 const REQUESTED_BEFORE_SPAWN_MS = 5;
 
-export const SEAT = seatNamed("eli-7");
-export const SCOPE = scopeNamed("seatd-spawn-eli-7-0a1b2c3d.scope");
+export const SEAT = seatNamed("lab-7");
+export const SCOPE = scopeNamed("seatd-spawn-lab-7-0a1b2c3d.scope");
 /** The pid of the seat's process. */
 export const LEADER_PID = 4242;
 export const SPAWNED_AT = 1_000_000;

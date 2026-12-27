@@ -95,13 +95,16 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   checkChildGrants(parent.plan.objective, port, plan);
   const escrow = reserveWithin(plan, available, limits.maxDepth);
   // Owned endpoints drain sequentially. A client withdraws its own ticket, never the provider.
-  const cleanup = (plan.caps ?? []).reduce(
-    (total, cap) => total + (cap.kind === "service" || cap.kind === "daemon-stream" ? 0 : cap.endpoint.cleanupMs),
-    plan.endpoint?.cleanupMs ?? 0,
-  );
-  const horizon = cut.deadline === Number.MAX_SAFE_INTEGER
-    ? Date.now() + parent.plan.objective.timeoutMs
-    : cut.deadline;
+  let cleanup = plan.endpoint?.cleanupMs ?? 0;
+  for (const cap of plan.caps ?? []) {
+    if (cap.kind !== "service" && cap.kind !== "daemon-stream") {
+      cleanup += cap.endpoint.cleanupMs;
+    }
+  }
+  let horizon = cut.deadline;
+  if (horizon === Number.MAX_SAFE_INTEGER) {
+    horizon = Date.now() + parent.plan.objective.timeoutMs;
+  }
   const deadline = horizon - port.reserveMs - cleanup;
   checkTime(plan, deadline);
   return { plan, revision, deadline, escrow, ...(port.successor && { successor: port.successor }) };

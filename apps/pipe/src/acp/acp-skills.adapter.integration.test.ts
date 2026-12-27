@@ -207,7 +207,7 @@ test("commands, quoted metadata and linked skill names reach the menu with the o
         externalTarget,
         "---\nname: linked-skill\ndescription: >-\n  Multiline folded\n  description\n---\nBody\n",
       ),
-      Bun.write(`${configDir}/commands/eli.md`, "---\ndescription: Talk it over\n---\nBody\n"),
+      Bun.write(`${configDir}/commands/lab.md`, "---\ndescription: Talk it over\n---\nBody\n"),
       writeSkill(
         `${project}/.agents/skills/repo-agent`,
         "---\r\ndescription: 'It''s ready'\r\n---\r\nLine one\r\nLine two\r\n",
@@ -226,7 +226,7 @@ test("commands, quoted metadata and linked skill names reach the menu with the o
     expect(byName.get("repo-agent")?.description).toBe("It's ready");
     expect(byName.get("repo-agent")?.body).toBe("Line one\r\nLine two\r\n");
     expect(byName.get("blank")?.description).toBe("From the body");
-    expect(byName.get("eli")?.description).toBe("Talk it over");
+    expect(byName.get("lab")?.description).toBe("Talk it over");
     expect(byName.get("deploy")?.description).toBe("Deploy app");
     expect(new Set(found.skillNames)).toEqual(new Set(["repo-agent", "linked-skill", "renamed", "blank"]));
     // A skill folder the person linked in is indexed where they put it, not where the link lands.

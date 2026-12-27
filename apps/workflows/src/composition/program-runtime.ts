@@ -6,22 +6,34 @@ import { programHost } from "./program-host.ts";
 import { preparePrograms } from "./programs.ts";
 
 /** Start only under the daemon lease, once managed requests can reach the socket. */
-export async function prepareRuntime(directory: string, bind: (respond: Respond) => Disposable): Promise<Disposable & { start(): Disposable }> {
+async function prepareRuntime(
+  directory: string,
+  bind: (respond: Respond) => Disposable,
+): Promise<Disposable & { start(): Disposable }> {
   const root = verifyRoot(directory);
   using resources = new DisposableStack();
   const lease = acquire(root);
   resources.defer(() => lease.release());
   const path = `${root}/workflows.sqlite`;
   await preparePrograms(path);
-  const store = resources.use(new WorkflowStore(path));
-  const opened = resources.move();
-  return {
-    [Symbol.dispose]: () => opened.dispose(),
-    start: () => programHost(store, root, {
-    bind,
-    failed(error: unknown): never {
-      throw error;
-    },
-    }),
-  };
+  return prepared(resources, resources.use(new WorkflowStore(path)), { root, bind });
 }
+
+function prepared(
+  resources: DisposableStack,
+  store: WorkflowStore,
+  options: { readonly root: string; bind(respond: Respond): Disposable },
+): Disposable & { start(): Disposable } {
+  const { root, bind } = options;
+  return Object.assign(resources.move(), {
+    start: (): Disposable =>
+      programHost(store, root, {
+        bind,
+        failed(error: unknown): never {
+          throw error;
+        },
+      }),
+  });
+}
+
+export { prepareRuntime };

@@ -1,11 +1,12 @@
 import { authorSources } from "./embed.adapter.ts" with { type: "macro" };
+import { lowerSource } from "./lowering.adapter.ts";
 import { type CheckObjective, compileProgram, type ProgramPlan, type Source } from "./reactions.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 
-import { lowerSource } from "./lowering.adapter.ts";
 const BUN_MODE = "BUN_BE_BUN";
 const SDK = "@seatd/workflow";
 const MODULE_NAME = /^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/u;
+const TYPESCRIPT = /\.tsx?$/u;
 const ALL_IMPORTS = /.*/u;
 const RUNTIME_IMPORT = /\b(?:import|require|__require)\s*\(/u;
 
@@ -64,7 +65,9 @@ async function projectOf(
     [`${SDK}/expr`, `${home}expr.policy.ts`],
     [`${SDK}/schema-v2`, `${home}schema-v2.policy.ts`],
   ]);
-  for (const [name, target] of [...paths]) paths.set(name.replace(SDK, "@seatd/program"), target);
+  for (const [name, target] of [...paths]) {
+    paths.set(name.replace(SDK, "@seatd/program"), target);
+  }
   const files: Record<string, string> = {};
   for (const descriptor of modules) {
     const { name, source } = authorModule(descriptor);
@@ -73,7 +76,8 @@ async function projectOf(
     }
     const destination = `${home}modules/${name}.ts`;
     paths.set(name, destination);
-    files[destination] = lowerSource(name, source, helpers);
+    // ABI modules are already authored libraries. Only lower local declaration sources.
+    files[destination] = source;
   }
   const embedded = await authorSources();
   for (const [name, source] of Object.entries(embedded)) {
@@ -112,9 +116,14 @@ function resolver(project: Project, script: string): Bun.BunPlugin {
   return {
     name: "workflow-sdk",
     setup(builder: Bun.PluginBuilder): void {
-      builder.onLoad({ filter: /\.tsx?$/u }, async ({ path }) => {
-        if (path === script || Object.hasOwn(project.files, path)) return undefined;
-        return { loader: "ts", contents: lowerSource(path, await Bun.file(path).text(), project.helpers) };
+      builder.onLoad({ filter: TYPESCRIPT }, async ({ path }) => {
+        if (path === script || Object.hasOwn(project.files, path)) {
+          return;
+        }
+        return {
+          loader: "ts",
+          contents: lowerSource(path, { text: await Bun.file(path).text(), helpers: project.helpers }),
+        };
       });
       builder.onResolve({ filter: ALL_IMPORTS }, ({ importer, path, kind }) => {
         if (path === script) {

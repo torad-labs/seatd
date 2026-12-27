@@ -72,7 +72,7 @@ describe("the launch's own name across a takeover from the holder", () => {
     const scene = await world.newScene();
     const home = await holders.freshHome();
     const holder = memoryHolder();
-    const transcript = await seededTranscript(scene, customTitle("eli"));
+    const transcript = await seededTranscript(scene, customTitle("lab"));
     const first = await holders.bootOver(home, holder, {
       transcriptHomeDir: scene.transcriptHome,
       harnessProfiles: ADOPTED_PROFILES,
@@ -83,7 +83,7 @@ describe("the launch's own name across a takeover from the holder", () => {
         provider: "claude",
         workDir: scene.workDir,
         harnessSessionId: BUILDER_SESSION,
-        extraArgs: ["-n", "eli"],
+        extraArgs: ["-n", "lab"],
       }),
     );
     unwrap(await drive(first.root, first.host.resume("builder-a")));
@@ -92,7 +92,7 @@ describe("the launch's own name across a takeover from the holder", () => {
     expect(await listedRows(first.host)).toEqual([{ seat: "builder-a" }]);
     expect(await first.stop()).toBe(0);
 
-    // The adoption reads the launch the tag carried, `-n eli` among it, so the record's eli is still no person's.
+    // The adoption reads the launch the tag carried, `-n lab` among it, so the record's lab is still no person's.
     const second = await holders.bootOver(home, holder, {
       transcriptHomeDir: scene.transcriptHome,
       harnessProfiles: ADOPTED_PROFILES,

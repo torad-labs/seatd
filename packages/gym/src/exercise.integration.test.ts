@@ -1,0 +1,166 @@
+import { expect, test } from "bun:test";
+import { evalExpr } from "@seatd/program/expr-eval";
+import { advanceMonitors, initialMonitors, uncertifiedMonitors } from "@seatd/program/monitor";
+import { cap, type Effect, type Endpoint } from "@seatd/program/program";
+import { compileProgram } from "@seatd/program/reactions";
+import type { Rule } from "@seatd/signals/types";
+import { input, labels, config as participant, result, verified } from "./_exercise.ts";
+import type { episode, exercise, prepare, ViewSpec } from "./gym.ts";
+import { toSignalSubscription } from "./views.ts";
+
+// Only the expanded data crosses from the authoring process to the host.
+function authored<T>(kind: "episode" | "exercise" | "prepare" | "view", name: string, config: unknown): T {
+  const author = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      "-e",
+      `import { exercise, episode, prepare, view, capture, labels } from "@seatd/gym";
+      const { kind, name, config } = await Bun.stdin.json();
+      const create = { exercise, episode, prepare, view }[kind];
+      if (kind === "view") {
+        config.capture = capture(["decisions", "receipts"]);
+        config.rules = labels(config.rules);
+      }
+      console.log(JSON.stringify(create(name, config)));`,
+    ],
+    cwd: import.meta.dir,
+    stdin: new TextEncoder().encode(JSON.stringify({ kind, name, config })),
+  });
+  if (!author.success) {
+    throw new Error(author.stderr.toString());
+  }
+  return JSON.parse(author.stdout.toString());
+}
+
+test("a valid loss is certified; missing evidence, an unclean world and a late report are not", () => {
+  const trial = authored<ReturnType<typeof exercise>>("exercise", "sample", participant);
+  const { specs: monitors } = trial;
+  const starting = advanceMonitors(monitors, initialMonitors(monitors), {
+    event: trial.open.name,
+    payload: {},
+  });
+  const checking = advanceMonitors(monitors, starting, {
+    event: "sample.Finding",
+    payload: { answer: false },
+  });
+  const payload = { reward: 0, cleaned: true, end: "terminated", evidence: "receipt" };
+  const accepted = advanceMonitors(monitors, checking, { event: verified.name, payload });
+  expect(uncertifiedMonitors(monitors, accepted)).toEqual([]);
+  for (const change of [{ evidence: "" }, { cleaned: false }, { end: "unknown" }]) {
+    const invalid = advanceMonitors(monitors, checking, {
+      event: verified.name,
+      payload: { ...payload, ...change },
+    });
+    const late = advanceMonitors(monitors, invalid, { event: verified.name, payload });
+    expect(uncertifiedMonitors(monitors, late)).not.toEqual([]);
+  }
+});
+
+test("native and interactive worlds share independent grading and explicit cleanup", () => {
+  const limits = { turns: 3, duration: "2m" };
+  const observation = { epoch: "string", observationVersion: "string" } as const;
+  const cleanup: Effect = { input: input.schema, outcomes: { removed: {} } };
+  const native = cap.program("native", {
+    cmd: ["native"],
+    actions: { episode: { input: input.schema, outcomes: { finished: result.schema, lost: {} } }, cleanup },
+  });
+  const world = cap.program("world", {
+    cmd: ["live"],
+    actions: {
+      reset: { input: input.schema, outcomes: { ready: observation, failed: {} } },
+      apply: {
+        input: observation,
+        outcomes: { step: { ...observation, ...result.schema, terminal: "boolean" }, interrupted: {} },
+      },
+      cleanup,
+    },
+  });
+  const opaque = authored<ReturnType<typeof episode>>("episode", "opaque", {
+    world: native,
+    mode: "native",
+    labels,
+    limits,
+  });
+  const live = authored<ReturnType<typeof episode>>("episode", "live", { world, labels, limits });
+  const TwoMinutes = 120_000;
+  expect(live.timeoutMs).toBe(TwoMinutes);
+  const step = live.rules.find((rule) => "intent" in rule && rule.when === "step");
+  if (!(step && "intent" in step && step.intent.kind === "match")) {
+    throw new Error("Step must have a reset fence and finite turn guard");
+  }
+  const [epoch, limit] = step.intent.branches;
+  if (!(epoch?.guard && limit?.guard)) {
+    throw new Error("Missing episode guards");
+  }
+  const state = { "live.epoch": "fresh", "live.turns": 3 };
+  const event = { epoch: "old", observationVersion: "2", terminal: false };
+  expect(evalExpr(epoch.guard, { state, event })).toBe(true);
+  expect(evalExpr(limit.guard, { state, event: { ...event, epoch: "fresh" } })).toBe(true);
+  expect(evalExpr(limit.guard, { state, event: { ...event, epoch: "fresh", terminal: true } })).toBe(false);
+  expect(live.initial).toMatchObject({ "live.turns": 0, "live.epoch": "" });
+  expect(opaque.rules[0]).toMatchObject({ intent: { onExit: [{ action: "native.cleanup" }] } });
+  expect(live.rules[0]).toMatchObject({ intent: { onExit: [{ action: "world.cleanup" }] } });
+  expect(() => authored("episode", "invalid", { world: native, limits, labels })).toThrow(
+    "available world mode",
+  );
+});
+
+test("preparation alone publishes an audited manifest without a participant", () => {
+  const endpoint: Endpoint = {
+    template: { id: "prepare", cwd: "/work", workspace: "isolated", argv: ["prepare"], adapter: "prepare" },
+    catalog: { adapter: "prepare", revision: "v1" },
+    actions: ["prepare"],
+    cleanupMs: 500,
+  };
+  const prep = authored<ReturnType<typeof prepare>>("prepare", "dataset-prep", {
+    source: "cases.v1",
+    split: "train",
+    seed: "master-42",
+    timeoutMs: 10_000,
+    endpoint,
+  });
+  expect(compileProgram(prep.source, prep.objective).version).toBe(2);
+  const generated = authored<ReturnType<typeof prepare>>("prepare", "generated", {
+    source: "cases.v1",
+    split: "train",
+    seed: "master-42",
+    generator: "examples.v1",
+    timeoutMs: 10_000,
+    endpoint: { ...endpoint, actions: ["generate", "audit", "publish"] },
+  });
+  const plan = compileProgram(generated.source, generated.objective);
+  expect(plan.objective.contract?.proof).toBe("published");
+  expect(plan.objective.contract?.effects.publish?.input).toEqual({ digest: "string", manifest: "string" });
+});
+
+test("a view preserves the binding credit policy and cannot infer lineage without its field grant", () => {
+  const profile: Rule = {
+    on: "check.finished",
+    issuer: "checker",
+    suite: "suite@1",
+    translate: { ok: "pass", error: "fail" },
+    label: "result@1",
+    values: { pass: 1, fail: 0 },
+    credit: { via: "operation.decision", role: "author", policy: "isolated@1" },
+  };
+  const fields = [
+    "input.kind",
+    "operation",
+    "action",
+    "event",
+    "issuer",
+    "suite",
+    "code",
+    "subject",
+    "version",
+    "split",
+  ];
+  const approved = authored<ViewSpec>("view", "results", {
+    subscriber: "scores",
+    purpose: "training",
+    fields: [...fields, "operation.decision"],
+    rules: [profile],
+  });
+  expect(toSignalSubscription("sample", approved).signals[0]?.profile).toEqual(profile);
+  expect(() => toSignalSubscription("sample", { ...approved, fields })).toThrow();
+});

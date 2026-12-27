@@ -1,9 +1,10 @@
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
+import { controlFields } from "./control-fields.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
-import { controlFields, cost } from "./extension.policy.ts";
-import { checkMode, deriveObjective } from "./objective.policy.ts";
+import { cost } from "./extension.policy.ts";
+import { checkMode, deriveObjective as objectiveFor } from "./objective.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
@@ -102,6 +103,9 @@ function buildPlanExtras(
   };
 }
 
+function deriveObjective(source: Source): CheckObjective {
+  return objectiveFor(source);
+}
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   checkMode(source, objective);
   const { contract, action, timeoutMs } = objective;
@@ -265,9 +269,9 @@ export type {
 } from "./program.types.ts";
 export {
   compileProgram,
-  deriveObjective,
   compileReactions,
   confinedEndpoint,
+  deriveObjective,
   linkCost,
   simulateBatch,
   verifyBatch,

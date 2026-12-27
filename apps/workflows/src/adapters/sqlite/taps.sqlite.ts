@@ -126,7 +126,10 @@ class Taps {
     const after = numberIn(payload.after, 0, row.delivered);
     const limit = numberIn(payload.limit, 1, MAX_PAGE);
     const [run] = address;
-    const head = grant.fields.includes("operation.decision") ? revision : revision + ordinal(this.db, run);
+    let head = revision;
+    if (!grant.fields.includes("operation.decision")) {
+      head += ordinal(this.db, run);
+    }
     const start = Math.max(after, head - grant.retention);
     const through = Math.min(head, start + limit);
     const deltas = this.page(run, grant, { start, through });
@@ -146,9 +149,12 @@ class Taps {
     const { start, through } = range;
     // Operation subscriptions have their own journal-only cursor: no annotation
     // identity or even its presence crosses this grant.
-    const linked = grant.fields.includes("operation.decision");
-    const notes = linked ? [] : changes(this.db, run, start, through);
-    const first = linked ? start : start - ordinal(this.db, run, start);
+    let notes: ReturnType<typeof changes> = [];
+    let first = start;
+    if (!grant.fields.includes("operation.decision")) {
+      notes = changes(this.db, run, start, through);
+      first -= ordinal(this.db, run, start);
+    }
     const count = through - start - notes.length;
     const entries = this.db
       .query<{ seq: number; entry: string }, [string, number, number]>(

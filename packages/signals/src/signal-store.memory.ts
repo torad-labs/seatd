@@ -18,6 +18,7 @@ import type {
   SignalStore,
   SignalSubscription,
   SubscriptionAddress,
+  TapDelta,
   TapDeltaPage,
 } from "./signals.types.ts";
 
@@ -25,6 +26,24 @@ const MAX_PAGE = 64;
 
 function viewKey({ run, subscriber, revision }: SubscriptionAddress): string {
   return JSON.stringify([run, subscriber, revision]);
+}
+
+function storeDirect(
+  view: ViewState,
+  delta: TapDelta,
+  dirtyReceipts: ReceiptFact[],
+  dirtyNotes: AnnotationTapDelta[],
+): void {
+  if (delta.source === "reaction") {
+    const receipt = extractReceiptFact(delta);
+    if (receipt) {
+      view.receipts.set(receipt.operation, receipt);
+      dirtyReceipts.push(receipt);
+    }
+  } else {
+    recordAnnotation(view, delta);
+    dirtyNotes.push(delta);
+  }
 }
 
 function storeDeltas(
@@ -42,18 +61,8 @@ function storeDeltas(
     if (delta.cursor > view.tapCursor) {
       applyProfiles(awards, view, delta);
       view.tapCursor = delta.cursor;
-      if (!hasDirect) {
-        continue;
-      }
-      if (delta.source === "reaction") {
-        const receipt = extractReceiptFact(delta);
-        if (receipt) {
-          view.receipts.set(receipt.operation, receipt);
-          dirtyReceipts.push(receipt);
-        }
-      } else {
-        recordAnnotation(view, delta);
-        dirtyNotes.push(delta);
+      if (hasDirect) {
+        storeDirect(view, delta, dirtyReceipts, dirtyNotes);
       }
     }
   }

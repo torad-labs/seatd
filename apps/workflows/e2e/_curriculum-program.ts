@@ -2,15 +2,25 @@ import { buildProgram } from "@seatd/program/compiler";
 import { PEER } from "./_curriculum-peer.ts";
 
 // Build the same author input that a CLI user supplies. No executor imports in this module's output.
-async function campaign(home: string, socket: string, reverse: boolean) {
-  const source = home + "/course.ts";
-  const launch = (role: string) => JSON.stringify({
-    cmd: [process.execPath, PEER, socket, role],
-    cwd: home,
-    workspace: "shared",
-    io: "jsonl",
-  });
-  await Bun.write(source, `
+async function campaign(
+  home: string,
+  { socket, shouldReverse }: { socket: string; shouldReverse: boolean },
+): ReturnType<typeof buildProgram> {
+  let order = "rules";
+  if (shouldReverse) {
+    order = "rules.reverse()";
+  }
+  const source = `${home}/course.ts`;
+  const launch = (role: string): string =>
+    JSON.stringify({
+      cmd: [process.execPath, PEER, socket, role],
+      cwd: home,
+      workspace: "shared",
+      io: "jsonl",
+    });
+  await Bun.write(
+    source,
+    `
 import { cap, on, port, program, reduce, spec, stop } from "@seatd/program";
 
 const Completed = port<{next:number,ref:string,label:number}>("episode.finished",{next:"number",ref:"string",label:"number"});
@@ -70,9 +80,10 @@ const rules = [
 ];
 export default program({
   name:"course",timeoutMs:120000,caps:[world,trainer,student,builder,examiner],specs:[seal],
-  initial:{remaining:3},rules:${reverse ? "rules.reverse()" : "rules"},
+  initial:{remaining:3},rules:${order},
 });
-`);
+`,
+  );
   return buildProgram(source);
 }
 

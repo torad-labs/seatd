@@ -21,5 +21,8 @@
     "./expr": "./src/expr.policy.ts",
     "./expr-eval": "./src/expr-eval.policy.ts",
     "./capabilities": "./src/capabilities.types.ts"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
   }
 }

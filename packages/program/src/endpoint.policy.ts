@@ -47,17 +47,17 @@ function fields(value: unknown, keys: readonly string[]): void {
 
 function launch(template: EndpointTemplate): EndpointTemplate {
   const { io, realmPolicy } = template;
-  if (io !== undefined && !["stdio", "jsonl", "pty", "agent"].includes(io))
+  if (io !== undefined && !["stdio", "jsonl", "pty", "agent"].includes(io)) {
     throw new Error("Invalid endpoint io");
-  fields(template, [
-    "id",
-    "cwd",
-    "workspace",
-    "argv",
-    "adapter",
-    ...(io ? ["io"] : []),
-    ...(realmPolicy ? ["realmPolicy"] : []),
-  ]);
+  }
+  const keys = ["id", "cwd", "workspace", "argv", "adapter"];
+  if (io) {
+    keys.push("io");
+  }
+  if (realmPolicy) {
+    keys.push("realmPolicy");
+  }
+  fields(template, keys);
   const { id, cwd, workspace, argv, adapter } = template;
   if (
     !(
@@ -135,9 +135,7 @@ function pinConfinement(base: Endpoint, confinement: ConfinementSpec): Endpoint 
   return pinned;
 }
 
-function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
-  const { catalog, actions, cleanupMs } = value;
-  const template = launch(value.template);
+function checkCatalog(template: EndpointTemplate, catalog: Endpoint["catalog"]): void {
   fields(catalog, ["adapter", "revision"]);
   const { adapter, revision } = catalog;
   if (
@@ -149,13 +147,19 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
         adapter === "agent-turn:acp" &&
         revision === "3"
       ) &&
-      !(template.io && adapter === "seatd:" + template.io && template.adapter === template.io) &&
+      !(template.io && adapter === `seatd:${template.io}` && template.adapter === template.io) &&
       !template.adapter.startsWith("{") &&
       template.adapter !== "profile") ||
     !text(revision)
   ) {
     throw new Error(`${template.id}: expected matching endpoint catalog and revision`);
   }
+}
+function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
+  const { catalog, actions, cleanupMs } = value;
+  const template = launch(value.template);
+  checkCatalog(template, catalog);
+  const { adapter, revision } = catalog;
   if (!Number.isSafeInteger(cleanupMs) || cleanupMs < 1 || !Number.isSafeInteger(timeoutMs + cleanupMs)) {
     throw new Error(`${template.id}: expected bounded endpoint cleanup`);
   }
@@ -164,12 +168,11 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   }
   for (const [key, pair] of Object.entries(value.outcomes ?? {})) {
     if (
-      !actions.includes(key) ||
-      !named(pair.success) ||
-      !named(pair.failure) ||
+      !(actions.includes(key) && named(pair.success) && named(pair.failure)) ||
       pair.success === pair.failure
-    )
+    ) {
       throw new Error("Invalid endpoint outcomes");
+    }
   }
   return {
     template,
@@ -186,8 +189,12 @@ function pin(value: Endpoint, timeoutMs: number): Endpoint {
   if (value.confinement !== undefined) {
     keys.push("confinement");
   }
-  if (value.outcomes !== undefined) keys.push("outcomes");
-  if (value.signals !== undefined) keys.push("signals");
+  if (value.outcomes !== undefined) {
+    keys.push("outcomes");
+  }
+  if (value.signals !== undefined) {
+    keys.push("signals");
+  }
   fields(value, keys);
   const base = pinLaunch(value, timeoutMs);
   if (value.confinement !== undefined) {

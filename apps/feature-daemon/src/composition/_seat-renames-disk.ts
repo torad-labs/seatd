@@ -22,7 +22,7 @@ import { foldRenamedSeat } from "./seat-renames.ts";
  * the declarations, on one connection, and what a daemon started next over the file reads of them.
  */
 
-const LAUNCHED = seatNamed("eli-1");
+const LAUNCHED = seatNamed("lab-1");
 const RENAMED = seatNamed("seatd-dev-composer");
 const DECLARED_AT = 1000;
 
@@ -30,7 +30,7 @@ function declarationOf(seat: SeatName): StoredDeclaration {
   return {
     seat,
     provider: "claude",
-    workDir: "/home/m/eli",
+    workDir: "/home/m/lab",
     model: undefined,
     effort: "high",
     extraArgs: [],
@@ -89,10 +89,10 @@ function daemonOver(path: string, stack: DisposableStack): Daemon {
   return daemonOn(openDaemonConnection(path, stack));
 }
 
-/** `eli-1` declared, with `env` if given, spawned and renamed while it runs. Answers its episode. */
+/** `lab-1` declared, with `env` if given, spawned and renamed while it runs. Answers its episode. */
 async function renamedRunning(daemon: Daemon, env?: Readonly<Record<string, string>>): Promise<EpisodeId> {
   daemon.declarations.put({ ...declarationOf(LAUNCHED), env });
-  const spawned = await daemon.world.spawned(spawnRequest("eli-1"));
+  const spawned = await daemon.world.spawned(spawnRequest("lab-1"));
   const renamed = daemon.world.seats.rename(LAUNCHED, RENAMED);
   if (!renamed.ok || spawned.episode === undefined) {
     throw new Error("the running seat was not renamed");

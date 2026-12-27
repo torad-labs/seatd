@@ -24,7 +24,7 @@ describe("seat capacity", () => {
   });
 
   test("the refusal names the occupancy and how to reclaim survivors", () => {
-    const survivor = parseScopeName("seatd-spawn-eli-1-00000001.scope");
+    const survivor = parseScopeName("seatd-spawn-lab-1-00000001.scope");
     if (!survivor.ok) {
       throw new Error("invalid survivor scope");
     }
@@ -52,7 +52,7 @@ describe("seat capacity", () => {
     expect(describeCapacityRefusal(count, byHand)).toBe(
       "SEAT_CAPACITY_EXHAUSTED: 5/6 seats occupied (3 live, 2 exited-with-pending-scope) + 1 " +
         "prior-generation scope(s) still live; reclaim with: stop-by-hand " +
-        "seatd-spawn-eli-1-00000001.scope",
+        "seatd-spawn-lab-1-00000001.scope",
     );
   });
 });

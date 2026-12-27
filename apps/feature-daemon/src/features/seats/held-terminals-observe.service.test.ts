@@ -77,7 +77,7 @@ async function spawnedIn(world: ObservingWorld): Promise<{ readonly process: Sea
   if (!taken.ok) {
     throw new Error(taken.error.reason);
   }
-  const started = await world.holding.launcher.spawn(specFor("eli-1"));
+  const started = await world.holding.launcher.spawn(specFor("lab-1"));
   if (!started.ok) {
     throw new Error(started.error.reason);
   }

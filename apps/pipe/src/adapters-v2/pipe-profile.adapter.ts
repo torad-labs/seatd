@@ -50,8 +50,11 @@ async function openAdapter(
   if (!isObject(spec)) {
     throw new Error(`no adapter is named ${String(spec)}`);
   }
-  if (spec.kind === "program-stdio" || spec.kind === "program-jsonl") {
-    return programAdapter(spec.kind === "program-stdio" ? "stdio" : "jsonl", spec.actions);
+  if (spec.kind === "program-stdio") {
+    return programAdapter("stdio", spec.actions);
+  }
+  if (spec.kind === "program-jsonl") {
+    return programAdapter("jsonl", spec.actions);
   }
   if (spec.kind === "agent-turn") {
     const inner = await openAdapter(spec.inner, options);
@@ -67,6 +70,10 @@ async function openAdapter(
     }
     return await executableAdapter({ argv, signal, timeoutMs: timeoutOf(spec.timeoutMs) });
   }
+  return catalogAdapter(spec);
+}
+
+function catalogAdapter(spec: Readonly<Record<string, unknown>>): PipeAdapter {
   const { catalog, field } = spec;
   if (!isAdapterCatalog(catalog)) {
     throw new Error("invalid profile catalog");

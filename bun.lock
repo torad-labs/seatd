@@ -101,6 +101,7 @@
       },
       "devDependencies": {
         "@seatd/signals": "workspace:*",
+        "typescript": "6.0.3",
       },
     },
     "packages/client": {
@@ -138,6 +139,9 @@
       "name": "@seatd/program",
       "dependencies": {
         "@seatd/protocol": "workspace:*",
+      },
+      "devDependencies": {
+        "typescript": "6.0.3",
       },
     },
     "packages/protocol": {

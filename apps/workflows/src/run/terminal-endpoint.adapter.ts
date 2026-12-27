@@ -1,5 +1,5 @@
-import type { Endpoint } from "@seatd/program/reactions";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import type { Endpoint } from "@seatd/program/reactions";
 import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { withDaemon } from "./daemon-connection.adapter.ts";
@@ -56,6 +56,22 @@ async function withRetryDaemon<T>(
   return await attempt();
 }
 
+async function verifyEpisode(
+  client: SeatdClient,
+  { seat, episode, key }: { seat: string; episode: string; key: string },
+  existing: TerminalLive | undefined,
+): Promise<void> {
+  const details = await client.call("seatInfo", { args: { seat }, read: readSeatInfoResult });
+  if (existing) {
+    if (existing.episode === episode) {
+      return;
+    }
+  } else if (details.ok && details.value.tags?.launch === key) {
+    return;
+  }
+  throw new Error("Terminal launch identity changed");
+}
+
 async function openTerminalEndpoint(
   root: string,
   spec: TerminalSpec,
@@ -76,15 +92,8 @@ async function openTerminalEndpoint(
       };
       const current = await client.result({ seat });
       if (current.ok && current.value.episode !== undefined) {
-        const details = await client.call("seatInfo", { args: { seat }, read: readSeatInfoResult });
         const { episode } = current.value;
-        if (
-          options.existing
-            ? options.existing.episode !== episode
-            : !details.ok || details.value.tags?.launch !== spec.key
-        ) {
-          throw new Error("Terminal launch identity changed");
-        }
+        await verifyEpisode(client, { seat, episode, key: spec.key }, options.existing);
         return { kind: "terminal", seat, episode, binding, cwd: template.cwd };
       }
       if (options.existing) {
@@ -125,7 +134,7 @@ function terminalChecker(
   const limit: Limit = { deadline: spec.deadline, signal };
   const receipts = new Map<string, Receipt>();
 
-  async function dispatch(request: Request, lookup: boolean): Promise<Receipt | undefined> {
+  async function dispatch(request: Request, isLookup: boolean): Promise<Receipt | undefined> {
     const bare = bareActionName(request.action);
     if (
       request.run !== spec.run ||
@@ -141,7 +150,7 @@ function terminalChecker(
       }
       return prior;
     }
-    if (lookup && !READ_ONLY_TERMINAL_VERBS.has(bare)) {
+    if (isLookup && !READ_ONLY_TERMINAL_VERBS.has(bare)) {
       return undefined;
     }
     const receipt = await withRetryDaemon(

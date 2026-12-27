@@ -1,7 +1,7 @@
 import { assemble, type Definition, type Unit } from "./authoring.ts";
 import type { Binding, Port } from "./bindings.ts";
 import { compose, type Fragment } from "./fragments.ts";
-import type { Capability, ClusterBudget, ClusterSpec, ClusterWire, Source } from "./program.types.ts";
+import type { Capability, ClusterBudget, ClusterSpec, ClusterWire, Source } from "./program-data.types.ts";
 
 const token = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
 type Order = -1 | 0 | 1;
@@ -117,18 +117,24 @@ interface ProgramCluster extends Omit<Definition, "name" | "caps" | "limit" | "t
   readonly wires?: readonly (ClusterWire | readonly [Port, Port])[];
   readonly budget: { readonly maxActions: number; readonly maxWallMs: number };
 }
-function cluster(name: string, options: ClusterOptions): ReturnType<typeof group>;
+function isService(member: Binding | Capability): boolean {
+  if ("declaration" in member) {
+    return member.declaration.kind === "service";
+  }
+  return member.kind === "service";
+}
 function cluster(name: string, options: ProgramCluster): Unit;
+function cluster(name: string, options: ClusterOptions): ReturnType<typeof group>;
 function cluster(name: string, options: ClusterOptions | ProgramCluster): Unit | ReturnType<typeof group> {
-  if ("caps" in options) return group(name, options);
+  if ("caps" in options) {
+    return group(name, options);
+  }
   const { seats, clients = {}, streams = {}, budget, wires = [], ...rest } = options;
   const owned = Object.values(seats);
   const borrowed = Object.values(clients);
-  if (
-    owned.some((c) => ("declaration" in c ? c.declaration : c).kind === "service") ||
-    borrowed.some((c) => ("declaration" in c ? c.declaration : c).kind !== "service")
-  )
+  if (owned.some(isService) || !borrowed.every(isService)) {
     throw new Error("Separate owned seats from shared clients");
+  }
   const source = assemble({
     ...rest,
     name,
@@ -137,17 +143,21 @@ function cluster(name: string, options: ClusterOptions | ProgramCluster): Unit |
     timeoutMs: budget.maxWallMs,
   });
   const connections = wires.map((wire) => {
-    if ("from" in wire) return wire;
+    if ("from" in wire) {
+      return wire;
+    }
     const [output, input] = wire;
-    if (!output.owner || !input.owner || JSON.stringify(output.schema) !== JSON.stringify(input.schema))
-      throw new Error(name + ": incompatible wire");
+    if (!(output.owner && input.owner && JSON.stringify(output.schema) === JSON.stringify(input.schema))) {
+      throw new Error(`${name}: incompatible wire`);
+    }
     return { from: output.owner, to: input.owner, port: output.name };
   });
   const caps = (source.caps ?? []).map((member) => {
     const upstream = connections.filter((wire) => wire.to === member.id).map((wire) => wire.from);
-    return upstream.length
-      ? { ...member, dependsOn: [...new Set([...(member.dependsOn ?? []), ...upstream])] }
-      : member;
+    if (upstream.length === 0) {
+      return member;
+    }
+    return { ...member, dependsOn: [...new Set([...(member.dependsOn ?? []), ...upstream])] };
   });
   const { spec } = group(name, {
     caps,
@@ -156,5 +166,6 @@ function cluster(name: string, options: ClusterOptions | ProgramCluster): Unit |
   });
   return { ...source, caps, spec, clusters: [...(source.clusters ?? []), spec] };
 }
+
 export type { ClusterOptions };
 export { cluster, computeDrainOrder };

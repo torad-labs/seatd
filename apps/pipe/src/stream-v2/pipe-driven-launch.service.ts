@@ -1,5 +1,5 @@
-import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { isManagedName } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
 import { bridgedCommand, isBridged } from "../adapters-v2/bridged-program.policy.ts";

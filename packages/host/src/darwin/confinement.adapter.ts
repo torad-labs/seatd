@@ -183,31 +183,25 @@ function spawnSandbox(
     readonly input: string | undefined;
     readonly brokerPair: DarwinBrokerPair | undefined;
   },
-) {
+): Bun.Subprocess<Blob | "ignore", "pipe", "pipe"> {
+  const common = {
+    cwd: options.workspace,
+    env: options.env,
+    ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs, killSignal: "SIGKILL" as const }),
+  };
   if (options.input !== undefined) {
     return Bun.spawn([...cmd], {
-      cwd: options.workspace,
-      env: options.env,
+      ...common,
       stdin: new Blob([options.input]),
       stdout: "pipe",
       stderr: "pipe",
-      ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs, killSignal: "SIGKILL" as const }),
     });
   }
   let stdio: ["ignore", "pipe", "pipe"] | ["ignore", "pipe", "pipe", number] = ["ignore", "pipe", "pipe"];
   if (options.brokerPair !== undefined) {
     stdio = ["ignore", "pipe", "pipe", options.brokerPair.childFd];
   }
-  if (options.timeoutMs !== undefined) {
-    return Bun.spawn([...cmd], {
-      cwd: options.workspace,
-      env: options.env,
-      stdio,
-      timeout: options.timeoutMs,
-      killSignal: "SIGKILL",
-    });
-  }
-  return Bun.spawn([...cmd], { cwd: options.workspace, env: options.env, stdio });
+  return Bun.spawn([...cmd], { ...common, stdio });
 }
 
 function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {

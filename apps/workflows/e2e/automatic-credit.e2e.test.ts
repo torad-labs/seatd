@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { SeatdClient } from "@seatd/client/seatd-client";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import type { History } from "../src/run/reactions.policy.ts";
@@ -9,13 +10,30 @@ import { layer2SchemaMatches } from "./_signals.ts";
 const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const TIMEOUT = 120_000;
 
+async function runRepair(host: SeatdClient, home: string): Promise<unknown> {
+  const plan = await repair(home);
+  return await host.runProgram(
+    { id: address.run, plan: JSON.parse(JSON.stringify(plan)), subject: "numeric-output" },
+    { timeoutMs: plan.objective.timeoutMs },
+  );
+}
+
+function appliedRepair(history: History, operation: string): unknown {
+  const receipt = history.entries.find(
+    ({ input }) => input.kind === "receipt" && input.receipt.request.operation === operation,
+  );
+  if (receipt?.input.kind !== "receipt") {
+    throw new Error("Missing applied repair");
+  }
+  return receipt.input.receipt.fields?.subject;
+}
+
 test(
   "a late check and a contradiction follow the applied tree, without changing the repair journal",
   async () => {
     await using resources = new AsyncDisposableStack();
     const place = await plainPlace("private");
     resources.defer(() => removePlace(place));
-    const plan = await repair(place.home);
     const daemon = await bootPlainDaemon(place, {
       [SEATD_VARIABLE.managedLauncher.current]: PIPE,
       [SEATD_VARIABLE.allowUncapped.current]: "1",
@@ -23,23 +41,18 @@ test(
     resources.defer(() => daemon.close());
     const { host } = daemon;
     const { run: id } = address;
-    const result = await host.runProgram(
-      { id, plan: JSON.parse(JSON.stringify(plan)), subject: "numeric-output" },
-      { timeoutMs: plan.objective.timeoutMs },
-    );
+    const result = await runRepair(host, place.home);
     expect(result).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
     const { history }: { history: History } = JSON.parse(JSON.stringify(await host.programs.show({ id })));
     const bytes = JSON.stringify(history.entries);
     const [first, second, third, extra] = decisions(history);
-    if (!first || !second || !third || extra) throw new Error("Expected three author decisions");
-    const receipt = history.entries.find(({ input }) =>
-      input.kind === "receipt" && input.receipt.request.operation === second.operation,
-    );
-    if (receipt?.input.kind !== "receipt") throw new Error("Missing applied repair");
-    const subject = receipt.input.receipt.fields?.subject;
+    if (!(first && second && third) || extra) {
+      throw new Error("Expected three author decisions");
+    }
+    const subject = appliedRepair(history, second.operation);
     expect(subject).toBeString();
-    const delayed = history.entries.find(({ input }) =>
-      input.kind === "receipt" && input.receipt.outcome === "regression.checked",
+    const delayed = history.entries.find(
+      ({ input }) => input.kind === "receipt" && input.receipt.outcome === "regression.checked",
     );
     expect(delayed?.seq ?? 0).toBeGreaterThan(third.seq);
 

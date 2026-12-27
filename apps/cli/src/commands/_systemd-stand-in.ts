@@ -4,11 +4,7 @@
  */
 
 /** The units the stand-in reports running: the daemon, gateway, coordinator and holder; the mirror is not. */
-const RUNNING_UNITS: readonly string[] = [
-  "seatd.service",
-  "seatd-web.service",
-  "seatd-holder.service",
-];
+const RUNNING_UNITS: readonly string[] = ["seatd.service", "seatd-web.service", "seatd-holder.service"];
 
 async function run(command: readonly string[]): Promise<void> {
   const child = Bun.spawn([...command], { stdout: "ignore", stderr: "pipe" });

@@ -12,7 +12,7 @@ import { bytes } from "./_seats-fixtures.ts";
 describe("keys to a seat whose terminal takes no input", () => {
   test("a known refusal is immediate both inside and outside a submit turn and never records a write", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const seatProcess = world.processOf(seat);
     const recorded: string[] = [];
 
@@ -46,7 +46,7 @@ describe("keys to a seat whose terminal takes no input", () => {
 describe("keys queued behind a submit, and a record of the write", () => {
   test("each queued write records its own refusal or uncertainty and neither replays after a successful key", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const seatProcess = world.processOf(seat);
     const received: string[] = [];
     for (const [reason, detail] of [
@@ -68,7 +68,7 @@ describe("keys queued behind a submit, and a record of the write", () => {
 
   test("a journal failure blocks only that write; immediate keys still report acceptance or backpressure", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const seatProcess = world.processOf(seat);
 
     expect(() =>

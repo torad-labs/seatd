@@ -87,7 +87,7 @@ async function programsOf(context: CommandContext): Promise<string[]> {
     return [];
   }
   const programs = await client.listPrograms();
-  if (!Array.isArray(programs) || !programs.every((id: unknown) => typeof id === "string")) {
+  if (!(Array.isArray(programs) && programs.every((id: unknown) => typeof id === "string"))) {
     throw new Error("Invalid program roster");
   }
   return programs;
@@ -113,7 +113,10 @@ export async function listCommand(command: CommandOf<"list">, context: CommandCo
     const folders = filtered.value.list.seats.flatMap((row) => row.workDir ?? []);
     places = await folderPlacesOf({ files: GIT_FILES, folders });
   }
-  const programs = filtered.ok ? await programsOf(context) : [];
+  let programs: string[] = [];
+  if (filtered.ok) {
+    programs = await programsOf(context);
+  }
   return reportOutcome(context.report, {
     outcome: filtered,
     view: (listed: ListReply) => {

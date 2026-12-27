@@ -19,7 +19,7 @@ const NO_CHANGE: RespawnChange = {
   unsetEnv: undefined,
   shouldRemainOnExit: undefined,
   outputLog: undefined,
-  requester: spawnRequest("eli-1").requester,
+  requester: spawnRequest("lab-1").requester,
 };
 
 function refusedOf(world: SeatWorld, seat: Parameters<SeatWorld["seats"]["pressure"]>[0]): object {
@@ -29,8 +29,8 @@ function refusedOf(world: SeatWorld, seat: Parameters<SeatWorld["seats"]["pressu
 describe("the input a seat's run lost", () => {
   test("counts only refused input, keeping the reasons after pressure clears", async () => {
     const world = createSeatWorld();
-    expect(world.seats.pressure(spawnRequest("eli-1").seat)).toBeUndefined();
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    expect(world.seats.pressure(spawnRequest("lab-1").seat)).toBeUndefined();
+    const seat = await world.spawned(spawnRequest("lab-1"));
     unwrapTaken(world.seats.writeNow(seat.seat, bytes("typed")));
 
     expect(world.seats.pressure(seat.seat)).toEqual({
@@ -68,7 +68,7 @@ describe("the input a seat's run lost", () => {
 describe("the output a seat's run lost, and a run's start", () => {
   test("a respawn clears all output gaps and input pressure of the previous run", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const seatProcess = world.processOf(seat);
 
     seatProcess.dropOutput();

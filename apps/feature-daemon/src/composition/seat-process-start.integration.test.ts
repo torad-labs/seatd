@@ -30,7 +30,7 @@ const LAYOUT: ProcessRecordsLayout = {
   recordsDir: ".claude/sessions",
   projectsDir: ".claude/projects",
 };
-const WORK_DIR = "/home/m/eli";
+const WORK_DIR = "/home/m/lab";
 const LIVE = "e2955dba-0000-4000-8000-000000000002";
 /** How long after the process began the daemon opened the seat's episode. */
 const REGISTERED_LATER_MS = 10_800_000;

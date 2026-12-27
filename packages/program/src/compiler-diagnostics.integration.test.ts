@@ -4,19 +4,32 @@ import { advanceMonitors, initialMonitors } from "./monitor-runtime.policy.ts";
 import type { CheckObjective, ProgramPlan, Source } from "./program.types.ts";
 import { compileProgram, verifyLink, verifyReactions } from "./reactions.policy.ts";
 
+const sourceLocation = /example\.ts:\d+:\d+:/u;
+const hotTrap = /HOT_TRAP: fresh: .*Busy/u;
+const unsealedCut = /UNSEALED_CUT: program.started → Ready/u;
+const changedOutcome = /Rejected|changed/u;
 async function fixture<T>(source: string, run: (path: string) => Promise<T>): Promise<T> {
   const made = Bun.spawnSync(["mktemp", "-d", "/tmp/program-proof.XXXXXXXX"]);
-  if (!made.success) throw new Error(made.stderr.toString());
-  const path = made.stdout.toString().trim() + "/example.ts";
-  try {
-    await Bun.write(path, source);
-    return await run(path);
-  } finally {
-    await Bun.file(path).delete();
-    const removed = Bun.spawnSync(["rmdir", path.slice(0, path.lastIndexOf("/"))]);
-    if (!removed.success) throw new Error(removed.stderr.toString());
+  if (!made.success) {
+    throw new Error(made.stderr.toString());
   }
+  const directory = made.stdout.toString().trim();
+  const path = `${directory}/example.ts`;
+  await using _fixture = {
+    async [Symbol.asyncDispose](): Promise<void> {
+      await Bun.file(path).delete();
+      const removed = Bun.spawnSync(["rmdir", directory]);
+      if (!removed.success) {
+        throw new Error(removed.stderr.toString());
+      }
+    },
+  };
+  await Bun.write(path, source);
+  return await run(path);
 }
+const rejectedLabel = "failure";
+const rejectedExit = `stop("${rejectedLabel}")`;
+const rejectedRule = `  on({ when: Rejected, stops: ["${rejectedLabel}"] }, () => ${rejectedExit})`;
 const declaration = `
 import {cap,cluster,port,on,reduce,stop,spec} from "@seatd/program";
 const Ready=port<{ok:boolean}>("Ready",{ok:"boolean"});
@@ -32,7 +45,7 @@ initial:{remaining:2},rules:[
   reduce(Ready,state=>({remaining:state.remaining-1})),
   on({when:"program.started",requests:[Probe.actions.read]},data=>Probe.actions.read({subject:data.subject})),
   on({when:Ready,reads:["remaining"],stops:["reviewable","not-ready"]},(data,ctx)=>data.ok && ctx.state.remaining>0 ? stop("reviewable",data) : stop("not-ready")),
-  on({when:Rejected,stops:["failure"]},()=>stop("failure"))
+${rejectedRule}
 ]});
 `;
 function build(text: string): Promise<ProgramPlan> {
@@ -61,10 +74,10 @@ test("typed declarations become verified controller, reducer and private monitor
     event: "program.started",
     payload: { subject: "page" },
   });
-  expect(opened.fresh?.values).toEqual({ key: "page" });
-  expect(advanceMonitors(monitors, opened, { event: "Ready", payload: { ok: true } }).fresh?.state).toBe(
-    "Passed",
-  );
+  expect(opened.fresh).toMatchObject({ values: { key: "page" } });
+  expect(advanceMonitors(monitors, opened, { event: "Ready", payload: { ok: true } }).fresh).toMatchObject({
+    state: "Passed",
+  });
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
 });
 
@@ -81,11 +94,11 @@ test("source diagnostics point at the offending expression, before construction"
     "await other()",
   ]) {
     const text = declaration.replace("ctx.state.remaining", op);
-    await expect(build(text)).rejects.toThrow(/example\.ts:\d+:\d+:/u);
+    await expect(build(text)).rejects.toThrow(sourceLocation);
   }
   await expect(
-    build(declaration.replace('()=>stop("failure")', '()=>{while(true){} return stop("failure")}')),
-  ).rejects.toThrow(/example\.ts:\d+:\d+:/u);
+    build(declaration.replace(rejectedExit, `{ while (true) {} return ${rejectedExit} }`)),
+  ).rejects.toThrow(sourceLocation);
 });
 
 test("only caller-pinned pure helpers inline into the plan", async () => {
@@ -105,19 +118,17 @@ test("hot trap and unsealed success cut have separate witnesses", async () => {
     build(
       declaration.replace('Ready:r=>"Passed",Rejected:r=>"Failed"', 'Ready:r=>"Busy",Rejected:r=>"Busy"'),
     ),
-  ).rejects.toThrow(/HOT_TRAP: fresh: .*Busy/u);
+  ).rejects.toThrow(hotTrap);
   await expect(build(declaration.replace('Ready:r=>"Passed"', 'Ready:r=>"Busy"'))).rejects.toThrow(
-    /UNSEALED_CUT: program.started → Ready/u,
+    unsealedCut,
   );
 });
 
 test("deleting a negative outcome and its resolution cannot weaken the original objective", async () => {
   const original = await build(declaration);
-  const reduced = declaration
-    .replace(",Rejected:{}", "")
-    .replace('  on({when:Rejected,stops:["failure"]},()=>stop("failure"))', "");
+  const reduced = declaration.replace(",Rejected:{}", "").replace(rejectedRule, "");
   const weaker = await build(reduced);
-  expect(() => verifyReactions(weaker, original.objective)).toThrow(/Rejected|changed/u);
+  expect(() => verifyReactions(weaker, original.objective)).toThrow(changedOutcome);
   await expect(fixture(reduced, (path) => buildProgram(path, original.objective))).rejects.toThrow(
     "Rejected",
   );
@@ -127,22 +138,23 @@ test("unbounded human decisions must be explicitly attended", async () => {
   const source: Source = JSON.parse(JSON.stringify(await fixture(declaration, (path) => buildSource(path))));
   const program = {
     ...source,
-    rules: source.rules.map((rule) =>
-      rule.when === "Ready"
-        ? {
-            ...rule,
-            intent: {
-              kind: "choose" as const,
-              port: "pick",
-              context: [],
-              options: {
-                pass: { kind: "stop" as const, disposition: "success" as const },
-                fail: { kind: "stop" as const, disposition: "failure" as const },
-              },
-            },
-          }
-        : rule,
-    ),
+    rules: source.rules.map((rule) => {
+      if (rule.when !== "Ready") {
+        return rule;
+      }
+      return {
+        ...rule,
+        intent: {
+          kind: "choose" as const,
+          port: "pick",
+          context: [],
+          options: {
+            pass: { kind: "stop" as const, disposition: "success" as const },
+            fail: { kind: "stop" as const, disposition: "failure" as const },
+          },
+        },
+      };
+    }),
   };
   expect(() => compileProgram(program)).toThrow("UNBOUNDED_PARK");
   expect(compileProgram({ ...program, mode: "attended" }).objective.mode).toBe("attended");
@@ -162,7 +174,7 @@ test("multi-capability children preserve grants and reject a closed capacity wai
   const wait = { id: link.id, producer: link.id, generation: 1, after: [] };
   const objective: CheckObjective = {
     ...parent.objective,
-    timeoutMs: 20000,
+    timeoutMs: 20_000,
     resources: [{ ...resource, held: true }],
     requires: [wait],
     extension: { maxChildren: 2, maxProposals: 2, maxDepth: 1, maxActions: 8, ports: [link] },
@@ -191,4 +203,27 @@ test("multi-capability children preserve grants and reject a closed capacity wai
     extension: { ...limits, ports: [blocked, { ...link, id: "external" }] },
   });
   expect(alternative.objective.requires).toHaveLength(2);
+});
+
+test("a view menu compiles to finite accepted moves, not executable event code", async () => {
+  const source = `
+import {cap,choose,movePort,on,port,program,stop} from "@seatd/program";
+const Ready = port("Ready",{moves:{kind:"array",element:"string",maxLength:2}});
+const Accepted = port("Accepted",{move:"string"});
+const NextMove = movePort("next",Accepted,["read","skip"]);
+const world = cap.program("world",{cmd:["cat"],actions:{open:{input:{},outcomes:{Ready:Ready.schema}}}});
+export default program({name:"browse",mode:"attended",caps:[world],
+  policy:{rule:"pick",role:"patch.author",limit:1,visible:[],checkpoint:"baseline",mode:"control"},
+  rules:[
+    on({when:"program.started",requests:[world.actions.open]},()=>world.actions.open({})),
+    on({id:"pick",when:Ready,chooses:[NextMove]},view=>choose(NextMove,{context:view,options:view.moves})),
+    on({when:Accepted,stops:["success"]},move=>stop("success",move))
+  ]});
+`;
+  const plan = await build(source);
+  expect(plan.bank.Ready?.intent).toMatchObject({
+    fromView: true,
+    options: { read: { port: "Accepted" }, skip: { port: "Accepted" } },
+  });
+  await expect(build(source.replace("options:view.moves", "options:view.hidden"))).rejects.toThrow();
 });

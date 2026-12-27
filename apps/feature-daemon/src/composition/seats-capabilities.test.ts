@@ -20,20 +20,20 @@ describe("a host whose containment holds no cap", () => {
   test("refuses explicit caps before launch but omits defaults on retry, with just one warning", async () => {
     const world = createSeatWorld({ isCapping: true, capabilities: SESSION_CAPABILITIES });
     const refused = await world.seats.spawn(
-      spawnRequest("eli-1", { limits: { memoryMax: ASKED_MEMORY_MAX, tasksMax: ASKED_TASKS } }),
+      spawnRequest("lab-1", { limits: { memoryMax: ASKED_MEMORY_MAX, tasksMax: ASKED_TASKS } }),
     );
     expect(refused).toEqual({
       ok: false,
       error: { kind: "capNotHeld", reason: expect.stringContaining("memoryMax, tasksMax") },
     });
-    expect(world.seats.isNameHeld(seatNamed("eli-1"))).toBe(false);
+    expect(world.seats.isNameHeld(seatNamed("lab-1"))).toBe(false);
     expect(world.launcher.processes).toHaveLength(0);
     expect(world.scopes.running).toEqual([]);
 
-    await world.spawned(spawnRequest("eli-1"));
+    await world.spawned(spawnRequest("lab-1"));
     expect(world.scopes.running).toHaveLength(1);
     expect(world.scopes.limitsPrepared).toEqual([{}]);
-    await world.spawned(spawnRequest("eli-2"));
+    await world.spawned(spawnRequest("lab-2"));
     expect(world.scopes.limitsPrepared).toEqual([{}, {}]);
     const notices = world.logger.lines().filter((line) => line.message.includes("cannot hold these caps"));
     expect(notices).toEqual([
@@ -45,7 +45,7 @@ describe("a host whose containment holds no cap", () => {
 describe("a host whose containment holds every cap", () => {
   test("starts a seat that asks a cap of its own, under it, and says nothing of caps at start", async () => {
     const world = createSeatWorld({ isCapping: true });
-    await world.spawned(spawnRequest("eli-1", { limits: { memoryMax: ASKED_MEMORY_MAX } }));
+    await world.spawned(spawnRequest("lab-1", { limits: { memoryMax: ASKED_MEMORY_MAX } }));
     expect(world.scopes.limitsPrepared).toEqual([
       { memoryHigh: "4G", memoryMax: String(ASKED_MEMORY_MAX), memorySwapMax: "1G" },
     ]);

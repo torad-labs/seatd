@@ -10,14 +10,12 @@ import {
   type Route,
   reduce,
   type Shape,
-  type Source,
   spec,
 } from "@seatd/program/program";
 import { assertParticipantBoundary } from "./boundary.ts";
 import type { LessonConfig, LessonPlan } from "./gym.types.ts";
 import { isPresent } from "./roles.ts";
 
-const MAX_REQUESTS = 64;
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 

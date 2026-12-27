@@ -3,8 +3,8 @@ import { count, key, only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ManagedRestore } from "./managed-restore.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
-import { isBindingMode } from "./verb-spec.ts";
 import { parseSeatPlacement } from "./seat-placement.ts";
+import { isBindingMode } from "./verb-spec.ts";
 
 /* The fields of a managed launch (`managed-pipes.ts`): its template, the group it is placed in, and whether it comes back. */
 
@@ -31,31 +31,56 @@ function template(value: JsonValue | undefined): boolean {
     value.argv.every((arg: unknown) => typeof arg === "string" && !arg.includes("\u0000"))
   );
 }
+function exactTarget(value: unknown): boolean {
+  return word(value) && value !== "host" && value.indexOf("*") === -1;
+}
+
+function partitionOf(grant: JsonObject): boolean {
+  if (grant.mode === "partitioned") {
+    return exactTarget(grant.partition);
+  }
+  return grant.partition === undefined;
+}
+
 function delegated(row: JsonObject): boolean {
   const policy = row.realmPolicy;
   if (policy === undefined) {
     return true;
   }
-  if (row.scoped !== true || !isJsonObjectValue(policy) || !only(policy, ["grants"]) ||
-    !Array.isArray(policy.grants)) {
+  if (
+    row.scoped !== true ||
+    !isJsonObjectValue(policy) ||
+    !only(policy, ["grants"]) ||
+    !Array.isArray(policy.grants)
+  ) {
     return false;
   }
-  return policy.grants.every((grant: JsonValue) =>
-    isJsonObjectValue(grant) &&
-    only(grant, ["target", "mode", "partition", "relation"]) &&
-    word(grant.target) && grant.target !== "host" && !grant.target.includes("*") &&
-    typeof grant.mode === "string" && isBindingMode(grant.mode) &&
-    (grant.relation === undefined || grant.relation === "granted") &&
-    (grant.mode === "partitioned"
-      ? word(grant.partition) && !grant.partition.includes("*")
-      : grant.partition === undefined)
+  return policy.grants.every(
+    (grant: JsonValue) =>
+      isJsonObjectValue(grant) &&
+      only(grant, ["target", "mode", "partition", "relation"]) &&
+      exactTarget(grant.target) &&
+      typeof grant.mode === "string" &&
+      isBindingMode(grant.mode) &&
+      (grant.relation === undefined || grant.relation === "granted") &&
+      partitionOf(grant),
   );
 }
 
 /** Whether a launch holds what it needs and nothing else, whatever its key is. */
 function launchFields(row: JsonObject): boolean {
   return (
-    only(row, ["op", "launchKey", "session", "seat", "group", "restore", "scoped", "realmPolicy", "template"]) &&
+    only(row, [
+      "op",
+      "launchKey",
+      "session",
+      "seat",
+      "group",
+      "restore",
+      "scoped",
+      "realmPolicy",
+      "template",
+    ]) &&
     word(row.session) &&
     seatReference(row.seat) &&
     (row.group === undefined || typeof row.group === "string") &&

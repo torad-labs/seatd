@@ -180,7 +180,7 @@ async function runIsolatedRequest(
     launch: {
       argv: endpoint.template.argv,
       ...(endpoint.template.io === "stdio" && {
-        stdin: JSON.stringify(JSON.parse(request.payload).arguments ?? {}) + "\n",
+        stdin: `${JSON.stringify(JSON.parse(request.payload).arguments ?? {})}\n`,
       }),
       ...launchDir,
       deniedPaths: deniedPathsFor(root, endpoint),

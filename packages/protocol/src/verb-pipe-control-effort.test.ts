@@ -23,12 +23,12 @@ describe("pipeControl setEffort arguments", () => {
       action: { kind: "setEffort", effort: "max" },
     };
     expect(parsePipeControl(pipeControlArgumentsOf(args))).toEqual({ ok: true, value: args });
-    expect(parsePipeControl({ seat: "eli", action: { kind: "setEffort", effort: "  high  " } })).toEqual({
+    expect(parsePipeControl({ seat: "lab", action: { kind: "setEffort", effort: "  high  " } })).toEqual({
       ok: true,
-      value: { seat: "eli", action: { kind: "setEffort", effort: "high" } },
+      value: { seat: "lab", action: { kind: "setEffort", effort: "high" } },
     });
     expect(
-      parsePipeControl({ seat: "eli", action: { kind: "setEffort", effort: "a-level-no-seatd-knows" } }).ok,
+      parsePipeControl({ seat: "lab", action: { kind: "setEffort", effort: "a-level-no-seatd-knows" } }).ok,
     ).toBe(true);
     const refusals = [
       { kind: "setEffort", effort: "" },
@@ -39,43 +39,43 @@ describe("pipeControl setEffort arguments", () => {
       { kind: "setEffort", effort: 3 },
     ];
     for (const action of refusals) {
-      expect(parsePipeControl({ seat: "eli", action }).ok).toBe(false);
+      expect(parsePipeControl({ seat: "lab", action }).ok).toBe(false);
     }
   });
 });
 
 describe("pipeControl setEffort results", () => {
   test("a reply says how an effort was set and whether Desktop keeps it, and one not set carries status and reason alone", () => {
-    const kept = { seat: "eli", kind: "setEffort", effort: "high", via: "desktop" } as const;
+    const kept = { seat: "lab", kind: "setEffort", effort: "high", via: "desktop" } as const;
     const desktop: PipeControlResult = { ...kept, isPersistedInDesktop: true, note: "Effort updated" };
     const launcher: PipeControlResult = { ...kept, effort: "max", via: "pipe", isPersistedInDesktop: false };
     for (const set of [desktop, launcher]) {
       expect(readPipeControlResult(pipeControlResultOf(set))).toEqual({ ok: true, value: set });
     }
     expect(pipeControlResultOf(launcher)).toEqual({
-      seat: "eli",
+      seat: "lab",
       kind: "setEffort",
       effort: "max",
       via: "pipe",
       persistedInDesktop: false,
     });
     const unset: PipeControlResult = {
-      seat: "eli",
+      seat: "lab",
       kind: "setEffort",
       status: "unsupported",
-      reason: "pipe seat eli launcher does not advertise effort control",
+      reason: "pipe seat lab launcher does not advertise effort control",
     };
     expect(pipeControlResultOf(unset)).toEqual({
-      seat: "eli",
+      seat: "lab",
       kind: "setEffort",
       status: "unsupported",
       reason: unset.reason,
     });
     expect(readPipeControlResult(pipeControlResultOf(unset))).toEqual({ ok: true, value: unset });
     // A reply that says it was set must say both via and whether Desktop keeps it, or it does not read.
-    expect(readPipeControlResult({ seat: "eli", kind: "setEffort", effort: "high" }).ok).toBe(false);
+    expect(readPipeControlResult({ seat: "lab", kind: "setEffort", effort: "high" }).ok).toBe(false);
     expect(
-      readPipeControlResult({ seat: "eli", kind: "setEffort", effort: "high", via: "sideways" }).ok,
+      readPipeControlResult({ seat: "lab", kind: "setEffort", effort: "high", via: "sideways" }).ok,
     ).toBe(false);
   });
 });

@@ -4,14 +4,14 @@ import type {
   RealmPolicy,
   ServiceCapability,
   StreamCapability,
-} from "./capabilities.types.ts";
+} from "./capability-data.types.ts";
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
 import type { Shape } from "./schema-v2.policy.ts";
 
 interface Port<T = unknown> {
   readonly name: string;
   readonly schema: Shape;
-  readonly data?: T;
+  readonly payload?: T;
   readonly owner?: string;
 }
 
@@ -21,7 +21,10 @@ function port<T = unknown>(name: string, schema: Shape = {}): Port<T> {
 
 type EventRef = string | Port;
 function eventName(ref: EventRef): string {
-  return typeof ref === "string" ? ref : ref.name;
+  if (typeof ref === "string") {
+    return ref;
+  }
+  return ref.name;
 }
 
 interface Operation {
@@ -71,65 +74,81 @@ interface Binding<A extends Operations = Operations> {
   readonly declaration: EndpointCapability | ServiceCapability;
   readonly operations: A;
 }
-function handles<A extends Operations>(id: string, operations: A): Actions<A> {
-  return Object.fromEntries(
-    Object.entries(operations).map(([name, op]) => {
-      const key = id + "." + name;
-      const action = Object.assign(
-        (): never => {
-          throw new Error("Action calls must be lowered at build time");
-        },
-        { key, owner: id, input: op.input },
-      );
-      return [name, action];
-    }),
-  ) as Actions<A>;
+function handles<A extends Operations>(id: string, operations: A): Actions<A>;
+function handles(id: string, operations: Operations): Record<string, Action> {
+  const actions: Record<string, Action> = {};
+  for (const [name, op] of Object.entries(operations)) {
+    actions[name] = Object.assign(
+      (): never => {
+        throw new Error("Action calls must be lowered at build time");
+      },
+      { key: `${id}.${name}`, owner: id, input: op.input },
+    );
+  }
+  return actions;
 }
 
 function portsFor(id: string, operations: Operations): Record<string, Port> {
   const ports: Record<string, Port> = {};
   for (const [name, operation] of Object.entries(operations)) {
     ports[name] = { owner: id, name, schema: operation.input };
-    for (const [key, schema] of Object.entries(operation.outcomes))
+    for (const [key, schema] of Object.entries(operation.outcomes)) {
       ports[key] = { owner: id, name: key, schema };
+    }
   }
   return ports;
 }
 
-function buildEndpoint(id: string, config: Launch, operations: Operations): Endpoint {
-  const cmd = config.cmd ?? config.argv;
-  if (!cmd) throw new Error(id + ": missing cmd");
-  const io = config.io ?? "stdio";
-  const adapter =
-    config.adapter ?? { stdio: "stdio", jsonl: "jsonl", agent: "pipe-agent:acp", pty: "terminal" }[io];
+const defaultCleanupMs = 1000;
+function endpointOutcomes(operations: Operations): NonNullable<Endpoint["outcomes"]> {
   const outcomes: Record<string, { success: string; failure: string }> = {};
   for (const [action, op] of Object.entries(operations)) {
     const names = Object.keys(op.outcomes);
     const success = op.success ?? names[0];
     const failure = op.failure ?? names[1];
-    if (success && failure) outcomes[action] = { success, failure };
+    if (success && failure) {
+      outcomes[action] = { success, failure };
+    }
+  }
+  return outcomes;
+}
+function catalogFor(config: Launch, adapter: string): Endpoint["catalog"] {
+  const io = config.io ?? "stdio";
+  if (config.adapter === undefined && io === "agent") {
+    return { adapter: "agent-turn:acp", revision: "3" };
+  }
+  if (config.adapter === undefined && (io === "stdio" || io === "jsonl")) {
+    return { adapter: `seatd:${io}`, revision: "1" };
+  }
+  return { adapter, revision: "1" };
+}
+function buildEndpoint(id: string, config: Launch, operations: Operations): Endpoint {
+  const cmd = config.cmd ?? config.argv;
+  if (!cmd) {
+    throw new Error(`${id}: missing cmd`);
+  }
+  const io = config.io ?? "stdio";
+  const adapter =
+    config.adapter ?? { stdio: "stdio", jsonl: "jsonl", agent: "pipe-agent:acp", pty: "terminal" }[io];
+  const outcomes = endpointOutcomes(operations);
+  let argv = cmd;
+  if (typeof argv === "string") {
+    argv = [argv];
   }
   return {
     template: {
       id,
-      argv: typeof cmd === "string" ? [cmd] : cmd,
+      argv,
       cwd: config.cwd ?? process.cwd(),
       workspace: config.workspace ?? "isolated",
       adapter,
-      ...(!config.adapter && { io }),
+      ...(config.adapter === undefined && { io }),
       ...(config.realmPolicy && { realmPolicy: config.realmPolicy }),
     },
-    catalog:
-      config.catalog ??
-      (!config.adapter && io === "agent"
-        ? { adapter: "agent-turn:acp", revision: "3" }
-        : {
-            adapter: !config.adapter && (io === "stdio" || io === "jsonl") ? "seatd:" + io : adapter,
-            revision: "1",
-          }),
+    catalog: config.catalog ?? catalogFor(config, adapter),
     actions: Object.keys(operations),
-    cleanupMs: config.cleanupMs ?? 1000,
-    ...(Object.keys(outcomes).length && { outcomes }),
+    cleanupMs: config.cleanupMs ?? defaultCleanupMs,
+    ...(Object.keys(outcomes).length > 0 && { outcomes }),
     ...(config.sandbox && { confinement: { provider: "isolate", ...config.sandbox } }),
     ...(config.signals && { signals: config.signals }),
   };
@@ -139,8 +158,8 @@ function executable<const A extends Operations>(
   id: string,
   config: Launch & { readonly actions: A },
 ): Connected<A> {
-  const endpoint = buildEndpoint(id, config, config.actions);
-  const kind = config.io === "agent" ? "pipe-agent" : config.io === "pty" ? "terminal" : "pipe-tool";
+  const provider = buildEndpoint(id, config, config.actions);
+  const kind = { agent: "pipe-agent", pty: "terminal", stdio: "pipe-tool", jsonl: "pipe-tool" } as const;
   return {
     id,
     ports: portsFor(id, config.actions),
@@ -148,8 +167,8 @@ function executable<const A extends Operations>(
     operations: config.actions,
     declaration: {
       id,
-      kind,
-      endpoint,
+      kind: kind[config.io ?? "stdio"],
+      endpoint: provider,
       mode: config.mode ?? "exclusive",
       ...(config.dependsOn && { dependsOn: config.dependsOn }),
     },
@@ -164,7 +183,10 @@ function endpoint(
   id: string,
   config: Omit<EndpointCapability, "id"> | (Launch & { readonly actions: Operations }),
 ): EndpointCapability | Binding {
-  return "kind" in config ? { id, ...config } : executable(id, config);
+  if ("kind" in config) {
+    return { id, ...config };
+  }
+  return executable(id, config);
 }
 interface ClientOptions<K> {
   readonly use: readonly K[];
@@ -182,16 +204,22 @@ function service<const A extends Operations>(id: string, config: SharedOptions<A
 function service(
   id: string,
   config: ServiceOptions | SharedOptions<Operations>,
-): ServiceCapability | Shared<Operations> {
-  if (!("access" in config)) return { id, kind: "service", ...config };
-  const actions = config.actions;
-  const provider =
-    config.endpoint ?? ((config.cmd || config.argv) && buildEndpoint(id, config, config.actions));
+): ServiceCapability | (Binding & { client(name: string, options: ClientOptions<string>): Binding }) {
+  if (!("access" in config)) {
+    return { id, kind: "service", ...config };
+  }
+  const { actions } = config;
+  let provider = config.endpoint;
+  if (provider === undefined && (config.cmd ?? config.argv) !== undefined) {
+    provider = buildEndpoint(id, config, config.actions);
+  }
   function bind(name: string, options: ClientOptions<string>): Binding {
     const operations: Record<string, Operation> = {};
     for (const action of options.use) {
       const op = actions[action];
-      if (!op) throw new Error(id + ": unknown service action " + action);
+      if (!op) {
+        throw new Error(`${id}: unknown service action ${action}`);
+      }
       operations[action] = op;
     }
     return {
@@ -209,8 +237,8 @@ function service(
         queue: config.queue,
         actions: options.use,
         ...(provider && { endpoint: provider }),
-        ...(options.namespace && { namespace: options.namespace }),
-        ...(options.snapshot && { snapshot: options.snapshot }),
+        ...(options.namespace !== undefined && { namespace: options.namespace }),
+        ...(options.snapshot !== undefined && { snapshot: options.snapshot }),
         ...(config.dependsOn && { dependsOn: config.dependsOn }),
       },
     };
@@ -225,6 +253,12 @@ function stream(
 ): StreamCapability {
   return { id, kind: "daemon-stream", mode: "observe", ...config, events: config.events.map(eventName) };
 }
-const cap = { program: executable, endpoint, service, stream };
-export type { Action, Binding, EventRef, Port, Operations };
+const cap: {
+  program: typeof executable;
+  endpoint: typeof endpoint;
+  service: typeof service;
+  stream: typeof stream;
+} = { program: executable, endpoint, service, stream };
+
+export type { Action, Binding, EventRef, Operations, Port };
 export { cap, eventName, port };

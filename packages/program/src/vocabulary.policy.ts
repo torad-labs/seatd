@@ -1,0 +1,60 @@
+import { maximum, name, record } from "./program-checks.policy.ts";
+import type { Contract, Shape } from "./program-data.types.ts";
+import { sameShape } from "./schema-match.policy.ts";
+import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./schema-v2.policy.ts";
+
+function registerPorts(
+  ports: Readonly<Record<string, Shape>> | undefined,
+  events: Map<string, Shape>,
+  options: { readonly kind: string; readonly registry: SchemaRegistry },
+): void {
+  if (ports === undefined) {
+    return;
+  }
+  record(ports);
+  for (const [port, shape] of Object.entries(ports)) {
+    if (events.has(port) || port.startsWith("check.")) {
+      throw new Error(`${port}: ambiguous or reserved ${options.kind} port`);
+    }
+    validateShape(shape, options.registry);
+    events.set(port, shape);
+  }
+}
+
+function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
+  const { scope, effects, proof, limit, emits, awakeables } = spec;
+  name(scope);
+  name(proof);
+  record(effects);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
+    throw new Error("Expected finite request budget");
+  }
+  const registry = validateSchemaRegistry({ ...spec.schemas, ...extraSchemas });
+  const events = new Map<string, Shape>([["program.started", { subject: "string" }]]);
+  for (const [action, effect] of Object.entries(effects)) {
+    validateShape(effect.input, registry);
+    record(effect.outcomes);
+    if (Object.keys(effect.outcomes).length === 0) {
+      throw new Error(`${action}: no outcomes`);
+    }
+    for (const [event, shape] of Object.entries(effect.outcomes)) {
+      const previous = events.get(event);
+      if (
+        (previous && (event === "program.started" || event === proof || !sameShape(previous, shape))) ||
+        event.startsWith("check.")
+      ) {
+        throw new Error(`${action}: ambiguous or reserved outcome ${event}`);
+      }
+      validateShape(shape, registry);
+      events.set(event, shape);
+    }
+  }
+  registerPorts(emits, events, { kind: "emit", registry });
+  registerPorts(awakeables, events, { kind: "awakeable", registry });
+  if (!events.has(proof) || proof === "program.started") {
+    throw new Error("Expected an independently produced proof");
+  }
+  return events;
+}
+
+export { vocabulary };

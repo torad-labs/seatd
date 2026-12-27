@@ -1,0 +1,92 @@
+import { on, program } from "@seatd/program/program";
+import { compileProgram, compileReactions } from "@seatd/program/reactions";
+import { reactions } from "./reactions.sqlite.ts";
+import type { WorkflowStore } from "./workflows.sqlite.ts";
+
+const objective = { action: "inspect", timeoutMs: 100 };
+const plan = compileReactions(
+  "inspection",
+  [
+    { id: "begin", when: "program.started", intent: "inspect" },
+    { id: "accept", when: "check.passed", intent: "success" },
+    { id: "reject", when: "check.failed", intent: "failure" },
+    { id: "lost", when: "check.unknown", intent: "uncertain" },
+    { id: "late", when: "check.expired", intent: "expired" },
+  ],
+  { objective },
+);
+const auditPlan = compileProgram(
+  program({
+    name: "audit",
+    initial: {},
+    rules: [
+      on({ id: "inspect", when: "program.started" }, ({ request }) => request("inspect", {})),
+      on({ id: "done", when: "inspected" }, ({ stop }) => stop("success")),
+    ],
+  }),
+  {
+    ...objective,
+    contract: {
+      scope: "audit",
+      limit: 1,
+      proof: "inspected",
+      effects: {
+        inspect: {
+          input: {},
+          outcomes: { inspected: { subject: "string", code: "string", split: "string" } },
+        },
+      },
+    },
+  },
+);
+
+function start(db: WorkflowStore, run: string, split?: string): string {
+  const journal = reactions(db);
+  let admitted = plan;
+  let outcome = "check.passed";
+  if (split !== undefined) {
+    admitted = auditPlan;
+    outcome = "inspected";
+  }
+  const binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
+  journal.admit(
+    {
+      principal: "host",
+      launchKey: run,
+      binding,
+      input: "private",
+      version: 1,
+      plan: admitted,
+      objective: admitted.objective,
+    },
+    0,
+  );
+  const request = journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 })?.request;
+  if (!request) {
+    throw new Error("Missing committed request");
+  }
+  journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 2 });
+  const receipt = {
+    request,
+    application: "private",
+    outcome,
+    ...(split !== undefined && { fields: { subject: "private", code: "held-out", split } }),
+  };
+  journal.commit(run, 2, { input: { kind: "receipt", receipt }, at: 3 });
+  return request.operation;
+}
+
+function withTapStore(run: (path: string) => void): void {
+  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-taps.XXXXXX"]).stdout.toString().trim();
+  if (!directory) {
+    throw new Error("Missing observation database directory");
+  }
+  const path = `${directory}/workflows.sqlite`;
+  try {
+    run(path);
+  } finally {
+    Bun.spawnSync(["rm", "-rf", "--", directory]);
+  }
+}
+
+export { start, withTapStore };

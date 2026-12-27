@@ -232,7 +232,13 @@ function updateLedger(
   }
   for (const [record, value] of next) {
     const disputed = Number(value.kind === "exclusion" && value.reason === "disputed");
-    db.run("INSERT INTO signal_members VALUES (?,?,?,?,?)", [viewId, id, memberKey(value, rule), disputed, record]);
+    db.run("INSERT INTO signal_members VALUES (?,?,?,?,?)", [
+      viewId,
+      id,
+      memberKey(value, rule),
+      disputed,
+      record,
+    ]);
     head += 1;
     db.run("INSERT INTO signal_changes VALUES (?,?,?,?)", [viewId, head, 1, record]);
   }
@@ -249,9 +255,11 @@ function applyProfiles(
   for (const rule of signals) {
     const evaluated = evaluateProfile(rule, context.delta, {
       run,
-      read: (id) =>
+      read: (id: string) =>
         db
-          .query<{ record: string }, [number, string]>("SELECT record FROM signal_members WHERE view=? AND id=?")
+          .query<{ record: string }, [number, string]>(
+            "SELECT record FROM signal_members WHERE view=? AND id=?",
+          )
           .all(viewId, id)
           .map(({ record }) => JSON.parse(record)),
     });

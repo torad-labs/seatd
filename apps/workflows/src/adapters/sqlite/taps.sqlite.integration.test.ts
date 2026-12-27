@@ -1,24 +1,11 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { on, program } from "@seatd/program/program";
-import { compileProgram, compileReactions } from "@seatd/program/reactions";
+import { start, withTapStore } from "./_tap.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import type { TapProfile } from "./tap-fields.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
-const objective = { action: "inspect", timeoutMs: 100 };
-const plan = compileReactions(
-  "inspection",
-  [
-    { id: "begin", when: "program.started", intent: "inspect" },
-    { id: "accept", when: "check.passed", intent: "success" },
-    { id: "reject", when: "check.failed", intent: "failure" },
-    { id: "lost", when: "check.unknown", intent: "uncertain" },
-    { id: "late", when: "check.expired", intent: "expired" },
-  ],
-  { objective },
-);
 const ANSWERED = 3;
 const CLOSED = 4;
 const SAMPLE_SCORE = 5;
@@ -37,40 +24,6 @@ const address: JsonObject = { id, subscriber: profile.id, revision: profile.revi
 const read: JsonObject = { ...address, action: "deltas", after: 0, limit: 12 };
 const ack: JsonObject = { ...address, action: "ack", through: 4 };
 const revoke: JsonObject = { ...address, action: "revoke" };
-
-function start(db: WorkflowStore, run: string, split?: string): string {
-  const journal = reactions(db);
-  const admitted = split ? compileProgram(program({
-    name: "audit",
-    initial: {},
-    rules: [
-      on({ id: "inspect", when: "program.started" }, ({ request }) => request("inspect", {})),
-      on({ id: "done", when: "inspected" }, ({ stop }) => stop("success")),
-    ],
-  }), {
-    ...objective,
-    contract: {
-      scope: "audit", limit: 1, proof: "inspected",
-      effects: { inspect: { input: {}, outcomes: { inspected: { subject: "string", code: "string", split: "string" } } } },
-    },
-  }) : plan;
-  const binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
-  journal.admit(
-    { principal: "host", launchKey: run, binding, input: "private", version: 1, plan: admitted, objective: admitted.objective },
-    0,
-  );
-  const request = journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 })?.request;
-  if (!request) {
-    throw new Error("Missing committed request");
-  }
-  journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 2 });
-  const receipt = {
-    request, application: "private", outcome: split ? "inspected" : "check.passed",
-    ...(split && { fields: { subject: "private", code: "held-out", split } }),
-  };
-  journal.commit(run, 2, { input: { kind: "receipt", receipt }, at: 3 });
-  return request.operation;
-}
 
 function finish(db: WorkflowStore, run: string): void {
   reactions(db).commit(run, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
@@ -203,12 +156,7 @@ test("same operation address on another binding cannot carry observations or cur
 });
 
 test("a delayed contradiction retracts once across reopen and unacknowledged pages replay unchanged", () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-taps.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing observation database directory");
-  }
-  const path = `${directory}/workflows.sqlite`;
-  try {
+  withTapStore((path) => {
     let operation: string;
     {
       using db = new WorkflowStore(path);
@@ -253,9 +201,7 @@ test("a delayed contradiction retracts once across reopen and unacknowledged pag
       deltas: [],
     });
     expect(reactions(db).read(id)).toMatchObject({ revision: 4, cut: { disposition: "success" } });
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
+  });
 });
 
 test("delayed decision evidence and a new measurement version do not replace one another", () => {
@@ -304,32 +250,49 @@ test("workflows.sqlite stays domain-blind with zero signal, reward, credit, or a
   }
 });
 
+function inspectReopened(split: string, inspect: (taps: Taps, operation: string) => void): void {
+  withTapStore((path) => {
+    let operation: string;
+    {
+      using db = new WorkflowStore(path);
+      operation = start(db, id, split);
+    }
+    using db = new WorkflowStore(path);
+    inspect(new Taps(db), operation);
+  });
+}
+
 test("an operation lineage grant never reveals a sealed application or its note address", () => {
-  using db = new WorkflowStore(":memory:");
-  const operation = start(db, id, "exam");
-  const taps = new Taps(db);
-  const fields = ["input.kind", "operation.decision", "subject", "code", "operation", "receipt.fields.code"];
-  taps.submit({ ...subscribe, profile: { ...profile, fields } }, "host");
-  taps.submit(report(operation, 1), "host");
-  const page = taps.submit(read, "auditor");
-  expect(page).toMatchObject({ head: ANSWERED, through: ANSWERED });
-  const wire = JSON.stringify(page);
-  for (const privateField of ["private", "held-out", "measurement", "causality"]) {
-    expect(wire).not.toContain(privateField);
-  }
+  inspectReopened("exam", (taps, operation) => {
+    const fields = [
+      "input.kind",
+      "operation.decision",
+      "subject",
+      "code",
+      "operation",
+      "receipt.fields.code",
+    ];
+    taps.submit({ ...subscribe, profile: { ...profile, fields } }, "host");
+    taps.submit(report(operation, 1), "host");
+    const page = taps.submit(read, "auditor");
+    expect(page).toMatchObject({ head: ANSWERED, through: ANSWERED });
+    const wire = JSON.stringify(page);
+    for (const privateField of ["private", "held-out", "measurement", "causality"]) {
+      expect(wire).not.toContain(privateField);
+    }
+  });
 });
 
 test("an unlinked receipt cannot inherit an unrelated decision", () => {
-  using db = new WorkflowStore(":memory:");
-  start(db, id, "train");
-  const taps = new Taps(db);
-  const fields = ["operation.decision", "subject", "code", "version"];
-  taps.submit({ ...subscribe, profile: { ...profile, fields } }, "host");
-  expect(taps.submit(read, "auditor")).toMatchObject({
-    deltas: [
-      { fields: {} },
-      { fields: {} },
-      { fields: { subject: "private", code: "held-out", version: 1 }, causality: [] },
-    ],
+  inspectReopened("train", (taps) => {
+    const fields = ["operation.decision", "subject", "code", "version"];
+    taps.submit({ ...subscribe, profile: { ...profile, fields } }, "host");
+    expect(taps.submit(read, "auditor")).toMatchObject({
+      deltas: [
+        { fields: {} },
+        { fields: {} },
+        { fields: { subject: "private", code: "held-out", version: 1 }, causality: [] },
+      ],
+    });
   });
 });

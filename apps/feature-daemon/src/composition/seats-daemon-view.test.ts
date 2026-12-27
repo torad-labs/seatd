@@ -98,8 +98,8 @@ describe("a completed leader awaiting scope cleanup at shutdown", () => {
 describe("drain", () => {
   test("stamps every seat for shutdown, kills it, waits for it to settle and refuses new spawns", async () => {
     const world = createSeatWorld();
-    const first = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    const second = await world.spawned(spawnRequest("eli-2", { episodeLabel: "ep-2" }));
+    const first = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
+    const second = await world.spawned(spawnRequest("lab-2", { episodeLabel: "ep-2" }));
     const observers: MemoryObserver[] = [world.watch(first.seat), world.watch(second.seat)];
     expect(await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS })).toEqual({ unsettled: 0 });
     expect([world.stampOf(first.episode)?.reason, world.stampOf(second.episode)?.reason]).toEqual([
@@ -108,7 +108,7 @@ describe("drain", () => {
     ]);
     expect(observers.map(exitsHeard)).toEqual([[KILL_EXIT], [KILL_EXIT]]);
     expect(world.seats.liveCount()).toBe(0);
-    expect(await world.seats.spawn(spawnRequest("eli-3"))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-3"))).toEqual({
       ok: false,
       error: { kind: "shuttingDown" },
     });
@@ -117,7 +117,7 @@ describe("drain", () => {
   test("gives up at the deadline and reports the seats that never settled", async () => {
     const world = createSeatWorld({ isCapping: true });
     world.scopes.failNextStops(STOP_FAILURES_WITHOUT_END);
-    await world.spawned(spawnRequest("eli-1"));
+    await world.spawned(spawnRequest("lab-1"));
     const drained = world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS });
     await until(() => world.scopes.stops.length === 1);
     world.clock.advance(DRAIN_DEADLINE_MS);
@@ -128,17 +128,17 @@ describe("drain", () => {
 describe("the daemon's foreign-scope scan and emergency stop", () => {
   test("a foreign-scope scan makes a survivor count against capacity at once", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
-    await world.spawned(spawnRequest("eli-1"));
+    await world.spawned(spawnRequest("lab-1"));
     world.scopes.seedSurvivor(OLD_SCOPE);
     await world.seats.scanForeignScopes();
-    const refused = await world.seats.spawn(spawnRequest("eli-2"));
+    const refused = await world.seats.spawn(spawnRequest("lab-2"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
   });
 
   test("stampLiveSeats truncates live seats and leaves a settled natural exit alone", async () => {
     const world = createSeatWorld();
-    const first = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    const second = await world.spawned(spawnRequest("eli-2", { episodeLabel: "ep-2" }));
+    const first = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
+    const second = await world.spawned(spawnRequest("lab-2", { episodeLabel: "ep-2" }));
     const watched = world.watch(second.seat);
     world.processOf(second).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
@@ -156,8 +156,8 @@ describe("the daemon's foreign-scope scan and emergency stop", () => {
 describe("killing every seat in an emergency", () => {
   test("killAllSeats keeps killing when one seat's SIGKILL throws", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const first = await world.spawned(spawnRequest("eli-1"));
-    const second = await world.spawned(spawnRequest("eli-2"));
+    const first = await world.spawned(spawnRequest("lab-1"));
+    const second = await world.spawned(spawnRequest("lab-2"));
     const firstProcess = world.processOf(first);
     const secondProcess = world.processOf(second);
     const firstScope = scopeOf(world, first);

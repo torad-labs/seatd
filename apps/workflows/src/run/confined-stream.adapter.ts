@@ -1,3 +1,5 @@
+import type { BrokerChannel } from "@seatd/host/confinement.port";
+
 const MAX_STREAM_CAPTURE_BYTES = 262_144;
 
 function readNextChunk(
@@ -62,4 +64,21 @@ async function readBoundedStream(
   }
 }
 
-export { readBoundedStream };
+function chunksOf(channel: BrokerChannel): AsyncIterable<Uint8Array> {
+  return {
+    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
+      async next(): Promise<IteratorResult<Uint8Array>> {
+        if (channel.isClosed) {
+          return { done: true, value: undefined };
+        }
+        const chunk = await channel.read();
+        if (chunk === null) {
+          return { done: true, value: undefined };
+        }
+        return { done: false, value: chunk };
+      },
+    }),
+  };
+}
+
+export { chunksOf, readBoundedStream };

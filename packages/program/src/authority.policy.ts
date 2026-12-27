@@ -6,7 +6,7 @@ import { sameShape } from "./schema-match.policy.ts";
 
 const maximum = 64;
 const policyFields = 6;
-const roleName = /^[a-z][a-z0-9-]{0,31}$/u;
+const roleName = /^(?=.{1,32}$)[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/u;
 const checkpointName = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$/u;
 const POLICY_MODES = new Set<PolicyMode>(["rule", "control", "shadow", "human", "model"]);
 
@@ -17,14 +17,21 @@ function governed(objective: CheckObjective): boolean {
 function policyFor(source: Source, policy: Policy): Policy {
   const { rule, role, checkpoint, visible, limit, mode } = policy;
   const choice = source.rules.find((controller) => controller.id === rule)?.intent;
-  if (choice?.kind !== "choose") {
+  let menu = choice;
+  if (choice?.kind === "match") {
+    const guarded = choice.branches.filter(({ intent }) => intent.kind === "choose");
+    if (guarded.length === 1) {
+      menu = guarded[0]?.intent;
+    }
+  }
+  if (menu?.kind !== "choose") {
     throw new Error("Policy needs a choice rule");
   }
-  if ("options" in choice) {
-    if (Object.keys(choice.options).length < 2) {
+  if ("options" in menu) {
+    if (Object.keys(menu.options).length < 2) {
       throw new Error("Policy choice menu needs at least two options");
     }
-  } else if (choice.yes.kind !== "request" || choice.no.kind !== "request") {
+  } else if (menu.yes.kind !== "request" || menu.no.kind !== "request") {
     throw new Error("Policy needs a choice between two requests");
   }
   if (

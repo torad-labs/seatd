@@ -30,7 +30,7 @@ describe("the SQLite journal repository", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
     let at = EARLIER_NOW;
     const journal = createJournalRepositorySqlite({ database: seatd.database, now: () => at });
-    const parsed = parseSeatName("eli-1");
+    const parsed = parseSeatName("lab-1");
     if (!parsed.ok) {
       throw new Error("seat name in test setup is not canonical");
     }

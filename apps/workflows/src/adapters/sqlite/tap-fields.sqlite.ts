@@ -1,6 +1,6 @@
+import type { Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import type { Fields } from "@seatd/program/reactions";
 import type { Entry } from "../../run/reactions.types.ts";
 
 const MAX_FIELDS = 32;

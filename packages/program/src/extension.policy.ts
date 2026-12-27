@@ -1,30 +1,17 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
-import { capsFor } from "./capabilities.policy.ts";
-import { checkDelegation, requireSubset } from "./objective.policy.ts";
-import { validateClusters } from "./scopes.policy.ts";
-import { checkWaits } from "./wait.policy.ts";
 import { requests } from "./batch.policy.ts";
+import { capsFor } from "./capabilities.policy.ts";
+import { fields } from "./control-fields.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
-import { vocabulary } from "./program.policy.ts";
-import type {
-  CheckObjective,
-  Controller,
-  ControllerIntent,
-  Exit,
-  Extension,
-  ExtensionPort,
-  Reducer,
-} from "./program.types.ts";
+import { checkDelegation, requireSubset } from "./objective.policy.ts";
+import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
-import { isRecord, json, positive } from "./schema.policy.ts";
+import { json, positive } from "./schema.policy.ts";
+import { validateClusters } from "./scopes.policy.ts";
+import { vocabulary } from "./vocabulary.policy.ts";
+import { checkWaits } from "./wait.policy.ts";
 
 const role = /^[a-z][a-z0-9-]{0,31}$/u;
-
-function fields(value: unknown, names: readonly string[]): void {
-  if (!isRecord(value) || Object.keys(value).some((key) => !names.includes(key))) {
-    throw new Error(`Expected attachment fields from: ${names.join(", ")}`);
-  }
-}
 
 function declaration(objective: CheckObjective): void {
   fields(objective, [
@@ -109,6 +96,39 @@ function checker(goal: CheckObjective): CheckObjective {
   return base;
 }
 
+function operationsFor(cap: Capability): readonly string[] {
+  if (cap.kind === "daemon-stream") {
+    return [];
+  }
+  if (cap.kind === "service") {
+    return cap.actions;
+  }
+  return cap.endpoint.actions;
+}
+function cleanupFor(
+  port: ExtensionPort,
+  { caps, endpoint }: { caps: readonly Capability[] | undefined; endpoint: Endpoint | undefined },
+): number {
+  const widened = caps?.some((cap) =>
+    operationsFor(cap).some(
+      (action) => !(port.actions.includes(`${cap.id}.${action}`) || port.actions.includes(action)),
+    ),
+  );
+  if (
+    (!endpoint && (caps?.length ?? 0) === 0) ||
+    widened ||
+    endpoint?.actions.some((action) => !port.actions.includes(action))
+  ) {
+    throw new Error(`${port.id}: child needs a managed endpoint within its action grant`);
+  }
+  let cleanup = endpoint?.cleanupMs ?? 0;
+  for (const cap of caps ?? []) {
+    if (cap.kind !== "service" && cap.kind !== "daemon-stream") {
+      cleanup += cap.endpoint.cleanupMs;
+    }
+  }
+  return cleanup;
+}
 function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): CheckObjective {
   declaration(goal);
   const pinned = checker(goal);
@@ -119,27 +139,7 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
   validateClusters(goal.clusters, caps);
   requireSubset(goal.realmPolicy, port.realmPolicy, port.id);
   checkDelegation(goal);
-  const widened = caps?.some((cap) => {
-    if (cap.kind === "daemon-stream") return false;
-    const operations = cap.kind === "service" ? cap.actions : cap.endpoint.actions;
-    return operations.some(
-      (action) => !port.actions.includes(cap.id + "." + action) && !port.actions.includes(action),
-    );
-  });
-  if (
-    (!endpoint && !caps?.length) ||
-    widened ||
-    endpoint?.actions.some((action) => !port.actions.includes(action))
-  ) {
-    throw new Error(`${port.id}: child needs a managed endpoint within its action grant`);
-  }
-  const cleanup =
-    (endpoint?.cleanupMs ?? 0) +
-    (caps ?? []).reduce(
-      (sum, cap) =>
-        sum + (cap.kind === "service" || cap.kind === "daemon-stream" ? 0 : cap.endpoint.cleanupMs),
-      0,
-    );
+  const cleanup = cleanupFor(port, { endpoint, caps });
   if (goal.timeoutMs + cleanup + port.reserveMs > deadline) {
     throw new Error(`${port.id}: child exceeds parent deadline including cleanup and reserve`);
   }
@@ -220,12 +220,18 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     }
     const port = grant(original, inherited);
     requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
-    if ((parent.mode ?? "autonomous") === "autonomous" && port.child.mode && port.child.mode !== "autonomous")
-      throw new Error(port.id + ": UNBOUNDED_PARK: cannot await " + port.child.mode + " termination");
+    if (
+      (parent.mode ?? "autonomous") === "autonomous" &&
+      port.child.mode &&
+      port.child.mode !== "autonomous"
+    ) {
+      throw new Error(`${port.id}: UNBOUNDED_PARK: cannot await ${port.child.mode} termination`);
+    }
     for (const cap of port.child.caps ?? []) {
       const ancestor = parent.caps?.find((candidate) => candidate.id === cap.id);
-      if (ancestor && (ancestor.kind !== cap.kind || ancestor.mode !== cap.mode))
-        throw new Error(port.id + ": widened capability " + cap.id);
+      if (ancestor && (ancestor.kind !== cap.kind || ancestor.mode !== cap.mode)) {
+        throw new Error(`${port.id}: widened capability ${cap.id}`);
+      }
     }
     return { ...port, child: pinChild(port.child, port, parent.timeoutMs) };
   });
@@ -242,73 +248,4 @@ function extensionFor(parent: CheckObjective, original: CheckObjective): Extensi
   return portsFor(parent, original.extension);
 }
 
-function exitFields(exit: Exit): void {
-  switch (exit.kind) {
-    case "request":
-      fields(exit, ["kind", "action", "reads", "cap", "payload", "onExit"]);
-      return;
-    case "emit":
-      fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
-      return;
-    case "awakeable":
-      fields(exit, ["kind", "port", "deadlineMs", "onExpire", "onExit"]);
-      exitFields(exit.onExpire);
-      return;
-    case "attach":
-      fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
-      return;
-    case "stop":
-      fields(exit, ["kind", "disposition", "label", "evidence"]);
-      return;
-    default:
-      throw new Error("Unknown exit kind");
-  }
-}
-
-function intentFields(intent: ControllerIntent): void {
-  if (intent.kind === "match") {
-    fields(intent, ["kind", "branches"]);
-    for (const branch of intent.branches) {
-      fields(branch, ["guard", "intent"]);
-      intentFields(branch.intent);
-    }
-    return;
-  }
-  if (intent.kind === "choose") {
-    if ("options" in intent) {
-      fields(intent, ["kind", "port", "context", "options", "defaultOption"]);
-      for (const option of Object.values(intent.options)) {
-        exitFields(option);
-      }
-      return;
-    }
-    fields(intent, ["kind", "field", "yes", "no"]);
-    exitFields(intent.yes);
-    exitFields(intent.no);
-    return;
-  }
-  exitFields(intent);
-}
-
-function controlFields(rules: readonly Controller[], reducers: readonly Reducer[]): void {
-  for (const rule of rules) {
-    fields(rule, [
-      "id",
-      "when",
-      "reads",
-      "emits",
-      "requests",
-      "chooses",
-      "wakes",
-      "attaches",
-      "stops",
-      "intent",
-    ]);
-    intentFields(rule.intent);
-  }
-  for (const reducer of reducers) {
-    fields(reducer, ["id", "when", "patch", "compute"]);
-  }
-}
-
-export { controlFields, cost, extensionFor };
+export { cost, extensionFor };

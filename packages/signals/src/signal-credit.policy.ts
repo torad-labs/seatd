@@ -23,7 +23,7 @@ function recipients(
 ): readonly SignalRecipient[] | Exclusion {
   const unique = new Map<string, SignalRecipient>();
   for (const { id, actor, role, checkpoint } of edges) {
-    if (!id || !actor || !checkpoint || role !== credit.role) {
+    if (id.length === 0 || actor.length === 0 || checkpoint.length === 0 || role !== credit.role) {
       return exclusion("ineligible-decision");
     }
     const prior = unique.get(id);
@@ -56,8 +56,11 @@ function allocate(
   if ("kind" in eligible) {
     return [eligible];
   }
-  const weights = credit.weights;
-  const total = weights ? Object.values(weights).reduce((sum, n) => sum + n, 0) : 1;
+  const { weights } = credit;
+  let total = 1;
+  if (weights) {
+    total = Object.values(weights).reduce((sum, n) => sum + n, 0);
+  }
   return eligible.map((recipient) => ({
     kind: "allocation",
     label: mapping.label,
@@ -67,16 +70,32 @@ function allocate(
 }
 
 function addressFor(rule: SignalRule, delta: TapDelta): SignalSubject | undefined {
-  const { operation, version } = delta.source === "reaction" ? delta.fields : delta;
-  const subject = delta.source === "reaction" ? delta.fields.subject : delta.key;
+  let { operation, version, subject } = delta.fields;
+  if (delta.source === "annotation") {
+    ({ operation, version, key: subject } = delta);
+  }
   if (
-    typeof operation !== "string" || !operation ||
-    typeof subject !== "string" || !subject ||
-    typeof version !== "number" || !Number.isSafeInteger(version) || version < 0
+    typeof operation !== "string" ||
+    operation.length === 0 ||
+    typeof subject !== "string" ||
+    subject.length === 0 ||
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 0
   ) {
     return undefined;
   }
   return { rule: rule.id, operation, version, subject, units: rule.units };
+}
+
+function rejectReport(
+  previous: SignalRecordValue | undefined,
+  reason: string,
+): readonly Exclusion[] | undefined {
+  if (previous) {
+    return undefined;
+  }
+  return [exclusion(reason)];
 }
 
 function trainingRecords(
@@ -87,15 +106,18 @@ function trainingRecords(
   const { code, issuer, suite } = delta.fields;
   const previous = prior.find((entry) => entry.kind === "label");
   if (issuer !== profile.issuer || suite !== profile.suite) {
-    return previous ? undefined : [exclusion("unapproved-source")];
+    return rejectReport(previous, "unapproved-source");
   }
   if (typeof code !== "string" || !Object.hasOwn(profile.translate, code)) {
-    return previous ? undefined : [exclusion("unmapped")];
+    return rejectReport(previous, "unmapped");
   }
   const label = profile.translate[code];
-  const value = label === undefined ? undefined : profile.values[label];
-  if (label === undefined || value === undefined) {
-    return previous ? undefined : [exclusion("unsupported-evidence")];
+  if (label === undefined) {
+    return rejectReport(previous, "unsupported-evidence");
+  }
+  const value = profile.values[label];
+  if (value === undefined) {
+    return rejectReport(previous, "unsupported-evidence");
   }
   // Contradiction takes precedence over eligibility. A checker need not have
   // a creditable decision path to invalidate its earlier verdict.
@@ -108,6 +130,26 @@ function trainingRecords(
   return [{ kind: "label", label }, ...allocate(profile.credit, delta, { label, value })];
 }
 
+function trainingSplit(split: unknown): boolean {
+  return split === "train" || split === "training";
+}
+
+function matches(profile: Rule, delta: TapDelta): boolean {
+  const { fields } = delta;
+  if (delta.source === "reaction") {
+    let event = fields.action;
+    if (Object.hasOwn(fields, "event")) {
+      ({ event } = fields);
+    }
+    return fields["input.kind"] === "receipt" && event === profile.on;
+  }
+  return (
+    delta.kind === profile.on &&
+    (delta.status === "disputed" || delta.sign === -1) &&
+    (!Object.hasOwn(fields, "split") || trainingSplit(fields.split))
+  );
+}
+
 function evaluateProfile(
   rule: SignalRule,
   delta: TapDelta,
@@ -118,20 +160,11 @@ function evaluateProfile(
     return undefined;
   }
   const redacted = { rule: rule.id, operation: "", subject: "", version: 0, units: rule.units };
-  if (delta.source === "reaction") {
-    const fields = delta.fields;
-    if (fields["input.kind"] !== "receipt" || (fields.event ?? fields.action) !== profile.on) {
-      return undefined;
-    }
-    if (fields.split !== "train" && fields.split !== "training") {
-      return { address: redacted, records: [exclusion("restricted-split")] };
-    }
-  } else if (
-    delta.kind !== profile.on ||
-    (delta.status !== "disputed" && delta.sign !== -1) ||
-    (delta.fields.split !== undefined && delta.fields.split !== "train" && delta.fields.split !== "training")
-  ) {
+  if (!matches(profile, delta)) {
     return undefined;
+  }
+  if (delta.source === "reaction" && !trainingSplit(delta.fields.split)) {
+    return { address: redacted, records: [exclusion("restricted-split")] };
   }
   const address = addressFor(rule, delta);
   if (!address) {
@@ -160,13 +193,19 @@ function memberKey(record: SignalRecordValue, rule: SignalRule): string {
 
 function recordId(id: string, record: SignalRecordValue, rule: SignalRule): string {
   if (rule.profile && record.kind === "allocation") {
-    return Bun.CryptoHasher.hash("sha256", JSON.stringify([id, rule.profile.credit.policy, record.recipient.id]), "hex");
+    return Bun.CryptoHasher.hash(
+      "sha256",
+      JSON.stringify([id, rule.profile.credit.policy, record.recipient.id]),
+      "hex",
+    );
   }
   return id;
 }
 
 function claimValue(records: readonly SignalRecordValue[], units: string): string {
-  const allocations = records.filter((entry) => entry.kind === "allocation").map((entry) => ({ ...entry, units }));
+  const allocations = records
+    .filter((entry) => entry.kind === "allocation")
+    .map((entry) => ({ ...entry, units }));
   if (allocations.length === 1) {
     return JSON.stringify(allocations[0]);
   }

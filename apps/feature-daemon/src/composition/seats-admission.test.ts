@@ -52,8 +52,8 @@ describe("the running extensions (17-evaluation-layer.md section 6.3)", () => {
       },
     };
     const world = createSeatWorld({ episodeExtensions: probe });
-    const plain = await world.spawned(spawnRequest("eli-1"));
-    const labeled = await world.spawned(spawnRequest("eli-2", { episodeLabel: "ep-1", labels: LABELS }));
+    const plain = await world.spawned(spawnRequest("lab-1"));
+    const labeled = await world.spawned(spawnRequest("lab-2", { episodeLabel: "ep-1", labels: LABELS }));
     expect(plain.extensionFields).toEqual([
       ["probeId", `p-${plain.episode}`],
       ["probeSeat", plain.seat],
@@ -75,8 +75,8 @@ describe("an episode a running extension refuses", () => {
       },
     };
     const world = createSeatWorld({ episodeExtensions: refusing });
-    const watched = world.watch(seatNamed("eli-1"));
-    expect(await world.seats.spawn(spawnRequest("eli-1", { episodeLabel: "ep-1" }))).toEqual({
+    const watched = world.watch(seatNamed("lab-1"));
+    expect(await world.seats.spawn(spawnRequest("lab-1", { episodeLabel: "ep-1" }))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "the probe refuses ep-1" },
     });
@@ -98,10 +98,10 @@ describe("an episode a running extension refuses", () => {
 describe("capacity", () => {
   test("the ceiling rejects once per requester until a settled exit frees its slot", async () => {
     const world = createSeatWorld({ maxSeats: 2 });
-    const first = await world.spawned(spawnRequest("eli-1"));
-    await world.spawned(spawnRequest("eli-2"));
-    const refused = await world.seats.spawn(spawnRequest("eli-3"));
-    await world.seats.spawn(spawnRequest("eli-4"));
+    const first = await world.spawned(spawnRequest("lab-1"));
+    await world.spawned(spawnRequest("lab-2"));
+    const refused = await world.seats.spawn(spawnRequest("lab-3"));
+    await world.seats.spawn(spawnRequest("lab-4"));
     expect(refused).toEqual({
       ok: false,
       error: {
@@ -116,7 +116,7 @@ describe("capacity", () => {
     world.processOf(first).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
     expect(world.seats.liveCount()).toBe(1);
-    await world.spawned(spawnRequest("eli-3"));
+    await world.spawned(spawnRequest("lab-3"));
     expect(world.seats.liveCount()).toBe(2);
   });
 });
@@ -127,11 +127,11 @@ describe("capacity and the survivor scans", () => {
     world.scopes.seedSurvivor(OLD_SCOPE);
     world.scopes.failNextScans(FAILED_SCANS);
     await world.seats.scanForeignScopes();
-    const waiting = world.seats.spawn(spawnRequest("eli-1"));
+    const waiting = world.seats.spawn(spawnRequest("lab-1"));
     await settle();
     expect(world.launcher.processes).toEqual([]);
     expect((await countingAgain(world, waiting)).ok).toBe(true);
-    const refused = await world.seats.spawn(spawnRequest("eli-2"));
+    const refused = await world.seats.spawn(spawnRequest("lab-2"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
     expect(world.seats.liveCount()).toBe(1);
   });
@@ -142,8 +142,8 @@ describe("capacity and the survivor scans", () => {
     await world.seats.scanForeignScopes();
     world.scopes.failNextScans(FAILED_SCANS);
     await world.seats.scanForeignScopes();
-    expect((await countingAgain(world, world.seats.spawn(spawnRequest("eli-1")))).ok).toBe(true);
-    const refused = await world.seats.spawn(spawnRequest("eli-2"));
+    expect((await countingAgain(world, world.seats.spawn(spawnRequest("lab-1")))).ok).toBe(true);
+    const refused = await world.seats.spawn(spawnRequest("lab-2"));
     expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
   });
 
@@ -152,12 +152,12 @@ describe("capacity and the survivor scans", () => {
       const world = createSeatWorld({ isCapping: true });
       world.scopes.failNextScans(FAILED_SCANS);
       const connection = new AbortController();
-      const waiting = world.seats.spawn(spawnRequest("eli-1"), { connectionLost: connection.signal });
+      const waiting = world.seats.spawn(spawnRequest("lab-1"), { connectionLost: connection.signal });
       await settle();
       if (end === "caller") {
         connection.abort();
       } else if (end === "stop") {
-        world.seats.stopLaunches(seatNamed("eli-1"));
+        world.seats.stopLaunches(seatNamed("lab-1"));
       } else {
         world.seats.endWaits();
       }
@@ -174,13 +174,13 @@ describe("a survivor scan slower than its callers wait", () => {
     const scan = world.scopes.holdNextScan();
     const timersBefore = world.clock.pendingTimers;
     const starting = world.seats.scanForeignScopes();
-    const early = world.seats.spawn(spawnRequest("eli-1"));
+    const early = world.seats.spawn(spawnRequest("lab-1"));
     await until(() => world.clock.pendingTimers === timersBefore + 2);
     world.clock.advance(SCAN_WAIT_MS);
     await starting;
     await settle();
     expect(world.launcher.processes).toEqual([]);
-    const joining = world.seats.spawn(spawnRequest("eli-2"));
+    const joining = world.seats.spawn(spawnRequest("lab-2"));
     await settle();
     scan.answer();
     expect((await early).ok).toBe(true);
@@ -194,7 +194,7 @@ describe("a survivor scan slower than its callers wait", () => {
     const scan = world.scopes.holdNextScan();
     const scanning = world.seats.scanForeignScopes();
     world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(seat.seat);
     world.processOf(seat).exit(NATURAL_EXIT);
     await until(() => world.scopes.stops.length === 1);
@@ -211,8 +211,8 @@ describe("waiting for a spawn in flight", () => {
   test("waits while the spawn waits on systemd, then the seat is there to kill", async () => {
     const scan = Promise.withResolvers<void>();
     const world = createSeatWorld({ survivorScan: scan.promise });
-    const seat = seatNamed("eli-1");
-    const spawning = world.seats.spawn(spawnRequest("eli-1"));
+    const seat = seatNamed("lab-1");
+    const spawning = world.seats.spawn(spawnRequest("lab-1"));
     // Before admission the seat has no record: a kill now would find nothing and the seat would come up after.
     expect(world.seats.isAlive(seat)).toBe(false);
     let hasSettled = false;
@@ -220,7 +220,7 @@ describe("waiting for a spawn in flight", () => {
       hasSettled = true;
       return wasSpawning;
     });
-    expect(await world.seats.awaitSpawns(seatNamed("eli-2"))).toBe(false);
+    expect(await world.seats.awaitSpawns(seatNamed("lab-2"))).toBe(false);
     expect(hasSettled).toBe(false);
     scan.resolve();
     expect(await waiting).toBe(true);
@@ -237,8 +237,8 @@ describe("waiting for a spawn in flight", () => {
   test("answers that a spawn was in flight even when it failed, and the seat is gone", async () => {
     const scan = Promise.withResolvers<void>();
     const world = createSeatWorld({ survivorScan: scan.promise });
-    const seat = seatNamed("eli-1");
-    const spawning = world.seats.spawn(spawnRequest("eli-1", { provider: "not-allowlisted" }));
+    const seat = seatNamed("lab-1");
+    const spawning = world.seats.spawn(spawnRequest("lab-1", { provider: "not-allowlisted" }));
     const waiting = world.seats.awaitSpawns(seat);
     scan.resolve();
     expect(await waiting).toBe(true);

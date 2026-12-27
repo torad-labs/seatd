@@ -95,8 +95,8 @@ test("launch identity wins, and containment takes ownership of even an unset var
   const callerEnv = {
     ...CALLER_RUNTIME,
     ...env(
-      ["TORAD_SEAT", "eli-2"],
-      ["SEATD_SEAT", "eli-3"],
+      ["TORAD_SEAT", "lab-2"],
+      ["SEATD_SEAT", "lab-3"],
       ["TORAD_SEAT_TOKEN", "forged"],
       ["SEATD_SEAT_TOKEN", "forged-too"],
       ["PATH", "/tmp/evil"],

@@ -57,7 +57,7 @@ function unreadableEpisodeStores(clock: ManualClock, disk: { isUnreadable: boole
 describe("kill", () => {
   test("reaps a scopeless seat, but a kill for its old label cannot touch an unlabeled successor", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     expect(await world.seats.kill(seat.seat)).toEqual({ ok: true, value: undefined });
     expect(world.processOf(seat).signals).toEqual(["SIGKILL"]);
@@ -67,25 +67,25 @@ describe("kill", () => {
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
     expect(world.screens.readFrame(seat.seat).ok).toBe(false);
     expect(world.seats.list()).toEqual([]);
-    expect(await world.seats.kill(seat.seat)).toEqual(goneSeat("eli-1"));
-    expect(await world.seats.kill(seatNamed("eli-9"))).toEqual({
+    expect(await world.seats.kill(seat.seat)).toEqual(goneSeat("lab-1"));
+    expect(await world.seats.kill(seatNamed("lab-9"))).toEqual({
       ok: false,
-      error: { kind: "seatGone", seat: seatNamed("eli-9") },
+      error: { kind: "seatGone", seat: seatNamed("lab-9") },
     });
 
-    const successor = await world.spawned(spawnRequest("eli-1"));
-    expect(await world.seats.kill(successor.seat, "ep-1")).toEqual(goneSeat("eli-1"));
+    const successor = await world.spawned(spawnRequest("lab-1"));
+    expect(await world.seats.kill(successor.seat, "ep-1")).toEqual(goneSeat("lab-1"));
     expect(world.processOf(successor).signals).toEqual([]);
     expect(world.seats.isAlive(successor.seat)).toBe(true);
   });
 
   test("of a scoped seat stops the scope and settles when the process exits", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     await world.seats.kill(seat.seat);
     // The process has not exited, so the seat is still being killed, and the plain kill answers ok.
-    expect(await world.seats.kill(seat.seat, "ep-2")).toEqual(goneSeat("eli-1"));
+    expect(await world.seats.kill(seat.seat, "ep-2")).toEqual(goneSeat("lab-1"));
     expect(await world.seats.kill(seat.seat, "ep-1")).toEqual({ ok: true, value: undefined });
     expect<readonly unknown[]>(world.scopes.stops).toEqual([world.processOf(seat).spec.scope?.scope]);
     expect(exitsHeard(watched)).toEqual([]);
@@ -101,7 +101,7 @@ describe("kill of a scoped seat whose program has ended and whose scope is still
   test("leaves no row behind once the scope is stopped, even of a seat kept on exit, and its end stands", async () => {
     for (const shouldRemainOnExit of [false, true]) {
       const world = createSeatWorld({ isCapping: true });
-      const seat = await world.spawned(spawnRequest("eli-1", { shouldRemainOnExit }));
+      const seat = await world.spawned(spawnRequest("lab-1", { shouldRemainOnExit }));
       world.scopes.failNextStops(1);
       world.processOf(seat).exit(NATURAL_EXIT);
       await until(() => !world.seats.isAlive(seat.seat));
@@ -120,7 +120,7 @@ describe("kill of a scoped seat whose disk went away or whose leader's exit is n
       isCapping: true,
       stores: (clock: ManualClock): SeatWorldStores => unreadableEpisodeStores(clock, disk),
     });
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     await world.seats.kill(seat.seat);
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
@@ -134,12 +134,12 @@ describe("kill of a scoped seat whose disk went away or whose leader's exit is n
 
   test("of a scoped seat whose leader's exit is never heard is settled when its name is spawned again", async () => {
     const world = createSeatWorld({ isCapping: true, lives: createProcessSignalsMemory() });
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     // The scope's stop ends the leader and answers, and no exit ever comes for it.
     await world.seats.kill(seat.seat);
     expect(exitsHeard(watched)).toEqual([]);
-    const again = await world.spawned(spawnRequest("eli-1"));
+    const again = await world.spawned(spawnRequest("lab-1"));
     expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
     expect(world.screens.readFrame(again.seat).ok).toBe(true);
@@ -148,11 +148,11 @@ describe("kill of a scoped seat whose disk went away or whose leader's exit is n
 
   test("of a scoped seat whose leader's exit is never heard frees its slot for a spawn at the ceiling", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 2, lives: createProcessSignalsMemory() });
-    const ghost = await world.spawned(spawnRequest("eli-1"));
+    const ghost = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(ghost.seat);
-    const other = await world.spawned(spawnRequest("eli-2"));
+    const other = await world.spawned(spawnRequest("lab-2"));
     await world.seats.kill(ghost.seat);
-    const third = await world.spawned(spawnRequest("eli-3"));
+    const third = await world.spawned(spawnRequest("lab-3"));
     expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
     expect(world.seats.list().map((summary) => summary.pid)).toEqual([other.pid, third.pid]);
   });
@@ -161,10 +161,10 @@ describe("kill of a scoped seat whose disk went away or whose leader's exit is n
 describe("kill under the label of another generation", () => {
   test("naming the label of a generation that ended answers the seat gone, and the seat spawned again under a new label lives", async () => {
     const world = createSeatWorld();
-    const first = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const first = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const otherLabels = ["ep-2", "ep-10", "ep-", "EP-1"];
     const answers = await Promise.all(otherLabels.map((other) => world.seats.kill(first.seat, other)));
-    expect(answers).toEqual(otherLabels.map(() => goneSeat("eli-1")));
+    expect(answers).toEqual(otherLabels.map(() => goneSeat("lab-1")));
     expect(world.processOf(first).signals).toEqual([]);
     expect(world.processOf(first).hasExited).toBe(false);
     expect(world.isTokenLive(first.token)).toBe(true);
@@ -174,8 +174,8 @@ describe("kill under the label of another generation", () => {
     const watched = world.watch(first.seat);
     world.processOf(first).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
-    const second = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-2" }));
-    expect(await world.seats.kill(second.seat, "ep-1")).toEqual(goneSeat("eli-1"));
+    const second = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-2" }));
+    expect(await world.seats.kill(second.seat, "ep-1")).toEqual(goneSeat("lab-1"));
     expect(world.processOf(second).signals).toEqual([]);
     expect(world.seats.isAlive(second.seat)).toBe(true);
     expect(world.seats.list().map((summary) => summary.episodeLabel)).toEqual(["ep-2"]);

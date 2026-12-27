@@ -41,7 +41,7 @@ describe("json logger, the lines it writes", () => {
   test("writes one JSON object per line with time, level, message and the fields", async () => {
     await withLogFile(async (file) => {
       const logger = createJsonLogger({ sink: file, level: "info" });
-      logger.info("seat spawned", { seat: "eli-7", pid: 4242, total: 9_007_199_254_740_993n });
+      logger.info("seat spawned", { seat: "lab-7", pid: 4242, total: 9_007_199_254_740_993n });
       expect(await linesOf(file)).toHaveLength(1);
       logger.warn("capacity\nnear", { live: 48, text: "a\r\nb" });
       expect(await linesOf(file)).toHaveLength(2);
@@ -52,7 +52,7 @@ describe("json logger, the lines it writes", () => {
       expect(lines[0]).toMatchObject({
         level: "info",
         message: "seat spawned",
-        seat: "eli-7",
+        seat: "lab-7",
         pid: 4242,
         total: "9007199254740993",
       });

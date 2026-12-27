@@ -19,22 +19,22 @@ const WORKSPACE: Workspace = {
         id: "s1",
         axis: "horizontal",
         ratio: 0.5,
-        first: { kind: "pane", id: "p1", seat: "eli-1" },
-        second: { kind: "pane", id: "p2", seat: "eli-2" },
+        first: { kind: "pane", id: "p1", seat: "lab-1" },
+        second: { kind: "pane", id: "p2", seat: "lab-2" },
       },
     },
   ],
   layouts: [
     {
       name: "solo",
-      windows: [{ id: "win2", name: "solo", root: { kind: "pane", id: "p3", seat: "eli-1" } }],
+      windows: [{ id: "win2", name: "solo", root: { kind: "pane", id: "p3", seat: "lab-1" } }],
     },
   ],
 };
 
 test("renaming is idempotent across live and saved panes and leaves the input untouched", () => {
   const before = structuredClone(WORKSPACE);
-  const rename = { from: ["eli-1"], to: "seatd-dev-composer" };
+  const rename = { from: ["lab-1"], to: "seatd-dev-composer" };
   const updated = workspaceWithSeatRenamed(WORKSPACE, rename);
   if (updated === undefined) {
     throw new Error("a referenced seat was not renamed");
@@ -43,7 +43,7 @@ test("renaming is idempotent across live and saved panes and leaves the input un
   expect(updated.windows[0]?.root).toMatchObject({
     kind: "split",
     first: { kind: "pane", id: "p1", seat: rename.to },
-    second: { kind: "pane", id: "p2", seat: "eli-2" },
+    second: { kind: "pane", id: "p2", seat: "lab-2" },
   });
   expect(updated.layouts[0]?.windows[0]?.root).toEqual({ kind: "pane", id: "p3", seat: rename.to });
   expect(workspaceWithSeatRenamed(updated, rename)).toBeUndefined();
@@ -51,7 +51,7 @@ test("renaming is idempotent across live and saved panes and leaves the input un
 });
 
 test("a pane still under its seat's launch name follows a later rename, and a rename back moves none", () => {
-  const renamed = workspaceWithSeatRenamed(WORKSPACE, { from: ["eli-1", "composer"], to: "composer-fix" });
+  const renamed = workspaceWithSeatRenamed(WORKSPACE, { from: ["lab-1", "composer"], to: "composer-fix" });
   expect(renamed?.layouts[0]?.windows[0]?.root).toEqual({ kind: "pane", id: "p3", seat: "composer-fix" });
-  expect(workspaceWithSeatRenamed(WORKSPACE, { from: ["eli-1", "composer"], to: "eli-1" })).toBeUndefined();
+  expect(workspaceWithSeatRenamed(WORKSPACE, { from: ["lab-1", "composer"], to: "lab-1" })).toBeUndefined();
 });

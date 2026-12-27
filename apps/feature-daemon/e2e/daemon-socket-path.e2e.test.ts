@@ -95,7 +95,7 @@ test(
       await Bun.spawn(["mkdir", "-p", place.home]).exited;
       await Bun.spawn(["mkdir", "-m", "700", "-p", root]).exited;
       daemon = await bootPlainDaemon(place);
-      const refused = await daemon.host.spawn({ seat: "eli-12", provider: "/bin/sh", workDir: place.home });
+      const refused = await daemon.host.spawn({ seat: "lab-12", provider: "/bin/sh", workDir: place.home });
       expect(refused).toMatchObject({ ok: false, error: { kind: "refused", error: "SPAWN_FAILED" } });
       expect(JSON.stringify(refused)).toContain(`the longest name that fits is ${LONGEST_NAME_BYTES} bytes`);
     } finally {

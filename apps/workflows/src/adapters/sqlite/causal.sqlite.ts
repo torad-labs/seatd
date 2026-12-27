@@ -23,17 +23,31 @@ const causalSchema = `
 // Capture the menu consumed by this transition, never the last selection left in the snapshot.
 function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): void {
   const { cut, input, seq } = entry;
-  if (cut.phase !== "committed" || !cut.request || cut.cause !== seq) return;
-  const menu = input.kind === "select" ? before.choice : cut.choice;
-  if (!menu || (input.kind !== "select" && (menu.revision !== seq || !cut.selection))) return;
-  const actor = input.kind === "select" ? input.actor : "rule";
+  if (cut.phase !== "committed" || !cut.request || cut.cause !== seq) {
+    return;
+  }
+  let menu = cut.choice;
+  let actor = "rule";
+  if (input.kind === "select") {
+    menu = before.choice;
+    ({ actor } = input);
+  }
+  if (!menu || (input.kind !== "select" && (menu.revision !== seq || !cut.selection))) {
+    return;
+  }
   db.run("INSERT INTO reaction_origins VALUES (?,?,?,?,?,?,?)", [
-    run, cut.request.operation, seq, menu.decision + ":" + menu.revision, actor, menu.role, menu.checkpoint,
+    run,
+    cut.request.operation,
+    seq,
+    `${menu.decision}:${menu.revision}`,
+    actor,
+    menu.role,
+    menu.checkpoint,
   ]);
 }
 
 function issuer(admission: Admission, action: string): string | undefined {
-  const cap = admission.plan.caps?.find((item) => action.startsWith(item.id + "."));
+  const cap = admission.plan.caps?.find((candidate) => action.startsWith(`${candidate.id}.`));
   return cap?.id ?? admission.plan.endpoint?.template.id;
 }
 
@@ -45,20 +59,32 @@ interface Path {
 // A checker can attest an earlier subject only when the dispatched request named
 // that same immutable subject. Never join by event proximity or current state.
 function resolvePath(db: Database, run: string, entry: Entry): Path | undefined {
-  if (entry.input.kind !== "receipt") return;
+  if (entry.input.kind !== "receipt") {
+    return;
+  }
   const { request, fields } = entry.input.receipt;
   const { operation, inputVersion } = request;
-  const direct = db.query<Decision, [string, string]>(
-    "SELECT id,actor,role,checkpoint FROM reaction_origins WHERE run=? AND operation=?",
-  ).get(run, operation);
-  if (direct) return { operation, decisions: [direct] };
+  const direct = db
+    .query<Decision, [string, string]>(
+      "SELECT id,actor,role,checkpoint FROM reaction_origins WHERE run=? AND operation=?",
+    )
+    .get(run, operation);
+  if (direct) {
+    return { operation, decisions: [direct] };
+  }
   const subject = fields?.subject;
-  if (typeof subject !== "string" || !subject) return;
+  if (typeof subject !== "string" || subject.length === 0) {
+    return;
+  }
   const body: { arguments?: Record<string, unknown> } = JSON.parse(request.payload);
-  if (body.arguments?.subject !== subject) return;
+  if (body.arguments?.subject !== subject) {
+    return;
+  }
   const refs = [subject];
   if (fields?.contributor !== undefined) {
-    if (typeof fields.contributor !== "string" || body.arguments.contributor !== fields.contributor) return;
+    if (typeof fields.contributor !== "string" || body.arguments.contributor !== fields.contributor) {
+      return;
+    }
     refs.push(fields.contributor);
   }
   const lookup = db.query<Decision & { operation: string }, [string, string, number, number]>(
@@ -75,13 +101,17 @@ function resolvePath(db: Database, run: string, entry: Entry): Path | undefined 
   let origin = operation;
   for (const ref of new Set(refs)) {
     const rows = lookup.all(run, ref, inputVersion, entry.seq);
-    const row = rows[0];
-    if (!row || rows.length !== 1) return;
-    if (ref === subject) origin = row.operation;
+    const [row] = rows;
+    if (!row || rows.length !== 1) {
+      return;
+    }
+    if (ref === subject) {
+      origin = row.operation;
+    }
     const { id, actor, role, checkpoint } = row;
     decisions.push({ id, actor, role, checkpoint });
   }
   return { operation: origin, decisions };
 }
 
-export { causalSchema, issuer, recordOrigin, resolvePath };
+export { causalSchema, type Decision, issuer, recordOrigin, resolvePath };

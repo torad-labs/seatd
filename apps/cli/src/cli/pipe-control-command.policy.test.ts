@@ -11,8 +11,8 @@ test("both spellings of a pipe setting select the seat and the trimmed value, an
     const expected = { name, seat: "local_abc", [key]: "agent--model" };
     expect<unknown>(commandOf(spelling, "local_abc", "agent--model"), spelling).toEqual(expected);
     expect<unknown>(commandOf(spelling, "local_abc", "  agent--model "), spelling).toEqual(expected);
-    expect(reasonOf(spelling, "eli"), spelling).toBe(`missing <${key}>`);
-    expect(reasonOf(spelling, "eli", "   "), spelling).toBe(`${key} must not be empty`);
+    expect(reasonOf(spelling, "lab"), spelling).toBe(`missing <${key}>`);
+    expect(reasonOf(spelling, "lab", "   "), spelling).toBe(`${key} must not be empty`);
   }
 });
 
@@ -20,7 +20,7 @@ test("answer takes either a nonempty annotated answer or a denial, never contrad
   expect(
     commandOf(
       "answer",
-      "eli",
+      "lab",
       "--tool-use",
       "toolu_123",
       "--answers",
@@ -30,15 +30,15 @@ test("answer takes either a nonempty annotated answer or a denial, never contrad
     ),
   ).toEqual({
     name: "answer",
-    seat: "eli",
+    seat: "lab",
     toolUseId: "toolu_123",
     answers: { choice: "A" },
     annotations: { choice: { notes: "fast" } },
   });
 
-  expect(commandOf("answer", "eli", "--tool-use-id", "toolu_456", "--deny", "--message", "later")).toEqual({
+  expect(commandOf("answer", "lab", "--tool-use-id", "toolu_456", "--deny", "--message", "later")).toEqual({
     name: "answer",
-    seat: "eli",
+    seat: "lab",
     toolUseId: "toolu_456",
     deny: true,
     message: "later",
@@ -52,16 +52,16 @@ test("answer takes either a nonempty annotated answer or a denial, never contrad
     [["--answers", '{"Q":"A"}', "--annotations", "null"], "--annotations"],
     [["--answers", "null"], "--answers"],
   ] as const) {
-    expect(reasonOf("answer", "eli", ...flags), JSON.stringify(flags)).toContain(reason);
+    expect(reasonOf("answer", "lab", ...flags), JSON.stringify(flags)).toContain(reason);
   }
-  expect(reasonOf("answer", "eli", "--answers", '{"Q":"A"}', "--deny")).toBe(
+  expect(reasonOf("answer", "lab", "--answers", '{"Q":"A"}', "--deny")).toBe(
     "--deny cannot be combined with --answers",
   );
   // Two mistakes at once: the tool id is judged first, then the answers, before any other flag.
   const badAnswers = ["--answers", "not-json", "--deny", "--annotations", "bad"];
-  expect(reasonOf("answer", "eli", ...badAnswers)).toStartWith("--answers must be valid JSON:");
+  expect(reasonOf("answer", "lab", ...badAnswers)).toStartWith("--answers must be valid JSON:");
   const twoTools = ["--tool-use", "toolu_1", "--tool-use-id", "toolu_2"];
-  expect(reasonOf("answer", "eli", ...twoTools, ...badAnswers)).toBe(
+  expect(reasonOf("answer", "lab", ...twoTools, ...badAnswers)).toBe(
     "--tool-use and --tool-use-id cannot name different tool use ids",
   );
 });

@@ -27,7 +27,7 @@ const PIPE_PID = 7100;
 describe("a kill of a scoped seat", () => {
   test("whose scope never stops ends faultTruncated, not killed, because no stamp was written before a stop proved it", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     world.scopes.failNextStops(STOP_FAILURES_WITHOUT_END);
 
@@ -41,7 +41,7 @@ describe("a kill of a scoped seat", () => {
 
   test("whose process exited before the stop answered is killed once the stop lands, as the exit alone would say signaled", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(seat.seat);
     world.scopes.failNextStops(1);
 
@@ -63,7 +63,7 @@ describe("a kill of a scoped seat whose scope held nothing", () => {
     ] as const) {
       const lives = createProcessSignalsMemory();
       const world = createSeatWorld({ isCapping: true, lives });
-      const seat = await world.spawned(spawnRequest("eli-1"));
+      const seat = await world.spawned(spawnRequest("lab-1"));
       const watched = world.watch(seat.seat);
       lives.end(seat.pid);
       await world.scopes.stop(scopeOf(world, seat));
@@ -75,7 +75,7 @@ describe("a kill of a scoped seat whose scope held nothing", () => {
       if (outcome === "reported") {
         world.processOf(seat).exit(NATURAL_EXIT);
       } else {
-        await world.spawned(spawnRequest("eli-1"));
+        await world.spawned(spawnRequest("lab-1"));
       }
       await until(() => exitsHeard(watched).length === 1);
       expect(exitsHeard(watched), outcome).toEqual([exit]);
@@ -83,7 +83,7 @@ describe("a kill of a scoped seat whose scope held nothing", () => {
     }
 
     const world = createSeatWorld({ isCapping: true });
-    const unread = await world.spawned(spawnRequest("eli-1"));
+    const unread = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(unread.seat);
     await world.scopes.stop(scopeOf(world, unread));
     world.scopes.loseLeader(scopeOf(world, unread));
@@ -135,7 +135,7 @@ test("the same natural exit is stamped killed only if a scope stop already prove
     [true, "killed", "killed"],
   ] as const) {
     const world = createSeatWorld({ isCapping });
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("lab-1"));
     const watched = world.watch(seat.seat);
     const held = world.processOf(seat);
     if (!isCapping) {

@@ -1,5 +1,7 @@
 import { type AuthorModule, buildProgram } from "@seatd/program/compiler";
 
+import type { ProgramPlan } from "@seatd/program/reactions";
+
 const PEER = Bun.fileURLToPath(new URL("./_review-campaign-peer.ts", import.meta.url));
 
 async function gymModule(): Promise<AuthorModule> {
@@ -17,12 +19,19 @@ async function gymModule(): Promise<AuthorModule> {
   return { name: "@seatd/gym", source: await output.text(), abi: 1 };
 }
 
-async function reviewPrograms(home: string) {
-  const launch = (role: string) =>
-    JSON.stringify({ cmd: [process.execPath, PEER, role, home], io: "jsonl", cwd: home, workspace: "shared" });
-  const ordinary = home + "/review.ts";
-  const campaign = home + "/campaign.ts";
-  await Bun.write(ordinary, `
+async function reviewPrograms(home: string): Promise<{ production: ProgramPlan; wrapped: ProgramPlan }> {
+  const launch = (role: string): string =>
+    JSON.stringify({
+      cmd: [process.execPath, PEER, role, home],
+      io: "jsonl",
+      cwd: home,
+      workspace: "shared",
+    });
+  const ordinary = `${home}/review.ts`;
+  const campaign = `${home}/campaign.ts`;
+  await Bun.write(
+    ordinary,
+    `
 import { cap, emit, on, port, program, stop } from "@seatd/program";
 
 export const Candidate = port<{subject:string}>("Candidate", {subject:"string"});
@@ -51,10 +60,13 @@ export default program({
       finding.kind === "green" ? stop("reviewable", finding) : stop("not-ready", finding)),
   ],
 });
-`);
+`,
+  );
   // Build production before loading or registering any optional authoring module.
   const production = await buildProgram(ordinary);
-  await Bun.write(campaign, `
+  await Bun.write(
+    campaign,
+    `
 import { cap, emit, on, port, program, stop } from "@seatd/program";
 import { exercise } from "@seatd/gym";
 import { review, Candidate, Finding, CI, actions } from "./review.ts";
@@ -73,6 +85,7 @@ const trial = exercise("review-trial", {
 
 export default program({
   name: "review-campaign", caps: trial.caps, specs: trial.specs,
+  initial: trial.initial, limit: trial.limit, timeoutMs: trial.timeoutMs,
   rules: [
     on({ when: "program.started", emits: [trial.open] }, input => emit(trial.open, input)),
     ...trial.rules,
@@ -80,7 +93,8 @@ export default program({
     on({ when: trial.incomplete, stops: ["incomplete"] }, reason => stop("incomplete", reason)),
   ],
 });
-`);
+`,
+  );
   const wrapped = await buildProgram(campaign, undefined, { modules: [await gymModule()] });
   return { production, wrapped };
 }

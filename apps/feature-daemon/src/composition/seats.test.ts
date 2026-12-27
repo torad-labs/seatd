@@ -23,7 +23,7 @@ describe("spawning a seat", () => {
   test("starts the resolved provider at the canonical grid with the daemon's environment", async () => {
     const world = createSeatWorld();
     const seat = await world.spawned(
-      spawnRequest("eli-1", { env: envOf(["FOO", "1"], ["LD_PRELOAD", "/x.so"]), extraArgs: ["-p"] }),
+      spawnRequest("lab-1", { env: envOf(["FOO", "1"], ["LD_PRELOAD", "/x.so"]), extraArgs: ["-p"] }),
     );
     const { spec } = world.processOf(seat);
     expect<string>(spec.executable).toBe("/usr/bin/claude");
@@ -35,8 +35,8 @@ describe("spawning a seat", () => {
     expect(spec.env).toEqual(
       envOf(
         ["FOO", "1"],
-        ["SEATD_SEAT", "eli-1"],
-        ["TORAD_SEAT", "eli-1"],
+        ["SEATD_SEAT", "lab-1"],
+        ["TORAD_SEAT", "lab-1"],
         ["SEATD_SEAT_TOKEN", seat.token],
         ["TORAD_SEAT_TOKEN", seat.token],
         ["PATH", "/usr/local/bin:/usr/bin:/bin"],
@@ -58,7 +58,7 @@ describe("spawning a seat", () => {
 describe("a spawn's admission", () => {
   test("requires well-formed UTF-8 within 64 bytes, counting surrogate pairs as four", async () => {
     const world = createSeatWorld();
-    expect(await world.seats.spawn(spawnRequest("eli-\ud800"))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-\ud800"))).toEqual({
       ok: false,
       error: { kind: "nameRefused", refusal: { kind: "loneSurrogate", index: 4 } },
     });
@@ -82,7 +82,7 @@ describe("a refused or failed spawn", () => {
   test("a launch failure revokes the token and frees the name", async () => {
     const world = createSeatWorld();
     world.launcher.failNextSpawn("no pty");
-    expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-1"))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "no pty" },
     });
@@ -92,14 +92,14 @@ describe("a refused or failed spawn", () => {
     const failedToken = world.launcher.refused[0]?.env.TORAD_SEAT_TOKEN ?? "";
     expect(failedToken).not.toBe("");
     expect(world.isTokenLive(failedToken)).toBe(false);
-    const again = await world.spawned(spawnRequest("eli-1"));
+    const again = await world.spawned(spawnRequest("lab-1"));
     expect(world.isTokenLive(again.token)).toBe(true);
   });
 
   test("after preparation and launch failures the name is free and only the successful retry keeps a scope", async () => {
     const world = createSeatWorld({ isCapping: true });
     world.scopes.failNextPrepare("systemd-run unavailable");
-    expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-1"))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "systemd-run unavailable" },
     });
@@ -107,7 +107,7 @@ describe("a refused or failed spawn", () => {
     expect(world.launcher.processes).toEqual([]);
 
     world.launcher.failNextSpawn("no pty");
-    expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-1"))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "no pty" },
     });
@@ -117,7 +117,7 @@ describe("a refused or failed spawn", () => {
 
     // A retry gets its own scope and cannot override containment through the caller's environment.
     const callerEnv = Object.fromEntries([[SCOPE_VARIABLE, "the caller's"]]);
-    const seat = await world.spawned(spawnRequest("eli-1", { env: callerEnv }));
+    const seat = await world.spawned(spawnRequest("lab-1", { env: callerEnv }));
     const { spec } = world.processOf(seat);
     expect(spec.scope?.scope).toBe(world.scopes.running[0]);
     expect(spec.env[SCOPE_VARIABLE]).toBe(world.scopes.running[0]);
@@ -127,10 +127,10 @@ describe("a refused or failed spawn", () => {
 describe("provider trust", () => {
   test("a missing executable is refused before a token is minted, and journaled once per requester", async () => {
     const world = createSeatWorld();
-    const refused = await world.seats.spawn(spawnRequest("eli-1", { provider: "missing-program" }));
-    await world.seats.spawn(spawnRequest("eli-1", { provider: "another-missing-program" }));
+    const refused = await world.seats.spawn(spawnRequest("lab-1", { provider: "missing-program" }));
+    await world.seats.spawn(spawnRequest("lab-1", { provider: "another-missing-program" }));
     await world.seats.spawn(
-      spawnRequest("eli-1", { provider: "missing-program", requester: { kind: "host" } }),
+      spawnRequest("lab-1", { provider: "missing-program", requester: { kind: "host" } }),
     );
     expect(refused).toEqual({
       ok: false,
@@ -138,7 +138,7 @@ describe("provider trust", () => {
     });
     expect(world.launcher.processes).toEqual([]);
     expect(world.journalKinds()).toEqual(["spawn_rejected_provider", "spawn_rejected_provider"]);
-    const trusted = await world.spawned(spawnRequest("eli-1"));
+    const trusted = await world.spawned(spawnRequest("lab-1"));
     expect(world.isTokenLive(trusted.token)).toBe(true);
     expect<string | undefined>(world.seats.executableOf(trusted.seat)).toBe("/usr/bin/claude");
     await world.spawned(spawnRequest("sh-1", { provider: "/bin/bash" }));
@@ -151,7 +151,7 @@ describe("provider trust", () => {
 describe("an episode label", () => {
   test("holds its name and label exclusively until exit, then allows the label on another seat", async () => {
     const world = createSeatWorld();
-    const first = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1", labels: LABELS }));
+    const first = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1", labels: LABELS }));
     expect(world.seats.liveEpisode(first.seat)).toEqual({ episode: episodeOf(first), label: "ep-1" });
     expect(first.extensionFields).toEqual([]);
     expect(world.episodes.get(episodeOf(first))?.labels).toEqual(LABELS);
@@ -164,11 +164,11 @@ describe("an episode label", () => {
     ]);
 
     world.processOf(first).emit(bytes("working"));
-    expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-1"))).toEqual({
       ok: false,
-      error: { kind: "alreadyLive", seat: seatNamed("eli-1") },
+      error: { kind: "alreadyLive", seat: seatNamed("lab-1") },
     });
-    expect(await world.seats.spawn(spawnRequest("eli-2", { episodeLabel: "ep-1" }))).toEqual({
+    expect(await world.seats.spawn(spawnRequest("lab-2", { episodeLabel: "ep-1" }))).toEqual({
       ok: false,
       error: { kind: "labelTaken", label: "ep-1" },
     });
@@ -178,7 +178,7 @@ describe("an episode label", () => {
     world.processOf(first).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
 
-    const second = await world.spawned(spawnRequest("eli-2", { episodeLabel: "ep-1" }));
+    const second = await world.spawned(spawnRequest("lab-2", { episodeLabel: "ep-1" }));
     expect(world.seats.liveEpisode(second.seat)).toEqual({
       episode: episodeOf(second),
       label: "ep-1",

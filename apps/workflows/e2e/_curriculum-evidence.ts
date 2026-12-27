@@ -1,16 +1,28 @@
-import { trials } from "../../../packages/gym/src/gym.ts";
+import { type TrialsPlan, trials } from "../../../packages/gym/src/gym.ts";
 
 interface Course {
   starters: readonly string[];
-  interact?: (step: {
+  interact?(step: {
     unit: string;
     subjects: readonly string[];
     operation: string;
     starter?: number;
-  }) => Promise<readonly boolean[]>;
+  }): Promise<readonly boolean[]>;
   prefix: string;
   units: readonly { name: string; size: number; recipe?: unknown }[];
   measures: readonly [number, number, number][];
+}
+
+function measurement({
+  clean,
+  left,
+  right,
+}: {
+  clean: number;
+  left: number;
+  right: number;
+}): [number, number, number] {
+  return [clean, left, right];
 }
 
 const course: Course = {
@@ -22,9 +34,9 @@ const course: Course = {
     { name: "mixed inventory", size: 8 },
   ],
   measures: [
-    [81, 5, 6],
-    [92, 9, 8],
-    [96, 12, 14],
+    measurement({ clean: 81, left: 5, right: 6 }),
+    measurement({ clean: 92, left: 9, right: 8 }),
+    measurement({ clean: 96, left: 12, right: 14 }),
   ],
 };
 
@@ -41,7 +53,7 @@ interface Arm {
   family: string;
   start: string;
   evaluated: number;
-  matched: boolean;
+  isMatched: boolean;
   authored: number;
   control: number;
 }
@@ -54,6 +66,8 @@ interface Report {
   transfer: readonly Arm[];
 }
 
+const CONTROL_A = 55;
+const CONTROL_B = 61;
 const COVERAGE = 100;
 const MIN_CLEAN = 90;
 const MIN_GAIN = 10;
@@ -61,14 +75,14 @@ const FAMILY_COUNT = 2;
 const VALID_LOSS = 1;
 const BATCH_MS = 20_000;
 
-function digest(data: unknown): string {
-  return Bun.CryptoHasher.hash("sha256", JSON.stringify(data), "hex");
+function digest(evidence: unknown): string {
+  return Bun.CryptoHasher.hash("sha256", JSON.stringify(evidence), "hex");
 }
 
-function manifest(name: string, tasks: readonly string[]) {
+function manifest(name: string, tasks: readonly string[]): TrialsPlan["batch"]["slots"] {
   return trials(name, {
     trials: tasks.map((caseId, index) => ({
-      id: name + "-" + index,
+      id: `${name}-${index}`,
       caseId,
       attempt: "first",
       seed: String(index),
@@ -82,7 +96,7 @@ function manifest(name: string, tasks: readonly string[]) {
 }
 
 function complete(report: Report, checkpoint: string): boolean {
-  const count = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= COVERAGE;
+  const count = (n: number): boolean => Number.isSafeInteger(n) && n >= 0 && n <= COVERAGE;
   const families = new Set(report.transfer.map((arm) => arm.family.trim()));
   return (
     report.checkpoint === checkpoint &&
@@ -96,7 +110,7 @@ function complete(report: Report, checkpoint: string): boolean {
     report.transfer.every(
       (arm) =>
         arm.start === checkpoint &&
-        arm.matched &&
+        arm.isMatched &&
         arm.evaluated === COVERAGE &&
         count(arm.control) &&
         count(arm.authored),
@@ -110,7 +124,10 @@ function grade(report: Report, checkpoint: string): "passed" | "continue" | "inc
   }
   const canPerform = report.clean >= MIN_CLEAN && report.damaged === 0;
   const canTeach = report.transfer.every((arm) => arm.authored - arm.control >= MIN_GAIN);
-  return canPerform && canTeach ? "passed" : "continue";
+  if (canPerform && canTeach) {
+    return "passed";
+  }
+  return "continue";
 }
 
 /** The verifier resolves stored bytes independently of trainer-provided display names. */
@@ -122,18 +139,16 @@ class Examiner {
 
   constructor(seed: Artifact, origin: Artifact) {
     this.current = seed;
-    for (const item of [origin, seed]) {
-      this.artifacts.add(item.digest);
-      this.names.add(item.checkpoint);
-      this.consumed.add(item.practice);
+    for (const artifact of [origin, seed]) {
+      this.artifacts.add(artifact.digest);
+      this.names.add(artifact.checkpoint);
+      this.consumed.add(artifact.practice);
     }
   }
 
   admit(update: Artifact, proof: { practice: string; operation: string; bytes: string }): boolean {
     if (
-      !update.checkpoint.trim() ||
-      !proof.practice ||
-      !proof.operation ||
+      !(update.checkpoint.trim() && proof.practice && proof.operation) ||
       update.parent !== this.current.digest ||
       update.generation !== this.current.generation + 1 ||
       update.operation !== proof.operation ||
@@ -161,7 +176,7 @@ function probe(checkpoint: string, [clean, left, right]: readonly number[]): Rep
     family,
     start: checkpoint,
     evaluated: COVERAGE,
-    matched: true,
+    isMatched: true,
     control,
     authored: control + gain,
   });
@@ -170,8 +185,20 @@ function probe(checkpoint: string, [clean, left, right]: readonly number[]): Rep
     evaluated: COVERAGE,
     clean,
     damaged: 0,
-    transfer: [arm("A", 55, left), arm("B", 61, right)],
+    transfer: [arm("A", CONTROL_A, left), arm("B", CONTROL_B, right)],
   };
 }
 
-export { type Artifact, type Course, course, digest, Examiner, grade, manifest, probe, type Report, VALID_LOSS };
+export {
+  type Artifact,
+  type Course,
+  course,
+  digest,
+  Examiner,
+  grade,
+  manifest,
+  measurement,
+  probe,
+  type Report,
+  VALID_LOSS,
+};

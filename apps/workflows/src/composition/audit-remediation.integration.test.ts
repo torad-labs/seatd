@@ -156,7 +156,6 @@ test("programHost serves awakeable and keyed over seatd.sock and fires short awa
   const place = await plainPlace("private");
   const daemon = await bootPlainDaemon(place);
   try {
-    using store = new WorkflowStore(`${place.root}/workflows.sqlite`);
     const { plan, objective } = buildAwakeablePlan();
     const wf = connectWorkflows(`${place.root}/seatd.sock`, { token: daemon.token });
     const planJson = JSON.parse(JSON.stringify(plan));

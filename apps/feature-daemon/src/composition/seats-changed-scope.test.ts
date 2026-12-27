@@ -44,7 +44,7 @@ describe("a pipe seat whose program moved to another scope", () => {
   test("keeps its name and its slot when a spawn asks for either", async () => {
     const { world, exits } = await movedPipe();
     const named = await world.seats.spawn(spawnRequest(SEAT));
-    const other = await world.seats.spawn(spawnRequest("eli-2"));
+    const other = await world.seats.spawn(spawnRequest("lab-2"));
     expect(named.ok === false && named.error.kind).toBe("alreadyLive");
     expect(other.ok === false && other.error.kind).toBe("capacityExhausted");
     expect(world.seats.isAlive(SEAT)).toBe(true);
@@ -52,7 +52,7 @@ describe("a pipe seat whose program moved to another scope", () => {
   });
 
   test("gives its name and its slot once that program is gone, unheard", async () => {
-    for (const asked of [SEAT, "eli-2"]) {
+    for (const asked of [SEAT, "lab-2"]) {
       const { world, exits } = await movedPipe();
       world.pids.end(CALLER_PID);
       await world.spawned(spawnRequest(asked));
@@ -90,11 +90,11 @@ describe("a terminal seat whose program moved to another scope", () => {
   test("keeps its slot, says that it changed scope, and is ended by a kill, whatever stayed in its scope", async () => {
     for (const leftBehind of LEFT_BEHIND) {
       const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives: createProcessSignalsMemory() });
-      const seat = await world.spawned(spawnRequest("eli-1"));
+      const seat = await world.spawned(spawnRequest("lab-1"));
       expect(world.seats.hasChangedScope(seat.seat), leftBehind).toBe(false);
       const watched = world.watch(seat.seat);
       await move(world, scopeOf(world, seat), leftBehind);
-      expect((await world.seats.spawn(spawnRequest("eli-2"))).ok, leftBehind).toBe(false);
+      expect((await world.seats.spawn(spawnRequest("lab-2"))).ok, leftBehind).toBe(false);
       expect(world.seats.hasChangedScope(seat.seat), leftBehind).toBe(true);
       await world.seats.kill(seat.seat);
       expect(exitsHeard(watched), leftBehind).toEqual([KILL_EXIT]);

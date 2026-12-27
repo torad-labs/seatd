@@ -154,7 +154,9 @@ function startLeaseRenewals(
     if (!latest || latest.settled || latest.cancelled) {
       return;
     }
-    const due = latest.live ? ctx.journal.read(runId).cut.deadline : latest.started + latest.plan.objective.timeoutMs;
+    const due =
+      (latest.live && ctx.journal.read(runId).cut.deadline) ??
+      latest.started + latest.plan.objective.timeoutMs;
     const deadline = Math.min(due, Date.now() + LEASE_RENEW_INTERVAL_MS);
     for (const lease of Object.values(latest.leaseBindings ?? {})) {
       void verifyAndRenewLease(ctx.root, lease, {

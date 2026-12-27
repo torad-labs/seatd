@@ -1,5 +1,5 @@
 import { expr } from "@seatd/program/expr";
-import { type Expr, type Port, port, type Shape, spec } from "@seatd/program/program";
+import { type Expr, type Port, port, type Shape, type SpecMonitor, spec } from "@seatd/program/program";
 import { sameShape } from "@seatd/program/schema-match";
 import type { Handle, Rule } from "./binding.ts";
 
@@ -31,18 +31,39 @@ const usable = expr.and(
   ),
 );
 
-function grading(name: string, open: Port, result: Port, suite: GradingSuite) {
+interface Assessment {
+  readonly graded: Port<Grade>;
+  readonly incomplete: Port<{ reason: string }>;
+  readonly rules: Rule[];
+  readonly monitor: SpecMonitor;
+}
+
+function checkSuite(result: Port, suite: GradingSuite): void {
   const { examiner, verified, missing } = suite;
-  const grade = examiner.operations.grade;
-  const good = grade?.outcomes[verified.name];
-  const bad = grade?.outcomes[missing.name];
+  const operations: Partial<typeof examiner.operations> = examiner.operations;
+  const { grade } = operations;
+  if (grade === undefined) {
+    throw new Error("Independent grader requires a grade operation");
+  }
+  const outcomes: Partial<typeof grade.outcomes> = grade.outcomes;
+  const good = outcomes[verified.name];
+  const bad = outcomes[missing.name];
   if (
-    !(grade && good && bad && sameShape(grade.input, result.schema)) ||
+    good === undefined ||
+    bad === undefined ||
+    !sameShape(grade.input, result.schema) ||
     !sameShape(good, { ...gradeShape, cleaned: "boolean" }) ||
     !sameShape(bad, failureShape)
   ) {
-    throw new Error("Independent grader requires a matching result, verified grade and missing proof outcome");
+    throw new Error(
+      "Independent grader requires a matching result, verified grade and missing proof outcome",
+    );
   }
+}
+
+function grading(name: string, open: Port, result: Port, suite: GradingSuite): Assessment {
+  checkSuite(result, suite);
+  const { examiner, verified, missing } = suite;
   const graded = port<Grade>(`${name}.graded`, gradeShape);
   const incomplete = port<{ reason: string }>(`${name}.incomplete`, failureShape);
   const action = `${examiner.id}.grade`;
@@ -80,7 +101,18 @@ function grading(name: string, open: Port, result: Port, suite: GradingSuite) {
       intent: { kind: "emit", port: incomplete.name, payload: project(failureShape) },
     },
   ];
-  const monitor = spec(`${name}.examiner`, {
+  const monitor = gradeMonitor(name, open, result, { verified, missing, incomplete });
+  return { rules, monitor, graded, incomplete };
+}
+
+function gradeMonitor(
+  name: string,
+  open: Port,
+  result: Port,
+  ports: { verified: Port; missing: Port; incomplete: Port },
+): SpecMonitor {
+  const { verified, missing, incomplete } = ports;
+  return spec(`${name}.examiner`, {
     observes: [open.name, result.name, verified.name, missing.name, incomplete.name],
     initial: "idle",
     isSealed: true,
@@ -100,8 +132,7 @@ function grading(name: string, open: Port, result: Port, suite: GradingSuite) {
       invalid: { kind: "cold" },
     },
   });
-  return { rules, monitor, graded, incomplete };
 }
 
-export type { GradingSuite };
+export type { Assessment, GradingSuite };
 export { grading, project };

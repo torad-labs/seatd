@@ -37,7 +37,7 @@ const AUDIT_DISCOVERY: DiscoveredSkills = {
       folder: "/home/user/.claude/skills/audit",
     },
     { name: "harden", description: "Adversarial audit", hint: "", body: "Harden it.", folder: "/s/harden" },
-    { name: "eli", description: "Ask for help", hint: "", body: "Ask." },
+    { name: "lab", description: "Ask for help", hint: "", body: "Ask." },
     {
       name: "goal",
       description: "Set a goal",

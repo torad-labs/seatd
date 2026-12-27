@@ -32,7 +32,7 @@ interface Ceiling {
 async function seatAtCeiling(): Promise<Ceiling> {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives });
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   return { world, lives, seat };
 }
 
@@ -55,10 +55,10 @@ test("admission ends only a provably dead leader, including a zombie or a reused
     } else {
       leaderReplacedUnheard(ceiling);
     }
-    await world.seats.spawn(spawnRequest("eli-2"));
+    await world.seats.spawn(spawnRequest("lab-2"));
     await until(() => exitsHeard(watched).length === 1);
     expect(exitsHeard(watched), evidence).toEqual([UNOBSERVED_EXIT]);
-    expect(world.seats.isAlive(seatNamed("eli-1")), evidence).toBe(false);
+    expect(world.seats.isAlive(seatNamed("lab-1")), evidence).toBe(false);
     expect(world.stampOf(seat.episode)?.reason, evidence).toBe("faultTruncated");
   }
 });
@@ -108,13 +108,13 @@ test("a live leader entering its scope and unreadable evidence outside it both r
     const { world, lives, seat } = await seatAtCeiling();
     world.scopes.holdLeaderEntering(scopeOf(world, seat));
 
-    const entering = await world.seats.spawn(spawnRequest("eli-2"));
+    const entering = await world.seats.spawn(spawnRequest("lab-2"));
 
     expect(entering.ok === false && entering.error.kind).toBe("capacityExhausted");
-    expect(world.seats.isAlive(seatNamed("eli-1"))).toBe(true);
+    expect(world.seats.isAlive(seatNamed("lab-1"))).toBe(true);
     lives[unreadable](seat.pid);
     world.scopes.loseLeader(scopeOf(world, seat));
-    const refused = await world.seats.spawn(spawnRequest("eli-2"));
+    const refused = await world.seats.spawn(spawnRequest("lab-2"));
     expect(refused.ok === false && refused.error.kind, unreadable).toBe("capacityExhausted");
     expect(world.seats.isAlive(seat.seat), unreadable).toBe(true);
   }

@@ -11,8 +11,8 @@ import {
   type Receipt,
 } from "../../run/reactions.policy.ts";
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
-import { causalSchema, recordOrigin } from "./causal.sqlite.ts";
 import { Broker } from "./broker.sqlite.ts";
+import { causalSchema, recordOrigin } from "./causal.sqlite.ts";
 import {
   findAwakeableRun,
   readAwakeables,

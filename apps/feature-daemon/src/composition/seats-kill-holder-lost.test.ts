@@ -26,7 +26,7 @@ interface Held {
 async function heldSeat(): Promise<Held> {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ isCapping: true, lives });
-  const seat = await world.spawned(spawnRequest("eli-1"));
+  const seat = await world.spawned(spawnRequest("lab-1"));
   return { world, lives, seat };
 }
 
@@ -118,7 +118,7 @@ describe("a kill of a seat whose holder stopped answering, left to its exit whil
     for (const state of ["live", "unreadable", "unrecorded"]) {
       const lives = createProcessSignalsMemory();
       const world = createSeatWorld({ isCapping: true, ...(state !== "unrecorded" && { lives }) });
-      const seat = await world.spawned(spawnRequest("eli-1"));
+      const seat = await world.spawned(spawnRequest("lab-1"));
       if (state === "live") {
         // The stop answers for the scope, and its leader outlives it.
         world.scopes.stop = (): Promise<ScopeStopOutcome> => Promise.resolve("stopped");

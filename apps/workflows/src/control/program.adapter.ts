@@ -34,15 +34,28 @@ async function submit(options: Options, request: Command): Promise<unknown> {
   return await programs(required(options.root), request);
 }
 
+const FIXTURE_ARITY = 3;
+
+async function loadPlan(source: string, supplied: CheckObjective | undefined): Promise<ReactionPlan> {
+  if (source.endsWith(".ts")) {
+    return await compile(source, supplied);
+  }
+  return await json<ReactionPlan>(source);
+}
+
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
-  if ((action === "check" && words.length !== 2) ||
-    (action !== "check" && action !== "run" && words.length !== 3)) {
+  if (
+    (action === "check" && words.length !== 2) ||
+    (action !== "check" && action !== "run" && words.length !== FIXTURE_ARITY)
+  ) {
     throw new Error("Expected a program and the matching fixture or history");
   }
-  const supplied = options.spec === undefined ? undefined : await json<CheckObjective>(options.spec);
-  const source = required(file);
-  const raw = source.endsWith(".ts") ? await compile(source, supplied) : await json<ReactionPlan>(source);
+  let supplied: CheckObjective | undefined;
+  if (options.spec !== undefined) {
+    supplied = await json<CheckObjective>(options.spec);
+  }
+  const raw = await loadPlan(required(file), supplied);
   const objective = supplied ?? raw.objective;
   const plan = verifyReactions(raw, objective);
   requireFit(plan);
@@ -126,7 +139,7 @@ async function programClient(words: string[], options: Options): Promise<unknown
     action === "check" ||
     action === "test" ||
     action === "run" ||
-    (action === "replay" && (options.spec !== undefined || words.length === 3))
+    (action === "replay" && (options.spec !== undefined || words.length === FIXTURE_ARITY))
   ) {
     return await local(words, options);
   }

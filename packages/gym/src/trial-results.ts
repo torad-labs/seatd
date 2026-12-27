@@ -25,15 +25,15 @@ function validReceipt(slot: Slot, row: unknown): row is Receipt {
   if (typeof row !== "object" || row === null || Array.isArray(row)) {
     return false;
   }
-  const receipt = row as Partial<Receipt>;
+  const receipt = new Map<string, unknown>(Object.entries(row));
   return (
-    receipt.id === slot.id &&
-    receipt.subject === slot.subject &&
-    isPresent(receipt.evidence) &&
-    isPresent(receipt.observationVersion) &&
-    (receipt.end === "terminated" || receipt.end === "truncated") &&
-    receipt.cleaned === true &&
-    Number.isFinite(receipt.reward)
+    receipt.get("id") === slot.id &&
+    receipt.get("subject") === slot.subject &&
+    isPresent(receipt.get("evidence")) &&
+    isPresent(receipt.get("observationVersion")) &&
+    (receipt.get("end") === "terminated" || receipt.get("end") === "truncated") &&
+    receipt.get("cleaned") === true &&
+    Number.isFinite(receipt.get("reward"))
   );
 }
 
@@ -45,7 +45,12 @@ function headsFor(plan: TrialsPlan, admitted: readonly Attempt[]): Map<string, A
   let remaining = plan.replacements;
   for (const entry of admitted) {
     const slot = slots.get(entry.id);
-    if (!slot || entry.subject !== slot.subject || !isPresent(entry.attempt) || !isPresent(entry.baseline)) {
+    if (
+      slot === undefined ||
+      entry.subject !== slot.subject ||
+      !isPresent(entry.attempt) ||
+      !isPresent(entry.baseline)
+    ) {
       throw new Error("Unbound trial admission");
     }
     const previous = heads.get(entry.id);
@@ -53,7 +58,11 @@ function headsFor(plan: TrialsPlan, admitted: readonly Attempt[]): Map<string, A
       throw new Error("Duplicate or forked trial admission");
     }
     if (previous) {
-      if (!["invalid", "fenced"].includes(previous.disposition) || previous.baseline !== entry.baseline || remaining === 0) {
+      if (
+        !["invalid", "fenced"].includes(previous.disposition) ||
+        previous.baseline !== entry.baseline ||
+        remaining === 0
+      ) {
         throw new Error("Ineligible replacement");
       }
       remaining -= 1;
@@ -62,6 +71,22 @@ function headsFor(plan: TrialsPlan, admitted: readonly Attempt[]): Map<string, A
     seen.add(entry.attempt);
   }
   return heads;
+}
+
+function rowsFor(
+  admitted: readonly Attempt[],
+  receipts: readonly AttemptReceipt[],
+): Map<string, AttemptReceipt> {
+  const byAttempt = new Map(admitted.map((entry) => [entry.attempt, entry]));
+  const rows = new Map<string, AttemptReceipt>();
+  for (const receipt of receipts) {
+    const attempt = byAttempt.get(receipt.attempt);
+    if (attempt === undefined || !validReceipt(attempt, receipt) || rows.has(receipt.attempt)) {
+      throw new Error("Invalid, duplicate or foreign receipt");
+    }
+    rows.set(receipt.attempt, receipt);
+  }
+  return rows;
 }
 
 /** stoppedAfter is the committed prefix boundary from an authorized early close, never a receipt count. */
@@ -77,30 +102,22 @@ function settleTrials(
     throw new Error("Invalid stop boundary");
   }
   const heads = headsFor(plan, admitted);
-  const byAttempt = new Map(admitted.map((entry) => [entry.attempt, entry]));
-  const rows = new Map<string, AttemptReceipt>();
-  for (const receipt of receipts) {
-    const attempt = byAttempt.get(receipt.attempt);
-    if (!attempt || !validReceipt(attempt, receipt) || rows.has(receipt.attempt)) {
-      throw new Error("Invalid, duplicate or foreign receipt");
-    }
-    rows.set(receipt.attempt, receipt);
-  }
+  const rows = rowsFor(admitted, receipts);
   if (slots.length === 0) {
     return { status: "empty" };
   }
   const physical = admitted.length;
   const missing: string[] = [];
   const ordered: AttemptReceipt[] = [];
-  for (const [index, slot] of slots.entries()) {
+  if (slots.slice(boundary).some((slot) => heads.has(slot.id))) {
+    throw new Error("Cannot skip an admitted trial");
+  }
+  for (const slot of slots.slice(0, boundary)) {
     const head = heads.get(slot.id);
-    if (index >= boundary) {
-      if (head) {
-        throw new Error("Cannot skip an admitted trial");
-      }
-      continue;
+    let row: AttemptReceipt | undefined;
+    if (head?.disposition === "graded") {
+      row = rows.get(head.attempt);
     }
-    const row = head?.disposition === "graded" ? rows.get(head.attempt) : undefined;
     if (row) {
       ordered.push(row);
     } else {
@@ -110,7 +127,10 @@ function settleTrials(
   if (missing.length > 0) {
     return { status: "interrupted", missing, physical };
   }
-  return { status: boundary < slots.length ? "stopped" : "complete", receipts: ordered, physical };
+  if (boundary < slots.length) {
+    return { status: "stopped", receipts: ordered, physical };
+  }
+  return { status: "complete", receipts: ordered, physical };
 }
 
 function results(batch: BatchManifest, receipts: readonly Receipt[]): Receipt[] {

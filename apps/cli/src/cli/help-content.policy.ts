@@ -17,8 +17,7 @@ import { WAIT_NOTE } from "./wait-help.policy.ts";
 const PROGRAM_TAGLINE = "run and supervise programs";
 
 /** The sibling binaries and the holder then daemon start order, on one line of the top-level page. */
-const SIBLINGS_LINE =
-  "Binaries: seatd, seat, seatd-attach, seatd-send, seatd-pipe.";
+const SIBLINGS_LINE = "Binaries: seatd, seat, seatd-attach, seatd-send, seatd-pipe.";
 
 /** The last line of the top-level page. */
 const HELP_FOOTER = "Run 'seatd help <command>' for flags and examples. See docs/architecture.md";

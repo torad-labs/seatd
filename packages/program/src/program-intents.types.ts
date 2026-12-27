@@ -67,6 +67,7 @@ interface BinaryChoice {
 }
 
 interface MenuChoice {
+  readonly fromView?: true;
   readonly kind: "choose";
   readonly port: string;
   readonly context: readonly string[];

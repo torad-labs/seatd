@@ -32,16 +32,16 @@ describe("row ids", () => {
 
 describe("row names", () => {
   test("a canonical seat name survives unchanged, but empty names and colons are refused", () => {
-    expect<string>(readSeatName("eli-1")).toBe("eli-1");
+    expect<string>(readSeatName("lab-1")).toBe("lab-1");
     expect(() => readSeatName("")).toThrow("is not a seat name");
-    expect(() => readSeatName("eli:1")).toThrow("is not a seat name");
+    expect(() => readSeatName("lab:1")).toThrow("is not a seat name");
   });
 
   test("a unit with the seat scope prefix and suffix and something between them is a scope", () => {
-    expect<string>(readScopeName("seatd-spawn-eli-1-ab12cd34.scope")).toBe(
-      "seatd-spawn-eli-1-ab12cd34.scope",
+    expect<string>(readScopeName("seatd-spawn-lab-1-ab12cd34.scope")).toBe(
+      "seatd-spawn-lab-1-ab12cd34.scope",
     );
-    for (const refused of ["eli-1.scope", "seatd-spawn-eli-1", "seatd-spawn-.scope"]) {
+    for (const refused of ["lab-1.scope", "seatd-spawn-lab-1", "seatd-spawn-.scope"]) {
       expect(() => readScopeName(refused)).toThrow("is not a seat scope unit");
     }
   });

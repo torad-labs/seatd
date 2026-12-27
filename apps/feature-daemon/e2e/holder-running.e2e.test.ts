@@ -90,7 +90,7 @@ describe("a holder that ends or stops under a running daemon", () => {
       cause: HOLDER_ENDED_CAUSE,
     });
     // A spawn after it starts on the new holder.
-    const next = unwrap(await daemon.host.spawn({ seat: "eli-2", provider: "claude" }));
+    const next = unwrap(await daemon.host.spawn({ seat: "lab-2", provider: "claude" }));
     expect(terminalOf(holder, next.pid).isOpen).toBe(true);
   });
 

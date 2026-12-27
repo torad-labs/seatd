@@ -1,4 +1,4 @@
-import { type AuthorModule, buildSource } from "@seatd/workflow/compiler";
+import { type AuthorModule, buildSource } from "@seatd/program/compiler";
 import {
   type Batch,
   type Capability,
@@ -8,7 +8,7 @@ import {
   type ReactionPlan,
   verifyBatch,
   verifyReactions,
-} from "@seatd/workflow/reactions";
+} from "@seatd/program/reactions";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
@@ -64,7 +64,7 @@ interface StrippedExecution {
 async function bundleGymModule(): Promise<AuthorModule> {
   const built = await Bun.build({
     entrypoints: [GYM_ENTRY],
-    external: ["@seatd/workflow/program", "@seatd/workflow/fragments"],
+    external: ["@seatd/program/program", "@seatd/program/fragments", "@seatd/program/expr"],
     format: "esm",
     target: "browser",
     throw: false,

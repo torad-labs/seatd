@@ -154,6 +154,20 @@ test("a supplied library shares all embedded v2 APIs without a package installat
   });
 });
 
+test("a supplied bundle keeps its own callback implementations", async () => {
+  const library = {
+    ...LIBRARY,
+    source: `function on(signature, handler) { return handler({ value: signature.id }); }
+ export const result = on({id:"bundled"}, ({ value }) => {
+   if (value !== undefined) { return value; }
+   return "empty";
+ });`,
+  };
+  const entry = 'import { result } from "@local/tiles"; export default result;';
+  const result = await withTree({ "flow.ts": entry }, (tree) => buildSource(`${tree}/flow.ts`, [library]));
+  expect(result).toBe("bundled");
+});
+
 test("module names, ABI and transitive imports are checked before construction", async () => {
   const entry = 'import "@local/tiles"; export default true;';
   await withTree({ "flow.ts": entry, "other.ts": "export default true;" }, async (tree) => {

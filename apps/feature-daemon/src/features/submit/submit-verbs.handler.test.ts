@@ -25,8 +25,8 @@ describe("submit failures", () => {
   });
   test("a refused terminal is BACKEND_DENIED, never an unknown seat, and does not claim nothing was sent", () => {
     const failure = submitFailureOf(
-      { kind: "inputRefused", seat: seatNamed("eli-1"), reason: "holderLost" },
-      "eli-1",
+      { kind: "inputRefused", seat: seatNamed("lab-1"), reason: "holderLost" },
+      "lab-1",
     );
     expect(failure.code).toBe("BACKEND_DENIED");
     expect(failure.reason).toContain("holderLost");
@@ -34,11 +34,11 @@ describe("submit failures", () => {
   });
   test("a closing seat is BACKEND_DENIED with seat-closing and says nothing was typed", () => {
     expect(
-      submitFailureOf({ kind: "seatClosing", seat: seatNamed("eli-1"), episode: EPISODE }, "eli-1"),
+      submitFailureOf({ kind: "seatClosing", seat: seatNamed("lab-1"), episode: EPISODE }, "lab-1"),
     ).toEqual({
       code: "BACKEND_DENIED",
       reason:
-        "seat-closing: seat eli-1 recorded its Done for seat_7 and its run is ending; start or resume it to send more; nothing was typed",
+        "seat-closing: seat lab-1 recorded its Done for seat_7 and its run is ending; start or resume it to send more; nothing was typed",
     });
   });
   test("a paste marker fails the spawn code with the legacy text", () => {

@@ -7,14 +7,18 @@ const CLI = Bun.fileURLToPath(new URL("../../cli/src/cli/seatd-entry.ts", import
 const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const PEER = Bun.fileURLToPath(new URL("./_native-binding-peer.ts", import.meta.url));
 const LIMIT_MS = 60_000;
-const ENV = {
+const ENV: Readonly<Record<string, string>> = {
   [SEATD_VARIABLE.managedLauncher.current]: PIPE,
   [SEATD_VARIABLE.allowUncapped.current]: "1",
 };
 
 async function invoke(place: { root: string; home: string }, ...args: string[]): Promise<void> {
   const child = Bun.spawn([process.execPath, CLI, ...args, "--root", place.root], {
-    env: { HOME: place.home, PATH: process.env.PATH, SEATD_ROOT: place.root },
+    env: Object.fromEntries([
+      ["HOME", place.home],
+      ["PATH", process.env.PATH],
+      [SEATD_VARIABLE.root.current, place.root],
+    ]),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -101,7 +105,7 @@ export default program({name:"keep",caps:[keeper],timeoutMs:45000,rules:[
   on({when:"Error",stops:["failure"]},()=>stop("failure")),
 ]});`;
   }
-  const terminal = ["/bin/sh", "-c", 'printf READY; read line; test -f "$1"', "server", ledger + ".reviewed"];
+  const terminal = ["/bin/sh", "-c", 'printf READY; read line; test -f "$1"', "server", `${ledger}.reviewed`];
   return `
 import {cap,cluster,on,program,stop} from "@seatd/program";
 const server=cap.program("server",{
@@ -136,13 +140,13 @@ test(
   async () => {
     const place = await plainPlace("private");
     const holder = await startRealHolder(place.root);
-    const daemon = await bootPlainDaemon(place, { ...ENV, SEATD_TERMINAL_HOLDER: "on" });
+    const daemon = await bootPlainDaemon(place, { ...ENV, [SEATD_VARIABLE.terminalHolder.current]: "on" });
     const ledger = `${place.home}/calls`;
     const waiting = Promise.withResolvers<() => void>();
-    const gate = Bun.listen({
-      unix: ledger + ".gate",
+    const gate = Bun.listen<undefined>({
+      unix: `${ledger}.gate`,
       socket: {
-        data(socket) {
+        data(socket: Bun.Socket<undefined>): void {
           waiting.resolve(() => {
             socket.write("resume");
           });
@@ -200,7 +204,7 @@ test(
     const place = await plainPlace("private");
     let daemon = await bootPlainDaemon(place, ENV);
     const id = "edits";
-    const change = (key: string) =>
+    const change = (key: string): Promise<unknown> =>
       daemon.host.programs.keyed({
         id,
         scope: "revision",

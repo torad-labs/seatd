@@ -13,7 +13,7 @@ const subscription = bindSignals({
       issuer: "inspector",
       suite: "consistency@1",
       label: "quality@1",
-      translate: { APPROVED: "pass", DENIED: "fail" },
+      translate: { approved: "pass", denied: "fail" },
       values: { pass: 1, fail: 0 },
       credit: {
         via: "operation.decision",
@@ -41,12 +41,17 @@ const delta: ReactionTapDelta = {
     split: "train",
     subject: "shipment",
     version: 1,
-    code: "APPROVED",
+    code: "approved",
   },
 };
 
 function ingest(store: SqliteSignalStore, report: TapDelta): void {
-  store.ingestPage(address, { through: report.cursor, head: report.cursor, acknowledged: 0, deltas: [report] });
+  store.ingestPage(address, {
+    through: report.cursor,
+    head: report.cursor,
+    acknowledged: 0,
+    deltas: [report],
+  });
 }
 
 test("a duplicated path earns one share and both recipients retract exactly once across restart", () => {
@@ -63,7 +68,7 @@ test("a duplicated path earns one share and both recipients retract exactly once
       ingest(store, delta);
       ingest(store, { ...delta, cursor: 2 });
       const first = store.page({ ...address, limit: 32, after: 0 });
-      through = first.through;
+      ({ through } = first);
       expect(first.changes).toMatchObject([
         { kind: "label", label: "pass" },
         { kind: "allocation", value: 0.75, recipient: left },

@@ -9,7 +9,7 @@ import type {
   Shape,
   Source,
   StateValue,
-} from "./program.types.ts";
+} from "./program-data.types.ts";
 
 /** A named snapshot of local declarations, not a second program entry point. */
 interface Fragment {

@@ -2,8 +2,9 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY, MANAGED_UNKNOWN_LAUNCH } from "@seatd/protocol/managed-pipes";
-import { programTransport, type Respond } from "../control/socket.adapter.ts";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
+import { programTransport } from "../control/program-mux.adapter.ts";
+import type { Respond } from "../control/socket.adapter.ts";
 
 const TOKEN_LENGTH = 64;
 /** The host's token, as the stand-in publishes it. */
@@ -24,26 +25,21 @@ function send(socket: Bun.Socket<undefined>, payload: JsonValue): void {
   }
 }
 
-/** A daemon's socket: it reserves and releases, knows no launch by its key, and answers one as the test says. */
-function standIn(
-  root: string,
-  advertised: readonly string[],
-  respond: OnLaunch | Readonly<Record<string, OnLaunch>>,
-  program?: Respond,
-): Disposable & { readonly asked: JsonObject[] } {
-  // An empty hello explicitly models a daemon without peer checks.
-  const capabilities = new Set(advertised);
-  if (advertised.length > 0) {
-    capabilities.add(MANAGED_CAPABILITY.peerAuthority);
-  }
-  const asked: JsonObject[] = [];
-  let overrides: Readonly<Record<string, OnLaunch>> = {};
-  if (typeof respond === "function") {
-    overrides = { launch: respond };
-  } else {
-    overrides = respond;
-  }
-  const answers: Readonly<Record<string, OnLaunch>> = {
+interface StandInOptions {
+  readonly program?: Respond;
+  readonly undefined?: OnLaunch;
+  readonly launch?: OnLaunch;
+  readonly reserve?: OnLaunch;
+  readonly release?: OnLaunch;
+  readonly inspect?: OnLaunch;
+  readonly peerAuthority?: OnLaunch;
+  readonly cancel?: OnLaunch;
+  readonly archive?: OnLaunch;
+  readonly retire?: OnLaunch;
+}
+
+function responses(overrides: Omit<StandInOptions, "program">): Readonly<Record<string, OnLaunch>> {
+  return {
     reserve: ({ bundle = "", ids = [] }: JsonObject) => ({
       ok: true,
       result: { bundle, ids, released: false },
@@ -56,10 +52,42 @@ function standIn(
     peerAuthority: () => ({ ok: true, result: { isAllowed: true } }),
     ...overrides,
   };
+}
+
+/** A daemon's socket: it reserves and releases, knows no launch by its key, and answers one as the test says. */
+function standIn(
+  root: string,
+  advertised: readonly string[],
+  options: StandInOptions,
+): Disposable & { readonly asked: JsonObject[] } {
+  // An empty hello explicitly models a daemon without peer checks.
+  const capabilities = new Set(advertised);
+  if (advertised.length > 0) {
+    capabilities.add(MANAGED_CAPABILITY.peerAuthority);
+  }
+  const asked: JsonObject[] = [];
+  const { program, ...overrides } = options;
+  const answers = responses(overrides);
   publish(`${root}/host.token`, HOST_TOKEN);
   const decoders = new WeakMap<Bun.Socket, FrameDecoder>();
   const transport = programTransport(root);
-  const control = program && transport.bind(program);
+  using resources = new DisposableStack();
+  if (program !== undefined) {
+    resources.use(transport.bind(program));
+  }
+  function answer(socket: Bun.Socket<undefined>, args: JsonObject): void {
+    record(asked, args);
+    const { op = "undefined" } = args;
+    let reply: JsonValue | undefined;
+    if (typeof op === "string") {
+      reply = answers[op]?.(args);
+    }
+    if (reply === undefined) {
+      socket.terminate();
+      return;
+    }
+    send(socket, reply);
+  }
   const listener = Bun.listen({
     unix: `${root}/seatd.sock`,
     socket: transport.wrap({
@@ -77,13 +105,7 @@ function standIn(
           }
           const { args } = frame.payload;
           if (isJsonObjectValue(args)) {
-            record(asked, args);
-            const reply = answers[String(args.op)]?.(args);
-            if (reply === undefined) {
-              socket.terminate();
-            } else {
-              send(socket, reply);
-            }
+            answer(socket, args);
           } else {
             const hello = { authenticated: true, protocolVersion: 1, writeEnc: ["latin1", "base64"] };
             send(socket, { ok: true, result: { ...hello, capabilities: [...capabilities] } });
@@ -92,13 +114,8 @@ function standIn(
       },
     }),
   });
-  return {
-    asked,
-    [Symbol.dispose](): void {
-      control?.[Symbol.dispose]();
-      listener.stop(true);
-    },
-  };
+  resources.defer(() => listener.stop(true));
+  return Object.assign(resources.move(), { asked });
 }
 
 export { HOST_TOKEN, standIn };

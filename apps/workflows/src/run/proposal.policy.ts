@@ -49,6 +49,7 @@ function applyChoice(
       options: Object.keys(choice.options),
       ...(choice.defaultOption !== undefined && { defaultOption: choice.defaultOption }),
       contextKeys: choice.context,
+      ...(choice.fromView && { view: eventPayload }),
     });
     if (decision.option === undefined) {
       return decision.cut;
