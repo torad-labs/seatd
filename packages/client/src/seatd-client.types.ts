@@ -43,6 +43,7 @@ import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
 import type { SignalLeaderClientVerbs } from "./signal-leader-verbs.types.ts";
 import type { SubmitDraftClientVerbs } from "./submit-draft-verbs.types.ts";
 import type { SubscribeEventsClientVerbs } from "./subscribe-events-verbs.types.ts";
+import type { WorkflowAuth } from "./workflow-client.types.ts";
 
 /** Client-local accepted grid; never serialized onto the daemon's wire. */
 export interface LocalViewport {
@@ -53,13 +54,10 @@ export interface LocalViewport {
 
 export type ClientEvent = SeatEventMessage & { readonly localViewport?: LocalViewport };
 
-export interface SeatdClientOptions {
-  /** The role that issued this token, for delegated program operations. */
-  readonly role?: string;
+export interface SeatdClientOptions extends Pick<WorkflowAuth, "role"> {
   readonly launcherKey?: string | undefined;
   /** The daemon's unix socket. */
   readonly socketPath: string;
-  /** 64 hex characters. The first frame on the connection, and the only authentication there is. */
   readonly token: string;
   /** Overrides `HANDSHAKE_TIMEOUT_MS`. */
   readonly handshakeTimeoutMs?: number;

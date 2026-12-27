@@ -1,4 +1,5 @@
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import { connectWorkflows } from "@seatd/client/program-client";
+import { WorkflowClientError } from "@seatd/client/workflow-exchange";
 import { SqliteSignalStore } from "@seatd/signals/sqlite";
 import type { TapAckRequest, TapDeltaPage, TapDeltaRequest, TapDeltaSource } from "@seatd/signals/types";
 import { GymViewProjector, type GymViewSnapshot } from "../../../packages/gym/src/views.ts";
@@ -7,7 +8,6 @@ import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import type { BrokerGrantStatus } from "../src/adapters/sqlite/broker-grants.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
 import type { Cut, History } from "../src/run/reactions.policy.ts";
 import type { Menu, Receipt, Selection } from "../src/run/reactions.types.ts";
 import type { buildGymK3Campaign } from "./_multi-role-gym-k3.ts";
@@ -16,16 +16,17 @@ import type { GymK3Paths } from "./_multi-role-gym-k3-env.ts";
 const RUN_ID = "gate2-school-k3";
 
 async function wire<T>(daemon: PlainDaemon, payload: Record<string, unknown>): Promise<T> {
-  let { token } = daemon;
-  if (typeof payload.role === "string") {
-    token = (await Bun.file(`${daemon.place.root}/${payload.role}.token`).text()).trim();
+  const { action, role, ...fields } = payload;
+  if (typeof action !== "string") {
+    throw new Error("Missing program operation");
   }
-  const response = await exchange(daemon.socketPath, { ...payload, token });
-  if (!(isJsonObjectValue(response) && response.ok === true)) {
-    throw new Error(`Wire command failed: ${JSON.stringify(response)}`);
+  let { programs } = daemon.host;
+  if (typeof role === "string") {
+    const token = (await Bun.file(`${daemon.place.root}/${role}.token`).text()).trim();
+    programs = connectWorkflows(daemon.socketPath, { role, token });
   }
-  const reply: T = JSON.parse(JSON.stringify(response.reply));
-  return reply;
+  const reply = await programs.call(action, JSON.parse(JSON.stringify(fields)), { timeoutMs: 180_000 });
+  return JSON.parse(JSON.stringify(reply));
 }
 
 function makeTapSource(daemon: PlainDaemon, reader: string): TapDeltaSource {
@@ -140,15 +141,21 @@ async function startAndCheckDuplicate(
     )
     .at(-1)?.input.receipt;
   const revBeforeDup = journal.read(RUN_ID).revision;
-  const dupReply = await exchange(daemon.socketPath, {
-    token: daemon.token,
-    action: "answer",
-    id: RUN_ID,
-    receipt: thirdReceipt,
-  });
+  if (!thirdReceipt) {
+    throw new Error("Missing warmup receipt");
+  }
+  let isDupAccepted = true;
+  try {
+    await daemon.host.programs.answer({ id: RUN_ID, receipt: JSON.parse(JSON.stringify(thirdReceipt)) });
+  } catch (error) {
+    if (!(error instanceof WorkflowClientError && error.code === "refused")) {
+      throw error;
+    }
+    isDupAccepted = false;
+  }
   return {
     pausedCut: paused.cut,
-    isDupAccepted: isJsonObjectValue(dupReply) && dupReply.ok === true,
+    isDupAccepted,
     dupRevDelta: journal.read(RUN_ID).revision - revBeforeDup,
   };
 }

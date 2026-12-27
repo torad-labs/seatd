@@ -170,7 +170,10 @@ async function runOne(
   const runId = crypto.randomUUID().slice(0, RUN_ID_LENGTH);
   const at = new Date();
   const folder = await folderFor(run, runId);
-  const version = signals.isStopped() ? undefined : await versionOf(run, input);
+  let version: string | undefined;
+  if (!signals.isStopped()) {
+    version = await versionOf(run, input);
+  }
   if (signals.isStopped()) {
     if (run.keep === undefined) {
       removeFolderSync(folder);

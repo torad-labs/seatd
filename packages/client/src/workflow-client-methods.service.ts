@@ -1,17 +1,21 @@
 import type {
+  WorkflowAbandonRequest,
   WorkflowAnnotateRequest,
   WorkflowAnswerRequest,
+  WorkflowAttachRequest,
   WorkflowAwakeableRequest,
   WorkflowBatchRequest,
   WorkflowCallOptions,
   WorkflowCancelRequest,
   WorkflowDecisionsRequest,
+  WorkflowEpochRequest,
   WorkflowJsonObject,
   WorkflowJsonValue,
   WorkflowKeyedRequest,
   WorkflowMenuRequest,
   WorkflowObserveRequest,
   WorkflowProgramClient,
+  WorkflowProjectRequest,
   WorkflowRecoverRequest,
   WorkflowReplayRequest,
   WorkflowResetWorkspaceRequest,
@@ -19,6 +23,7 @@ import type {
   WorkflowRunRequest,
   WorkflowSelectRequest,
   WorkflowShowRequest,
+  WorkflowSlotRequest,
   WorkflowSubscribeRequest,
 } from "./workflow-client.types.ts";
 
@@ -180,28 +185,70 @@ function buildGovernanceMethods(
   };
 }
 
-type Management=Pick<WorkflowProgramClient,
- "inspect"|"inventory"|"archive"|"withdraw"|"abandon"|"cursors"|"project"|"attach"|"links"|
- "prepare"|"ready"|"barrier"|"activate"|"trigger"|"cancelChild">;
+type Management = Pick<
+  WorkflowProgramClient,
+  | "inspect"
+  | "inventory"
+  | "archive"
+  | "withdraw"
+  | "abandon"
+  | "cursors"
+  | "project"
+  | "attach"
+  | "links"
+  | "prepare"
+  | "ready"
+  | "barrier"
+  | "activate"
+  | "trigger"
+  | "cancelChild"
+>;
 
-function buildManagementMethods(call:CallFn):Management {
- return {
-   inspect:({id},options)=>call("inspect",{id},options),
-   inventory:(options)=>call("inventory",{},options),
-   archive:({id},options)=>call("archive",{id},options),
-   withdraw:({id,slotId},options)=>call("withdraw",{id,slotId},options),
-   abandon:({id,slotId,originalRun},options)=>call("abandon",{id,slotId,originalRun},options),
-   cursors:({id,slotId},options)=>call("cursors",{id,slotId},options),
-   project:({id,slotId,projection},options)=>call("project",{id,slotId,projection},options),
-   links:({id},options)=>call("links",{id},options),
-   attach:({id,port,trigger,revision,child},options)=>call("attach",{id,port,trigger,revision,child},options),
-   prepare:(request,options)=>call("prepare",{...request},options),
-   ready:(request,options)=>call("ready",{...request},options),
-   barrier:(request,options)=>call("barrier",{...request},options),
-   activate:(request,options)=>call("activate",{...request},options),
-   trigger:(request,options)=>call("trigger",{...request},options),
-   cancelChild:({id,port,trigger,epoch},options)=>call("cancel",{id,port,trigger,epoch},options),
- };
+function buildManagementMethods(call: CallFn): Management {
+  return {
+    inspect: ({ id }: WorkflowCancelRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("inspect", { id }, options),
+    inventory: (options?: WorkflowCallOptions): Promise<WorkflowJsonValue> => call("inventory", {}, options),
+    archive: ({ id }: WorkflowCancelRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("archive", { id }, options),
+    withdraw: (
+      { id, slotId }: WorkflowSlotRequest,
+      options?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => call("withdraw", { id, slotId }, options),
+    abandon: (
+      { id, slotId, originalRun }: WorkflowAbandonRequest,
+      options?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => call("abandon", { id, slotId, originalRun }, options),
+    cursors: (
+      { id, slotId }: WorkflowShowRequest,
+      options?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => call("cursors", { id, slotId }, options),
+    project: (
+      { id, slotId, projection }: WorkflowProjectRequest,
+      options?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => call("project", { id, slotId, projection }, options),
+    links: ({ id }: WorkflowCancelRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("links", { id }, options),
+    attach: (
+      { id, port, trigger, revision, child }: WorkflowAttachRequest,
+      options?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => call("attach", { id, port, trigger, revision, child }, options),
+    prepare: (request: WorkflowEpochRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("prepare", { ...request }, options),
+    ready: (request: WorkflowEpochRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("ready", { ...request }, options),
+    barrier: (request: WorkflowEpochRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("barrier", { ...request }, options),
+    activate: (request: WorkflowEpochRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("activate", { ...request }, options),
+    trigger: (request: WorkflowEpochRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
+      call("trigger", { ...request }, options),
+    cancelChild: (
+      { id, port, trigger, epoch }: WorkflowEpochRequest,
+      options?: WorkflowCallOptions,
+    ): Promise<WorkflowJsonValue> => call("cancel", { id, port, trigger, epoch }, options),
+  };
 }
+
 export type { CallFn };
-export { buildManagementMethods, buildGovernanceMethods, buildQueryMethods, buildRunMethods };
+export { buildGovernanceMethods, buildManagementMethods, buildQueryMethods, buildRunMethods };

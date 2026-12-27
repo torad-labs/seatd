@@ -15,6 +15,7 @@ import {
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
+  Contract,
   Controller,
   Endpoint,
   ProgramPlan,
@@ -88,6 +89,27 @@ function checkStartIntent(start: Controller["intent"] | undefined, action: strin
 function deriveObjective(source: Source): CheckObjective {
   return objectiveFor(source);
 }
+function pinRoutes(source: Source, objective: CheckObjective, contract: Contract): CheckObjective {
+  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
+  let pinned: CheckObjective = { ...ordered(objective, ids), contract };
+  if (objective.routes !== undefined || source.routes !== undefined) {
+    const routes = objective.routes ?? [];
+    for (const route of source.routes ?? []) {
+      if (
+        route.forbid &&
+        !routes.some(
+          (candidate) =>
+            candidate.action === route.action && candidate.forbid && candidate.refusal === route.refusal,
+        )
+      ) {
+        throw new Error(`${route.action}: caller objective omits declared prohibition`);
+      }
+    }
+    pinned = { ...pinned, routes: routesFor({ ...objective, contract }, routes) };
+  }
+  return pinned;
+}
+
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   checkMode(source, objective);
   checkAttachmentPorts(source, objective);
@@ -103,18 +125,7 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
   if (objective.extension !== undefined || governed(objective)) {
     controlFields(source.rules, source.reducers);
   }
-  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
-  let pinned: CheckObjective = { ...ordered(objective, ids), contract };
-  if (objective.routes !== undefined || source.routes !== undefined) {
-    const routes = objective.routes ?? [];
-    for (const route of source.routes ?? [])
-      if (
-        route.forbid &&
-        !routes.some((item) => item.action === route.action && item.forbid && item.refusal === route.refusal)
-      )
-        throw new Error(route.action + ": caller objective omits declared prohibition");
-    pinned = { ...pinned, routes: routesFor({ ...objective, contract }, routes) };
-  }
+  let pinned = pinRoutes(source, objective, contract);
   const effects = authorContract(contract, pinned.routes ?? []);
   const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),

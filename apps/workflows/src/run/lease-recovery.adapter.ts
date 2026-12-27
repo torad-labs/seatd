@@ -29,6 +29,15 @@ function sameOwner(row: JsonObject, { lease, runId, episodeId }: Recovery): bool
   );
 }
 
+function canReplayRelease(row: JsonObject, options: Recovery): boolean {
+  return (
+    options.isRetiring &&
+    row.state === "quarantined" &&
+    (row.endReason === "released" ||
+      (options.isTerminalRead && (row.endReason === "interrupted" || row.endReason === "restart")))
+  );
+}
+
 function recoveryState(
   { environments }: JsonObject,
   options: Recovery,
@@ -50,12 +59,7 @@ function recoveryState(
     if (row.state === "leased") {
       return "leased";
     }
-    if (
-      row.state === "quarantined" &&
-      isRetiring &&
-      (row.endReason === "released" ||
-        (options.isTerminalRead && (row.endReason === "interrupted" || row.endReason === "restart")))
-    ) {
+    if (canReplayRelease(row, options)) {
       return "released";
     }
     if (
@@ -175,7 +179,7 @@ async function recoverLeases(
   {
     root,
     limit,
-    isRetiring = false,
+    isRetiring,
     terminalReads,
   }: { root: string; limit: Limit; isRetiring?: boolean; terminalReads?: ReadonlySet<string> },
 ): Promise<Lifetime> {
@@ -186,12 +190,13 @@ async function recoverLeases(
       if (live?.kind === "terminal" && live.episode !== lease.generation) {
         throw new Error("Terminal lease owner changed");
       }
+      const isTerminalRead = terminalReads?.has(id) ?? false;
       const next = await handBack(row, id, {
         root,
         lease,
         limit,
-        isRetiring: isRetiring || terminalReads?.has(id) === true,
-        isTerminalRead: terminalReads?.has(id) === true,
+        isRetiring: isTerminalRead || isRetiring === true,
+        isTerminalRead,
         runId: deterministicUuidV4(["run", row.run]),
         episodeId: deterministicUuidV4(["episode", row.run, id]),
       });

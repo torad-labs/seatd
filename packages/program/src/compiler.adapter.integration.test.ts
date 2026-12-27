@@ -225,9 +225,9 @@ const finish=on({id:"complete",when:End,reads:["missing"],stops:["success"]},()=
 export const work=program({name:"inner",effects:{inspect:{input:{},outcomes:{Finished:{}}}},rules:[start,finish]});`,
   };
   await withTree(files, async (dir) => {
-    await expect(buildProgram(dir + "/entry.ts")).rejects.toThrow("rules.ts:4:14:");
-    await Bun.write(dir + "/rules.ts", files["rules.ts"].replace('reads:["missing"],', ""));
-    const plan = await buildProgram(dir + "/entry.ts");
+    await expect(buildProgram(`${dir}/entry.ts`)).rejects.toThrow("rules.ts:4:14:");
+    await Bun.write(`${dir}/rules.ts`, files["rules.ts"].replace('reads:["missing"],', ""));
+    const plan = await buildProgram(`${dir}/entry.ts`);
     expect(plan.bank.Finished?.id).toBe("stage.complete");
     expect(JSON.stringify(plan)).not.toContain(dir);
   });
@@ -247,7 +247,7 @@ import {work} from "./parts.ts";
 export default compose("outer",[fragment("writer",work)],{terminals:["writer"]});`,
   };
   await withTree(files, async (directory) => {
-    await expect(buildProgram(directory + "/entry.ts")).rejects.toThrow(
+    await expect(buildProgram(`${directory}/entry.ts`)).rejects.toThrow(
       "parts.ts:4:14: writer.publish: response.accepted: undeclared effect",
     );
   });

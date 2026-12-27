@@ -104,6 +104,12 @@ A program-only consumer can import `connectWorkflows` from `@seatd/client/progra
 
 See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts) and [the attended program](../examples/programs/attended.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
 
+### Budgets, retries and refusals
+
+A committed request counts once against each enclosing cluster. A nested cluster does not enlarge its parent’s budget. The earliest applicable deadline runs from admission, not from a retry. Reopening the journal preserves time and action charges. A duplicate keyed delivery with identical fields does not start a second operation. Reusing that identity with different fields is a conflict.
+
+To handle an explicit policy refusal, declare the named refusal outcome on the action and provide a controller for it. The refusal does not dispatch the action, generate a receipt or satisfy a proof requirement. Cancellation and replacement reconcile outstanding applications by the original operation ID; late evidence does not reopen the old branch.
+
 ## Integrate an existing owner
 
 If another application already owns a side effect, keep that ownership. The [campaign](../integrations/campaign/) requests checked work on a pinned tree. The [research program](../integrations/research/) waits for independent approval and a final receipt. Neither should infer acceptance from a worker exiting. Return the original request, stable application identity, outcome and matching fields. After a lost reply reconcile by operation identity; replay never dispatches a write.

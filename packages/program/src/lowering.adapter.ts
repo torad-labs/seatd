@@ -2,6 +2,7 @@ import ts from "typescript";
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
 import { fail, properties, reference } from "./lower-expression.adapter.ts";
+import { eventKey } from "./source-locations.adapter.ts";
 
 function forbidden(node: ts.Node): boolean {
   return (
@@ -197,11 +198,33 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   }
   return false;
 }
-function locationKey(node: ts.Expression): string {
-  if (ts.isStringLiteralLike(node)) {
-    return node.text;
+function tagDeclaration(
+  call: ts.CallExpression,
+  ctx: Context,
+  {
+    name,
+    arg,
+    tag,
+    position,
+  }: { name: string; arg: ts.Expression; tag: string | undefined; position: string },
+): void {
+  const declaration = (name === "on" && ts.isObjectLiteralExpression(arg)) || name === "reduce";
+  if (
+    tag !== undefined &&
+    tag !== "" &&
+    declaration &&
+    (name !== "reduce" ||
+      ts.isIdentifier(call.expression) ||
+      ctx.namespaces.has(call.expression.getText().split(".")[0] ?? ""))
+  ) {
+    const start = call.getStart();
+    ctx.edits.push({ start, end: start, value: "({...(" });
+    ctx.edits.push({
+      start: call.end,
+      end: call.end,
+      value: `),${JSON.stringify(tag)}:${JSON.stringify(position)}})`,
+    });
   }
-  return node.getText();
 }
 function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, string>): void {
   const name = method(call, ctx);
@@ -213,34 +236,17 @@ function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, st
   const at = source.getLineAndCharacterOfPosition(call.getStart());
   const position = `${source.fileName}:${at.line + 1}:${at.character + 1}`;
   const tag = locations.get("@tag");
-  const declaration = (name === "on" && ts.isObjectLiteralExpression(arg)) || name === "reduce";
-  if (
-    tag &&
-    declaration &&
-    (name !== "reduce" ||
-      ts.isIdentifier(call.expression) ||
-      ctx.namespaces.has(call.expression.getText().split(".")[0] ?? ""))
-  ) {
-    const start = call.getStart();
-    ctx.edits.push({ start, end: start, value: "({...(" });
-    ctx.edits.push({
-      start: call.end,
-      end: call.end,
-      value: ")," + JSON.stringify(tag) + ":" + JSON.stringify(position) + "})",
-    });
-  }
+  tagDeclaration(call, ctx, { name, arg, tag, position });
   if (ts.isStringLiteralLike(arg)) {
     locations.set(arg.text, position);
-    if (name === "spec") locations.set("@" + arg.text, position);
+    if (name === "spec") {
+      locations.set(`@${arg.text}`, position);
+    }
   }
-  if (
-    name === "on" &&
-    ts.isObjectLiteralExpression(arg) &&
-    arg.properties.every((p) => ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
-  ) {
-    const when = properties(arg).get("when");
-    if (when) {
-      locations.set(locationKey(when), position);
+  if (name === "on" && ts.isObjectLiteralExpression(arg)) {
+    const when = eventKey(arg);
+    if (when !== undefined) {
+      locations.set(when, position);
     }
   }
   if (name === "program" || name === "cluster") {

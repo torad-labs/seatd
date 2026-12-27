@@ -4,9 +4,9 @@ import { fileErrorCause } from "@seatd/client/root-finder";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 
 export const addressFiles: AddressFiles = {
-  entry: (path) => lstatSync(path, { bigint: true, throwIfNoEntry: false }),
+  entry: (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false }),
   canonical: realpathSync,
-  read: (path) => readFileSync(path, "utf8"),
+  read: (path: string) => readFileSync(path, "utf8"),
 };
 
 export function daemonSocket(root: string): Result<string, string> {

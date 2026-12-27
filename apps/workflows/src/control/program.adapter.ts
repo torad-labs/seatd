@@ -1,10 +1,10 @@
+import { MAX_WORKFLOW_PLAN_BYTES as MAX_PLAN_BYTES } from "@seatd/client/workflow-frames";
 import { type CheckObjective, type ReactionPlan, verifyReactions } from "@seatd/program/reactions";
 import { validOutput } from "@seatd/program/schema";
-
 import { type Command, programs, simulateProgram } from "../composition/programs.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { compile } from "./author.adapter.ts";
-import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
+import { requireFit } from "./workflow-frames.policy.ts";
 
 interface Options {
   root: string | undefined;

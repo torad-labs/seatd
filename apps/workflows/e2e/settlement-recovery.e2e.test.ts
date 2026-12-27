@@ -27,8 +27,8 @@ test(
     const { programs } = daemon.host;
     await programs.run(launch(id, setup(home, "none", port, child)));
     const key = { id, port, trigger: "once" };
-    await programs.call("attach", { ...key, revision: 0, child: JSON.parse(JSON.stringify(child)) });
-    await programs.call("trigger", { ...key, epoch: 1 });
+    await programs.attach({ ...key, revision: 0, child: JSON.parse(JSON.stringify(child)) });
+    await programs.trigger({ ...key, epoch: 1 });
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
     const links = new Links(store);
     const childId = links.read(id, port)?.child;

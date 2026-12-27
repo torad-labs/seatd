@@ -1,15 +1,18 @@
 import { expr } from "@seatd/program/expr";
+import { evalExpr } from "@seatd/program/expr-eval";
 import {
   type Binding,
   type Controller,
+  type ControllerIntent,
   cap,
   type Effect,
   type EmitIntent,
+  type Fields,
   type Port,
   port,
   type RequestIntent,
 } from "@seatd/program/program";
-import type { ExerciseConfig, GradingSuite } from "./gym.ts";
+import type { ExerciseConfig, episode, GradingSuite } from "./gym.ts";
 
 const input: Port = port("Candidate", { subject: "string" });
 const result: Port = port("Finding", { answer: "boolean" });
@@ -69,4 +72,42 @@ const config: ExerciseConfig = {
   labels,
 };
 
-export { config, input, inspect, labels, production, result, review, verified };
+function nextState(trial: ReturnType<typeof episode>, prior: Fields, when: string, event: Fields): Fields {
+  const state = { ...prior };
+  for (const rule of trial.rules) {
+    if (rule.when === when && "patch" in rule) {
+      for (const [key, field] of Object.entries(rule.patch)) {
+        const value = event[field];
+        if (value === undefined) {
+          throw new Error("Missing world field");
+        }
+        state[key] = value;
+      }
+      for (const [key, expression] of Object.entries(rule.compute ?? {})) {
+        state[key] = evalExpr(expression, { state: prior, event });
+      }
+    }
+  }
+  return state;
+}
+
+function transition(
+  trial: ReturnType<typeof episode>,
+  prior: Fields,
+  when: string,
+  event: Fields,
+): { state: Fields; intent: ControllerIntent } {
+  const state = nextState(trial, prior, when, event);
+  for (const rule of trial.rules) {
+    if (rule.when === when && "intent" in rule && rule.intent.kind === "match") {
+      for (const branch of rule.intent.branches) {
+        if (!branch.guard || evalExpr(branch.guard, { state, event }) === true) {
+          return { state, intent: branch.intent };
+        }
+      }
+    }
+  }
+  throw new Error("No transition");
+}
+
+export { config, input, inspect, labels, production, result, review, transition, verified };

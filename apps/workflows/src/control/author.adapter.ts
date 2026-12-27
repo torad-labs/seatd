@@ -1,7 +1,8 @@
+import { MAX_WORKFLOW_PLAN_BYTES as MAX_PLAN_BYTES } from "@seatd/client/workflow-frames";
 import { type AuthorModule, buildProgram } from "@seatd/program/compiler";
 import type { CheckObjective, ReactionPlan } from "@seatd/program/reactions";
 import { publish } from "../adapters/host-files/workflow-files.adapter.ts";
-import { MAX_PLAN_BYTES, requireFit } from "./workflow-frames.policy.ts";
+import { requireFit } from "./workflow-frames.policy.ts";
 
 interface Options {
   modules: string | undefined;

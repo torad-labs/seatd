@@ -1,14 +1,15 @@
 import { exchangeWorkflowFrame } from "@seatd/client/workflow-exchange";
+import {
+  MAX_WORKFLOW_REQUEST_BYTES as MAX_REQUEST_BYTES,
+  WorkflowMessageReader as MessageReader,
+  encodeWorkflowMessage as messageFrames,
+} from "@seatd/client/workflow-frames";
 import { capturePeer } from "@seatd/host/control-peer";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import {
-  AUTH_DEADLINE_MS,
-  MAX_UNAUTHENTICATED_CONNECTIONS,
-} from "@seatd/protocol/limits";
+import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
-import { MAX_REQUEST_BYTES, MessageReader, messageFrames } from "./workflow-frames.policy.ts";
 
 type Respond = (
   request: JsonValue,
@@ -170,12 +171,12 @@ function serve(path: string, respond: Respond): Disposable {
 }
 
 // Raw-envelope compatibility for protocol fixtures, including standalone servers.
-function exchange(path:string,request:unknown):Promise<JsonValue>{
- return exchangeWorkflowFrame(path,request,{timeoutMs:CLIENT_DEADLINE});
+function exchange(path: string, request: unknown): Promise<JsonValue> {
+  return exchangeWorkflowFrame(path, request, { timeoutMs: CLIENT_DEADLINE });
 }
-function exchangeDedicated(path:string,request:unknown):Promise<JsonValue>{
- return exchangeWorkflowFrame(path,request,{timeoutMs:CLIENT_DEADLINE},"dedicated");
+function exchangeDedicated(path: string, request: unknown): Promise<JsonValue> {
+  return exchangeWorkflowFrame(path, request, { timeoutMs: CLIENT_DEADLINE }, "dedicated");
 }
 
 export type { Respond };
-export {exchange,exchangeDedicated,handlers,serve};
+export { exchange, exchangeDedicated, handlers, serve };

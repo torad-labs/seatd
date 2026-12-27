@@ -1,10 +1,11 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker } from "../run/cluster-runtime.service.ts";
+import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
+import type { Entry } from "../run/reactions.policy.ts";
 import type { Checker } from "../run/reactions.service.ts";
 import type { Request } from "../run/reactions.types.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
-import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
 import { checkerForSingle } from "./endpoint-single.ts";
 
 interface SettlementContext extends Pick<ClusterRuntimeContext, "root" | "rows" | "servicePool"> {
@@ -20,10 +21,24 @@ async function reconcileDisplaced(ctx: SettlementContext, row: Lifetime): Promis
     return;
   }
   const { cut } = ctx.journal.read(run);
-  if (!cut.invalidated && !cut.keyedScopes) {
+  if (!(cut.invalidated || cut.keyedScopes)) {
     return;
   }
   const { entries } = ctx.journal.history(run);
+  let settled = Promise.resolve();
+  for (const dispatch of pendingDispatches(entries)) {
+    settled = settled.then(() => {
+      const request = entries[dispatch - 1]?.cut.request;
+      if (!request) {
+        throw new Error("Missing original dispatch");
+      }
+      return reconcileRequest(ctx, row, { live, request, dispatch });
+    });
+  }
+  await settled;
+}
+
+function pendingDispatches(entries: readonly Entry[]): Iterable<number> {
   const pending = new Map<string, number>();
   for (const entry of entries) {
     const { input } = entry;
@@ -31,19 +46,17 @@ async function reconcileDisplaced(ctx: SettlementContext, row: Lifetime): Promis
       pending.delete(input.receipt.request.operation);
     } else if (input.kind === "invalidate" || input.kind === "keyed") {
       const prior = entries[entry.seq - 2]?.cut;
-      if (prior?.phase === "sent" && prior.request && !prior.request.attachment &&
-          (entry.cut.phase !== "sent" || entry.cut.request?.operation !== prior.request.operation)) {
+      if (
+        prior?.phase === "sent" &&
+        prior.request &&
+        !prior.request.attachment &&
+        (entry.cut.phase !== "sent" || entry.cut.request?.operation !== prior.request.operation)
+      ) {
         pending.set(prior.request.operation, prior.cause);
       }
     }
   }
-  for (const dispatch of pending.values()) {
-    const request = entries[dispatch - 1]?.cut.request;
-    if (!request) {
-      throw new Error("Missing original dispatch");
-    }
-    await reconcileRequest(ctx, row, { live, request, dispatch });
-  }
+  return pending.values();
 }
 
 async function reconcileRequest(
@@ -58,7 +71,12 @@ async function reconcileRequest(
   if (plan.endpoint) {
     checker = await checkerForSingle(ctx, { run, key, endpoint: plan.endpoint, deadline }, live, signal);
   } else {
-    checker = clusterChecker({ root: ctx.root, rows: ctx.rows, broker: ctx.rows.broker, servicePool: ctx.servicePool, signal }, row, live, { deadlineOverride: deadline });
+    checker = clusterChecker(
+      { root: ctx.root, rows: ctx.rows, broker: ctx.rows.broker, servicePool: ctx.servicePool, signal },
+      row,
+      live,
+      { deadlineOverride: deadline },
+    );
   }
   const receipt = await checker.lookup(request);
   signal.throwIfAborted();

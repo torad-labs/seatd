@@ -18,5 +18,4 @@ function requireBoundServices(plan: ReactionPlan): void {
   }
 }
 
-export {MAX_PLAN_BYTES, requireBoundServices, requireFit};
-export {MAX_WORKFLOW_REQUEST_BYTES as MAX_REQUEST_BYTES,WorkflowMessageReader as MessageReader,encodeWorkflowMessage as messageFrames} from "@seatd/client/workflow-frames";
+export { requireBoundServices, requireFit };

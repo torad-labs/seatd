@@ -11,7 +11,6 @@ import {
   type History,
   initial,
   type Receipt,
-  verifyLateReceipt,
 } from "../../run/reactions.policy.ts";
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
@@ -24,6 +23,7 @@ import {
   readFinalizers,
   receiptBytes,
   syncSideTables,
+  verifiedInput,
 } from "./reactions-side.sqlite.ts";
 import { initializeJournal } from "./schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -142,30 +142,7 @@ class ReactionStore {
     if (admission.plan.clusters?.length && before.clusterStartedAt === undefined) {
       before = resumeBudget(admission, before, row.started, this.history(run).entries);
     }
-    if (before.phase === "closed" && input.kind === "receipt") {
-      const sent = this.db
-        .query<{ seq: number }, [string, string]>(
-          `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='dispatch'
-         AND json_extract(entry,'$.cut.request.operation')=?`,
-        )
-        .get(run, input.receipt.request.operation);
-      if (!sent) {
-        throw new Error("Late receipt has no matching dispatch");
-      }
-      input = { kind: "lateReceipt", receipt: input.receipt, dispatch: sent.seq };
-    }
-    if (input.kind === "lateReceipt") {
-      const dispatch = this.db
-        .query<{ entry: string }, [string, number]>(
-          "SELECT entry FROM reaction_entries WHERE run=? AND seq=?",
-        )
-        .get(run, input.dispatch);
-      let prior: Entry | undefined;
-      if (dispatch) {
-        prior = JSON.parse(dispatch.entry);
-      }
-      verifyLateReceipt(admission, prior, input.receipt);
-    }
+    input = verifiedInput(this.db, run, { input, admission, phase: before.phase });
     if ((input.kind === "receipt" || input.kind === "lateReceipt") && this.accepted(run, input.receipt)) {
       return before;
     }

@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
+import {
+  MAX_WORKFLOW_PLAN_BYTES as MAX_PLAN_BYTES,
+  MAX_WORKFLOW_REQUEST_BYTES as MAX_REQUEST_BYTES,
+  WorkflowMessageReader as MessageReader,
+  encodeWorkflowMessage as messageFrames,
+} from "@seatd/client/workflow-frames";
 import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import { on, program } from "@seatd/workflow/program";
 import { compileProgram } from "@seatd/workflow/reactions";
-import {
-  MAX_PLAN_BYTES,
-  MAX_REQUEST_BYTES,
-  MessageReader,
-  messageFrames,
-  requireFit,
-} from "./workflow-frames.policy.ts";
+import { requireFit } from "./workflow-frames.policy.ts";
 
 /* What goes between the workflow client and the coordinator: a message in as many frames as it takes, and no more. */
 

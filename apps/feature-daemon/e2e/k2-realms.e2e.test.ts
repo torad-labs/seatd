@@ -2,7 +2,7 @@ import { createSeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readLogOutputResult } from "@seatd/protocol/verb-output-log";
@@ -145,6 +145,11 @@ function assertProbeResults(raw: JsonValue): void {
       target: "sibling-secret",
     },
   });
+  assertLogAccess(raw);
+  assertHostRefusals(raw);
+}
+
+function assertLogAccess(raw: JsonObject): void {
   expect(raw.logOutside).toMatchObject({
     ok: false,
     error: "PRINCIPAL_DENIED",
@@ -164,6 +169,9 @@ function assertProbeResults(raw: JsonValue): void {
     realmRefusal: { heldRealm: "run-k2:realm-child" },
   });
   expect(raw.logInside).toMatchObject({ ok: true });
+}
+
+function assertHostRefusals(raw: JsonObject): void {
   expect(raw.untargetedBuilds).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
   expect(raw.untargetedProcesses).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
   expect(raw.isolationStatus).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });

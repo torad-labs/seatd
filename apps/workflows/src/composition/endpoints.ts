@@ -20,7 +20,7 @@ import {
   settleRun,
 } from "./endpoint-settlement.ts";
 import { driveSingle } from "./endpoint-single.ts";
-import { scheduleDeadline, startRenewal } from "./endpoint-timers.ts";
+import { activeDeadline, scheduleDeadline, startRenewal } from "./endpoint-timers.ts";
 import type { Command } from "./programs.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
@@ -28,6 +28,7 @@ interface Context extends SettlementContext {
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
   recovering: Set<string>;
   wake(id: string): void;
+  scheduleWake(id: string, when: number): void;
   continuation: Promise<ContinueRun>;
   openings: Map<string, PromiseWithResolvers<void>>;
   store: WorkflowStore;
@@ -39,7 +40,6 @@ function isRecoverablePause(ctx: Context, id: string): boolean {
   const { phase } = ctx.journal.read(id).cut;
   return phase === "waiting" || phase === "choosing";
 }
-
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
 }
@@ -61,7 +61,7 @@ async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Pr
   if (!latest.settled && latest.live) {
     const { cut } = ctx.journal.read(id);
     if (cut.deadline === Number.MAX_SAFE_INTEGER && !plan.caps?.some((cap) => cap.kind === "daemon-stream")) {
-      scheduleDeadline(ctx, id, cut.deadline, (runId) => wake(ctx, runId));
+      ctx.scheduleWake(id, cut.deadline);
     }
   }
 }
@@ -109,18 +109,9 @@ async function processLifetime(
   const { signal, isBackground } = options;
   const { run: id, key, plan, started } = row;
   const due = (row.live && ctx.journal.read(id).cut.deadline) ?? started + plan.objective.timeoutMs;
-  let deadline = due;
-  if (due === Number.MAX_SAFE_INTEGER) {
-    deadline = Date.now() + plan.objective.timeoutMs;
-  }
-  scheduleDeadline(ctx, id, due, (runId) => wake(ctx, runId));
+  const deadline = activeDeadline(due, plan.objective.timeoutMs);
+  ctx.scheduleWake(id, due);
   startRenewal(ctx, id);
-  const singleCtx = {
-    ...ctx,
-    scheduleWake(runId: string, when: number): void {
-      scheduleDeadline(ctx, runId, when, (target) => wake(ctx, target));
-    },
-  };
   try {
     const restoring = ctx.recovering.delete(id);
     const cut = row.live && ctx.journal.read(id).cut;
@@ -129,10 +120,10 @@ async function processLifetime(
     } else if (isMultiCap(row)) {
       await resumeCluster(ctx, row, { isBackground: isBackground || restoring, signal, deadline });
     } else if (plan.endpoint) {
-      if (restoring && row.live) {
+      if (restoring) {
         await reconcileDisplaced(ctx, row);
       }
-      await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
+      await driveSingle(ctx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
       throw new Error("Missing endpoint declaration");
     }
@@ -252,6 +243,7 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   const ctx: Context = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
+    scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
     continuation: binding.promise,
     openings: new Map(),
     store,

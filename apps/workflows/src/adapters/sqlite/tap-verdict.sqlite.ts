@@ -1,4 +1,4 @@
-import type { Endpoint } from "@seatd/program/reactions";
+import type { Endpoint, Fields } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
 import { issuer, verdictOrigin } from "./causal.sqlite.ts";
@@ -91,7 +91,31 @@ interface Comparison {
   admission: Admission;
   owner: string;
   origin: string;
-  restricted: boolean;
+  isRestricted: boolean;
+}
+
+function comparableCode(
+  db: WorkflowStore["db"],
+  context: Comparison,
+  suite: Fields[string] | undefined,
+  wire: string,
+): string | undefined {
+  const { run, admission, owner, origin, isRestricted } = context;
+  const prior: Entry = JSON.parse(wire);
+  if (prior.input.kind !== "receipt") {
+    return;
+  }
+  const other = prior.input.receipt;
+  if (
+    typeof other.fields?.code !== "string" ||
+    other.fields.suite !== suite ||
+    issuer(admission, other.request.action) !== owner ||
+    (training(other.fields) && !other.assisted) !== isRestricted ||
+    verdictOrigin(db, run, prior) !== origin
+  ) {
+    return;
+  }
+  return other.fields.code;
 }
 
 // Compare only earlier committed receipts. The later cursor carries the
@@ -100,7 +124,7 @@ function disputes(db: WorkflowStore["db"], entry: Entry, context: Comparison): s
   if (entry.input.kind !== "receipt") {
     return [];
   }
-  const { run, admission, owner, origin, restricted } = context;
+  const { run, admission, owner } = context;
   const { fields, request, outcome } = entry.input.receipt;
   if (typeof fields?.subject !== "string" || typeof fields.code !== "string") {
     return [];
@@ -119,22 +143,11 @@ function disputes(db: WorkflowStore["db"], entry: Entry, context: Comparison): s
     )
     .all(run, fields.subject, request.inputVersion, entry.seq, outcome);
   for (const row of rows) {
-    const prior: Entry = JSON.parse(row.entry);
-    if (prior.input.kind !== "receipt") {
-      continue;
-    }
-    const other = prior.input.receipt;
-    if (
-      typeof other.fields?.code !== "string" ||
-      other.fields.suite !== fields.suite ||
-      issuer(admission, other.request.action) !== owner ||
-      (training(other.fields) && !other.assisted) !== restricted ||
-      verdictOrigin(db, run, prior) !== origin
-    ) {
-      continue;
-    }
-    for (const label of affectedLabels(rules, fields.code, { code: other.fields.code })) {
-      labels.add(label);
+    const code = comparableCode(db, context, fields.suite, row.entry);
+    if (code !== undefined) {
+      for (const label of affectedLabels(rules, fields.code, { code })) {
+        labels.add(label);
+      }
     }
   }
   return [...labels];

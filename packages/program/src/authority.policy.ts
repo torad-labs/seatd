@@ -139,9 +139,8 @@ function redirectable(goal: CheckObjective, action: string): Effect {
   return effect;
 }
 
-function pinRoute(goal: CheckObjective, route: Route): Route {
+function validateRoute(goal: CheckObjective, route: Route): void {
   const { action } = route;
-  const redirect = route.redirect ?? route.intercept;
   const forbid: unknown = route.forbid;
   const declared =
     action === goal.action ||
@@ -159,10 +158,16 @@ function pinRoute(goal: CheckObjective, route: Route): Route {
   ) {
     throw new Error("Invalid or undeclared action route");
   }
-  const { refusal } = route;
-  if (refusal !== undefined && (!named(refusal) || forbid !== true))
-    throw new Error(action + ": refusal requires a named event and forbid");
-  const reply = refusal === undefined ? {} : { refusal };
+}
+
+function pinRoute(goal: CheckObjective, route: Route): Route {
+  validateRoute(goal, route);
+  const { action, refusal, forbid } = route;
+  const redirect = route.redirect ?? route.intercept;
+  if (refusal !== undefined && (!named(refusal) || forbid !== true)) {
+    throw new Error(`${action}: refusal requires a named event and forbid`);
+  }
+  const reply = refusal !== undefined && { refusal };
   if (redirect === undefined) {
     if (forbid !== true) {
       throw new Error("Expected a redirect or prohibition");
@@ -202,43 +207,57 @@ function routeAction(objective: CheckObjective, action: string): string | undefi
   throw new Error("Cyclic action redirect");
 }
 
-/** The veto has no application receipt. Only project declared, host-known fields. */
-function refusalFor(
-  objective: CheckObjective,
-  proposed: string,
-): { event: string; payload: Fields } | undefined {
+function refusalEvent(objective: CheckObjective, proposed: string): string | undefined {
   const routes = objective.routes ?? [];
   const events = new Set<string>();
   let current: string | undefined = proposed;
   const visited = new Set<string>();
   while (current !== undefined && !visited.has(current)) {
-    visited.add(current);
-    const matches: Route[] = routes.filter((route) => route.action === current);
-    for (const route of matches) if (route.forbid && route.refusal !== undefined) events.add(route.refusal);
+    const action: string = current;
+    visited.add(action);
+    const matches: Route[] = routes.filter((route) => route.action === action);
+    for (const route of matches) {
+      if (route.forbid && route.refusal !== undefined) {
+        events.add(route.refusal);
+      }
+    }
     const redirect: Route | undefined = matches.find(
       (route) => route.redirect !== undefined || route.intercept !== undefined,
     );
     current = redirect?.redirect ?? redirect?.intercept;
   }
-  if (events.size > 1) throw new Error(proposed + ": ambiguous contracted refusal");
+  if (events.size > 1) {
+    throw new Error(`${proposed}: ambiguous contracted refusal`);
+  }
   const [event] = events;
-  if (event === undefined) return;
+  return event;
+}
+
+/** The veto has no application receipt. Only project declared, host-known fields. */
+function refusalFor(
+  objective: CheckObjective,
+  proposed: string,
+): { event: string; payload: Fields } | undefined {
+  const event = refusalEvent(objective, proposed);
+  if (event === undefined) {
+    return;
+  }
   const { contract } = objective;
   const shape = contract?.effects[proposed]?.outcomes[event];
   if (
-    !contract ||
-    !shape ||
+    !(contract && shape) ||
     isProofEvent(contract, event) ||
     contract.requiredReceipts?.some((receipt) => receipt.action === proposed && receipt.outcome === event) ||
     objective.duties?.some((duty) => duty.action === proposed) ||
     objective.extension?.ports.some((port) => port.id === proposed)
   ) {
-    throw new Error(proposed + ": invalid contracted refusal " + event);
+    throw new Error(`${proposed}: invalid contracted refusal ${event}`);
   }
   const available = { action: proposed, reason: "forbidden", status: "refused" };
   const payload = Object.fromEntries(Object.entries(available).filter(([key]) => Object.hasOwn(shape, key)));
-  if (!matchesShape(shape, payload, contract.schemas))
-    throw new Error(proposed + ": unsupported refusal payload " + event);
+  if (!matchesShape(shape, payload, contract.schemas)) {
+    throw new Error(`${proposed}: unsupported refusal payload ${event}`);
+  }
   return { event, payload };
 }
 

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_WORKFLOW_PLAN_BYTES as MAX_PLAN_BYTES } from "@seatd/client/workflow-frames";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { on, program } from "@seatd/workflow/program";
@@ -7,7 +8,6 @@ import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.t
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { client } from "./client.adapter.ts";
 import { exchangeDedicated as exchange } from "./socket.adapter.ts";
-import { MAX_PLAN_BYTES } from "./workflow-frames.policy.ts";
 
 function echo(request: JsonValue): Promise<JsonValue> {
   return Promise.resolve(request);
@@ -244,17 +244,27 @@ test("replay rejects TypeScript without executing the declaration", async () => 
   expect(await Bun.file(marker).exists()).toBe(false);
 });
 
-test("reconcile uses the original operation and does not send the request twice",async()=>{
- using dir=replayDirectory();
- using _daemon=standIn(dir.path,[MANAGED_CAPABILITY.peerAuthority],{program:echo});
- const root=["--root",dir.path];
- const file=`${dir.path}/receipt.json`;
- const request={operation:"review:3",action:"check"};
- const receipt={application:"revision-3",outcome:"Checked"};
- await Bun.write(file,JSON.stringify({...receipt,request}));
- const reply=await client([...root,"reconcile","review",file]);
- expect(reply).toEqual({id:"review",token:HOST_TOKEN,action:"recover",operation:request.operation,
- requestDigest:Bun.CryptoHasher.hash("sha256",JSON.stringify(request),"hex"),receipt});
- expect(await client([...root,"recover","review",file])).toEqual(reply);
- expect(await client([...root,"reconcile","review"])).toEqual({id:"review",token:HOST_TOKEN,action:"recover"});
+test("reconcile uses the original operation and does not send the request twice", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], { program: echo });
+  const root = ["--root", dir.path];
+  const file = `${dir.path}/receipt.json`;
+  const request = { operation: "review:3", action: "check" };
+  const receipt = { application: "revision-3", outcome: "Checked" };
+  await Bun.write(file, JSON.stringify({ ...receipt, request }));
+  const reply = await client([...root, "reconcile", "review", file]);
+  expect(reply).toEqual({
+    id: "review",
+    token: HOST_TOKEN,
+    action: "recover",
+    operation: request.operation,
+    requestDigest: Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex"),
+    receipt,
+  });
+  expect(await client([...root, "recover", "review", file])).toEqual(reply);
+  expect(await client([...root, "reconcile", "review"])).toEqual({
+    id: "review",
+    token: HOST_TOKEN,
+    action: "recover",
+  });
 });

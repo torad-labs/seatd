@@ -146,6 +146,23 @@ function replyEvents(
   return acknowledgements;
 }
 
+function checkRuleExits(
+  rule: Controller,
+  reducer: Reducer | undefined,
+  { source, spec }: { source: Source; spec: Contract },
+): void {
+  for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
+    try {
+      checkReads(exit, source.initial, { spec, when: rule.when });
+    } catch (error) {
+      if (!(error instanceof Error)) {
+        throw error;
+      }
+      throw new Error(`${rule.id}: ${error.message}`, { cause: error });
+    }
+  }
+}
+
 function buildTables(
   source: Source,
   spec: Contract,
@@ -179,14 +196,7 @@ function buildTables(
     const reducer = patches.get(event);
     validatePatch(reducer, source.initial, { fields, id: reducer?.id ?? rule.id });
     checkChoiceContext(rule.intent, source.initial, rule.id);
-    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
-      try {
-        checkReads(exit, source.initial, { spec, when: rule.when });
-      } catch (error) {
-        if (!(error instanceof Error)) throw error;
-        throw new Error(rule.id + ": " + error.message, { cause: error });
-      }
-    }
+    checkRuleExits(rule, reducer, { source, spec });
     if (reducer) {
       reducers[event] = reducer;
     }
@@ -246,7 +256,7 @@ function indexProgram(
   const outcomesByAction = new Map<string, readonly string[]>(
     Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
   );
-  const roots = seedQueue(allScopes).map((item) => item.event);
+  const roots = seedQueue(allScopes).map((seed) => seed.event);
   const allMonitors = [...(source.specs ?? []), ...(options?.extraSpecs ?? [])];
   const specs = validateMonitors(allMonitors, { roots, events, controllers, outcomesByAction });
   return { ...index, actions, specs };

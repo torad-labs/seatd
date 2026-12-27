@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { evalExpr } from "@seatd/program/expr-eval";
 import { advanceMonitors, initialMonitors, uncertifiedMonitors } from "@seatd/program/monitor";
-import { cap, type ControllerIntent, type Effect, type Endpoint, type Fields } from "@seatd/program/program";
+import { cap, type Effect, type Endpoint } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
 import type { Rule } from "@seatd/signals/types";
-import { input, labels, config as participant, result, verified } from "./_exercise.ts";
+import { input, labels, config as participant, result, transition, verified } from "./_exercise.ts";
 import type { episode, exercise, prepare, ViewSpec } from "./gym.ts";
 import { toSignalSubscription } from "./views.ts";
 
@@ -202,39 +202,6 @@ test("a post-injection reset that already satisfies the task never hands control
   );
   expect(refusal.intent).toMatchObject({ kind: "emit", port: live.incomplete.name });
 });
-
-function transition(
-  trial: ReturnType<typeof episode>,
-  prior: Fields,
-  when: string,
-  event: Fields,
-): { state: Fields; intent: ControllerIntent } {
-  const state = { ...prior };
-  for (const rule of trial.rules) {
-    if (rule.when === when && "patch" in rule) {
-      for (const [key, field] of Object.entries(rule.patch)) {
-        const value = event[field];
-        if (value === undefined) {
-          throw new Error("Missing world field");
-        }
-        state[key] = value;
-      }
-      for (const [key, expression] of Object.entries(rule.compute ?? {})) {
-        state[key] = evalExpr(expression, { state: prior, event });
-      }
-    }
-  }
-  for (const rule of trial.rules) {
-    if (rule.when === when && "intent" in rule && rule.intent.kind === "match") {
-      for (const branch of rule.intent.branches) {
-        if (!branch.guard || evalExpr(branch.guard, { state, event }) === true) {
-          return { state, intent: branch.intent };
-        }
-      }
-    }
-  }
-  throw new Error("No transition");
-}
 
 test("interactive transitions compare against the previous cut and stop at the final turn", () => {
   const observation = { epoch: "string", observationVersion: "string" } as const;

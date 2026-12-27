@@ -15,7 +15,13 @@ import {
   triggerErrorsIn,
   writeAttempt,
 } from "./check-host.adapter.ts";
-import { INTERRUPTED_EXIT, joinFinished, publishReport, sameCheckKey, waitForCheck } from "./check-join.adapter.ts";
+import {
+  INTERRUPTED_EXIT,
+  joinFinished,
+  publishReport,
+  sameCheckKey,
+  waitForCheck,
+} from "./check-join.adapter.ts";
 import { loadChecks, profilesFileIn, selectedChecks } from "./check-load.adapter.ts";
 import { checkOwner, releaseLock, takeLock } from "./check-lock.adapter.ts";
 import { verdictOf } from "./check-measure.policy.ts";
@@ -155,7 +161,7 @@ async function runLocked(
     if (!acquired) {
       return INTERRUPTED_EXIT;
     }
-    owner = acquired.owner;
+    ({ owner } = acquired);
   }
   try {
     if (args.keep === undefined && owner !== undefined) {

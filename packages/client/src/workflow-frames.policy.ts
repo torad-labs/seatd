@@ -2,11 +2,11 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { FRAME_HEADER_BYTES, MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 
 // One framing contract for both daemon and client. A standalone socket only omits the preface.
-const WORKFLOW_FRAME_HEADER_BYTES:number = FRAME_HEADER_BYTES;
-const MAX_WORKFLOW_FRAME_BYTES:number = MAX_FRAME_BYTES;
-const WORKFLOW_MESSAGE_PIECE_BYTES:number = MAX_FRAME_BYTES / 2;
+const WORKFLOW_FRAME_HEADER_BYTES: number = FRAME_HEADER_BYTES;
+const MAX_WORKFLOW_FRAME_BYTES: number = MAX_FRAME_BYTES;
+const WORKFLOW_MESSAGE_PIECE_BYTES: number = MAX_FRAME_BYTES / 2;
 const MAX_WORKFLOW_PLAN_BYTES = 1_048_576;
-const MAX_WORKFLOW_REQUEST_BYTES:number = MAX_WORKFLOW_PLAN_BYTES + MAX_FRAME_BYTES;
+const MAX_WORKFLOW_REQUEST_BYTES: number = MAX_WORKFLOW_PLAN_BYTES + MAX_FRAME_BYTES;
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
@@ -183,7 +183,7 @@ class WorkflowMessageReader {
       throw new Error("workflow message too large");
     }
     this.#parts.push(part);
-    if (!last) {
+    if (last === false) {
       return undefined;
     }
     return JSON.parse(UTF8_DECODER.decode(concatBytes(this.#parts)));

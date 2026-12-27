@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { makeFolderSync, readTextSync, writeExecutableSync } from "../adapters/host-files/check-files.adapter.ts";
+import {
+  makeFolderSync,
+  readTextSync,
+  writeExecutableSync,
+} from "../adapters/host-files/check-files.adapter.ts";
 import { type ForgetScene, forgetScene, inFolder, lockOf, startCheck, until } from "./_check-run-scene.ts";
 import { readRecords } from "./check-host.adapter.ts";
 import { joinFinished } from "./check-join.adapter.ts";
@@ -13,7 +17,10 @@ const HARNESS = "antigravity";
 async function waiting(folder: string, scene: ForgetScene, name: string): Promise<Bun.Subprocess> {
   const stderr = `${folder}/${name}.log`;
   const caller = startCheck(folder, { ...scene, stderr });
-  const ready = await until(() => readTextSync(stderr)?.includes("Waiting for its result") === true, Date.now() + WAIT_MS);
+  const ready = await until(
+    () => readTextSync(stderr)?.includes("Waiting for its result") === true,
+    Date.now() + WAIT_MS,
+  );
   if (!ready) {
     caller.kill("SIGTERM");
     await caller.exited;
@@ -24,59 +31,65 @@ async function waiting(folder: string, scene: ForgetScene, name: string): Promis
 
 test(
   "a stopped waiter leaves the owner alone; an interrupted owner leaves a live waiter its own check",
-  () => inFolder("seatd-check-join-", async (folder) => {
-    const base = await forgetScene(folder, {
-      bun: process.execPath,
-      way: { deleteMs: 100, isHanging: false },
-      forgetMs: undefined,
-      bounds: { startMs: WAIT_MS, scenarioMs: 300 },
-    });
-    // Hold only the first version probe. The executable's identity and profile
-    // stay unchanged for the waiting callers and the later independent retry.
-    const scene = { ...base, bin: `${folder}/version-probe` };
-    makeFolderSync(scene.bin);
-    const started = `${folder}/probing`;
-    writeExecutableSync(`${scene.bin}/agy`, `#!/bin/sh
+  () =>
+    inFolder("seatd-check-join-", async (folder) => {
+      const base = await forgetScene(folder, {
+        bun: process.execPath,
+        way: { deleteMs: 100, isHanging: false },
+        forgetMs: undefined,
+        bounds: { startMs: WAIT_MS, scenarioMs: 300 },
+      });
+      // Hold only the first version probe. The executable's identity and profile
+      // stay unchanged for the waiting callers and the later independent retry.
+      const scene = { ...base, bin: `${folder}/version-probe` };
+      makeFolderSync(scene.bin);
+      const started = `${folder}/probing`;
+      writeExecutableSync(
+        `${scene.bin}/agy`,
+        `#!/bin/sh
 if [ "$1" = --version ] && mkdir "$HOME/probing" 2>/dev/null; then
   echo ready > "$HOME/probing/ready"
   exec sleep 120
 fi
 exec "${base.bin}/agy" "$@"
-`);
-    const owner = startCheck(folder, scene);
-    try {
-      expect(await until(() => readTextSync(`${started}/ready`) !== undefined, Date.now() + WAIT_MS)).toBe(true);
-      const lock = lockOf(scene);
-      const cancelled = await waiting(folder, scene, "withdraw");
-      cancelled.kill("SIGINT");
-      expect(await cancelled.exited).toBe(STOPPED);
-      expect(lockOf(scene)).toBe(lock);
-      expect(readRecords(scene.root, HARNESS)).toEqual([]);
+`,
+      );
+      const owner = startCheck(folder, scene);
+      try {
+        expect(await until(() => readTextSync(`${started}/ready`) !== undefined, Date.now() + WAIT_MS)).toBe(
+          true,
+        );
+        const lock = lockOf(scene);
+        const cancelled = await waiting(folder, scene, "withdraw");
+        cancelled.kill("SIGINT");
+        expect(await cancelled.exited).toBe(STOPPED);
+        expect(lockOf(scene)).toBe(lock);
+        expect(readRecords(scene.root, HARNESS)).toEqual([]);
 
-      const live = await waiting(folder, scene, "continue");
-      const concurrent = await waiting(folder, scene, "shared");
-      owner.kill("SIGTERM");
-      expect(await owner.exited).toBe(STOPPED);
-      expect(await live.exited).not.toBe(STOPPED);
-      expect(await concurrent.exited).toBe(await live.exited);
-      const records = readRecords(scene.root, HARNESS);
-      expect(records).toHaveLength(2);
-      expect(records[0]).toMatchObject({ outcome: "notRun", reason: "a stop signal ended the run" });
-      expect(records[0]?.conversation).toBeUndefined();
-      expect(records[1]?.conversation?.id).toBe(scene.id);
-      expect(records[1]?.reason).not.toBe(records[0]?.reason);
-
-      const retry = startCheck(folder, scene);
-      expect(await retry.exited).toBe(await live.exited);
-      expect(readRecords(scene.root, HARNESS)).toHaveLength(3);
-      expect(lockOf(scene)).toBeUndefined();
-    } finally {
-      if (owner.exitCode === null && owner.signalCode === null) {
+        const live = await waiting(folder, scene, "continue");
+        const concurrent = await waiting(folder, scene, "shared");
         owner.kill("SIGTERM");
-        await owner.exited;
+        expect(await owner.exited).toBe(STOPPED);
+        expect(await live.exited).not.toBe(STOPPED);
+        expect(await concurrent.exited).toBe(await live.exited);
+        const records = readRecords(scene.root, HARNESS);
+        expect(records).toHaveLength(2);
+        expect(records[0]).toMatchObject({ outcome: "notRun", reason: "a stop signal ended the run" });
+        expect(records[0]?.conversation).toBeUndefined();
+        expect(records[1]?.conversation?.id).toBe(scene.id);
+        expect(records[1]?.reason).not.toBe(records[0]?.reason);
+
+        const retry = startCheck(folder, scene);
+        expect(await retry.exited).toBe(await live.exited);
+        expect(readRecords(scene.root, HARNESS)).toHaveLength(records.length + 1);
+        expect(lockOf(scene)).toBeUndefined();
+      } finally {
+        if (owner.exitCode === null && owner.signalCode === null) {
+          owner.kill("SIGTERM");
+          await owner.exited;
+        }
       }
-    }
-  }),
+    }),
   TIMEOUT_MS,
 );
 

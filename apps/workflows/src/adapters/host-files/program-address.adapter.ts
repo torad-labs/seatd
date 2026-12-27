@@ -10,9 +10,9 @@ import {
 import { publish, verifyRoot } from "./workflow-files.adapter.ts";
 
 const files: AddressFiles = {
-  entry: (path) => lstatSync(path, { bigint: true, throwIfNoEntry: false }),
+  entry: (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false }),
   canonical: verifyRoot,
-  read: (path) => readFileSync(path, "utf8"),
+  read: (path: string) => readFileSync(path, "utf8"),
 };
 
 function announceAddress(root: string, path: string): Disposable {

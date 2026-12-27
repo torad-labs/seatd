@@ -1,18 +1,25 @@
 import { expect, test } from "bun:test";
+import type { Unit } from "./authoring.ts";
 import { compose, fragment } from "./fragments.ts";
 import { cap, cluster, on, program, type Source } from "./program.types.ts";
 import { clustersForAction, compileProgram, verifyReactions } from "./reactions.policy.ts";
 
-function stages() {
+const parsed = "Parsed";
+const saved = "Saved";
+const siblingActions = 4;
+const siblingTimeoutMs = 500;
+const pipelineTimeoutMs = 300;
+
+function stages(): { read: Unit; write: Unit } {
   const parser = cap.program("parser", {
     cmd: ["parse"],
     io: "jsonl",
-    actions: { run: { input: {}, outcomes: { Parsed: {} } } },
+    actions: { run: { input: {}, outcomes: { [parsed]: {} } } },
   });
   const writer = cap.program("writer", {
     cmd: ["write"],
     io: "jsonl",
-    actions: { run: { input: {}, outcomes: { Saved: {} } } },
+    actions: { run: { input: {}, outcomes: { [saved]: {} } } },
   });
   const read = cluster("read", {
     seats: { parser },
@@ -23,8 +30,8 @@ function stages() {
     seats: { writer },
     budget: { maxActions: 3, maxWallMs: 400 },
     rules: [
-      on({ id: "store", when: "Parsed" }, ({ request }) => request("writer.run", {})),
-      on({ id: "done", when: "Saved" }, ({ stop }) => stop("success")),
+      on({ id: "store", when: parsed }, ({ request }) => request("writer.run", {})),
+      on({ id: "done", when: saved }, ({ stop }) => stop("success")),
     ],
   });
   return { read, write };
@@ -35,8 +42,8 @@ test("sibling declarations have one deterministic root budget and separate membe
   const first = program({ name: "job", clusters: [read, write], rules: [] });
   const second = program({ name: "job", clusters: [write, read], rules: [] });
   const plan = compileProgram(first);
-  expect(plan.objective.contract?.limit).toBe(4);
-  expect(plan.objective.timeoutMs).toBe(500);
+  expect(plan.objective.contract?.limit).toBe(siblingActions);
+  expect(plan.objective.timeoutMs).toBe(siblingTimeoutMs);
   expect(compileProgram(second)).toEqual(plan);
   expect(clustersForAction(plan, "parser.run").map((unit) => unit.name)).toEqual(["read"]);
   expect(clustersForAction(plan, "writer.run").map((unit) => unit.name)).toEqual(["write"]);
@@ -55,12 +62,12 @@ test("a nested unit cannot mint budget, escape its parent or spend a sibling's a
   const scoped = compose("task", [fragment("stage", nested)], { terminals: ["stage"] });
   const plan = compileProgram(scoped);
   expect(plan.objective.contract?.limit).toBe(2);
-  expect(plan.objective.timeoutMs).toBe(300);
-  expect(clustersForAction(plan, "writer.run", "stage.store").map((item) => item.name)).toEqual([
+  expect(plan.objective.timeoutMs).toBe(pipelineTimeoutMs);
+  expect(clustersForAction(plan, "writer.run", "stage.store").map((unit) => unit.name)).toEqual([
     "pipeline",
     "write",
   ]);
-  expect(clustersForAction(plan, "outside", "stage.read").map((item) => item.name)).toEqual([
+  expect(clustersForAction(plan, "outside", "stage.read").map((unit) => unit.name)).toEqual([
     "pipeline",
     "read",
   ]);
@@ -69,12 +76,15 @@ test("a nested unit cannot mint budget, escape its parent or spend a sibling's a
     limit: 9,
     timeoutMs: 900,
     clusters:
-      scoped.clusters?.map((item) =>
-        item.name === "pipeline" ? { ...item, budget: { ...item.budget, maxActions: 1 } } : item,
-      ) ?? [],
+      scoped.clusters?.map((unit) => {
+        if (unit.name === "pipeline") {
+          return { ...unit, budget: { ...unit.budget, maxActions: 1 } };
+        }
+        return unit;
+      }) ?? [],
   };
   expect(() => compileProgram(narrow)).toThrow("CLUSTER_BUDGET: stage.store → writer.run exceeds pipeline");
-  const erased = { ...plan, clusters: plan.clusters?.filter((item) => item.name !== "pipeline") };
+  const erased = { ...plan, clusters: plan.clusters?.filter((unit) => unit.name !== "pipeline") };
   expect(() => verifyReactions(erased, plan.objective)).toThrow("changed");
 });
 

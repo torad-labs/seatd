@@ -5,11 +5,10 @@ import {
   declarations as metadata,
   union,
 } from "./declarations.policy.ts";
-import { scopedController, scopedReducer } from "./fragment-scope.policy.ts";
+import { positioned, scopedController, scopedReducer, terminates } from "./fragment-scope.policy.ts";
 import type {
   Capability,
   Controller,
-  ControllerIntent,
   Effect,
   Endpoint,
   Exit,
@@ -83,15 +82,6 @@ function local(part: Fragment, key: string): string {
   return qualify(part.instance, key);
 }
 
-function positioned<T extends Controller | Reducer>(declaration: T, build: () => T): T {
-  try {
-    return build();
-  } catch (error) {
-    const marker = Object.entries(declaration).find(([key]) => key.startsWith("__source_"))?.[1];
-    if (typeof marker !== "string" || !(error instanceof Error)) throw error;
-    throw new Error(marker + ": " + error.message, { cause: error });
-  }
-}
 function control(part: Fragment, rule: Controller): Controller {
   return positioned(rule, () =>
     scopedController(rule, {
@@ -207,26 +197,6 @@ function mergedCapabilities(parts: readonly Fragment[]): Pick<Source, "endpoint"
   return { ...(soleEndpoint !== undefined && { endpoint: soleEndpoint }), ...(caps.length > 0 && { caps }) };
 }
 
-function terminates(intent: ControllerIntent): boolean {
-  switch (intent.kind) {
-    case "stop":
-      return true;
-    case "match":
-      return intent.branches.some((branch) => terminates(branch.intent));
-    case "choose":
-      if ("options" in intent) {
-        return Object.values(intent.options).some(terminates);
-      }
-      return terminates(intent.yes) || terminates(intent.no);
-    case "awakeable":
-      return terminates(intent.onExpire);
-    case "request":
-      return intent.reply !== undefined && terminates(intent.reply.wake);
-    default:
-      return false;
-  }
-}
-
 function fragmentMetadata(parts: readonly Fragment[]): ReturnType<typeof metadata> {
   const sources = parts.map((part) => {
     const { policy } = part.source;
@@ -252,13 +222,14 @@ function fragmentMetadata(parts: readonly Fragment[]): ReturnType<typeof metadat
     ),
     (entry) => entry.name,
   );
+  const standalone = sources.filter((source) => !("spec" in source));
   const limit = agreement(
     "request limit",
-    sources.map((source) => ("spec" in source ? undefined : source.limit)),
+    standalone.map((source) => source.limit),
   );
   const timeoutMs = agreement(
     "timeout",
-    sources.map((source) => ("spec" in source ? undefined : source.timeoutMs)),
+    standalone.map((source) => source.timeoutMs),
   );
   return {
     ...metadata(sources),

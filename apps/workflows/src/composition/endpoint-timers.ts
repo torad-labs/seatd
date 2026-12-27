@@ -119,4 +119,11 @@ function startRenewal(
   }
 }
 
-export { scheduleDeadline, startRenewal };
+function activeDeadline(due: number, timeoutMs: number): number {
+  if (due === Number.MAX_SAFE_INTEGER) {
+    return Date.now() + timeoutMs;
+  }
+  return due;
+}
+
+export { activeDeadline, scheduleDeadline, startRenewal };

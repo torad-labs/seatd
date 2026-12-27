@@ -9,6 +9,10 @@ import { launch } from "./program.service.ts";
 import { replay } from "./reactions.policy.ts";
 import type { Cut, Input } from "./reactions.types.ts";
 
+const retryOutcome = "Retry";
+const measuredOutcome = "Measured";
+const publishedOutcome = "Published";
+const deniedOutcome = "Denied";
 const run = "sample";
 const started = 100;
 const innerMs = 5000;
@@ -18,10 +22,20 @@ const maxActions = 4;
 
 function planFor(inner: number, outer: number): ReactionPlan {
   const tool = cap.endpoint("tool", {
-    kind: "pipe-tool", mode: "exclusive",
+    kind: "pipe-tool",
+    mode: "exclusive",
     endpoint: {
-      template: { id: "tool", workspace: "isolated", cwd: "/tmp", argv: ["measure"], adapter: "jsonl", io: "jsonl" },
-      actions: ["measure"], catalog: { adapter: "seatd:jsonl", revision: "1" }, cleanupMs: innerMs,
+      template: {
+        id: "tool",
+        workspace: "isolated",
+        cwd: "/tmp",
+        argv: ["measure"],
+        adapter: "jsonl",
+        io: "jsonl",
+      },
+      actions: ["measure"],
+      catalog: { adapter: "seatd:jsonl", revision: "1" },
+      cleanupMs: innerMs,
     },
   });
   const caps = [tool];
@@ -30,18 +44,32 @@ function planFor(inner: number, outer: number): ReactionPlan {
     { name: "meter", ...members, budget: { maxActions: inner, timeoutMs: innerMs } },
     { name: "lab", ...members, children: ["meter"], budget: { maxActions: outer, timeoutMs: outerMs } },
   ];
-  return compileProgram(program({
-    name: "experiment", initial: {}, reducers: [], caps, clusters,
-    rules: [
-      on({ id: "begin", when: "program.started" }, ({ request }) => request("tool.measure", {})),
-      on({ id: "again", when: "Retry" }, ({ request }) => request("tool.measure", {})),
-      on({ id: "end", when: "Measured" }, ({ stop }) => stop("success")),
-    ],
-  }), {
-    caps, clusters, timeoutMs, action: "tool.measure",
-    contract: { scope: "trial", limit: maxActions, proof: "Measured",
-      effects: { "tool.measure": { input: {}, outcomes: { Retry: {}, Measured: {} } } } },
-  });
+  return compileProgram(
+    program({
+      name: "experiment",
+      initial: {},
+      reducers: [],
+      caps,
+      clusters,
+      rules: [
+        on({ id: "begin", when: "program.started" }, ({ request }) => request("tool.measure", {})),
+        on({ id: "again", when: retryOutcome }, ({ request }) => request("tool.measure", {})),
+        on({ id: "end", when: measuredOutcome }, ({ stop }) => stop("success")),
+      ],
+    }),
+    {
+      caps,
+      clusters,
+      timeoutMs,
+      action: "tool.measure",
+      contract: {
+        scope: "trial",
+        limit: maxActions,
+        proof: "Measured",
+        effects: { "tool.measure": { input: {}, outcomes: { [retryOutcome]: {}, [measuredOutcome]: {} } } },
+      },
+    },
+  );
 }
 
 function step(store: WorkflowStore, input: Input, at = started): Cut {
@@ -54,7 +82,10 @@ function step(store: WorkflowStore, input: Input, at = started): Cut {
   return next;
 }
 
-for (const [inner, outer] of [[1, 2], [2, 1]] as const) {
+for (const [inner, outer] of [
+  [1, 2],
+  [2, 1],
+] as const) {
   test(`each retry consumes every enclosing allowance (${inner}/${outer}) across reopen`, () => {
     using root = replayDirectory();
     const file = `${root.path}/journal.sqlite`;
@@ -63,7 +94,8 @@ for (const [inner, outer] of [[1, 2], [2, 1]] as const) {
       using db = new WorkflowStore(file);
       reactions(db).admit(admission, started);
       expect(step(db, { kind: "reduce" })).toMatchObject({
-        deadline: started + innerMs, clusterActions: { lab: 1, meter: 1 },
+        deadline: started + innerMs,
+        clusterActions: { lab: 1, meter: 1 },
       });
       const { request } = step(db, { kind: "dispatch", binding: admission.binding });
       if (!request) {
@@ -76,7 +108,9 @@ for (const [inner, outer] of [[1, 2], [2, 1]] as const) {
     using db = new WorkflowStore(file);
     const closed = step(db, { kind: "reduce" });
     expect(closed).toMatchObject({
-      disposition: "exhausted", clusterActions: { lab: 1, meter: 1 }, deadline: started + timeoutMs,
+      disposition: "exhausted",
+      clusterActions: { lab: 1, meter: 1 },
+      deadline: started + timeoutMs,
     });
     expect(closed.request).toBeUndefined();
     expect(replay(reactions(db).history(run))).toEqual(closed);
@@ -91,7 +125,11 @@ test("an old committed outbox keeps its debit and start time when the journal is
   const first = step(db, { kind: "reduce" });
   const { clusterActions: _charges, clusterStartedAt: _at, runDeadline: _root, ...original } = first;
   const oldCut = JSON.stringify({ ...original, deadline: started + timeoutMs });
-  db.db.run("UPDATE reaction_runs SET snapshot=?, deadline=? WHERE run=?", [oldCut, started + timeoutMs, run]);
+  db.db.run("UPDATE reaction_runs SET snapshot=?, deadline=? WHERE run=?", [
+    oldCut,
+    started + timeoutMs,
+    run,
+  ]);
   db.db.run("UPDATE reaction_entries SET entry=json_set(entry,'$.cut',json(?)) WHERE run=?", [oldCut, run]);
   db.db.run("DROP TABLE reaction_cluster_prefix");
   const sent = step(db, { kind: "dispatch", binding: admission.binding });
@@ -100,7 +138,10 @@ test("an old committed outbox keeps its debit and start time when the journal is
   if (!sent.request) {
     throw new Error("Missing original request");
   }
-  step(db, { kind: "receipt", receipt: { request: sent.request, application: "first", outcome: "Retry", fields: {} } });
+  step(db, {
+    kind: "receipt",
+    receipt: { request: sent.request, application: "first", outcome: "Retry", fields: {} },
+  });
   const end = step(db, { kind: "reduce" });
   expect(end.disposition).toBe("exhausted");
   expect(replay(journal.history(run))).toEqual(end);
@@ -125,24 +166,44 @@ test("nested deadlines use admission time and a late proof cannot win", () => {
 });
 
 test("contracted refusal follows its declared branch without dispatch or application evidence", () => {
-  const plan = compileProgram(program({
-    name: "publication", initial: {}, reducers: [],
-    rules: [
-      on({ id: "begin", when: "program.started" }, ({ request }) => request("publish", {})),
-      on({ id: "finished", when: "Published" }, ({ stop }) => stop("success")),
-      on({ id: "refused", when: "Denied" }, ({ stop }) => stop("failure")),
-    ],
-  }), {
-    action: "publish", timeoutMs, routes: [{ action: "publish", forbid: true, refusal: "Denied" }],
-    contract: { scope: "trial", limit: maxActions, proof: "Published",
-      effects: { publish: { input: {}, outcomes: { Published: {}, Denied: { reason: "string", action: "string" } } } } },
-  });
+  const plan = compileProgram(
+    program({
+      name: "publication",
+      initial: {},
+      reducers: [],
+      rules: [
+        on({ id: "begin", when: "program.started" }, ({ request }) => request("publish", {})),
+        on({ id: "finished", when: publishedOutcome }, ({ stop }) => stop("success")),
+        on({ id: "refused", when: deniedOutcome }, ({ stop }) => stop("failure")),
+      ],
+    }),
+    {
+      action: "publish",
+      timeoutMs,
+      routes: [{ action: "publish", forbid: true, refusal: "Denied" }],
+      contract: {
+        scope: "trial",
+        limit: maxActions,
+        proof: "Published",
+        effects: {
+          publish: {
+            input: {},
+            outcomes: { [publishedOutcome]: {}, [deniedOutcome]: { reason: "string", action: "string" } },
+          },
+        },
+      },
+    },
+  );
   using store = new WorkflowStore(":memory:");
   const journal = reactions(store);
   journal.admit(launch({ plan, run, input: "sample" }, "reader"), started);
   const refused = step(store, { kind: "reduce" });
-  expect(refused).toMatchObject({ phase: "answered", remaining: maxActions - 1, event: "Denied",
-    eventPayload: { action: "publish", reason: "forbidden" } });
+  expect(refused).toMatchObject({
+    phase: "answered",
+    remaining: maxActions - 1,
+    event: "Denied",
+    eventPayload: { action: "publish", reason: "forbidden" },
+  });
   expect(refused.request).toBeUndefined();
   expect(refused.receipt).toBeUndefined();
   expect(step(store, { kind: "reduce" }).disposition).toBe("failure");

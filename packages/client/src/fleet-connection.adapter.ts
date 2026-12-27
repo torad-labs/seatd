@@ -2,7 +2,11 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
-import { type AddressFiles, resolveDaemonSocket, socketPathIn } from "./daemon-address.adapter.ts";
+import {
+  type AddressFiles,
+  socketPathIn as defaultSocket,
+  resolveDaemonSocket,
+} from "./daemon-address.adapter.ts";
 import { chooseTokenSource, type TokenSource } from "./fleet-root.policy.ts";
 import { fileErrorCause, isMissingFile, placeRoot } from "./root-finder.ts";
 import { createSeatdClient, HANDSHAKE_TIMEOUT_MS, type SeatdClient } from "./seatd-client.ts";
@@ -73,10 +77,14 @@ async function connectToDaemon(input: {
   if (token === undefined) {
     return err({ kind: "noToken", tokenPath: missingTokenPath(source, root) });
   }
-  let socketPath = input.socketPath;
+  let { socketPath } = input;
   if (socketPath === undefined) {
     try {
-      socketPath = input.addressFiles ? resolveDaemonSocket(root, input.addressFiles) : socketPathIn(root);
+      if (input.addressFiles) {
+        socketPath = resolveDaemonSocket(root, input.addressFiles);
+      } else {
+        socketPath = socketPathIn(root);
+      }
     } catch (error) {
       return err({ kind: "client", failure: { kind: "transport", reason: fileErrorCause(error) } });
     }
@@ -96,6 +104,10 @@ async function connectToDaemon(input: {
     return ok(connected.value);
   }
   return err({ kind: "client", failure: connected.error });
+}
+
+function socketPathIn(root: string): string {
+  return defaultSocket(root);
 }
 
 export { connectToDaemon, readToken, socketPathIn };

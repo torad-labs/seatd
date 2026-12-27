@@ -4,11 +4,11 @@ import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lowerSource } from "./lowering.adapter.ts";
 import { type CheckObjective, compileProgram, type ProgramPlan, type Source } from "./reactions.policy.ts";
 import { isRecord } from "./schema.policy.ts";
+import { errorLocation, extractLocations } from "./source-locations.adapter.ts";
 
 const BUN_MODE = "BUN_BE_BUN";
 const SDK = "@seatd/workflow";
 const MODULE_NAME = /^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/u;
-const ERROR_SEPARATOR = /[^\w.-]+/u;
 const TYPESCRIPT = /\.tsx?$/u;
 const ALL_IMPORTS = /.*/u;
 const RUNTIME_IMPORT = /\b(?:import|require|__require)\s*\(/u;
@@ -130,7 +130,7 @@ async function projectOf(
   for (const [name, source] of Object.entries(embedded)) {
     files[`${home}${name}`] = source;
   }
-  const locations = new Map<string, string>([["@tag", "__source_" + crypto.randomUUID()]]);
+  const locations = new Map<string, string>([["@tag", `__source_${crypto.randomUUID()}`]]);
   const library = sourceLibrary({ dir, files, paths, sources });
   const project: Project = { dir, file, files, paths, helpers, library, locations, sources };
   for (const [target, text] of sources) {
@@ -247,26 +247,7 @@ async function constructSource(project: Project): Promise<unknown> {
     await Bun.write(Bun.stdout, JSON.stringify(plan));`,
   );
   const raw = construct(program, project.dir);
-  const tag = project.locations.get("@tag");
-  if (tag && isRecord(raw)) {
-    for (const name of ["rules", "reducers", "specs"]) {
-      const rows = raw[name];
-      if (!Array.isArray(rows)) continue;
-      for (const row of rows) {
-        if (!isRecord(row)) continue;
-        const location = row[tag];
-        if (typeof location !== "string") continue;
-        const identity = name === "specs" ? row.name : row.id;
-        if (typeof identity === "string") project.locations.set("@" + identity, location);
-        if (name === "rules" && typeof row.when === "string")
-          project.locations.set("@event:" + row.when, location);
-      }
-    }
-    return JSON.parse(
-      JSON.stringify(raw, (key: string, value: unknown) => (key === tag ? undefined : value)),
-    );
-  }
-  return raw;
+  return extractLocations(raw, project.locations);
 }
 
 interface BuildProgramOptions {
@@ -296,19 +277,7 @@ export async function buildProgram(
     if (!(error instanceof Error)) {
       throw error;
     }
-    const tokens = error.message.split(ERROR_SEPARATOR);
-    const location =
-      tokens.map((key) => project.locations.get("@" + key)).find(Boolean) ??
-      tokens
-        .toReversed()
-        .map((key) => project.locations.get("@event:" + key))
-        .find(Boolean) ??
-      tokens
-        .toReversed()
-        .map((key) => key && project.locations.get(key))
-        .find(Boolean) ??
-      project.locations.get("") ??
-      `${path}:1:1`;
+    const location = errorLocation(error, project.locations, path);
     throw new Error(`${location}: ${error.message}`, { cause: error });
   }
 }

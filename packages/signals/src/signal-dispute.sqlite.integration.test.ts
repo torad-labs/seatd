@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { ingest, read, receipt, rule, subscription } from "./_signal-credit.ts";
 import { MemorySignalStore } from "./signal-store.memory.ts";
 import { SqliteSignalStore } from "./signal-store.sqlite.ts";
-import type { SignalStore } from "./signals.types.ts";
+import type { ReactionTapDelta, SignalChange, SignalStore } from "./signals.types.ts";
 
 const third = 3;
 const fourth = 4;
-const conflict = {
+const conflict: ReactionTapDelta = {
   ...receipt(2, {}, []),
   fields: {
     "input.kind": "receipt",
@@ -21,28 +21,37 @@ const conflict = {
   affectedLabels: [rule.label],
 };
 
-function withdraw(store: SignalStore): void {
+const expected: readonly { kind: string; sign: number; reason?: string }[] = [
+  { kind: "allocation", sign: -1 },
+  { kind: "label", sign: -1 },
+  { kind: "exclusion", sign: 1, reason: "disputed" },
+];
+
+interface Withdrawal {
+  primary: readonly SignalChange[];
+  mirror: readonly SignalChange[];
+  cursor: ReturnType<SignalStore["cursor"]>;
+}
+
+function withdraw(store: SignalStore): Withdrawal {
   const peer = { ...subscription, subscriber: "mirror" };
   store.register(peer);
   store.ingestPage(peer, { acknowledged: 0, head: 1, through: 1, deltas: [receipt(1, {})] });
   const before = read(store);
   const mirror = store.page({ ...peer, after: 0, limit: 32 });
   ingest(store, conflict, { ...conflict, cursor: third }, receipt(fourth, {}));
-  const expected = [
-    { kind: "allocation", sign: -1 },
-    { kind: "label", sign: -1 },
-    { kind: "exclusion", sign: 1, reason: "disputed" },
-  ];
-  expect(read(store, before.through).changes).toMatchObject(expected);
-  expect(store.page({ ...peer, after: mirror.through, limit: 32 }).changes).toMatchObject(expected);
-  expect(store.cursor(peer)).toBe(1);
+  return {
+    primary: read(store, before.through).changes,
+    mirror: store.page({ ...peer, after: mirror.through, limit: 32 }).changes,
+    cursor: store.cursor(peer),
+  };
 }
 
 test("a practice correction withdraws each active projection once without advancing its feed", () => {
   const store = new MemorySignalStore();
   store.register(subscription);
   ingest(store, receipt(1, {}));
-  withdraw(store);
+  expect(withdraw(store)).toMatchObject({ primary: expected, mirror: expected, cursor: 1 });
 });
 
 test("a counter-report seen first prevents credit and survives replay", () => {
@@ -75,7 +84,7 @@ test("a reopened subscriber persists exactly one withdrawal per view across repl
     let after = 0;
     {
       using store = new SqliteSignalStore(path);
-      withdraw(store);
+      expect(withdraw(store)).toMatchObject({ primary: expected, mirror: expected, cursor: 1 });
       after = read(store).through;
     }
     using reopened = new SqliteSignalStore(path);

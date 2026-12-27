@@ -65,12 +65,7 @@ async function recoverDrainingLeases(
   options: { isRestoring: boolean; cut: Cut | undefined; signal: AbortSignal },
 ): Promise<void> {
   const { isRestoring, cut, signal } = options;
-  if (
-    isRestoring &&
-    row.leaseBindings &&
-    row.fault === undefined &&
-    cut?.cleanup === "pending"
-  ) {
+  if (isRestoring && row.leaseBindings && row.fault === undefined && cut?.cleanup === "pending") {
     const limit = { signal, deadline: Date.now() + cleanupBudgetFor(row) };
     // Release follows the last receipt, even when the stack started empty.
     const isRetiring = !cut.finalizers?.some((entry) => entry.status === "draining");

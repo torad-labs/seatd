@@ -50,7 +50,7 @@ interface Graph {
 }
 interface Position {
   readonly event: string;
-  readonly states: readonly { state: string; opaque: boolean }[];
+  readonly states: readonly { state: string; isOpaque: boolean }[];
   readonly path: readonly string[];
   readonly history: ReadonlyMap<string, readonly string[]>;
 }
@@ -60,52 +60,104 @@ interface Reachability {
   readonly predecessors: Map<string, Set<string>>;
 }
 const maxPositions = 16_384;
+type Step = Position & { successors: readonly string[] };
+
+function link(graph: Reachability, from: string, to: string): void {
+  const prior = graph.predecessors.get(to) ?? new Set<string>();
+  prior.add(from);
+  graph.predecessors.set(to, prior);
+}
+
+function recordTransition(
+  monitor: SpecMonitor,
+  graph: Reachability,
+  node: Step,
+  { state, target }: { state: string; target: string },
+): readonly string[] {
+  const reached = JSON.stringify([node.event, state, target]);
+  link(graph, JSON.stringify([node.event, state]), reached);
+  if (monitor.states[target]?.kind === "cold") {
+    graph.cold.add(reached);
+  }
+  let path = node.history.get(state) ?? [state];
+  if (state !== target) {
+    path = [...path, node.event, target];
+  }
+  if ((state !== target || node.event === "program.started") && !graph.entries.has(reached)) {
+    graph.entries.set(reached, path);
+  }
+  for (const event of node.successors) {
+    link(graph, reached, JSON.stringify([event, target]));
+  }
+  return path;
+}
+
 function follow(
   monitor: SpecMonitor,
-  node: Position & { successors: readonly string[] },
+  node: Step,
   facts: ReadonlyMap<string, boolean>,
   graph: Reachability,
 ): Position {
   const history = new Map<string, readonly string[]>();
   const next = new Map<string, boolean>();
-  for (const { state, opaque } of node.states) {
-    const trace = node.history.get(state) ?? [state];
+  for (const { state, isOpaque } of node.states) {
     for (const transition of possible(monitor, state, { event: node.event, facts })) {
       const target = transition.state;
-      const from = JSON.stringify([node.event, state]);
-      const reached = JSON.stringify([node.event, state, target]);
-      const prior = graph.predecessors.get(reached) ?? new Set<string>();
-      prior.add(from);
-      graph.predecessors.set(reached, prior);
-      if (monitor.states[target]?.kind === "cold") graph.cold.add(reached);
-      const path = state === target ? trace : [...trace, node.event, target];
-      if ((state !== target || node.event === "program.started") && !graph.entries.has(reached))
-        graph.entries.set(reached, path);
-      for (const event of node.successors) {
-        const next = JSON.stringify([event, target]);
-        const previous = graph.predecessors.get(next) ?? new Set<string>();
-        previous.add(reached);
-        graph.predecessors.set(next, previous);
+      const path = recordTransition(monitor, graph, node, { state, target });
+      if (!history.has(target)) {
+        history.set(target, path);
       }
-      if (!history.has(target)) history.set(target, path);
-      next.set(target, (next.get(target) ?? true) && (opaque || transition.opaque));
+      next.set(target, (next.get(target) ?? true) && (isOpaque || transition.isOpaque));
     }
   }
   const states = [...next]
     .toSorted(([a], [b]) => compareText(a, b))
-    .map(([state, opaque]) => ({ state, opaque }));
+    .map(([state, isOpaque]) => ({ state, isOpaque }));
   return { ...node, states, history };
 }
 
 function hotTrap(monitor: SpecMonitor, graph: Reachability): void {
   const { cold } = graph;
   for (const target of cold) {
-    for (const before of graph.predecessors.get(target) ?? []) cold.add(before);
+    for (const before of graph.predecessors.get(target) ?? []) {
+      cold.add(before);
+    }
   }
   for (const [state, path] of graph.entries) {
-    if (!cold.has(state))
-      throw new Error("HOT_TRAP: " + monitor.name + ": " + path.join(" → ") + " → no produced path to cold");
+    if (!cold.has(state)) {
+      throw new Error(`HOT_TRAP: ${monitor.name}: ${path.join(" → ")} → no produced path to cold`);
+    }
   }
+}
+
+function expand(
+  monitor: SpecMonitor,
+  graph: Graph,
+  node: Position,
+  { reach, queue }: { reach: Reachability; queue: Position[] },
+): string | undefined {
+  let failure: string | undefined;
+  const rule = graph.controllers[node.event];
+  if (!rule) {
+    return;
+  }
+  for (const { exit, facts } of paths(rule.intent, graph.events.get(node.event) ?? {})) {
+    const events = [...nextEventsFromExit(exit, graph.outcomesByAction)];
+    if (node.event === "program.started" && exit.kind !== "stop") {
+      events.push(...graph.roots.slice(1));
+    }
+    const after = follow(monitor, { ...node, successors: events }, facts, reach);
+    if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
+      const issue = unsafeSuccess(monitor, after.states);
+      if (issue !== undefined) {
+        failure ??= `UNSEALED_CUT: ${node.path.join(" → ")} → stop(${exit.disposition}) while monitor ${monitor.name} is ${issue}`;
+      }
+    }
+    for (const event of events) {
+      queue.push({ ...after, event, path: [...node.path, event] });
+    }
+  }
+  return failure;
 }
 
 /** Synchronize the controller and observer: a producer on another branch or before entry cannot cool a hot state. */
@@ -116,7 +168,7 @@ function checkMonitor(monitor: SpecMonitor, graph: Graph): void {
   const queue: Position[] = [
     {
       event: "program.started",
-      states: [{ state: initial, opaque: false }],
+      states: [{ state: initial, isOpaque: false }],
       path: ["program.started"],
       history,
     },
@@ -125,39 +177,25 @@ function checkMonitor(monitor: SpecMonitor, graph: Graph): void {
   let failure: string | undefined;
   for (const node of queue) {
     const key = JSON.stringify([node.event, node.states]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (seen.size > maxPositions) throw new Error("MONITOR_UNKNOWN: " + monitor.name + " → " + node.event);
-    const rule = graph.controllers[node.event];
-    if (!rule) continue;
-    for (const { exit, facts } of paths(rule.intent, graph.events.get(node.event) ?? {})) {
-      const events = [...nextEventsFromExit(exit, graph.outcomesByAction)];
-      if (node.event === "program.started" && exit.kind !== "stop") events.push(...graph.roots.slice(1));
-      const after = follow(monitor, { ...node, successors: events }, facts, reach);
-      if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
-        const issue = unsafeSuccess(monitor, after.states);
-        if (issue)
-          failure ??=
-            "UNSEALED_CUT: " +
-            node.path.join(" → ") +
-            " → stop(" +
-            exit.disposition +
-            ") while monitor " +
-            monitor.name +
-            " is " +
-            issue;
+    if (!seen.has(key)) {
+      seen.add(key);
+      if (seen.size > maxPositions) {
+        throw new Error(`MONITOR_UNKNOWN: ${monitor.name} → ${node.event}`);
       }
-      for (const event of events) {
-        queue.push({ ...after, event, path: [...node.path, event] });
-      }
+      const issue = expand(monitor, graph, node, { reach, queue });
+      failure ??= issue;
     }
   }
   hotTrap(monitor, reach);
-  if (failure) throw new Error(failure);
+  if (failure !== undefined) {
+    throw new Error(failure);
+  }
 }
 
 function checkUnsealedCut(monitors: readonly SpecMonitor[], graph: Graph): void {
-  for (const monitor of monitors) checkMonitor(monitor, graph);
+  for (const monitor of monitors) {
+    checkMonitor(monitor, graph);
+  }
 }
 
 export { checkUnsealedCut, compareText };

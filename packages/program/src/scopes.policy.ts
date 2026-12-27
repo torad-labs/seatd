@@ -99,6 +99,17 @@ function validateScopes(scopes: readonly ScopeSpec[] | undefined, events: Readon
   return [...byId.values()];
 }
 
+function checkMembership(cluster: ClusterSpec): void {
+  for (const keys of [cluster.children, cluster.ruleIds]) {
+    if (
+      keys !== undefined &&
+      (!(Array.isArray(keys) && keys.every(named)) || new Set(keys).size !== keys.length)
+    ) {
+      throw new Error(`${cluster.name}: invalid cluster membership`);
+    }
+  }
+}
+
 function checkCluster(cluster: ClusterSpec, capIds: ReadonlySet<string>): void {
   const { budget, caps, wires, drainOrder } = cluster;
   if (
@@ -109,13 +120,7 @@ function checkCluster(cluster: ClusterSpec, capIds: ReadonlySet<string>): void {
   ) {
     throw new Error(`${cluster.name}: expected positive cluster budget`);
   }
-  for (const keys of [cluster.children, cluster.ruleIds]) {
-    if (
-      keys !== undefined &&
-      (!Array.isArray(keys) || !keys.every(named) || new Set(keys).size !== keys.length)
-    )
-      throw new Error(cluster.name + ": invalid cluster membership");
-  }
+  checkMembership(cluster);
   const members = new Set(caps);
   for (const id of caps) {
     if (!capIds.has(id)) {
@@ -152,23 +157,37 @@ function validateClusters(
     names.add(cluster.name);
     checkCluster(cluster, capIds);
   }
+  checkNesting(clusters, names);
+}
+
+function checkChildren(unit: ClusterSpec, clusters: readonly ClusterSpec[]): void {
+  for (const id of unit.children ?? []) {
+    const child = clusters.find((candidate) => candidate.name === id);
+    if (
+      !child ||
+      child.caps.some((cap) => !unit.caps.includes(cap)) ||
+      child.ruleIds?.some((rule) => !unit.ruleIds?.includes(rule))
+    ) {
+      throw new Error(`${unit.name}: invalid nested cluster ${id}`);
+    }
+  }
+}
+
+function checkNesting(clusters: readonly ClusterSpec[], names: ReadonlySet<string>): void {
   const pending = new Set(names);
-  while (pending.size) {
+  while (pending.size > 0) {
     const before = pending.size;
     for (const unit of clusters) {
-      if (!pending.has(unit.name)) continue;
-      for (const id of unit.children ?? []) {
-        const child = clusters.find((candidate) => candidate.name === id);
-        if (
-          !child ||
-          child.caps.some((cap) => !unit.caps.includes(cap)) ||
-          child.ruleIds?.some((rule) => !unit.ruleIds?.includes(rule))
-        )
-          throw new Error(unit.name + ": invalid nested cluster " + id);
+      if (pending.has(unit.name)) {
+        checkChildren(unit, clusters);
+        if (!unit.children?.some((id) => pending.has(id))) {
+          pending.delete(unit.name);
+        }
       }
-      if (!unit.children?.some((id) => pending.has(id))) pending.delete(unit.name);
     }
-    if (before === pending.size) throw new Error("Cyclic nested clusters: " + [...pending].join(", "));
+    if (before === pending.size) {
+      throw new Error(`Cyclic nested clusters: ${[...pending].join(", ")}`);
+    }
   }
 }
 

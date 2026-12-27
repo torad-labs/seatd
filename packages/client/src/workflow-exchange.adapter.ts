@@ -1,9 +1,6 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { FRAME_HEADER_BYTES,MAX_FRAME_BYTES,PROGRAM_PREFACE } from "@seatd/protocol/limits";
-import type {
-  WorkflowCallOptions,
-  WorkflowClientErrorCode,
-} from "./workflow-client.types.ts";
+import { FRAME_HEADER_BYTES, MAX_FRAME_BYTES, PROGRAM_PREFACE } from "@seatd/protocol/limits";
+import type { WorkflowCallOptions, WorkflowClientErrorCode } from "./workflow-client.types.ts";
 import { encodeWorkflowMessage, WorkflowMessageReader } from "./workflow-frames.policy.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -79,7 +76,9 @@ function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
         state.fail(new WorkflowClientError("protocol", reasonOf(error)));
       }
     },
-    end():void {state.fail(state.disconnected);},
+    end(): void {
+      state.fail(state.disconnected);
+    },
     close(): void {
       state.fail(state.disconnected);
     },
@@ -135,15 +134,15 @@ async function exchangeWorkflowFrame(
     socket?.terminate();
   }, timeoutMs);
   try {
-    const pending=programRequest(transport,request);
-    const prefaceBytes=Number(transport==="mux");
-    let reason="workflow service disconnected";
-    if(pending.byteLength>MAX_FRAME_BYTES+FRAME_HEADER_BYTES+prefaceBytes){
-      reason+="; check that the daemon supports multi-frame requests and inspect the run before retrying";
+    const pending = programRequest(transport, request);
+    const prefaceBytes = Number(transport === "mux");
+    let reason = "workflow service disconnected";
+    if (pending.byteLength > MAX_FRAME_BYTES + FRAME_HEADER_BYTES + prefaceBytes) {
+      reason += "; check that the daemon supports multi-frame requests and inspect the run before retrying";
     }
     const state: ExchangeState = {
       pending,
-      disconnected:new WorkflowClientError("disconnected",reason),
+      disconnected: new WorkflowClientError("disconnected", reason),
       reader: new WorkflowMessageReader(),
       fail,
       succeed,

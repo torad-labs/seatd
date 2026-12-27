@@ -30,7 +30,9 @@ const SCHEMA = `
 export function initializeJournal(db: Database): void {
   db.transaction(() => {
     db.run(SCHEMA);
-    if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reaction_cluster_prefix'").get()) {
+    if (
+      !db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reaction_cluster_prefix'").get()
+    ) {
       db.run(`CREATE TABLE reaction_cluster_prefix(run TEXT PRIMARY KEY, through INTEGER NOT NULL);
         INSERT INTO reaction_cluster_prefix SELECT run,revision FROM reaction_runs
         WHERE json_array_length(admission,'$.plan.clusters') > 0;`);

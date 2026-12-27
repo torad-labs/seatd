@@ -17,9 +17,9 @@ interface Entry {
 
 /** Host-files adapters supply lstat: following a symlink or rounding a device/inode loses the binding. */
 interface AddressFiles {
-  readonly entry: (path: string) => Entry | undefined;
-  readonly canonical: (path: string) => string;
-  readonly read: (path: string) => string;
+  entry(path: string): Entry | undefined;
+  canonical(path: string): string;
+  read(path: string): string;
 }
 
 function privateEntry(entry: Entry): boolean {
@@ -29,7 +29,7 @@ function privateEntry(entry: Entry): boolean {
 
 function socketIdentity(files: AddressFiles, path: string): string {
   const socket = files.entry(path);
-  if (!socket?.isSocket() || !privateEntry(socket)) {
+  if (!(socket?.isSocket() === true && privateEntry(socket))) {
     throw new Error("Expected a private program socket owned by this user");
   }
   return `${socket.dev}:${socket.ino}`;
@@ -44,7 +44,7 @@ function recordAt(files: AddressFiles, file: string): boolean {
   if (!stat) {
     return false;
   }
-  if (!stat.isFile() || !privateEntry(stat) || stat.nlink !== 1n || stat.size > MAX_RECORD) {
+  if (!(stat.isFile() && privateEntry(stat)) || stat.nlink !== 1n || stat.size > MAX_RECORD) {
     throw new Error("Unsafe program socket record; check the owner and permissions of the daemon root");
   }
   return true;
@@ -62,15 +62,15 @@ function resolveDaemonSocket(root: string, files: AddressFiles): string {
     return socketPathIn(root);
   }
   const directory = files.entry(files.canonical(root));
-  if (!directory?.isDirectory() || !privateEntry(directory)) {
+  if (!(directory?.isDirectory() === true && privateEntry(directory))) {
     throw new Error("The daemon root must be a private directory owned by this user");
   }
   let record: unknown;
   const bytes = files.read(file);
   try {
     record = JSON.parse(bytes);
-  } catch {
-    throw new Error("Invalid program socket record; check the daemon root");
+  } catch (cause) {
+    throw new Error("Invalid program socket record; check the daemon root", { cause });
   }
   if (
     record === null ||

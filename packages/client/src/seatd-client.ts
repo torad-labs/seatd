@@ -42,14 +42,14 @@ function clientOver(
   const { lifetime } = options;
   const programs = connectWorkflows(
     options.socketPath,
-    { token: options.token,...(options.role!==undefined && {role:options.role}) },
+    { token: options.token, ...(options.role !== undefined && { role: options.role }) },
     { signal: lifetime.signal },
   );
   return {
     programs,
     runProgram: programs.run,
     listPrograms: programs.list,
-    inspectProgram:programs.inspect,
+    inspectProgram: programs.inspect,
     stopProgram: programs.cancel,
     replayProgram: programs.replay,
     programMenu: programs.menu,

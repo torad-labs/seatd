@@ -9,60 +9,18 @@ import {
 import { readWaitForResult } from "@seatd/protocol/verb-channels";
 import type { StreamCapability } from "@seatd/workflow/capabilities";
 import { withDaemon } from "./daemon-connection.adapter.ts";
-import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import { checkTime } from "./endpoint-wait.adapter.ts";
+import type {
+  ObserveStreamOptions,
+  StreamCursorRecord,
+  StreamObservation,
+  StreamPollBatch,
+} from "./stream-observer.types.ts";
 
 const PROCESS_POLL_MS = 250;
 const EVENT_POLL_MS = 500;
 const EVENT_DRAIN_MS = 10;
 const DEFAULT_MAX_EVENTS = 16;
-
-interface StreamCursorRecord {
-  readonly run: string;
-  readonly capId: string;
-  readonly source: string;
-  readonly watch?: string;
-  readonly cursor: number;
-}
-
-interface StreamCursorStore {
-  readStreamCursor(run: string, capId: string): StreamCursorRecord | undefined;
-  saveStreamCursor(record: StreamCursorRecord): void;
-}
-
-type StreamObservation =
-  | {
-      readonly kind: "event";
-      readonly capId: string;
-      readonly source: string;
-      readonly cursor: number;
-      readonly watch?: string;
-      readonly eventKind: string;
-      readonly payload: JsonObject;
-    }
-  | {
-      readonly kind: "gap";
-      readonly capId: string;
-      readonly source: string;
-      readonly fromCursor: number;
-      readonly toCursor: number;
-      readonly reason: string;
-    };
-
-interface StreamPollBatch {
-  readonly observations: readonly StreamObservation[];
-  readonly cursorUpdate?: StreamCursorRecord;
-}
-
-interface ObserveStreamOptions {
-  readonly run: string;
-  readonly capability: StreamCapability;
-  readonly store: StreamCursorStore;
-  readonly limit: Limit;
-  readonly rootPid?: number;
-  readonly maxEvents?: number;
-  /** When false, returns `cursorUpdate` for atomic commit with journal observations instead of saving immediately. */
-  readonly shouldAutoSaveCursor?: boolean;
-}
 
 function processPayloadOf(entry: ToldProcess): JsonObject {
   if (entry.kind === "exited") {
@@ -79,10 +37,6 @@ function processPayloadOf(entry: ToldProcess): JsonObject {
     command: entry.command,
     workDir: entry.workDir,
   };
-}
-
-function clientEventPayloadOf(event: ClientEvent): JsonObject {
-  return { event: event.kind, seat: event.seat };
 }
 
 function makeGap(
@@ -176,23 +130,44 @@ async function pollChannels(root: string, options: ObserveStreamOptions): Promis
   const { id: capId, source } = capability;
   let cursor = store.readStreamCursor(run, capId)?.cursor ?? 0;
   const observations: StreamObservation[] = [];
-  await withDaemon(root, async (client) => {
-    for (const channel of capability.events) {
-      checkTime(limit);
-      const reply = await client.call("waitFor", { args: { channel, timeoutMs: 0 }, read: readWaitForResult });
-      if (!reply.ok) {
-        observations.push(makeGap(capability, cursor, cursor, "Channel unavailable: " + reply.error.kind));
-        break;
+  await withDaemon(
+    root,
+    async (client) => {
+      const channels = capability.events.values();
+      async function pollNext(): Promise<void> {
+        const next = channels.next();
+        if (next.done) {
+          return;
+        }
+        const channel = next.value;
+        checkTime(limit);
+        const reply = await client.call("waitFor", {
+          args: { channel, timeoutMs: 0 },
+          read: readWaitForResult,
+        });
+        if (!reply.ok) {
+          observations.push(makeGap(capability, cursor, cursor, `Channel unavailable: ${reply.error.kind}`));
+          return;
+        }
+        if (reply.value.isSignaled && reply.value.channel === channel) {
+          cursor += 1;
+          observations.push({
+            kind: "event",
+            capId,
+            source,
+            cursor,
+            eventKind: channel,
+            payload: { channel },
+          });
+        }
+        if (observations.length < maxEvents) {
+          await pollNext();
+        }
       }
-      if (reply.value.isSignaled && reply.value.channel === channel) {
-        cursor += 1;
-        observations.push({ kind: "event", capId, source, cursor, eventKind: channel, payload: { channel } });
-      }
-      if (observations.length >= maxEvents) {
-        break;
-      }
-    }
-  }, limit);
+      await pollNext();
+    },
+    limit,
+  );
   const cursorUpdate = { run, capId, source, cursor };
   if (options.shouldAutoSaveCursor !== false) {
     store.saveStreamCursor(cursorUpdate);
@@ -237,7 +212,7 @@ async function collectDaemonEvents(options: {
       source: capability.source,
       cursor: updated,
       eventKind: nextEvent.value.kind,
-      payload: clientEventPayloadOf(nextEvent.value),
+      payload: { event: nextEvent.value.kind, seat: nextEvent.value.seat },
     });
     return await nextStep(updated);
   }
@@ -285,10 +260,7 @@ async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Pr
   return { observations, ...(cursorUpdate !== undefined && { cursorUpdate }) };
 }
 
-/**
- * Polls an authenticated daemon stream (`subscribeEvents`, `process-events` or `channels`)
- * returning observations and cursor update so callers can commit both atomically.
- */
+/** Return observations and their cursor together for an atomic commit. */
 async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
   checkTime(options.limit);
   if (options.capability.source === "process-events") {
@@ -302,13 +274,12 @@ async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions
     return await pollChannels(root, options);
   }
   const cursor = store.readStreamCursor(run, capability.id)?.cursor ?? 0;
-  return { observations: [makeGap(capability, cursor, cursor, "Missing stream binding: " + capability.source)] };
+  return {
+    observations: [makeGap(capability, cursor, cursor, `Missing stream binding: ${capability.source}`)],
+  };
 }
 
-/**
- * Polls an authenticated daemon stream (`subscribeEvents`, `process-events` or `channels`)
- * with durable cursor persistence and explicit gap reporting on reconnect or stream reset.
- */
+/** Poll an authenticated stream with durable cursors and explicit gaps on reset. */
 async function observeDaemonStream(
   root: string,
   options: ObserveStreamOptions,
@@ -323,5 +294,5 @@ export type {
   StreamCursorStore,
   StreamObservation,
   StreamPollBatch,
-};
+} from "./stream-observer.types.ts";
 export { observeDaemonStream, pollDaemonStreamBatch };

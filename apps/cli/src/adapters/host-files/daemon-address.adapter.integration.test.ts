@@ -8,7 +8,8 @@ import { addressFiles, daemonSocket } from "./daemon-address.adapter.ts";
 const PRIVATE = 0o600;
 const SHARED = 0o644;
 const SHARED_DIRECTORY = 0o755;
-const TOKEN = "ab".repeat(32);
+const TOKEN_BYTES = 32;
+const TOKEN = "ab".repeat(TOKEN_BYTES);
 
 function place(resources: DisposableStack): string {
   const root = mkdtempSync("/tmp/seatd-address-");

@@ -1,4 +1,5 @@
-import type { Observation } from "../../run/evidence.policy.ts";
+import type { Frontier, Observation } from "../../run/evidence.policy.ts";
+import type { Admission } from "../../run/reactions.types.ts";
 import type { StreamObservation } from "../../run/stream-observer.adapter.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 
@@ -31,6 +32,37 @@ function append(journal: ReturnType<typeof reactions>, run: string, fact: Observ
   }
 }
 
+type StreamPort = Frontier["ports"][number];
+
+function streamMatcher(
+  plan: Admission["plan"],
+  ports: readonly StreamPort[],
+  capturedPorts: ReadonlySet<string>,
+): (obs: StreamObservation) => StreamPort | undefined {
+  const streams = plan.caps?.filter((cap) => cap.kind === "daemon-stream") ?? [];
+  return (obs: StreamObservation): StreamPort | undefined => {
+    // Bind to the declared producer first. A shared transport name must
+    // never let one stream satisfy another stream's evidence obligation.
+    const stream = streams.find((cap) => cap.id === obs.capId);
+    if (
+      streams.length > 0 &&
+      (!stream ||
+        stream.source !== obs.source ||
+        (obs.kind === "event" && !stream.events.includes(obs.eventKind)))
+    ) {
+      throw new Error("Observation outside the declared stream");
+    }
+    const direct = ports.find((port) => port.producer === obs.capId && !capturedPorts.has(port.id));
+    const unambiguous = !streams.some(
+      (cap) => cap.id !== obs.capId && (cap.source === obs.source || cap.id === obs.source),
+    );
+    if (direct || !unambiguous) {
+      return direct;
+    }
+    return ports.find((port) => port.producer === obs.source && !capturedPorts.has(port.id));
+  };
+}
+
 /** The daemon cursor counts raw entries. The journal orders selected facts (including
  * explicit gaps) consecutively within each producer generation. */
 function captureStreamObservations(
@@ -49,8 +81,9 @@ function captureStreamObservations(
   }
   const { ports, mailbox } = cut.frontier;
   const { version, plan } = journal.admission(run);
-  const streams = plan.caps?.filter((cap) => cap.kind === "daemon-stream") ?? [];
+
   const capturedPorts = new Set(mailbox.map(({ fact }) => fact.id));
+  const matchPort = streamMatcher(plan, ports, capturedPorts);
   const references = new Set(mailbox.map(({ fact }) => fact.reference));
   const received = new Map<string, number>();
   for (const { fact } of mailbox) {
@@ -60,18 +93,7 @@ function captureStreamObservations(
   let lastStoredCursor: number | undefined;
   for (const obs of observations) {
     const reference = referenceOf(obs);
-    // Bind to the declared producer first. A shared transport name must
-    // never let one stream satisfy another stream's evidence obligation.
-    const stream = streams.find((cap) => cap.id === obs.capId);
-    if (streams.length && (!stream || stream.source !== obs.source ||
-        (obs.kind === "event" && !stream.events.includes(obs.eventKind)))) {
-      throw new Error("Observation outside the declared stream");
-    }
-    const direct = ports.find((port) => port.producer === obs.capId && !capturedPorts.has(port.id));
-    const unambiguous = !streams.some((cap) => cap.id !== obs.capId &&
-      (cap.source === obs.source || cap.id === obs.source));
-    const matched = direct ?? (unambiguous &&
-      ports.find((port) => port.producer === obs.source && !capturedPorts.has(port.id)));
+    const matched = matchPort(obs);
     if (matched && !references.has(reference)) {
       const { id, producer, generation } = matched;
       const key = `${producer}:${generation}`;

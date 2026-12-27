@@ -68,9 +68,9 @@ interface ClusterOptions {
 
 function ownedSpec(spec: ClusterSpec, source: Source): ClusterSpec {
   const nested = source.clusters ?? [];
-  const contained = new Set(nested.flatMap((cluster) => cluster.children ?? []));
+  const contained = new Set(nested.flatMap((unit) => unit.children ?? []));
   const children = nested
-    .map((cluster) => cluster.name)
+    .map((unit) => unit.name)
     .filter((name) => !contained.has(name))
     .toSorted(compare);
   const ruleIds = source.rules.map((rule) => rule.id).toSorted(compare);

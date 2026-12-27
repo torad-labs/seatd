@@ -185,8 +185,10 @@ try {
   const withdrawHostMsg = await conn.call("withdrawMessage", { messageId: hostMessageId });
 
   const seenEvents: string[] = [];
+  let waitMs = FIRST_EVENT_MS;
   for (let i = 0; i < MAX_EVENT_SAMPLES; i += 1) {
-    const ev = await subConn.nextEvent(i === 0 ? FIRST_EVENT_MS : EVENT_WAIT_MS);
+    const ev = await subConn.nextEvent(waitMs);
+    waitMs = EVENT_WAIT_MS;
     if (ev === undefined) {
       break;
     }

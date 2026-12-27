@@ -1,3 +1,4 @@
+import { aggregateBudget } from "./cluster-budget.policy.ts";
 import type {
   AttachIntent,
   CheckObjective,
@@ -10,7 +11,6 @@ import type {
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 
-import { aggregateBudget } from "./cluster-budget.policy.ts";
 /** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
 function operationalEffects(source: Source): Contract["effects"] {
   const cleanups = new Set<string>();

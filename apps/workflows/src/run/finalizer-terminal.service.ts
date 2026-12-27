@@ -1,6 +1,6 @@
 import { resolveCapabilityAction } from "./cluster-order.policy.ts";
-import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
+import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { Lifetime } from "./lifetime.types.ts";
 import type { Cut, Receipt, Request } from "./reactions.policy.ts";
@@ -41,20 +41,23 @@ function terminatingChecker(
 
 // An exited member does not need to own a live lease merely because another
 // member still has work. Only a read of the original episode can precede proof.
+function isTerminated(status: string, verb: string): boolean {
+  return status === "drained" && ["kill", "close", "stop"].includes(verb);
+}
 function terminalRecovery(row: Lifetime, cut: Cut): ReadonlySet<string> {
   const candidates = new Set<string>();
   const mutation = new Set<string>();
   for (const entry of cut.finalizers ?? []) {
     const cap = resolveCapabilityAction(row.plan.caps ?? [], finalizerAction(entry))?.capability;
-    if (cap?.kind !== "terminal") {
-      continue;
-    }
-    if (bareActionName(entry.action) === "waitExit") {
-      candidates.add(cap.id);
-    } else if (entry.status === "draining") {
-      mutation.add(cap.id);
-    } else if (entry.status === "drained" && ["kill", "close", "stop"].includes(bareActionName(entry.action))) {
-      candidates.add(cap.id);
+    if (cap?.kind === "terminal") {
+      const verb = bareActionName(entry.action);
+      if (verb === "waitExit") {
+        candidates.add(cap.id);
+      } else if (entry.status === "draining") {
+        mutation.add(cap.id);
+      } else if (isTerminated(entry.status, verb)) {
+        candidates.add(cap.id);
+      }
     }
   }
   for (const id of mutation) {

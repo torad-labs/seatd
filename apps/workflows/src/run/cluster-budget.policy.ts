@@ -27,22 +27,34 @@ function exhausted(admission: Admission, cut: Cut, seq: number): Cut {
   };
 }
 
+function actionsUsed(counts: Readonly<Record<string, number>>, name: string): number {
+  if (!Object.hasOwn(counts, name)) {
+    return 0;
+  }
+  return counts[name] ?? 0;
+}
+
 function budgeted(admission: Admission, cut: Cut, step: Omit<Entry, "cut">): Cut {
   if (cut.phase !== "committed" && cut.phase !== "sent") {
     return restoreWindow(cut);
   }
-  if (cut.phase !== "committed" || cut.cause !== step.seq || !cut.request || cut.clusterStartedAt === undefined) {
+  if (
+    cut.phase !== "committed" ||
+    cut.cause !== step.seq ||
+    !cut.request ||
+    cut.clusterStartedAt === undefined
+  ) {
     return cut;
   }
   const next = restoreWindow(cut);
   const groups = clustersForAction(admission.plan, cut.request.action, cut.rule);
-  if (!groups.length) {
+  if (groups.length === 0) {
     return next;
   }
   const clusterActions = { ...next.clusterActions };
-  let deadline = next.deadline;
+  let { deadline } = next;
   for (const { name, budget } of groups) {
-    const used = Object.hasOwn(clusterActions, name) ? clusterActions[name] ?? 0 : 0;
+    const used = actionsUsed(clusterActions, name);
     deadline = Math.min(deadline, cut.clusterStartedAt + budget.timeoutMs);
     if (used >= budget.maxActions || step.at >= deadline) {
       return exhausted(admission, next, step.seq);
@@ -58,12 +70,10 @@ function resumeBudget(admission: Admission, cut: Cut, started: number, entries: 
   const clusterActions: Record<string, number> = {};
   for (const entry of entries) {
     const prior = entry.cut;
-    if (prior.phase !== "committed" || prior.cause !== entry.seq || !prior.request) {
-      continue;
-    }
-    for (const group of clustersForAction(admission.plan, prior.request.action, prior.rule)) {
-      const used = Object.hasOwn(clusterActions, group.name) ? clusterActions[group.name] ?? 0 : 0;
-      clusterActions[group.name] = used + 1;
+    if (prior.phase === "committed" && prior.cause === entry.seq && prior.request) {
+      for (const { name } of clustersForAction(admission.plan, prior.request.action, prior.rule)) {
+        clusterActions[name] = actionsUsed(clusterActions, name) + 1;
+      }
     }
   }
   const restored = { ...cut, clusterStartedAt: started, clusterActions };

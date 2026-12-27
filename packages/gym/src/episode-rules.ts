@@ -2,13 +2,15 @@ import { expr } from "@seatd/program/expr";
 import {
   type ControllerIntent,
   type Expr,
+  type Fields,
   type Port,
   port,
+  type Reducer,
   type RequestIntent,
   type Shape,
 } from "@seatd/program/program";
 import type { Rule } from "./binding.ts";
-import type { Common } from "./exercise.ts";
+import type { Common, Limits } from "./exercise.ts";
 import { project } from "./grading.ts";
 
 type Operation = NonNullable<Common["world"]["operations"][string]>;
@@ -134,5 +136,113 @@ function terminalFence(rule: Rule, action: string, incomplete: Port): Rule {
   return { ...rule, intent: { kind: "match", branches } };
 }
 
-export type { Operation };
-export { countStep, fence, guard, onFailure, outcome, request, terminalFence };
+interface WorldEpisode extends Common {
+  readonly limits: Limits;
+  readonly mode?: "interactive" | "native";
+  readonly rules?: readonly (Rule | Reducer)[];
+  readonly input?: Port;
+  readonly result?: Port;
+  readonly initial?: Fields;
+}
+
+interface EpisodePorts {
+  readonly input: Port;
+  readonly result: Port;
+  readonly incomplete: Port;
+  readonly reset: Operation;
+  readonly apply: Operation;
+  readonly allowed: ReadonlyMap<string, string>;
+  readonly rules: Rule[];
+  readonly reducers: Reducer[];
+}
+
+interface EpisodeState {
+  epoch: string;
+  revision: string;
+  turns: string;
+  valid: string;
+  ended: string;
+  ready: Port;
+  advanced: Port;
+}
+
+function defaultRules(name: string, config: WorldEpisode, ports: EpisodePorts, state: EpisodeState): void {
+  const { world } = config;
+  const { input, result, reset, apply, rules } = ports;
+  const { ready, advanced } = state;
+  const starting = rules.find((rule) => rule.when === input.name);
+  if (starting && !(starting.intent.kind === "request" && starting.intent.action === `${world.id}.reset`)) {
+    throw new Error("An interactive episode must start with a trusted reset");
+  }
+  if (!starting) {
+    rules.push(request(name, input, world.id, { key: "reset", shape: reset.input }));
+  }
+  if ((config.rules?.length ?? 0) === 0) {
+    rules.push(request(name, ready, world.id, { key: "apply", shape: apply.input }));
+    const next = request(name, advanced, world.id, { key: "apply", shape: apply.input });
+    rules.push({
+      ...next,
+      emits: [result.name],
+      ports: { [result.name]: result.schema },
+      intent: {
+        kind: "match",
+        branches: [
+          {
+            guard: expr.eq(expr.event("terminal"), expr.lit(true)),
+            intent: { kind: "emit", port: result.name, payload: project(result.schema) },
+          },
+          { intent: next.intent },
+        ],
+      },
+    });
+  }
+}
+
+function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): void {
+  const { epoch, revision, turns, valid, ended, ready, advanced } = state;
+  reducers.push(
+    {
+      id: `${name}.baseline`,
+      when: ready.name,
+      patch: { [epoch]: "epoch", [revision]: "observationVersion" },
+      compute: { [valid]: expr.eq(expr.state(epoch), expr.lit("")) },
+    },
+    {
+      id: `${name}.advance`,
+      when: advanced.name,
+      patch: { [revision]: "observationVersion", [ended]: "terminal" },
+      // Computed fields read the pre-patch snapshot; controllers see the new revision.
+      compute: {
+        [valid]: expr.and(
+          expr.not(expr.state(ended)),
+          expr.neq(expr.state(revision), expr.event("observationVersion")),
+        ),
+        [turns]: expr.add(expr.state(turns), expr.lit(1)),
+      },
+    },
+  );
+}
+
+function currentObservation(state: EpisodeState, stepValid: Expr, remaining: Expr): Expr {
+  const { revision, ended } = state;
+  return expr.and(
+    stepValid,
+    expr.eq(expr.state(revision), expr.event("observationVersion")),
+    expr.not(expr.state(ended)),
+    remaining,
+  );
+}
+
+export type { EpisodePorts, EpisodeState, Operation, WorldEpisode };
+export {
+  addReducers,
+  countStep,
+  currentObservation,
+  defaultRules,
+  fence,
+  guard,
+  onFailure,
+  outcome,
+  request,
+  terminalFence,
+};

@@ -257,13 +257,16 @@ for (const first of [false, true]) {
         const { page, repeated } = lastReport(reopened);
         expect(page).toEqual(repeated);
         expect(JSON.stringify(page)).not.toContain(code);
+        expect(JSON.stringify(page).includes("affectedLabels")).toBe(conflict);
+        let expected: {
+          deltas?: { affectedLabels: string[]; fields: { subject: string; event: string } }[];
+        } = {};
         if (conflict) {
-          expect(page).toMatchObject({
+          expected = {
             deltas: [{ affectedLabels: ["verified"], fields: { subject: "primary", event: "verified" } }],
-          });
-        } else {
-          expect(JSON.stringify(page)).not.toContain("affectedLabels");
+          };
         }
+        expect(page).toMatchObject(expected);
       });
     });
   }
