@@ -1,6 +1,6 @@
 import type { Capability, ClusterSpec, EndpointCapability } from "@seatd/program/capabilities";
 import type { IsolateLive, Lifetime } from "./lifetime.types.ts";
-import type { Receipt, Request } from "./reactions.policy.ts";
+import type { Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
 const CAP_KEY_LENGTH = 32;

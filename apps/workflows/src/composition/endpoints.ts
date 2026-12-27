@@ -271,10 +271,28 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
     }
     ctx.renewals.clear();
   });
+  const restoring = new Map<string, Promise<unknown>>();
   for (const row of ctx.rows.pending()) {
     wake(ctx, row.run);
+    const starting = ctx.active.get(row.run);
+    if (starting && row.leaseBindings && row.live && ctx.journal.read(row.run).cut.phase === "waiting") {
+      const clear = (): void => {
+        restoring.delete(row.run);
+      };
+      restoring.set(row.run, starting.result);
+      void starting.result.then(clear, clear);
+    }
   }
-  return { submit: (command: Command) => submit(ctx, command), wake: (id: string) => wake(ctx, id) };
+  return {
+    submit(command: Command): Promise<unknown> | undefined {
+      const ready = restoring.get(command.id);
+      if (ready !== undefined) {
+        return ready.then(() => submit(ctx, command));
+      }
+      return submit(ctx, command);
+    },
+    wake: (id: string) => wake(ctx, id),
+  };
 }
 
 export { endpoints };

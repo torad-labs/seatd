@@ -78,7 +78,7 @@ function databaseRefusal(input: {
     return {
       code: "DATABASE_UNKNOWN",
       reason: `The previous program writer at ${input.writer} may still be active`,
-      hint: "Drain existing runs, stop and disable the old seatd-workflows service or launch agent, then retry the upgrade. The new daemon owns program recovery.",
+      hint: "The installed build is unchanged. Keep it running, or drain the runs and disable the old coordinator before upgrading (systemctl --user disable --now seatd-workflows on Linux, launchctl bootout for its launch agent on macOS).",
     };
   }
   const shouldAbandon = input.shouldAbandonLegacyWorkflows === true;
