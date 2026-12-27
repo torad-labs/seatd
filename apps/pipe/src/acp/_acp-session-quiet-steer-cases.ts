@@ -108,6 +108,20 @@ const A_REPLY_AFTER_A_QUEUED_TURN: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
+// Seed -101045820: a call lands before the driver opens the turn that repeats the words.
+const SAME_WORDS_AFTER_HELD_CALL: readonly QuietOp[] = [
+  { kind: "user", priority: "later" },
+  { kind: "say", word: 1 },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "outwait" },
+  { kind: "work" },
+  { kind: "update", update: "tool_call" },
+  { kind: "say", word: 1 },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
 export {
   A_REPLY_AFTER_A_QUEUED_TURN,
   A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD,
@@ -116,4 +130,5 @@ export {
   A_REPLY_THAT_REPEATS_A_DRAWN_REPLY,
   A_STEER_BEFORE_A_REPLY_OF_OTHER_WORDS,
   A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
+  SAME_WORDS_AFTER_HELD_CALL,
 };

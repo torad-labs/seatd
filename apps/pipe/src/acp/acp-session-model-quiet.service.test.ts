@@ -37,6 +37,7 @@ import {
   quietOrderingsOf,
   quietSeedOf,
 } from "./_acp-session-quiet-property.ts";
+import { SAME_WORDS_AFTER_HELD_CALL } from "./_acp-session-quiet-steer-cases.ts";
 
 /*
  * The quiet model over a whole session with `agy`'s transcript watched (`_acp-session-quiet-model.ts`); the companion
@@ -183,6 +184,7 @@ test("late or repeated replies are drawn once per turn and settle", async () => 
       A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
     ],
     ["the same reply in two turns in a row", THE_SAME_REPLY_TWICE],
+    ["a transcript call before the driver repeats the previous reply", SAME_WORDS_AFTER_HELD_CALL],
     [
       "a person's reply the transcript records long after the turn ended",
       A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
