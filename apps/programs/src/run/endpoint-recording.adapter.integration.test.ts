@@ -39,12 +39,21 @@ async function lookup(): Promise<ActionReceipt> {
   return result.receipt;
 }
 
-function promptRecording(): Recording {
+function promptRecording(canCancel = false): Recording {
   const prompt = { ...request, action: "agent.prompt", payload: '{"arguments":{"brief":"review"}}' };
   const agent = {
     ...catalog,
     interfaces: ["seatd/agent-turn@1"],
-    actions: { prompt: { type: "object", required: ["brief"], properties: { brief: { type: "string" } } } },
+    actions: {
+      ...(canCancel && {
+        cancelTurn: {
+          type: "object",
+          required: ["turnActionId"],
+          properties: { turnActionId: { type: "string" } },
+        },
+      }),
+      prompt: { type: "object", required: ["brief"], properties: { brief: { type: "string" } } },
+    },
     facts: {
       ...catalog.facts,
       "turn.started": { type: "object" },
@@ -109,20 +118,17 @@ test("closed transport without the matching application is unresolved, even with
   expect(journal.evidence.confirmed(transport)).toBeUndefined();
 });
 
-test("only the verified prompt owner can attest a targeted cancellation", () => {
-  const { evidence } = promptRecording();
-  const { catalog: agent, request: prompt } = evidence;
-  const cancellable = {
-    ...agent,
-    actions: {
-      ...agent.actions,
-      cancelTurn: {
-        type: "object",
-        required: ["turnActionId"],
-        properties: { turnActionId: { type: "string" } },
-      },
-    },
-  } as const;
+test("only the verified prompt owner can attest a targeted cancellation", async () => {
+  const transport = await lookup();
+  const journal = promptRecording(true);
+  const { catalog: cancellable, request: prompt } = journal.evidence;
+  const cancelled = { ...turn, outcome: "cancelled", result: { turnProof: "invented" } };
+  journal.observe({ ...fact, payload: { id: args.id, receipt: cancelled } });
+  const receiptOfTurn = journal.evidence.confirmed(transport);
+  expect(receiptOfTurn?.outcome).toBe("check.unknown");
+  expect(receiptOfTurn?.fields?.turnProof).toBeString();
+  expect(receiptOfTurn?.fields?.turnProof).not.toBe("invented");
+  const agent = promptRecording().evidence.catalog;
   const claim = turnClaim(cancellable, prompt);
   expect(claim).toBeString();
   expect(turnClaim(agent, prompt)).toBeNull();
