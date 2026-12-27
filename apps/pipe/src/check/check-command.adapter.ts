@@ -15,8 +15,9 @@ import {
   triggerErrorsIn,
   writeAttempt,
 } from "./check-host.adapter.ts";
+import { joinFinished, publishReport, sameCheckKey, waitForCheck } from "./check-join.adapter.ts";
 import { loadChecks, profilesFileIn, selectedChecks } from "./check-load.adapter.ts";
-import { releaseLock, takeLock } from "./check-lock.adapter.ts";
+import { checkOwner, releaseLock, takeLock } from "./check-lock.adapter.ts";
 import { verdictOf } from "./check-measure.policy.ts";
 import { runOne } from "./check-one.adapter.ts";
 import type { CheckOutcome, FileMark } from "./check-record.types.ts";
@@ -28,7 +29,7 @@ import { dueAt } from "./check-trigger.policy.ts";
  * `seatd-pipe --check`: plays the person's questions against the real agent from this build and reports each
  * (`check-one.adapter.ts`), or, with `--status`, says what the records show for this build without running anything
  * (what `seatd doctor` prints). The checks are the built-in data laid under the root's `harness-profiles.json`.
- * One run at a time per check and root: a second waits for nothing, it refuses and names the one running.
+ * One writer per harness. Concurrent equivalent callers share the completed report, including failures.
  */
 
 const USAGE_EXIT = 2;
@@ -139,12 +140,31 @@ async function runLocked(
 ): Promise<number> {
   const { args, check } = input;
   const me = { pid: process.pid, token: crypto.randomUUID() };
+  const identity = sameCheckKey({
+    check,
+    agentFile: input.agentFile,
+    build: thisBuild(),
+    trigger: args.trigger,
+  });
+  let owner = checkOwner(root, check.harness);
   const busy = takeLock(root, { harness: check.harness, me });
   if (busy !== undefined) {
-    write(`check ${check.harness}: not run: ${busy}`);
-    return NOT_RUN_EXIT;
+    owner ??= checkOwner(root, check.harness);
+    if (!args.isJson) {
+      process.stderr.write(`${busy}. Waiting for its result. Ctrl-C cancels the wait.\n`);
+    }
+    if (!(await waitForCheck(root, { harness: check.harness, me, signals: input.signals }))) {
+      return INTERRUPTED_EXIT;
+    }
   }
   try {
+    if (args.keep === undefined && owner !== undefined) {
+      const joined = joinFinished(root, { harness: check.harness, owner, identity, isJson: args.isJson });
+      if (joined !== undefined) {
+        write(joined.report);
+        return joined.exit;
+      }
+    }
     if (args.trigger !== "command") {
       writeAttempt(root, { harness: check.harness, agentFile: input.agentFile });
     }
@@ -152,6 +172,16 @@ async function runLocked(
       { check, root, env: checkEnvOf(Bun.env), keep: args.keep, trigger: args.trigger },
       { realAgent: input.realAgent, signals: input.signals },
     );
+    if (args.keep === undefined) {
+      publishReport(root, {
+        harness: check.harness,
+        owner: me.token,
+        identity,
+        exit: exitOf(facts),
+        json: reportJson(facts),
+        text: reportLines(facts).join("\n"),
+      });
+    }
     if (args.isJson) {
       write(reportJson(facts));
     } else {

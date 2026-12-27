@@ -69,7 +69,7 @@ function silentAgent(folder: string): string {
 }
 
 test(
-  "a check whose agent never answers exits non-zero, records it, and leaves no process behind",
+  "simultaneous checks share one failed report and leave no process behind",
   async () => {
     const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-check-test-");
     folders.push(folder);
@@ -82,21 +82,28 @@ test(
       ]),
     );
     const bin = silentAgent(folder);
-    const check = Bun.spawn([process.execPath, PIPE, "--check", "antigravity", "--root", root], {
-      env: Object.fromEntries([
-        ["PATH", `${bin}:${Bun.env.PATH ?? ""}`],
-        ["HOME", folder],
-        ["TMPDIR", folder],
-        ["LANG", "C"],
-      ]),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [output, errors] = await Promise.all([
+    const start = (): Bun.Subprocess<"ignore", "pipe", "pipe"> =>
+      Bun.spawn([process.execPath, PIPE, "--check", "antigravity", "--root", root], {
+        env: Object.fromEntries([
+          ["PATH", `${bin}:${Bun.env.PATH ?? ""}`],
+          ["HOME", folder],
+          ["TMPDIR", folder],
+          ["LANG", "C"],
+        ]),
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    const check = start();
+    const other = start();
+    const [output, errors, shared] = await Promise.all([
       new Response(check.stdout).text(),
       new Response(check.stderr).text(),
+      new Response(other.stdout).text(),
     ]);
     const code = await check.exited;
+    expect(await other.exited).toBe(code);
+    expect(shared).toBe(output);
 
     expect(readTextSync(`${folder}/agent-started`)).toContain("started");
     expect({ code, errors }).toMatchObject({ code: NOT_RUN_EXIT });

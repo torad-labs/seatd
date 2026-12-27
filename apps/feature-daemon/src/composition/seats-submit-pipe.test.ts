@@ -33,7 +33,7 @@ async function settle(): Promise<void> {
 
 interface Rig {
   readonly world: SeatWorld;
-  submit(): Promise<VerbReply>;
+  submit(connectionLost?: AbortSignal): Promise<VerbReply>;
   /** The launcher begins to replace the seat's program, or gives the replacement up. */
   replacing(isBeginning: boolean): void;
   asks(
@@ -55,11 +55,11 @@ async function rigged(profile: HarnessProfile = CLAUDE): Promise<Rig> {
   });
   return {
     world,
-    submit: () =>
+    submit: (connectionLost = new AbortController().signal) =>
       verbs.submit.run({
         principal: { kind: "host" },
         args: { seat: SEAT, text: WORDS },
-        connectionLost: new AbortController().signal,
+        connectionLost,
       }),
     replacing: (isBeginning: boolean): void => {
       if (isBeginning) {
@@ -86,7 +86,7 @@ test("a turn submitted before the launcher asks waits for it, goes in once, and 
   const rig = await rigged();
   const submitting = rig.submit();
   await settle();
-  rig.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
+  rig.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS + 1);
   const { id, line } = await handedTurn(rig);
   expect(JSON.parse(line)).toMatchObject({ type: "user", message: { content: WORDS } });
   void rig.asks({ written: id }).catch(reportError);
@@ -168,29 +168,35 @@ test("a turn submitted while its launcher is busy is offered again, and goes in 
   }
 });
 
-test("a turn no launcher took is refused with nothing sent, naming the way that waits", async () => {
-  const silent = await rigged();
-  const unasked = silent.submit();
-  await settle();
-  silent.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS);
-
-  const busy = await rigged();
-  const handedBack = busy.submit();
-  await settle();
-  busy.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
-  const { id: unwritten } = await handedTurn(busy);
-  busy.world.clock.advance(1);
-  await busy.asks({ written: undefined, unwritten, unwrittenReason: "the session is switching models" });
-
-  for (const [reply, why] of [
-    [await unasked, "never asked for input"],
-    [await handedBack, "switching models"],
-  ] as const) {
-    expect(reply, why).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
-    const reason = reply.kind === "refused" && reply.failure.reason;
-    expect(reason, why).toContain(why);
-    expect(reason, why).toContain("nothing was sent, and send-message queues a turn");
+test("disconnect withdraws a submit before pickup, including a line already offered", async () => {
+  for (const hasAsked of [false, true]) {
+    const rig = await rigged();
+    if (hasAsked) {
+      const previous = rig.asks({ written: undefined });
+      rig.world.clock.advance(PIPE_HOLD_MS);
+      await previous;
+    }
+    const caller = new AbortController();
+    const submitting = rig.submit(caller.signal);
+    await settle();
+    caller.abort();
+    const reply = await submitting;
+    expect(reply.kind === "refused" && reply.failure.reason).toContain("nothing was sent");
+    const next = rig.asks({ written: undefined });
+    rig.world.clock.advance(PIPE_HOLD_MS);
+    expect(await next).toEqual({ ok: true, value: undefined });
   }
+});
+
+test("a handed line without a receipt is never reoffered", async () => {
+  const rig = await rigged();
+  const submitting = rig.submit();
+  await handedTurn(rig);
+  rig.world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS);
+  expect(await submitting).toMatchObject({ kind: "reply", result: { submitted: false, attempts: 1 } });
+  const next = rig.asks({ written: undefined });
+  rig.world.clock.advance(PIPE_HOLD_MS);
+  expect(await next).toEqual({ ok: true, value: undefined });
 });
 
 test("a program whose profile names no line for a turn is refused one", async () => {

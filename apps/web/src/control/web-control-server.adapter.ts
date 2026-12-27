@@ -6,8 +6,8 @@ import { pathInRoot } from "@seatd/protocol/root-folder";
 import { lstatControlPath, sealControlSocket } from "../adapters/host-files/control-path.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
 import { isWebRole } from "../web-options.policy.ts";
-import type { WebAccessStore } from "./web-access.memory.ts";
 import type { WebAccessMode } from "./web-access.types.ts";
+import type { ControlOptions } from "./web-control.types.ts";
 import { type ManagementPeer, requireManagementPeer } from "./web-control-peer.adapter.ts";
 
 const MAX_CONTROL_BYTES = 4096;
@@ -25,11 +25,7 @@ const CLOSED_SOCKET_CODES: ReadonlySet<string> = new Set([
   "ERR_STREAM_DESTROYED",
 ]);
 
-interface ControlOptions {
-  readonly rootDir: string;
-  readonly publicOrigin: string;
-  readonly access: WebAccessStore;
-}
+class WebAlreadyRunning extends Error {}
 type ManagementSocket = Bun.Socket<ManagementPeer>;
 
 async function readRoleToken(rootDir: string, role: string): Promise<string> {
@@ -137,7 +133,7 @@ async function settleControlPath(rootDir: string): Promise<void> {
     throw new Error("Refusing to replace the web management path");
   }
   if (await hasLiveManagementSocket(path)) {
-    throw new Error("seatd-web is already running for this root");
+    throw new WebAlreadyRunning("seatd-web is already running for this root. Use seatd-web link for access.");
   }
   await Bun.file(path).delete();
 }
@@ -149,6 +145,10 @@ async function answerControl(
 ): Promise<JsonObject> {
   if (!isJsonObjectValue(payload)) {
     throw new Error("Invalid web management request");
+  }
+  if (payload.action === "status") {
+    await requireManagementPeer(options.rootDir, identity);
+    return { hostname: options.hostname, port: options.port, publicOrigin: options.publicOrigin };
   }
   if (payload.action === "revoke") {
     await requireManagementPeer(options.rootDir, identity);
@@ -293,4 +293,4 @@ async function startWebControl(options: ControlOptions): Promise<{ stop(): Promi
   };
 }
 
-export { readRoleToken, startWebControl };
+export { readRoleToken, startWebControl, WebAlreadyRunning };

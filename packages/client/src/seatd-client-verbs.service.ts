@@ -15,7 +15,6 @@ import type {
   KillResult,
   ReadScreenResult,
   ResizeResult,
-  SubmitResult,
 } from "@seatd/protocol/verb-results-seat-input";
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import type { AttachTokenMintResult } from "@seatd/protocol/verb-results-session";
@@ -35,7 +34,6 @@ import type {
   SeatdClient,
   SpawnRequest,
   StartRequest,
-  SubmitRequest,
   SubscribeOptions,
   WriteRequest,
 } from "./seatd-client.types.ts";
@@ -50,7 +48,7 @@ import { type WorkspaceClientVerbs, workspaceVerbsOf } from "./workspace-verbs.s
 type Reply<Value> = Promise<Result<Value, ClientFailure>>;
 
 /** The verbs that put bytes into a seat or read its screen. */
-type InputVerbs = Pick<SeatdClient, "write" | "submit" | "readScreen" | "resize" | "signal">;
+type InputVerbs = Pick<SeatdClient, "write" | "readScreen" | "resize" | "signal">;
 
 /** The verbs that start a seat's process, end it, or watch it. */
 type SessionVerbs = Pick<SeatdClient, "spawn" | "kill" | "attach" | "subscribe">;
@@ -118,9 +116,6 @@ function inputVerbsOf(connection: SeatdConnection): InputVerbs {
         "write",
         argsOf({ seat: request.seat, bytes: request.bytes, enc: request.encoding }),
       );
-    },
-    submit(request: SubmitRequest): Reply<SubmitResult> {
-      return connection.sendVerb("submit", argsOf({ seat: request.seat, text: request.text }));
     },
     readScreen(seat: string, sinceHash?: string): Reply<ReadScreenResult> {
       return connection.sendVerb("readScreen", argsOf({ seat, sinceHash }));

@@ -38,7 +38,9 @@ interface OwnMcpServer {
  * (`settledAt`): a grace after the turn whose start connects it began.
  */
 interface McpWatch {
-  /** Reconnecting this agy-owned server needs a fresh catalog even without a reader. */
+  /** A tool opened and finished successfully under this exact watch. */
+  readonly confirmedHere?: (() => boolean) | undefined;
+  /** A native reconnect cannot borrow evidence from a previous process or relay. */
   readonly isNativeReconnect?: boolean;
   readonly since: number;
   readonly settledAt: number;

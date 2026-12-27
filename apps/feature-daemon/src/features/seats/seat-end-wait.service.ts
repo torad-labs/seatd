@@ -13,10 +13,10 @@ import type { SpawnFailure } from "./seat-service-deps.port.ts";
  */
 
 /**
- * How long a launch waits for the seat before it: a scoped seat's stop may be retried 5 times 2 s apart by default
- * (`SeatLimits.scopeStops`), and this leaves twice that.
+ * Only a scope that exhausted all stop attempts can time out an individual launch. A leader
+ * still exiting keeps its name until it leaves, the caller disconnects or a later Stop cancels the launch.
  */
-const END_DEADLINE_MS = 20_000;
+const STUCK_SCOPE_WAIT_MS = 20_000;
 
 /** How often the seat's leader is asked after, since one that ended with no exit reported announces it to no one. */
 const LOOK_AGAIN_MS = 500;
@@ -127,7 +127,7 @@ function interruptionOf(core: SeatCore, name: SeatName, options: EndWaitOptions)
 async function lookUntilEnded(
   core: SeatCore,
   name: SeatName,
-  options: EndWaitOptions & { readonly deadline: number; readonly over: AbortSignal },
+  options: EndWaitOptions & { readonly stuckDeadline: number; readonly over: AbortSignal },
 ): Promise<Result<void, SpawnFailure>> {
   const interruption = interruptionOf(core, name, options);
   if (interruption !== undefined) {
@@ -138,7 +138,12 @@ async function lookUntilEnded(
   if (!isEnding(core, seat, true)) {
     return ok();
   }
-  if (core.deps.clock.monotonicMs() >= options.deadline) {
+  const isStuck = core.deps.registry.get(seat)?.state.kind === "stuck";
+  const now = core.deps.clock.monotonicMs();
+  if (
+    (options.deadline !== undefined && now >= options.deadline) ||
+    (isStuck && now >= options.stuckDeadline)
+  ) {
     return err({
       kind: "launchFailed",
       reason: `seat ${name} has not ended yet; run it again once \`seatd list\` no longer shows it`,
@@ -150,7 +155,7 @@ async function lookUntilEnded(
 
 /**
  * Waits while the seat of this name is ending. Ok at once when none is, a running one included, whose name is taken.
- * Refused when the seat does not end in time, and when a stop, the caller's end or the quiesce comes first.
+ * Only a bulk recovery deadline or a stuck scope bounds the wait. A stop, disconnect or quiesce cancels it.
  */
 async function untilEnded(
   core: SeatCore,
@@ -165,7 +170,7 @@ async function untilEnded(
   }
   return await lookUntilEnded(core, name, {
     ...options,
-    deadline: options.deadline ?? core.deps.clock.monotonicMs() + END_DEADLINE_MS,
+    stuckDeadline: options.deadline ?? core.deps.clock.monotonicMs() + STUCK_SCOPE_WAIT_MS,
     over: overOf(core, options),
   });
 }

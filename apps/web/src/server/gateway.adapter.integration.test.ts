@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { requestWebLink, revokeWebAccess } from "../control/web-control-client.adapter.ts";
+import { requestWebLink, revokeWebAccess, webStatus } from "../control/web-control-client.adapter.ts";
 import { createGatewayWorld, sessionHeaders } from "./_gateway-world.adapter.ts";
 import { startGateway } from "./gateway.adapter.ts";
 import { MAX_BROWSER_MESSAGE_BYTES } from "./web-limits.policy.ts";
@@ -25,6 +25,7 @@ test.serial(
     const world = await createGatewayWorld();
     try {
       await expect(startGateway(world.options)).rejects.toThrow("already running");
+      expect((await webStatus(world.rootDir)).port).toBe(world.options.port);
       for (const role of ["../host", "9x", "my_role", "seat", "attach"]) {
         await expect(requestWebLink({ rootDir: world.rootDir, role })).rejects.toThrow("Invalid daemon role");
       }

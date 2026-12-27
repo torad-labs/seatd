@@ -10,7 +10,7 @@ import {
   sweepStaging,
 } from "../adapters/host-files/install-folder.adapter.ts";
 import { type Recovered, recoverSwap } from "../adapters/host-files/swap-recovery.adapter.ts";
-import { takeUpgradeLock, type UpgradeLock } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
+import { takeUpgradeLock, type UpgradeLock, waitForWriter } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { builtPlatform, diskFlush, processFacts, releasePlatform } from "../composition/platform.ts";
@@ -118,29 +118,29 @@ function databasesOf(
   });
 }
 
-/** The folder's upgrade lock, or why this run may not change it now: it cannot be written, or another run holds it. */
-function lockOf(folder: string): Result<UpgradeLock, CliFailure> {
+/** Wait outside SQLite. The lock holder alone can inspect a half-completed swap. */
+async function lockOf(folder: string, waiting: () => void): Promise<Result<UpgradeLock, CliFailure>> {
   const cannot = notWritable(folder);
   if (cannot !== undefined) {
     return { ok: false, error: fromInstall(cannot) };
   }
+  return await acquireWriter(folder, waiting);
+}
+
+async function acquireWriter(folder: string, waiting?: () => void): Promise<Result<UpgradeLock, CliFailure>> {
   const lock = takeUpgradeLock(folder);
   if (lock.ok) {
     return lock;
   }
-  if (lock.error.kind === "held") {
+  if (lock.error.kind === "unavailable") {
     return {
       ok: false,
-      error: upgradeRefusal("UPGRADE_RUNNING", {
-        reason: `another seatd upgrade is changing ${folder}; nothing was changed`,
-        hint: "run it again once that one has finished",
-      }),
+      error: upgradeRefusal("INSTALL_FAILED", { reason: `${folder} cannot be locked: ${lock.error.reason}` }),
     };
   }
-  return {
-    ok: false,
-    error: upgradeRefusal("INSTALL_FAILED", { reason: `${folder} cannot be locked: ${lock.error.reason}` }),
-  };
+  waiting?.();
+  await waitForWriter();
+  return await acquireWriter(folder);
 }
 
 /**

@@ -19,8 +19,8 @@ export const DEFAULT_MAX_CLAIM_KEYS = 2048;
 export const MODAL_HOLD_WINDOW_MS = 20_000;
 
 /**
- * How long a row waits for a pipe seat's launcher that has stopped asking for input, or one that has yet to
- * reconnect to a restarted daemon. Neither is sure to come back, so the row fails past it with nothing sent.
+ * How long a row waits after a crash for a missing recipient to re-register. Once the daemon can identify
+ * that same live session, an input poll may take as long as necessary.
  */
 export const INPUT_WAIT_WINDOW_MS = 60_000;
 

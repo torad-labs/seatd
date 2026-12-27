@@ -4,7 +4,7 @@ import {
   WITHDRAW_MESSAGE_VERB,
   type WithdrawMessageResult,
 } from "@seatd/protocol/message-withdrawal";
-import type { Result } from "@seatd/protocol/protocol-result";
+import { ok, type Result } from "@seatd/protocol/protocol-result";
 import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
 import { readDeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
@@ -13,19 +13,41 @@ import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { DELIVERY_WAIT_CAPABILITY, VERBATIM_TURN_CAPABILITY } from "@seatd/protocol/verbs-messaging";
 import type { ClientFailure } from "./client-failure.ts";
 import { unadvertisedFailure } from "./launch-capabilities.service.ts";
-import type { SeatdClient, SendMessageRequest } from "./seatd-client.types.ts";
+import type {
+  SeatdClient,
+  SendMessageRequest,
+  SubmissionReceipt,
+  SubmitRequest,
+} from "./seatd-client.types.ts";
 import type { SeatdConnection } from "./seatd-connection.service.ts";
 import { argsOf } from "./verb-arguments.policy.ts";
 
 type Reply<Value> = Promise<Result<Value, ClientFailure>>;
 type MessagingVerbs = Pick<
   SeatdClient,
-  "sendMessage" | "deliveryStatus" | "withdrawMessage" | "status" | "identify"
+  "submit" | "sendMessage" | "deliveryStatus" | "withdrawMessage" | "status" | "identify"
 >;
 
 /** The client's messaging verbs: a message, its delivery, a seat's status and who a token is. */
 export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
   return {
+    async submit(request: SubmitRequest): Reply<SubmissionReceipt> {
+      const { seat, text, queueKey } = request;
+      if (queueKey === undefined) {
+        return connection.sendVerb("submit", argsOf({ seat, text }));
+      }
+      // Choose one route before sending. A lost synchronous reply is never grounds to enqueue a second turn.
+      const sent = await messagingVerbsOf(connection).sendMessage({
+        seat,
+        text,
+        idempotencyKey: queueKey,
+        verbatim: true,
+      });
+      if (!sent.ok) {
+        return sent;
+      }
+      return ok({ isSubmitted: false, attempts: 0, screenHash: "0", queued: sent.value });
+    },
     sendMessage(request: SendMessageRequest): Reply<SendMessageResult> {
       // A daemon that does not read `verbatim` would stamp the text and fold its lines: never sent to one.
       if (request.verbatim === true && !connection.hello.capabilities.includes(VERBATIM_TURN_CAPABILITY)) {

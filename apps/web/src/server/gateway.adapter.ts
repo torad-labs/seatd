@@ -247,7 +247,13 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
     pageRoute,
     pageHtml: undefined,
   };
-  const control = await startWebControl({ rootDir: options.rootDir, publicOrigin, access });
+  const control = await startWebControl({
+    rootDir: options.rootDir,
+    hostname: options.hostname,
+    port: options.port,
+    publicOrigin,
+    access,
+  });
   let server: Bun.Server<BrowserPeer>;
   try {
     server = Bun.serve<BrowserPeer>({

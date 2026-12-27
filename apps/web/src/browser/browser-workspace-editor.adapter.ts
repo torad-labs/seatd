@@ -212,12 +212,21 @@ export class BrowserWorkspaceEditor {
     ) {
       return;
     }
+    let submission: BrowserWorkspaceSubmission;
+    try {
+      submission = this.#submission();
+    } catch (error) {
+      // No request has left the form. Keep the exact revision and all editable fields.
+      this.#state.textContent = failureText(error);
+      this.#dialog.scrollTop = 0;
+      return;
+    }
     this.#submit.disabled = true;
     this.#state.textContent = "Applying…";
     try {
       const outcome = await performWorkspaceAction(current.catalog, current.action, {
         target: current.target,
-        submission: this.#submission(),
+        submission,
       });
       if (this.#current === current && current.catalog === this.#options.lifecycle.catalog) {
         this.#dialog.close();

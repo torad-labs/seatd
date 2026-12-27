@@ -95,10 +95,10 @@ async function nativeStatus(session: Session): Promise<unknown> {
   const body = recordField(recordField(frame, "response"), "response");
   return arrayField(body, "mcpServers")
     .filter(isJsonRecord)
-    .find((row) => row.name === "qown")?.status;
+    .find((row) => row.name === "qown");
 }
 
-test("native Reconnect reopens Gemini and requires a new listing before reporting connected", async () => {
+test("native Reconnect rejects a shared catalog refresh as proof of this owner", async () => {
   await inSession(async (session) => {
     await answer(session, "Ready");
     const { world } = session;
@@ -116,13 +116,13 @@ test("native Reconnect reopens Gemini and requires a new listing before reportin
       what: "the new Gemini owner",
       settled: async () => (await world.agy()).pid !== original,
     });
-    expect(await nativeStatus(session)).toBe("pending");
+    expect(await nativeStatus(session)).toMatchObject({ status: "pending" });
     await Bun.write(catalog, '{"name":"list"}');
     await world.until({
-      what: "the new owner to complete startup and publish the fresh native listing",
-      settled: async () => (await nativeStatus(session)) !== "pending",
+      what: "the new owner to show the shared listing as unverified",
+      settled: async () => JSON.stringify(await nativeStatus(session)).includes("shared catalog"),
     });
-    expect(await nativeStatus(session)).toBe("connected");
+    expect(await nativeStatus(session)).toMatchObject({ status: "pending" });
     expect((await agysIn(world.root)).filter((agent) => agent.pid === original)).toHaveLength(0);
     expect(await closeSession(session)).toBe(0);
   });

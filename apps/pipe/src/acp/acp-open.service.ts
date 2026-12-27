@@ -3,7 +3,7 @@ import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
 import { unstartedReasonOf } from "./acp-control.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
-import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
+import { agyCatalogNameOf, unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenedAcpResult, OpenedAgy, OpenSessionOptions } from "./acp-open.types.ts";
 import { openHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
@@ -70,7 +70,38 @@ function watchesAtOpen(
       return [name, ownMcpWatch];
     }),
   );
+  for (const server of options.mcp.own ?? []) {
+    if (!(server.isDisabled || mcpWatches.has(server.name))) {
+      mcpWatches.set(server.name, ownMcpWatch);
+    }
+  }
   return { mcpWatches, ownMcpWatch };
+}
+
+/** Bind the result to the same open and registration as the call. Sanitized names can collide. */
+function callWitness(
+  watches: Map<string, McpWatch>,
+  options: { server: string; owner(): string | undefined },
+): (() => void) | undefined {
+  const { server, owner } = options;
+  const current = owner();
+  if (current === undefined) {
+    return undefined;
+  }
+  const names = [...watches.keys()].filter((key) => agyCatalogNameOf(key) === agyCatalogNameOf(server));
+  const [name] = names;
+  if (name === undefined || names.length !== 1) {
+    return undefined;
+  }
+  const watch = watches.get(name);
+  if (watch === undefined || !Number.isFinite(watch.since)) {
+    return undefined;
+  }
+  return (): void => {
+    if (watches.get(name) === watch && owner() === current) {
+      watches.set(name, { ...watch, confirmedHere: () => owner() === current });
+    }
+  };
 }
 
 async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promise<OpenedAcpResult> {
@@ -79,7 +110,10 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
   const { transcript, text: existingTranscript } =
     opened.existing ?? (await readTranscriptOf(deps, sessionId));
   const lastUuid = lastUuidOfTranscript(existingTranscript);
+  const watched = watchesAtOpen(sessionOptions, opened.agyStartedAt);
   const drawer = drawerOf(deps, {
+    witnessMcp: (server: string) =>
+      callWitness(watched.mcpWatches, { server, owner: () => connection.workAtRisk?.().owner }),
     sessionId,
     transcript,
     parentSessionId: agySessionId,
@@ -95,7 +129,6 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     sessionId,
     userTitle: lastUserSessionTitle(existingTranscript, deps.now()),
   });
-  const watched = watchesAtOpen(sessionOptions, opened.agyStartedAt);
   await emitSystemInit(deps, { sessionId, model: currentModel, ...watched, sessionOptions });
   const { pendingHandoff, unansweredPeers } = openHandoffOf(existingTranscript, {
     ...opened,

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { err } from "#kernel/result.ts";
 import {
   answeredAtOnce,
   argsOf,
@@ -12,7 +11,6 @@ import {
   launchesOf,
   newestOf,
   runningAdHoc,
-  SETTLE_DEADLINE_MS,
   seatNamed,
   storedBy,
   typedInto,
@@ -23,9 +21,8 @@ import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /** How long after the restart's kill the killed seat's process exit is seen. */
 const EXIT_SEEN_AFTER_MS = 300;
-/** Longer than a launch waits for a seat it did not stop itself. */
+/** Longer than the old timeout for a seat stopped by another caller. */
 const SLOW_EXIT_MS = 35_000;
-const NOT_ENDED = "seat builder-a has not ended yet; run it again once `seatd list` no longer shows it";
 
 describe("resume refuses a seat it cannot resume", () => {
   test("codex needs both a declaration and a session id before resume launches it", async () => {
@@ -191,18 +188,19 @@ describe("start and resume wait for a seat someone stopped", () => {
       expect(isAlive(world, "builder-a")).toBe(true);
     });
 
-    test(`${verb} says the seat did not leave when its stop never ends it, and starts nothing`, async () => {
+    test(`${verb} keeps its place while the former owner takes longer than 20 seconds to leave`, async () => {
       const world = createMemoryFeatures({ isCapping: true });
       world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-      await runningAdHoc(world, "builder-a");
+      const running = await runningAdHoc(world, "builder-a");
       await world.seats.kill(seatNamed("builder-a"));
       const startedAt = world.clock.monotonicMs();
+      world.clock.setTimer(SLOW_EXIT_MS, () => running.exit({ code: 137, signal: "SIGKILL" }));
 
       const result = await world.drive(world.declarations[verb]({ seat: "builder-a" }));
 
-      expect(result).toEqual(err({ kind: "launchFailed", reason: NOT_ENDED }));
-      expect(launchesOf(world, "builder-a")).toHaveLength(1);
-      expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
+      expect(result.ok).toBe(true);
+      expect(launchesOf(world, "builder-a")).toHaveLength(2);
+      expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SLOW_EXIT_MS);
     });
   }
 });

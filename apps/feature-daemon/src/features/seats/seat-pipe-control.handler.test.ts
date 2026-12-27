@@ -101,7 +101,7 @@ test("a control sent while the launcher is not asking waits for its next ask, th
   for (const [capability, action, kind] of [
     ["pipe-set-model", { kind: "setModel", model: "claude-opus-4-6" }, "pipeSetModel"],
     ["pipe-set-effort", { kind: "setEffort", effort: "high" }, "pipeSetEffort"],
-    ["answer-question", { kind: "answerQuestion", deny: true }, "answerQuestion"],
+    ["answer-question", { kind: "answerQuestion", toolUseId: "t", deny: true }, "answerQuestion"],
   ] as const) {
     for (const moment of ["starting", "silent"]) {
       const world = createWorld([desk]);
@@ -112,7 +112,7 @@ test("a control sent while the launcher is not asking waits for its next ask, th
         world.clock.advance(PIPE_GONE_AFTER_MS + 1);
       }
       const pending = world.callControl({ seat: desk.seat, action });
-      world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
+      world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS + 1);
       const poll = pollLauncher(world.inputs, desk, [capability]);
       const command = await expectCommand(poll);
       expect(command.kind, `${moment} ${kind}`).toBe(kind);
@@ -126,16 +126,18 @@ test("a control sent while the launcher is not asking waits for its next ask, th
   }
 });
 
-test("a control to a launcher that never asks, or whose session ends, is refused with nothing sent", async () => {
+test("the caller or owner can cancel a long launcher wait without leaving a command for a later ask", async () => {
   const desk = makeSeat("desk", "local_d");
   const action = { kind: "setModel", model: "claude-opus-4-6" } as const;
-  for (const end of ["silence", "exit"]) {
+  for (const end of ["cancel", "exit"]) {
     const world = createWorld([desk]);
-    const pending = world.callControl({ seat: desk.seat, action });
+    const caller = new AbortController();
+    const pending = world.callControl({ seat: desk.seat, action }, caller.signal);
+    world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS + 1);
     if (end === "exit") {
       world.inputs.onSeatEnded(desk.seat, desk.token);
     } else {
-      world.clock.advance(PIPE_FIRST_TARGET_WAIT_MS);
+      caller.abort();
     }
     expect(await pending, end).toMatchObject({
       kind: "refused",

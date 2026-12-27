@@ -8,7 +8,6 @@ import type {
 } from "#features/messaging/submit.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
-import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -44,14 +43,18 @@ async function submitPipeTurn(
     harnessOf(seat: SeatName): HarnessProfile | undefined;
   },
   seat: SeatName,
-  input: { readonly text: string; readonly session: EpisodeId | undefined },
+  input: {
+    readonly text: string;
+    readonly session: EpisodeId | undefined;
+    readonly signal?: AbortSignal;
+  },
 ): Promise<Result<SubmitReceipt, InputNotTaken>> {
   const { text, session } = input;
   const turn = deps.harnessOf(seat)?.pipeTurn;
   if (turn === undefined) {
     return err({ kind: "inputNotTaken", reason: "pipe seat: its program's profile names no pipeTurn" });
   }
-  const offered = await deps.inputs.offer(seat, pipeTurnLine(turn, text), { session });
+  const offered = await deps.inputs.offer(seat, pipeTurnLine(turn, text), { session, signal: input.signal });
   if (offered.kind === "notTaken") {
     return err({
       kind: "inputNotTaken",
@@ -79,36 +82,36 @@ function submitTo(
   return choice.submit.submitInHeldTurn(seat, turn.text, turn.sent);
 }
 
-/**
- * Offers the turn until the launcher takes it, can never take it, or may still take it later once `until` passes. The
- * quiesce ends it too, so a daemon that restarts is not held up by it.
- */
-async function submitUntil(
-  waits: { readonly clock: Pick<Clock, "monotonicMs" | "setTimer">; readonly quiesced: AbortSignal },
-  until: number,
+/** Only a line the launcher explicitly left untaken can be offered again. */
+function submitUntil(
+  clock: Pick<Clock, "setTimer">,
+  signal: AbortSignal,
   offerOnce: () => ReturnType<typeof submitPipeTurn>,
 ): ReturnType<typeof submitPipeTurn> {
-  const { clock, quiesced } = waits;
-  const handed = await offerOnce();
-  if (handed.ok || handed.error.wait === undefined || clock.monotonicMs() >= until) {
-    return handed;
-  }
-  if (quiesced.aborted) {
-    return err({
-      kind: "inputNotTaken",
-      reason: "seatd is restarting and nothing was sent; submit it again",
-    });
-  }
-  await new Promise<void>((resolve) => {
-    clock.setTimer(OFFER_AGAIN_MS, resolve);
-  });
-  return await submitUntil(waits, until, offerOnce);
+  const { promise, resolve, reject } = Promise.withResolvers<Awaited<ReturnType<typeof submitPipeTurn>>>();
+  const attempt = (): void => {
+    if (signal.aborted) {
+      resolve(err({ kind: "inputNotTaken", reason: "the submit connection ended before handoff" }));
+      return;
+    }
+    offerOnce()
+      .then((handed) => {
+        if (handed.ok || handed.error.wait === undefined) {
+          resolve(handed);
+        } else {
+          clock.setTimer(OFFER_AGAIN_MS, attempt);
+        }
+      })
+      .catch(reject);
+  };
+  attempt();
+  return promise;
 }
 
 /**
  * The submit verb's submit. A pipe seat has no screen to type into, so its turn goes in as `send-message` sends one:
  * the line its program reads as a person's own, once its launcher takes it. A launcher that is not asking yet, that has
- * another line first or that is replacing its program is waited for, for as long as one takes to start. A line the
+ * another line first or that is replacing its program is waited for, while the same session and caller remain. A line the
  * launcher wrote is `submitted`, and one it took and never confirmed is not, as an Enter whose input was never seen to
  * clear.
  */
@@ -121,16 +124,31 @@ function createServerSubmit(
 ): ServerSubmit {
   const { inputs } = choice.seats.pipes;
   return {
-    submit: (seat: SeatName, text: string): ReturnType<ServerSubmit["submit"]> => {
+    submit: (
+      seat: SeatName,
+      text: string,
+      options?: { readonly connectionLost: AbortSignal | undefined },
+    ): ReturnType<ServerSubmit["submit"]> => {
       if (!choice.seats.isPipeSeat(seat)) {
         return choice.submit.submit(seat, text);
       }
+      const session = inputs.sessionOf(seat);
+      const signal = AbortSignal.any(
+        [options?.connectionLost, inputs.quiesced].filter((end) => end !== undefined),
+      );
       return choice.seatInput.exclusive(seat, async (): ReturnType<ServerSubmit["submit"]> => {
-        const until = clock.monotonicMs() + PIPE_FIRST_TARGET_WAIT_MS;
-        await inputs.untilAsking(seat);
-        const turn = { text, session: inputs.sessionOf(seat) };
-        const handed = await submitUntil({ clock, quiesced: inputs.quiesced }, until, () =>
-          submitPipeTurn({ inputs, harnessOf: choice.harnessOf }, seat, turn),
+        if (
+          session === undefined ||
+          session !== inputs.sessionOf(seat) ||
+          !(await inputs.untilAsking(seat, signal))
+        ) {
+          return err({
+            kind: "inputNotTaken",
+            reason: "the session or submit connection ended before handoff",
+          });
+        }
+        const handed = await submitUntil(clock, signal, () =>
+          submitPipeTurn({ inputs, harnessOf: choice.harnessOf }, seat, { text, session, signal }),
         );
         if (!handed.ok) {
           return err({ kind: handed.error.kind, reason: handed.error.reason });

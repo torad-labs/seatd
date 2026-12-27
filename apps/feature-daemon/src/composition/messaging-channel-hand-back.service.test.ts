@@ -31,14 +31,14 @@ function waitsFor(messaging: ReturnType<typeof world>["messaging"], id: string):
   return messaging.waitReasonOf(row);
 }
 
-test("a message whose launcher asks for nothing waits as long as a person's turn does, then fails saying so", async () => {
+test("a silent launcher's queue survives the old input window and stays withdrawable", async () => {
   const options: { prepareRefusal?: NonNullable<Parameters<typeof world>[0]>["prepareRefusal"] } = {
     prepareRefusal: { kind: "waits", wait: "launcher-not-asking", reason: "the launcher asks for no input" },
   };
   const rig = world(options);
   const [taken, lost] = [rig.send("taken once it asks again"), rig.send("never taken")];
   await rig.messaging.pump();
-  rig.advance(PAST_THE_WINDOW_MS);
+  rig.advance(INPUT_WAIT_WINDOW_MS + 1);
   await rig.messaging.pump();
   expect(waitsFor(rig.messaging, taken)).toBe("launcher-not-asking");
   const silent = options.prepareRefusal;
@@ -55,11 +55,11 @@ test("a message whose launcher asks for nothing waits as long as a person's turn
   expect(rig.messaging.deliveryStatus(never)?.state).toBe("queued");
   rig.advance(1);
   await rig.messaging.pump();
-  expect(rig.messaging.deliveryStatus(never)).toMatchObject({
-    state: "failed",
-    failureKind: "launcher-not-asking",
-    failureReason: "the launcher asks for no input",
-  });
+  expect(waitsFor(rig.messaging, never)).toBe("launcher-not-asking");
+  expect(rig.messaging.withdraw(never, "sender")).toBe(true);
+  options.prepareRefusal = undefined;
+  await rig.messaging.pump();
+  expect(rig.messaging.deliveryStatus(never)?.failureReason).toContain("withdrawn");
 });
 
 test("the time a message waited for a busy launcher is not counted by a refusal after it", async () => {

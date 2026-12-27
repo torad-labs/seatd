@@ -155,6 +155,16 @@ adds a numeric suffix on a roster collision. This is not an atomic reservation.
 environment lookup of its own — you supply the socket and token. Defaults: 10 s for connect + handshake, 300 s per
 reply.
 
+The public client opens a temporary connection for each direct `submit`, launch, `pipeControl` or timed
+`deliveryStatus` wait. This keeps `stop`, `kill`, `sendMessage` and `withdrawMessage` available while a
+launcher is busy. An unguarded Stop or Kill also cancels a launch still connecting under the same seat
+name. Each socket preserves request order. Independent requests can finish in a different order, so
+await a launch before submitting work that depends on its success.
+
+An expired wait closes only its own socket. Closing the client or losing the main connection cancels
+all its open waits. A lost reply can still mean a write took effect. Inspect the seat or use the durable
+receipt described below before deciding to send again.
+
 A `Result` is `{ ok: true, value }` or `{ ok: false, error }`, where `error.kind` is `refused`, `transport`,
 `protocol` or `closed`. A refusal carries `error.error` (such as `UNKNOWN_SEAT`) and `error.reason`; it may also be
 raised by the client before a request is sent (for example a missing capability). A refusal of a seat the daemon
@@ -207,6 +217,17 @@ try {
 
 Never log the token.
 
+On a pipe seat, `client.submit({ seat, text })` waits for the same launcher session while connected.
+Closing the connection cancels an untaken turn. After handoff, a lost acknowledgement leaves the write
+uncertain. Inspect the transcript before sending anything else.
+
+To track a turn across a daemon restart, use `client.submit({ seat: "seat_12", text, queueKey })` with
+the target's episode and a unique key per turn. The client sends one verbatim `sendMessage` from the outset.
+On success, use `value.queued.messageId` with `deliveryStatus` or `withdrawMessage`. The synchronous fields
+are `isSubmitted: false`, `attempts: 0` and `screenHash: "0"` because acceptance leaves delivery to the outbox.
+If you lose this receipt, repeat the queued request with the same episode, key and text to recover it.
+A direct submit never creates a queued copy after a lost reply.
+
 ### Method overview
 
 | Area | Methods |
@@ -214,7 +235,7 @@ Never log the token.
 | Connection | `hello` (`protocolVersion`, `capabilities`, `writeEncodings`), `hasCapability(name)`, `isOpen`, `failure`, `close()` |
 | Events | `subscribe(seat, { isExitDetailed? })`, `attach(request)`, then `for await (const e of client.events())`; `pauseReads()` / `resumeReads()` for back-pressure |
 | Launch | `spawn`, `declare`, `undeclare`, `start`, `stop(seat)`, `kill(seat, episodeLabel?)`, `resume(seat, sessionId?)`, `restart(seat, sessionId?)`, `recover()`, `quiesce()`, `bypassOnFirstLaunch(session)` |
-| Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text })`, `submitDraft({ seat, draft? })`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
+| Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text, queueKey? })`, `submitDraft({ seat, draft? })`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
 | Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
 | Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `withdrawMessage(messageId)` (needs `message-withdrawal-v1`), `resolveSession(ref)`, `inboxStatus(seat, id)` |
 | A run's end | `done({ result, workId? })` from a seat's own token, `result({ seat, episode? })` (both need `seat-done`) |
@@ -731,9 +752,9 @@ seatd --json deliveryStatus "$message_id"
   - `modal-held`: a dialog is open; `modal-probe-failed`: the screen could not be read.
   - `input-not-shown`: the input is not drawn.
   - `launcher-busy`: a pipe seat's launcher takes another line first, or its session is switching models or clearing.
-  - `launcher-not-asking`: a pipe seat's launcher asks for no input. After `SEATD_INPUT_WAIT_WINDOW_MS` (60 s by
-    default) the message fails with the same `failureKind`.
-  - `seat-reconnecting`: a pipe seat's launcher has not reconnected to a restarted daemon yet.
+  - `launcher-not-asking`: the launcher has paused input. The message waits while the same session lives.
+  - `seat-reconnecting`: a launcher has yet to reconnect. When the live session record is missing,
+    `SEATD_INPUT_WAIT_WINDOW_MS` (60 s by default) limits the wait for that session to return.
   - `terminal-unreachable`: seatd cannot reach the holder of the seat's terminal, or it is behind with its input.
 
   The waits with an end start again after a daemon restart. What seatd cannot guarantee: it reads the input as the

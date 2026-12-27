@@ -265,8 +265,9 @@ Settings that need a new process take effect when agy reports idle. While work r
 clients receive the same AskUserQuestion control. Wait keeps steering available, Switch now interrupts
 the work shown, and Cancel changes drops the pending batch. An unanswered question preserves work.
 The get_settings response lists pending changes separately from the effective model and effort.
-Native connector reconnects reopen the conversation at this same boundary and stay pending until
-a fresh catalog listing arrives. The old process must exit before its replacement starts. A change
+Native connector reconnects reopen the conversation at this same boundary. The shared catalog
+provides tool descriptions. A direct server stays unverified until a call in this chat succeeds
+under the same registration. Relayed connections use their own tools/list responses. The old process must exit before its replacement starts. A change
 of provider carries the conversation across that boundary.
 
 ### Recovering an interrupted agy turn

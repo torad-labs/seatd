@@ -47,6 +47,7 @@ interface TurnDrawerDeps {
   readonly turnTimer?: PipeTimer | undefined;
   writeLine(line: JsonRecord): void;
   readonly log?: ((line: string) => void) | undefined;
+  readonly witnessMcp?: ((server: string) => (() => void) | undefined) | undefined;
   /** What was drawn, as the session's interaction trace is told it. */
   readonly onTurnOutput?: ((output: TurnOutput) => void) | undefined;
 }

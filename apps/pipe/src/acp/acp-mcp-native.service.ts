@@ -36,6 +36,13 @@ function reconnectNative(
     },
     apply: (): void => {
       state.deps.writeLine(controlOk(id, { status: "pending", serverName: name }));
+      // The new agy owns every direct connection. Discard all old results and invalidate
+      // callbacks still in flight, including those for a different server.
+      for (const [server, watch] of mcpWatches) {
+        if (server !== name && Number.isFinite(watch.since)) {
+          mcpWatches.set(server, { ...watch, confirmedHere: undefined });
+        }
+      }
       const opened =
         connection.reopenNative?.(() => state.deps.now()) ??
         Promise.reject(new Error("This connection has no native restart operation."));

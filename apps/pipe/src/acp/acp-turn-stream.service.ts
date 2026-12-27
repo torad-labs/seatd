@@ -173,7 +173,7 @@ function createDrawerState(
   return {
     deps,
     frameContext: { sessionId: deps.owner.sessionId, uuid: () => deps.uuid() },
-    apps: createAppResults(),
+    apps: createAppResults(deps.witnessMcp),
     trackedTasks: new Map(),
     lifecycle: createLifecycleLedger(deps.generation),
     subagentWatchers: new Map(),

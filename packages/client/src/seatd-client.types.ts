@@ -113,7 +113,12 @@ export interface WriteRequest {
 export interface SubmitRequest {
   readonly seat: string;
   readonly text: string;
+  /** Opt into a durable verbatim turn. Reuse this key and the same seat_N to recover its receipt after a disconnect. */
+  readonly queueKey?: string;
 }
+
+/** A queued turn reports its message id instead of claiming a successful synchronous write. */
+export type SubmissionReceipt = SubmitResult & { readonly queued?: SendMessageResult };
 
 export interface ResizeRequest {
   readonly seat: string;
@@ -229,8 +234,9 @@ export interface SendMessageRequest {
 }
 
 /**
- * One connection to the daemon. Replies come back in request order, because a request carries no
- * id, and events interleave with them on the same stream.
+ * One client lifetime. Each socket has ordered replies. Launch, direct submit, pipe control and
+ * timed delivery status waits have independent connections so Stop and new messages remain available.
+ * Await a request before issuing one that depends on its outcome.
  *
  * Every call answers with a `Result`: a refusal from the daemon is an outcome, not an exception.
  *
@@ -269,7 +275,7 @@ export interface SeatdClient
 
   spawn(request: SpawnRequest): Promise<Result<SpawnResult, ClientFailure>>;
   write(request: WriteRequest): Promise<Result<EmptyResult, ClientFailure>>;
-  submit(request: SubmitRequest): Promise<Result<SubmitResult, ClientFailure>>;
+  submit(request: SubmitRequest): Promise<Result<SubmissionReceipt, ClientFailure>>;
   readScreen(seat: string, sinceHash?: string): Promise<Result<ReadScreenResult, ClientFailure>>;
   resize(request: ResizeRequest): Promise<Result<ResizeResult, ClientFailure>>;
   signal(seat: string, sig: string): Promise<Result<EmptyResult, ClientFailure>>;
@@ -349,13 +355,13 @@ export interface SeatdClient
    * Stops reading the daemon's socket, so what it sends waits in the daemon, where its limits apply,
    * instead of in this process. A consumer that falls behind calls it, and `resumeReads` once it has
    * caught up. Replies wait too: a call made while reads are paused answers once they resume, and its reply
-   * time keeps running meanwhile.
+   * time keeps running meanwhile. Independent waits keep reading their own sockets.
    */
   pauseReads(): void;
   /** Reads the socket again after `pauseReads`. */
   resumeReads(): void;
 
-  /** Ends the connection. In-flight calls answer with a closed failure. */
+  /** Ends the connection and its independent waits. In-flight calls answer with a closed failure. */
   close(): void;
 }
 

@@ -181,7 +181,11 @@ interface PipeInputs {
   /** The session `seat`'s process runs, which a line sent to it now is sent to; undefined while none runs. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
   /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `desktopSetEffort`, `pipeSetEffort`, `stopTask`, `answerQuestion`) to the seat's launcher. */
-  offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
+  offerControl(
+    seat: SeatName,
+    command: PipeControlCommandDraft,
+    options?: { readonly connectionLost: AbortSignal | undefined },
+  ): Promise<PipeControlOutcomeIn>;
   target(seat: SeatName): PipeTarget | undefined;
   /** The current target, replacement generation, and whether a fresh target is still awaited. */
   targetSnapshot(seat: SeatName): PipeTargetSnapshot;
@@ -209,10 +213,9 @@ interface PipeInputs {
   isReady(seat: SeatName): boolean;
   /**
    * Waits until the seat's launcher asks for input, if it is not asking now: a launcher says what it can do only on an
-   * ask, so what `hasCapability` answers before one is not known yet. False when none came in time or `quiesced` came
-   * first.
+   * ask, so what `hasCapability` answers before one is not known yet. The caller, owner or daemon can end the wait.
    */
-  untilAsking(seat: SeatName): Promise<boolean>;
+  untilAsking(seat: SeatName, connectionLost?: AbortSignal): Promise<boolean>;
   /** Aborted at the quiesce, once no caller may wait for a launcher any more. */
   readonly quiesced: AbortSignal;
   /** True until the first input poll by this process, never after a previously active launcher goes stale. */
@@ -233,6 +236,8 @@ interface PipeInputs {
 }
 
 interface SentLineOptions {
+  /** A direct submit may be withdrawn until its launcher takes the line. */
+  readonly signal?: AbortSignal | undefined;
   /** The session the line was sent to, as `sessionOf` answered when the daemon took it; undefined if none ran. */
   readonly session: EpisodeId | undefined;
   readonly target?: PipeTarget | undefined;

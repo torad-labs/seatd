@@ -112,18 +112,10 @@ function waitWithin(
 }
 
 /**
- * Waits for a pipe seat's launcher to take the turn or the message. Another line in its slot, a program being
- * replaced and a line it handed back each end by themselves, so the row waits as long as they last. A launcher that has
- * stopped asking may never ask again, as when its program's input closed, so that wait has an end.
+ * Waits for the current owner's launcher. Each pass checks the recipient again before writing anything.
+ * The sender can withdraw the row throughout this wait.
  */
 function waitForLauncher(state: MessagingState, row: StoredDelivery, refusal: LauncherWait): Waited {
-  if (refusal.wait === "launcher-not-asking") {
-    return waitWithin(state, row, {
-      reason: refusal.wait,
-      windowMs: state.inputWaitWindowMs,
-      failure: { reason: refusal.reason, failureKind: refusal.wait },
-    });
-  }
   waitFor(state, row, refusal.wait);
   return { kind: "paused" };
 }
@@ -211,6 +203,10 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     row.recipientEpisode !== undefined &&
     state.submit.isReconnecting?.(row.recipient, row.recipientEpisode) === true
   ) {
+    if (isCurrentRecipient(state.submit, row)) {
+      waitFor(state, row, "seat-reconnecting");
+      return { kind: "paused" };
+    }
     return waitWithin(state, row, {
       reason: "seat-reconnecting",
       windowMs: state.inputWaitWindowMs,

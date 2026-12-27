@@ -160,6 +160,8 @@ export interface ExchangeOptions {
 
 /** What the socket's handlers and the connection's calls share. */
 export interface ConnectionState {
+  /** The public client's other calls share its lifetime, never its reply queue. */
+  readonly onClosed?: (() => void) | undefined;
   /** The callers waiting for a reply, in request order: a reply is claimed by the first of them. */
   readonly waitingForReply: ResponseResolver[];
   readonly eventQueue: EventQueue<ClientEvent>;
@@ -181,6 +183,7 @@ export function failConnection(state: ConnectionState, reason: ClientFailure): v
     state.waitingForReply.shift()?.(err(reason));
   }
   state.eventQueue.end();
+  state.onClosed?.();
 }
 
 export function abandon(state: ConnectionState, reason: ClientFailure): void {

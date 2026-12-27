@@ -313,7 +313,7 @@ Starts a seat fresh from its declaration, applying any fields given here first. 
 arguments.
 
 - A new name needs **both** `--provider` and `--work-dir` (there is no default working directory for `start`).
-- A live seat is refused. One that was just stopped is waited for, up to 20 s, and then started. Supplied fields are
+- If the previous seat is already stopping, the next start waits for it to exit. Supplied fields are
   saved before the launch, so they persist even if the launch fails. A `stop` or `kill` sent while the start waits
   ends it: nothing is started, and its caller hears that the seat was stopped. Disconnecting ends the wait too.
 - A non-blank `--session` is validated and then ignored, with a warning on success; use
@@ -338,8 +338,9 @@ seatd stop SEAT [--episode-label LABEL]
 
 Terminates the seat's process. The declaration survives, so `seatd start SEAT` brings it back. `stop` can return
 before the process has exited; a `start`, `resume`, `restart`, `respawn` or `spawn` of the same name
-waits for that exit. `restart` and `respawn` wait however long the seat they stopped takes; the others wait up to 20
-seconds. The last command wins: a `stop` sent while such a launch waits also ends the launch.
+waits for that exit. A slow exit alone does not expire the launch. If the process group is stuck after
+seatd's cleanup attempts, ordinary starts can still end with `NOT_ENDED` after 20 seconds.
+A later `stop` also cancels a waiting launch.
 
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
@@ -1577,8 +1578,9 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
   drawn yet is not seen and goes with the message. `inbox pending` does not list these messages.
   A terminal whose holder is out of reach for the moment is waited for too (`terminal-unreachable`).
   [`withdraw-message`](#withdraw-message) takes back a message that should not go any more.
-- A pipe seat's launcher that is busy, replacing its program or reconnecting is waited for the same way. One that asks
-  for no input for 60 s by default fails the message with `launcher-not-asking`.
+- A busy or reconnecting launcher keeps its place while the same session lives, including when it asks for no
+  input for over a minute. Use `withdraw-message ID` to cancel. If seatd loses the live session record during
+  recovery it waits up to 60 s by default for that session to return.
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
   message can still fail at the seat, and only `confirmed` is delivered. The text output says so and names the
   `delivery-status` command that reads the verdict.
@@ -1965,7 +1967,9 @@ seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny 
 All three act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
 `pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
 `set-effort` needs `pipe-control-effort` as well, so a daemon that predates it is told apart from a seat that refused
-the level. A launcher between two asks, or with another line to take first, is waited for, up to 10 s.
+the level. If the launcher is busy or reconnecting, the request waits for the same session while connected.
+Close the caller to cancel before pickup. Once picked up, a change can still take effect after disconnect.
+When answering during reconnect, pass `--tool-use ID` so the answer can reach only that question.
 
 `set-model` (also `setModel`) asks the target seat's own Desktop connection to call
 `set_session_model` for `self`. Desktop applies its normal consent rules. On success the model chip and
@@ -2412,8 +2416,9 @@ seats still run as Intel until it is restarted too, which ends every seat it hol
 `seatd doctor`'s `rosetta` line says what is still running as Intel.
 
 **One run at a time.** A run takes the folder's lock (`.seatd-upgrade.lock`, an empty SQLite file whose lock the
-system drops when the process ends, however it ends) before it fetches anything; a second run while one holds it is
-`UPGRADE_RUNNING` and changes nothing.
+system drops when the process ends, however it ends) before it fetches anything; a second writer waits and checks what was installed after the first one exits. Ctrl-C cancels
+the wait. A matching version returns the result without downloading it again. A changed rollback target
+requires a fresh decision.
 
 **A run that was cut off.** Every run, `--check` included, first settles a change an earlier run left half done
 (killed, out of memory or disk space, the power gone, Ctrl-C), as its journal (`.seatd-upgrade.journal`) says and the

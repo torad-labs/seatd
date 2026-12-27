@@ -30,6 +30,25 @@ describe("a verbatim turn", () => {
     daemon.stop();
   });
 
+  test("submit with a queue key sends one verbatim turn and returns its tracking receipt", async () => {
+    const result = { messageId: "m-11", state: "queued" };
+    const { daemon, seen } = startRecordingDaemon([{ ok: true, result }], VerbatimHello);
+    const client = await connectTo(daemon);
+    const request = { seat: "seat_11", text: "one\ntwo", queueKey: "turn-23" };
+    expect(await client.submit(request)).toMatchObject({
+      ok: true,
+      value: { isSubmitted: false, attempts: 0, queued: result },
+    });
+    expect(seen).toEqual([
+      {
+        verb: "sendMessage",
+        args: { seat: request.seat, text: request.text, idempotencyKey: request.queueKey, verbatim: true },
+      },
+    ]);
+    client.close();
+    daemon.stop();
+  });
+
   test("is never sent to a daemon without verbatim-turn, which would stamp it and fold its lines", async () => {
     const { daemon, seen } = startFleetDaemon([]);
     const client = await connectTo(daemon);

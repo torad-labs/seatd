@@ -23,7 +23,12 @@ function emitToolResultFrame(
   }
   state.settledToolUses.add(toolCallId);
   closeMessage(state, "tool_use");
-  const app = state.apps.take(toolCallId, options);
+  // An interrupted call may be given a synthetic closing frame. Only a paired, actual
+  // result can confirm an MCP connection or supply a widget.
+  let app: ReturnType<DrawerState["apps"]["take"]>;
+  if (state.unansweredToolUses.has(toolCallId) && !state.answeredAtTurnEnd.has(toolCallId)) {
+    app = state.apps.take(toolCallId, options);
+  }
   state.deps.onTurnOutput?.({
     kind: "tool-result",
     call: toolCallId,

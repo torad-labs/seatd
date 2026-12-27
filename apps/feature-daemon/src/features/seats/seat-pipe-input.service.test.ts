@@ -3,14 +3,13 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import {
-  createPipeInputs,
-  PIPE_GONE_AFTER_MS,
-  PIPE_HOLD_MS,
-  PIPE_TAKE_WINDOW_MS,
-} from "./seat-pipe-input.service.ts";
+import { createPipeInputs, PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "./seat-pipe-input.service.ts";
 import type { SentLineOptions } from "./seat-pipe-input.types.ts";
-import { PIPE_REPLACE_WINDOW_MS, PIPE_WRITE_WINDOW_MS } from "./seat-pipe-line.service.ts";
+import {
+  PIPE_REPLACE_WINDOW_MS,
+  PIPE_TAKE_WINDOW_MS,
+  PIPE_WRITE_WINDOW_MS,
+} from "./seat-pipe-line.service.ts";
 
 /** A seat token's length, 32 bytes in hex. */
 const TOKEN_DIGITS = 64;

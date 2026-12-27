@@ -66,6 +66,7 @@ function drawerOf(
     readonly connection: Pick<AgyConnection, "generation" | "bindings" | "launches">;
     /** The folder the session works in as a line is written. */
     cwd(): string;
+    readonly witnessMcp?: ((server: string) => (() => void) | undefined) | undefined;
     /** What a drawn turn drew, for the session's interaction trace. */
     onTurnOutput?(output: TurnOutput): void;
   },
@@ -96,6 +97,7 @@ function drawerOf(
     uuid: () => deps.uuid(),
     writeLine: (line: JsonRecord): void => deps.writeLine(line),
     log: (line: string): void => deps.log(line),
+    witnessMcp: options.witnessMcp,
     onTurnOutput: options.onTurnOutput,
   });
 }
