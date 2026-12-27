@@ -221,6 +221,7 @@ function buildStudentFacts(
         id: msg.id,
         receipt: {
           application: `student-${msg.turnId}`,
+          generation: frame.generation,
           outcome: "completed",
           turnId: msg.turnId,
           model: "student-policy-1",

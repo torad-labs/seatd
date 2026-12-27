@@ -158,6 +158,22 @@ async function startAndCheckDuplicate(
   };
 }
 
+function practiceOperation(fullHistory: History): string {
+  const practice = fullHistory.entries.find(
+    (entry) => entry.input.kind === "receipt" && entry.input.receipt.request.action === "practice.run",
+  );
+  if (practice?.input.kind !== "receipt") {
+    const trace = fullHistory.entries.map(({ cut }) => [
+      cut.phase,
+      cut.event,
+      cut.request?.action,
+      cut.ruleFailure,
+    ]);
+    throw new Error(`Missing practice receipt: ${JSON.stringify(trace)}`);
+  }
+  return practice.input.receipt.request.operation;
+}
+
 async function runLiveGymK3Campaign(
   daemon: PlainDaemon,
   paths: GymK3Paths,
@@ -180,12 +196,7 @@ async function runLiveGymK3Campaign(
     .query<{ launchKey: string }, [string]>("SELECT launch_key AS launchKey FROM broker_grants WHERE run=?")
     .all(RUN_ID);
   const fullHistory = reactions(store).history(RUN_ID);
-  const firstPracticeOp = fullHistory.entries.find(
-    (entry) => entry.input.kind === "receipt" && entry.input.receipt.request.action === "practice.run",
-  )?.cut.request?.operation;
-  if (firstPracticeOp === undefined) {
-    throw new Error("Expected first practice.run operation");
-  }
+  const firstPracticeOp = practiceOperation(fullHistory);
   const views = await runViewsProjection(daemon, campaign, { selection, firstPracticeOp });
   const tables = store.db
     .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table'")

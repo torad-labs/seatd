@@ -52,8 +52,8 @@ import { cap, choose, emit, on, port, program, stop } from "@seatd/program";
 
 const Ready = port("Ready",{base:"string"});
 const Edit = port("Edit");
-export const Edited = port("Edited",{subject:"string",split:"string"});
-export const writer = cap.program("writer", { ...${launch("writer")}, actions:{
+export const Edited = port("Edited",{subject:"string",split:"string",suite:"string",code:"string",servedCheckpoint:"string"});
+export const writer = cap.program("writer", { ...${launch("writer")}, signals:${JSON.stringify(checks("writer").map((rule) => ({ ...rule, on: "Edited", label: "edit@1" })))}, actions:{
   prepare:{input:{},outcomes:{Ready:Ready.schema}},
   update:{input:{base:"string",destination:"string"},outcomes:{Edited:Edited.schema}},
 }});

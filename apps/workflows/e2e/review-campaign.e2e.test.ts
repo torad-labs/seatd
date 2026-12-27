@@ -27,7 +27,9 @@ async function hostOverride(daemon: PlainDaemon, plan: ProgramPlan): Promise<rea
   await host.programs.select({ id, selection: { run, decision, checkpoint, revision, option: "migrate" } });
   await host.programs.recover({ id }, { timeoutMs: plan.objective.timeoutMs });
   const reader = readerFor(host);
-  const [subscription] = await follow(reader, id, plan);
+  const subscription = (await follow(reader, id, plan)).find(
+    (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
+  );
   if (!subscription) {
     throw new Error("Missing observation grant");
   }
@@ -248,6 +250,21 @@ test(
       { kind: "allocation", value: 1, recipient: { actor: "editor", checkpoint: "draft-v1" } },
     ]);
     expect(restored.after.entries).toEqual(restored.history.entries);
+    await current.host.programs.revoke({ id, subscriber: "binding-writer", revision: 1 });
+    const page = await current.host.programs.call("deltas", {
+      id,
+      subscriber: "binding-fixture",
+      revision: 1,
+      after: 0,
+      limit: 64,
+    });
+    expect(page).toMatchObject({
+      deltas: expect.arrayContaining([
+        expect.objectContaining({
+          causality: [expect.objectContaining({ mode: "unverified", checkpoint: "" })],
+        }),
+      ]),
+    });
     const absent = missingTool(current, wrapped);
     expect(absent.pinned).toContain(absent.missing);
     await expect(absent.run()).rejects.toThrow(ABSENT);

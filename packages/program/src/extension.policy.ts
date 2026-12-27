@@ -245,13 +245,18 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     }
     byId.set(port.id, port);
   }
-  for (const { id, producer, generation } of waits) {
-    if (!byId.has(id) || producer !== id || generation !== 1) {
+  // Preserve the original evidence order for replay. Dynamic grants follow by stable id.
+  const evidencePorts = waits.map(({ id, producer, generation }) => {
+    const original = byId.get(id);
+    if (!original || producer !== id || generation !== 1) {
       throw new Error(`${id}: missing or mismatched attachment producer`);
     }
-  }
-  const pinned = ports.map((original): ExtensionPort => {
-    const isWait = waits.some((wait) => wait.id === original.id);
+    byId.delete(id);
+    return original;
+  });
+  const dynamic = [...byId.values()].toSorted((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
+  const pinned = [...evidencePorts, ...dynamic].map((original, index): ExtensionPort => {
+    const isWait = index < evidencePorts.length;
     const effect = parent.contract?.effects[original.id];
     if (!isWait && (!effect || Object.keys(effect.outcomes).length !== 2)) {
       throw new Error(`${original.id}: expected attachment success and refusal outcomes`);

@@ -97,7 +97,10 @@ async function respond(home: string, message: Message): Promise<Reply> {
     input.destination !== ""
   ) {
     const subject = await update(repo, input.base, input.destination);
-    return { outcome: "Edited", fields: { subject, split: "train" } };
+    return {
+      outcome: "Edited",
+      fields: { subject, split: "train", suite: "routes@1", code: "applied", servedCheckpoint: "draft-v1" },
+    };
   }
   const { subject } = input;
   if (subject === undefined || subject === "" || head(repo) !== subject) {

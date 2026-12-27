@@ -50,7 +50,9 @@ async function submit(
     throw new Error("No applied Git change for the selected edit");
   }
   const reader = readerFor(host);
-  const [subscription] = await follow(reader, id, snapshot.history.admission.plan);
+  const subscription = (await follow(reader, id, snapshot.history.admission.plan)).find(
+    (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
+  );
   if (!subscription) {
     throw new Error("Review binding did not expose its approved profile");
   }
@@ -89,7 +91,9 @@ async function restoredReview(
   await stripped(`${daemon.place.dir}/clean`, history);
   const replay = await host.replayProgram({ id });
   const reader = readerFor(host);
-  const [subscription] = await follow(reader, id, history.admission.plan);
+  const subscription = (await follow(reader, id, history.admission.plan)).find(
+    (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
+  );
   if (!subscription) {
     throw new Error("Missing restored subscription");
   }
