@@ -3,7 +3,7 @@ import ts from "typescript";
 interface ConstructorScope {
   source(file: string): ts.SourceFile;
   declaration(name: ts.Identifier): ts.Declaration | undefined;
-  helper(call: ts.CallExpression): ts.SignatureDeclaration | undefined;
+  readonly captures: Set<ts.Expression>;
   references(name: ts.Identifier): readonly ts.Identifier[];
 }
 
@@ -108,17 +108,7 @@ function constructorScope(
     }
     return ast;
   }
-  function helper(call: ts.CallExpression): ts.SignatureDeclaration | undefined {
-    return resolved(checker, call);
-  }
-  return { source, declaration, references, helper };
-}
-
-function resolved(checker: ts.TypeChecker, call: ts.CallExpression): ts.SignatureDeclaration | undefined {
-  const target = checker.getResolvedSignature(call)?.declaration;
-  if (target && !ts.isJSDocSignature(target)) {
-    return target;
-  }
+  return { source, declaration, references, captures: new Set() };
 }
 
 export type { ConstructorScope };

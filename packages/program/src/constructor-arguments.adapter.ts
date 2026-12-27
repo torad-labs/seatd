@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
-import { sdkName } from "./constructor-sdk.adapter.ts";
-import { fail, unwrap } from "./lower-expression.adapter.ts";
+import { actionBuilder, sdkName } from "./constructor-sdk.adapter.ts";
+import { fail, properties, unwrap } from "./lower-expression.adapter.ts";
 
 function factoryName(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
   if (ts.isFunctionDeclaration(fn)) {
@@ -59,17 +59,51 @@ function access(node: ts.Node): ts.Node {
       parent.expression === current
     ) {
       current = parent;
-    } else if (
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isShorthandPropertyAssignment(parent) ||
-      (ts.isPropertyAssignment(parent) && parent.initializer === current) ||
-      ts.isObjectLiteralExpression(parent)
-    ) {
-      current = parent;
     } else {
       return current;
     }
   }
+}
+
+// Climb patterns only when deciding whether a reference is an assignment
+// target. A literal containing the same reference is not itself an alias.
+function assignmentTarget(node: ts.Node): ts.Node {
+  const { parent } = node;
+  if (
+    ts.isObjectLiteralExpression(parent) ||
+    ts.isArrayLiteralExpression(parent) ||
+    ts.isShorthandPropertyAssignment(parent) ||
+    ts.isSpreadAssignment(parent) ||
+    ts.isSpreadElement(parent) ||
+    (ts.isPropertyAssignment(parent) && parent.initializer === node)
+  ) {
+    return assignmentTarget(parent);
+  }
+  return node;
+}
+
+const reflectionWrites = new Set([
+  "Reflect.set",
+  "Reflect.deleteProperty",
+  "Reflect.defineProperty",
+  "Reflect.setPrototypeOf",
+]);
+function reflectiveWrite(value: ts.Node, scope: ConstructorScope): boolean {
+  const call = value.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== value) {
+    return false;
+  }
+  let target: ts.Expression = call.expression;
+  const seen = new Set<ts.Node>();
+  while (ts.isIdentifier(target) && !seen.has(target)) {
+    seen.add(target);
+    const declaration = scope.declaration(target);
+    if (!(declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)) {
+      break;
+    }
+    target = unwrap(declaration.initializer);
+  }
+  return reflectionWrites.has(target.getText());
 }
 
 function writes(node: ts.Node): boolean {
@@ -93,162 +127,134 @@ function writes(node: ts.Node): boolean {
   );
 }
 
-const mutators = new Set([
-  "push",
-  "pop",
-  "splice",
-  "shift",
-  "unshift",
-  "reverse",
-  "sort",
-  "fill",
-  "copyWithin",
-  "set",
-  "delete",
-  "clear",
-]);
-const writesFirst = new Set([
-  "Object.assign",
-  "Object.defineProperty",
-  "Object.defineProperties",
-  "Reflect.set",
-  "Reflect.deleteProperty",
-]);
-function writesTarget(expression: ts.Expression, scope: ConstructorScope): boolean {
-  let target = expression;
-  const visited = new Set<ts.Node>();
-  while (ts.isIdentifier(target) && !visited.has(target)) {
-    visited.add(target);
-    const declaration = scope.declaration(target);
-    if (!(declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)) {
-      return false;
-    }
-    target = unwrap(declaration.initializer);
+type Receiver = "binding" | "service" | "action";
+
+function builtBy(
+  call: ts.CallExpression,
+  scope: ConstructorScope,
+  kind: Receiver,
+  seen: ReadonlySet<ts.Node>,
+): boolean {
+  const builder = sdkName(call.expression, scope);
+  if (kind === "action") {
+    return actionBuilder(builder);
   }
-  return writesFirst.has(target.getText());
+  if (builder === "service") {
+    return true;
+  }
+  if (kind === "service") {
+    return false;
+  }
+  if (builder === "program" || builder === "endpoint") {
+    return true;
+  }
+  const method = call.expression;
+  return (
+    ts.isPropertyAccessExpression(method) &&
+    method.name.text === "client" &&
+    receiver(method.expression, scope, "service", seen)
+  );
 }
-// Resolve every static call site before exempting an SDK action from
-// the mutator check. A lookalike collection called actions is not a handle.
-function sdkBinding(input: ts.Expression, scope: ConstructorScope, seen: ReadonlySet<ts.Node>): boolean {
+
+function projected(root: ts.Expression, path: readonly string[]): ts.Expression | undefined {
+  const [key] = path;
+  if (key === undefined) {
+    return root;
+  }
+  if (ts.isObjectLiteralExpression(root)) {
+    return properties(root).get(key);
+  }
+  if (ts.isArrayLiteralExpression(root)) {
+    return root.elements[Number(key)];
+  }
+}
+
+/** Resolve projections only from literal data, never a declared TypeScript type. */
+function origin(
+  input: ts.Expression,
+  scope: ConstructorScope,
+  kind: Receiver,
+  state: { seen: ReadonlySet<ts.Node>; path: readonly string[] },
+): boolean {
   const root = unwrap(input);
-  if (ts.isCallExpression(root)) {
-    const builder = sdkName(root.expression, scope);
-    return builder === "program" || builder === "endpoint" || builder === "service";
+  const { seen, path } = state;
+  if (ts.isPropertyAccessExpression(root)) {
+    return origin(root.expression, scope, kind, { seen, path: [root.name.text, ...path] });
+  }
+  if (
+    ts.isElementAccessExpression(root) &&
+    (ts.isStringLiteralLike(root.argumentExpression) || ts.isNumericLiteral(root.argumentExpression))
+  ) {
+    return origin(root.expression, scope, kind, { seen, path: [root.argumentExpression.text, ...path] });
   }
   if (!ts.isIdentifier(root)) {
-    return false;
+    const member = projected(root, path);
+    if (!member) {
+      return false;
+    }
+    if (member === root) {
+      return ts.isCallExpression(root) && builtBy(root, scope, kind, seen);
+    }
+    return origin(member, scope, kind, { seen, path: path.slice(1) });
   }
   const owner = scope.declaration(root);
   if (!owner || seen.has(owner)) {
     return false;
   }
-  const visited = new Set(seen).add(owner);
+  const next = { seen: new Set(seen).add(owner), path };
   if (ts.isParameter(owner)) {
-    return factoryArguments(owner, scope.references).every((value) => sdkBinding(value, scope, visited));
+    return factoryArguments(owner, scope.references).every((value) => origin(value, scope, kind, next));
   }
   return (
     ts.isVariableDeclaration(owner) &&
     owner.initializer !== undefined &&
-    sdkBinding(owner.initializer, scope, visited)
-  );
-}
-function sdkAction(receiver: ts.Expression, scope: ConstructorScope): boolean {
-  return (
-    ts.isPropertyAccessExpression(receiver) &&
-    receiver.name.text === "actions" &&
-    sdkBinding(receiver.expression, scope, new Set())
-  );
-}
-function mutatingCall(call: ts.CallExpression, value: ts.Node, scope: ConstructorScope): boolean {
-  if (call.arguments[0] === value) {
-    return writesTarget(call.expression, scope);
-  }
-  if (call.expression !== value) {
-    return false;
-  }
-  if (ts.isPropertyAccessExpression(value)) {
-    return mutators.has(value.name.text) && !sdkAction(value.expression, scope);
-  }
-  return (
-    ts.isElementAccessExpression(value) &&
-    ts.isStringLiteralLike(value.argumentExpression) &&
-    mutators.has(value.argumentExpression.text) &&
-    !sdkAction(value.expression, scope)
+    origin(owner.initializer, scope, kind, next)
   );
 }
 
-function bindAliases(name: ts.BindingName, aliases: Set<ts.Identifier>): void {
-  if (ts.isIdentifier(name)) {
-    aliases.add(name);
+/** Every possible factory input must have the same SDK provenance. */
+function receiver(
+  input: ts.Expression,
+  scope: ConstructorScope,
+  kind: Receiver,
+  seen: ReadonlySet<ts.Node> = new Set(),
+): boolean {
+  return origin(input, scope, kind, { seen, path: [] });
+}
+
+function actionReceiver(value: ts.Node): ts.Expression | undefined {
+  if (!(ts.isCallExpression(value.parent) && value.parent.expression === value)) {
     return;
   }
-  for (const element of name.elements) {
-    if (ts.isBindingElement(element)) {
-      bindAliases(element.name, aliases);
-    }
+  if (!(ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))) {
+    return;
   }
-}
-function follow(value: ts.Node, aliases: Set<ts.Identifier>, scope: ConstructorScope): void {
-  const { parent } = value;
-  if (ts.isVariableDeclaration(parent) && parent.initializer === value) {
-    bindAliases(parent.name, aliases);
-  } else if (
-    ts.isBinaryExpression(parent) &&
-    parent.right === value &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  const actions = value.expression;
+  if (ts.isPropertyAccessExpression(actions) && actions.name.text === "actions") {
+    return actions.expression;
+  }
+  if (
+    ts.isElementAccessExpression(actions) &&
+    ts.isStringLiteralLike(actions.argumentExpression) &&
+    actions.argumentExpression.text === "actions"
   ) {
-    fail(value, "impure constructor capture: assignment escape");
-  } else if (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)) {
-    follow(access(parent), aliases, scope);
-  } else {
-    const parameter = helperParameter(parent, value, scope);
-    if (parameter) {
-      bindAliases(parameter, aliases);
-      // A helper may return the argument directly, nested or forwarded.
-      const returned = access(parent);
-      if (writes(returned)) {
-        fail(value, "impure constructor capture: mutated helper result");
-      }
-      follow(returned, aliases, scope);
-    }
+    return actions.expression;
   }
 }
-/** A const binding alone says nothing about writes through an alias or a property. */
+
+/** Reject rebinding and direct writes statically. Indirect writes are checked
+ * on the actual initialized value, not on every container that mentions it. */
 function immutable(name: ts.Identifier, scope: ConstructorScope): void {
-  const aliases = new Set([name]);
-  for (const alias of aliases) {
-    for (const use of scope.references(alias)) {
-      const value = access(use);
-      if (writes(value)) {
-        fail(use, "impure constructor capture: mutated value");
-      }
-      follow(value, aliases, scope);
+  for (const use of scope.references(name)) {
+    const value = access(use);
+    if (writes(assignmentTarget(value)) || reflectiveWrite(value, scope)) {
+      fail(use, "impure constructor capture: mutated value");
+    }
+    const root = actionReceiver(value);
+    if (root && !receiver(root, scope, "binding")) {
+      fail(use, "impure constructor capture: expected an SDK action");
     }
   }
 }
 
-// Follow the bound parameter, not its spelling. The alias set also terminates
-// forwarding cycles between helpers.
-function helperParameter(call: ts.Node, value: ts.Node, scope: ConstructorScope): ts.BindingName | undefined {
-  if (!ts.isCallExpression(call)) {
-    return;
-  }
-  if (mutatingCall(call, value, scope)) {
-    fail(value, "impure constructor capture: mutated value");
-  }
-  if (call.expression === value || !ts.isExpression(value)) {
-    return;
-  }
-  const target = scope.helper(call);
-  if (!target) {
-    return;
-  }
-  const index = call.arguments.indexOf(value);
-  const parameter = target.parameters[index] ?? target.parameters.find((entry) => entry.dotDotDotToken);
-  if (!parameter || call.arguments.slice(0, index).some(ts.isSpreadElement)) {
-    return fail(value, "impure constructor capture: unresolved helper argument");
-  }
-  return parameter.name;
-}
-
-export { factoryArguments, immutable };
+export { factoryArguments, immutable, receiver };

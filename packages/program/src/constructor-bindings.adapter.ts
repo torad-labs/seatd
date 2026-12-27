@@ -1,8 +1,8 @@
 import ts from "typescript";
-import { factoryArguments, immutable } from "./constructor-arguments.adapter.ts";
+import { factoryArguments, immutable, receiver } from "./constructor-arguments.adapter.ts";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
-import { actionBuilder, sdkName } from "./constructor-sdk.adapter.ts";
-import { fail, unwrap } from "./lower-expression.adapter.ts";
+import { sdkName } from "./constructor-sdk.adapter.ts";
+import { fail } from "./lower-expression.adapter.ts";
 
 function sdkCall(node: ts.Expression, scope: ConstructorScope, isCaptured: boolean): boolean {
   const sdk = sdkName(node, scope);
@@ -15,23 +15,10 @@ function sdkCall(node: ts.Expression, scope: ConstructorScope, isCaptured: boole
   if (!(ts.isPropertyAccessExpression(node) && (node.name.text === "client" || node.name.text === "from"))) {
     return false;
   }
-  const service = node.expression;
-  if (!ts.isIdentifier(service)) {
-    return false;
-  }
-  const declaration = scope.declaration(service);
-  if (!(declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)) {
-    return false;
-  }
-  const value = unwrap(declaration.initializer);
-  if (!ts.isCallExpression(value)) {
-    return false;
-  }
-  const builder = sdkName(value.expression, scope);
   if (node.name.text === "from") {
-    return actionBuilder(builder);
+    return receiver(node.expression, scope, "action");
   }
-  return builder === "service";
+  return receiver(node.expression, scope, "service");
 }
 
 function initializer(declaration: ts.VariableDeclaration, node: ts.Identifier): ts.Expression {

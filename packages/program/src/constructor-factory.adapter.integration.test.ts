@@ -105,3 +105,133 @@ test("factory parameters keep SDK actions distinct from collection methods at ev
     "impure",
   );
 });
+
+const service = `
+const cache=cap.service("cache",{access:"shared",capacity:1,queue:1,revision:"1",
+  cmd:["cache"],io:"jsonl",actions:{
+    get:{input:{},outcomes:{Found:{}}},
+    set:{input:{},outcomes:{Stored:{}}},
+    clear:{input:{},outcomes:{Cleared:{}}}
+  }});
+`;
+
+test("borrowed actions are SDK calls through aliases and every factory argument", async () => {
+  const source =
+    service +
+    `
+    function rules(provider){
+      const shared=provider;
+      const desk=shared.client("desk",{use:["get","set","clear"]});
+      const alias=desk;
+      return [
+        on({id:"read",when:"program.started"},({request})=>request(desk.actions.get.key,{})),
+        on({when:"Found",requests:[alias.actions.set]},()=>alias.actions.set({})),
+        on({when:"Stored",requests:[desk.actions.clear]},()=>desk.actions.clear({}))
+      ];
+    }
+    export default rules(cache);`;
+  expect(await build(source)).toMatchObject([
+    { intent: { action: "desk.get" } },
+    { intent: { action: "desk.set" } },
+    { intent: { action: "desk.clear" } },
+  ]);
+  await expect(
+    build(source.replace("export default", "rules({client:()=>Date.now()}); export default")),
+  ).rejects.toThrow("impure");
+});
+
+test("action factories follow intermediate aliases without trusting lookalike methods", async () => {
+  const source = `import {programAction} from "@seatd/program";
+    const send=programAction("send",{topic:"string"});
+    const create=handle=>{
+      const alias=handle;
+      return on({id:"send",when:"Ready"},({})=>alias.from({topic:"subject"}));
+    };
+    export default create(send);`;
+  expect(await build(source)).toMatchObject({ intent: { action: "send", reads: { topic: "subject" } } });
+  await expect(build(source.replace("create(send)", "create({from:()=>Date.now()})"))).rejects.toThrow(
+    "impure",
+  );
+});
+
+test("adding siblings to containers does not change a captured handle or its projected name", async () => {
+  const result = await build(
+    binding +
+      `
+    const clients=[Tool];
+    clients.push(cap.program("ci",{cmd:["ci"],actions:{}}));
+    const Done=port("Done",{});
+    const entry=name=>on({id:"finish",when:name},({stop})=>stop("success"));
+    const rules=[entry(Done.name)];
+    rules.push(on({id:"start",when:"program.started"},({request})=>request(Tool.actions.status.key,{})));
+    rules.push(on({id:"notify",when:"Ready"},({emit})=>emit(Done.name)));
+    export default {rules,count:clients.length};`,
+  );
+  expect(result).toMatchObject({
+    count: 2,
+    rules: [{ when: "Done" }, { intent: { action: "git.status" } }, { intent: { port: "Done" } }],
+  });
+});
+
+test("captured data stays immutable through loop, choice, returned and higher-order references", async () => {
+  const start = "const box={win:true};";
+  const end = 'export default on({id:"end",when:"Done"},({stop})=>stop(box.win?"success":"failure"));';
+  for (const change of [
+    "for(const b of [box]) b.win=false;",
+    "const get=()=>box; get().win=false;",
+    "function get(){return box}const b=get();b.win=false;",
+    "const spare={win:false};const b=true?box:spare;b.win=false;",
+    "let b;b??=box;b.win=false;",
+    "const {assign}=Object;assign(box,{win:false});",
+    "const call=(fn,x)=>fn(x);call(x=>{x.win=false},box);",
+    "const rows=[];rows.push(box);rows[0].win=false;",
+    "const returned = () => ({ value: box }); returned().value.win = false;",
+  ]) {
+    await expect(build(start + change + end)).rejects.toThrow("impure");
+  }
+  expect(
+    await build(`${start} const spare = {win:true}; const b = false ? box : spare; b.win = false; ${end}`),
+  ).toMatchObject({ intent: { disposition: "success" } });
+});
+
+test("an imported nested capture is protected before its declaring module runs", async () => {
+  const files = {
+    "entry.ts":
+      imports +
+      'import {settings} from "./data.ts";export default on({id:"end",when:"Done"},({stop})=>stop(settings.result.label));',
+    "data.ts":
+      'export const settings={result:{label:"success"}};const get=()=>settings.result;get().label="failure";',
+  };
+  await withTree(files, async (dir) => {
+    await expect(buildSource(`${dir}/entry.ts`)).rejects.toThrow("impure");
+  });
+});
+
+test("destructuring cannot rebind a captured parameter and reflective writes cannot fail silently", async () => {
+  for (const assignment of ["[flag] = [Date.now()];", "({value:flag} = {value:Date.now()});"]) {
+    await expect(
+      build(`function finish(flag){${assignment}
+      return on({id:"finish",when:"Ready"},({stop})=>stop(flag?"success":"failure"));
+    } export default finish(false);`),
+    ).rejects.toThrow("impure");
+  }
+  await expect(
+    build(`const box={win:true};
+    Reflect.set(box,"win",false);
+    export default on({id:"finish",when:"Ready"},({stop})=>stop(box.win?"success":"failure"));`),
+  ).rejects.toThrow("impure");
+});
+
+test("a client projected from a literal retains its SDK identity", async () => {
+  const result = await build(
+    service +
+      `
+    const clients={desk:cache.client("desk",{use:["get","set"]})};
+    const desk=clients.desk;
+    export default [
+      on({id:"begin",when:"program.started"},({request})=>request(desk.actions.get.key,{})),
+      on({when:"Found",requests:[desk.actions.set]},()=>desk.actions.set({}))
+    ];`,
+  );
+  expect(result).toMatchObject([{ intent: { action: "desk.get" } }, { intent: { action: "desk.set" } }]);
+});

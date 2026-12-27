@@ -1,8 +1,8 @@
 import ts from "typescript";
-import { type ConstructorScope, constructorScope } from "./constructor-scope.adapter.ts";
+import { constructorScope } from "./constructor-scope.adapter.ts";
 import { authorSources } from "./embed.adapter.ts" with { type: "macro" };
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
-import { lowerSource } from "./lowering.adapter.ts";
+import { planSource } from "./lowering.adapter.ts";
 import { type CheckObjective, compileProgram, type ProgramPlan, type Source } from "./reactions.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 import { errorLocation, extractLocations } from "./source-locations.adapter.ts";
@@ -21,11 +21,9 @@ interface AuthorModule {
 }
 
 interface Project {
-  readonly scope: ConstructorScope;
+  readonly guard: string;
   readonly sources: Map<string, string>;
   readonly locations: Map<string, string>;
-  readonly library: HelperScope;
-  readonly helpers: Readonly<Record<string, string>>;
   readonly dir: string;
   readonly file: string;
   readonly files: Record<string, string>;
@@ -139,20 +137,18 @@ async function projectOf(
     }
     return paths.get(specifier);
   });
-  const project: Project = { dir, file, files, paths, helpers, library, locations, sources, scope };
-  for (const { name } of modules) {
-    const target = paths.get(name);
-    if (target !== undefined) {
-      files[target] = lowerSource(target, {
-        helpers,
-        library,
-        locations,
-        isModule: true,
-        scope,
-      });
-    }
+  const guard = `__capture_${crypto.randomUUID().replaceAll("-", "")}`;
+  const plans = new Map<string, ReturnType<typeof planSource>>();
+  for (const target of sources.keys()) {
+    plans.set(
+      target,
+      planSource(target, { helpers, library, locations, isModule: target.startsWith(home), scope }),
+    );
   }
-  return project;
+  for (const [target, render] of plans) {
+    files[target] = render(guard);
+  }
+  return { dir, file, files, paths, locations, sources, guard };
 }
 
 function localPath(project: Pick<Project, "dir" | "files">, importer: string, path: string): string {
@@ -185,20 +181,6 @@ function resolver(project: Project, script: string): Bun.BunPlugin {
   return {
     name: "program-sdk",
     setup(builder: Bun.PluginBuilder): void {
-      builder.onLoad({ filter: TYPESCRIPT }, ({ path }) => {
-        if (path === script || Object.hasOwn(project.files, path)) {
-          return;
-        }
-        return {
-          loader: "ts",
-          contents: lowerSource(path, {
-            helpers: project.helpers,
-            library: project.library,
-            scope: project.scope,
-            locations: project.locations,
-          }),
-        };
-      });
       builder.onResolve({ filter: ALL_IMPORTS }, ({ importer, path, kind }) => {
         if (path === script) {
           return { path };
@@ -212,10 +194,25 @@ function resolver(project: Project, script: string): Bun.BunPlugin {
   };
 }
 
+// Only in the trusted construction bundle. Freeze the graph at its origin
+// before aliases can escape. A separate holder of the value stays mutable.
+function captureGuard(name: string): string {
+  return `"use strict";
+function ${name}(value, seen = new WeakSet()) {
+  if (value === null || (typeof value !== "object" && typeof value !== "function") || seen.has(value)) return value;
+  seen.add(value);
+  for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(value))) {
+    if ("value" in descriptor) ${name}(descriptor.value, seen);
+  }
+  return Object.freeze(value);
+}`;
+}
+
 async function bundle(project: Project, entry: string): Promise<string> {
   const script = `${project.dir}.seatd-build-${crypto.randomUUID()}.ts`;
   const built = await Bun.build({
     entrypoints: [script],
+    banner: captureGuard(project.guard),
     files: { ...project.files, [script]: entry },
     target: "browser",
     define: { programCheckedHandlerTag: JSON.stringify(project.locations.get("@tag")) },
@@ -240,6 +237,7 @@ async function bundle(project: Project, entry: string): Promise<string> {
   return code;
 }
 
+const mutationFailure = /read.only|readonly|not extensible|not writable|non.configurable|non.extensible/iu;
 function construct(code: string, cwd: string): unknown {
   const child = Bun.spawnSync([process.execPath, "--no-install", "-"], {
     cwd,
@@ -249,7 +247,12 @@ function construct(code: string, cwd: string): unknown {
     stderr: "pipe",
   });
   if (!child.success) {
-    throw new Error(`Program construction failed (${child.exitCode}): ${child.stderr.toString().trim()}`);
+    const detail = child.stderr.toString().trim();
+    let reason = "";
+    if (mutationFailure.test(detail)) {
+      reason = "impure constructor capture: mutated value: ";
+    }
+    throw new Error(`Program construction failed (${child.exitCode}): ${reason}${detail}`);
   }
   return JSON.parse(child.stdout.toString());
 }

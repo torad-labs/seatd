@@ -55,6 +55,7 @@ function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, scope: Co
     inspect(value);
     active.delete(value);
     checked.add(value);
+    scope.captures.add(value);
   }
   function inspectCall(node: ts.CallExpression): void {
     const callee = node.expression;
