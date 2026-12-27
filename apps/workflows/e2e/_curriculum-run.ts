@@ -9,6 +9,7 @@ import type { Cut, History } from "../src/run/reactions.policy.ts";
 import { wire } from "./_curriculum-attachment.ts";
 import { bindings } from "./_curriculum-bindings.ts";
 import type { Course } from "./_curriculum-evidence.ts";
+import { Interruption } from "./_curriculum-interrupt.ts";
 import { campaign } from "./_curriculum-program.ts";
 
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
@@ -69,6 +70,7 @@ interface Run
   extends Record<"reverse", boolean>,
     Partial<Record<"duplicate" | "recycle" | "wrongParent", boolean>> {
   config: Course;
+  interrupt?: number;
 }
 
 interface Result {
@@ -139,16 +141,17 @@ async function runCourse(options: Run): Promise<Result> {
   const { home, root } = place;
   const holder = await startRealHolder(root);
   resources.defer(() => holder.stop());
-  const daemon = await bootPlainDaemon(place, {
+  const settings = {
     [SEATD_VARIABLE.terminalHolder.current]: "on",
     [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
     [SEATD_VARIABLE.allowUncapped.current]: "1",
-  });
+  };
+  let daemon = await bootPlainDaemon(place, settings);
   resources.defer(() => daemon.close());
   const id = "qualification";
   const socket = `${place.dir}/training.sock`;
   const sealed = `${place.dir}/sealed`;
-  await Bun.write(`${sealed}/exam.json`, JSON.stringify(options.config.strategies), { createPath: true });
+  await Bun.write(`${sealed}/exam.json`, JSON.stringify({ run: id, coverage: 100 }), { createPath: true });
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const providers = bindings({
     config: options.config,
@@ -163,18 +166,28 @@ async function runCourse(options: Run): Promise<Result> {
     sealed,
   });
   await using transport = new AsyncDisposableStack();
+  const interruption = options.interrupt && new Interruption(options.interrupt);
   const server = Bun.serve({
     unix: socket,
     fetch(request: Request, connection: Bun.Server<undefined>): Promise<Response> {
       connection.timeout(request, REQUEST_SECONDS);
-      return providers.fetch(request);
+      return interruption ? interruption.intercept(request, providers.fetch) : providers.fetch(request);
     },
   });
   transport.defer(async () => {
     await server.stop(true);
   });
   const plan = await campaign(home, { socket, shouldReverse: options.reverse });
-  await wire(daemon, { action: "run", id, plan, objective: plan.objective, subject: "initial" });
+  const pending = wire(daemon, { action: "run", id, plan, objective: plan.objective, subject: "initial" });
+  if (interruption) {
+    await interruption.interrupt(store, id, pending, async () => {
+      await daemon.kill();
+      daemon = await bootPlainDaemon(place, settings);
+      return daemon;
+    });
+  } else {
+    await pending;
+  }
   return await replayResult(store, { home, id, providers });
 }
 
