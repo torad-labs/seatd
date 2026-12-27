@@ -1,4 +1,5 @@
-import type { ReactionPlan } from "@seatd/workflow/reactions";
+import type { ReactionPlan } from "@seatd/program/reactions";
+import { programStatus } from "./program-status.policy.ts";
 import type { Admission, Binding, Cut, Journal, Receipt, Request } from "./reactions.policy.ts";
 import { type Checker, progress } from "./reactions.service.ts";
 
@@ -27,6 +28,7 @@ function launch(start: Start, launchId: string): Admission {
 }
 
 interface Reply {
+  readonly status?: ReturnType<typeof programStatus>["status"];
   readonly cut: Cut;
   readonly dispatch?: Request;
 }
@@ -68,7 +70,7 @@ async function drive(journal: Journal, run: string, options: DriveOptions): Prom
     }
     await progress(journal, run, { checker, now: options.now });
     if (journal.read(run).revision === current.revision) {
-      return { cut: current.cut };
+      return { cut: current.cut, ...(current.cut.mode && programStatus(current.cut)) };
     }
     return await next();
   }

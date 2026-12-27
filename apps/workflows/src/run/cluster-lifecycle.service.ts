@@ -1,4 +1,4 @@
-import type { Capability, EndpointCapability } from "@seatd/workflow/capabilities";
+import type { Capability, EndpointCapability } from "@seatd/program/capabilities";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
@@ -76,11 +76,11 @@ async function pollClusterStreams(
   row: Lifetime,
   journal: ReturnType<typeof reactions>,
 ): Promise<number> {
-  const deadline = row.started + row.plan.objective.timeoutMs;
   const streams = (row.plan.caps ?? []).filter((cap) => cap.kind === "daemon-stream");
   if (streams.length === 0) {
     return 0;
   }
+  const deadline = Math.min(journal.read(row.run).cut.deadline, Date.now() + row.plan.objective.timeoutMs);
   const batches = await Promise.all(
     streams.map((cap) =>
       pollDaemonStreamBatch(ctx.root, {
@@ -168,7 +168,7 @@ async function retireOneCapability(
 ): Promise<void> {
   const { cap, isClean } = options;
   if (cap.kind === "service") {
-    await retireServiceCap(ctx, row, cap);
+    retireServiceCap(ctx, row, cap);
     return;
   }
   if (cap.kind === "daemon-stream") {

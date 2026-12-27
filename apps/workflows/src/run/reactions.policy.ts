@@ -1,11 +1,12 @@
-import { routeAction } from "@seatd/workflow/authority";
-import { initialMonitors } from "@seatd/workflow/monitor";
-import { type Controller, verifyReactions } from "@seatd/workflow/reactions";
-import { validOutput } from "@seatd/workflow/schema";
+import { routeAction } from "@seatd/program/authority";
+import { initialMonitors } from "@seatd/program/monitor";
+import { type Controller, verifyReactions } from "@seatd/program/reactions";
+import { validOutput } from "@seatd/program/schema";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { idleWindow } from "./program-status.policy.ts";
 import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
@@ -62,6 +63,7 @@ function initial(admission: Admission, at: number): Cut {
   }
   const keyedScopes = initialScopes(plan);
   const base: Cut = {
+    ...(objective.mode !== undefined && { mode: objective.mode }),
     phase: "pending",
     event: "program.started",
     cause: 0,
@@ -75,7 +77,7 @@ function initial(admission: Admission, at: number): Cut {
     state: {},
   };
   if (requires?.length) {
-    return { ...base, phase: "waiting", frontier: { ports: requires, mailbox: [], consumed: [] } };
+    return idleWindow({ ...base, phase: "waiting", frontier: { ports: requires, mailbox: [], consumed: [] } });
   }
   return base;
 }
@@ -256,6 +258,15 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
 
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
+  const resuming =
+    before.deadline === Number.MAX_SAFE_INTEGER &&
+    (before.mode === "service" || before.mode === "attended") &&
+    step.input.kind !== "invalidate";
+  const current = resuming ? { ...before, deadline: step.at + admission.objective.timeoutMs } : before;
+  return idleWindow(transition(admission, current, step));
+}
+
+function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
   const special = advanceSpecial(admission, before, step);
   if (special !== undefined) {
     return special;

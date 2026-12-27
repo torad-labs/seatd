@@ -29,6 +29,8 @@ export interface RealmPolicy {
 
 export interface ScopedRealm {
   readonly kind: "scoped";
+  /** Managed launches have a seat identity but receive no implicit authority over that seat. */
+  readonly explicitOnly?: true;
   readonly realmId: string;
   readonly seat: string;
   readonly revision: number;

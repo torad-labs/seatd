@@ -1,4 +1,4 @@
-import type { Capability, EndpointCapability } from "@seatd/workflow/capabilities";
+import type { Capability, EndpointCapability } from "@seatd/program/capabilities";
 import { ensureDirectory } from "../adapters/host-files/confined-path.adapter.ts";
 import {
   capLaunchKey,
@@ -177,6 +177,7 @@ async function openClusterCapabilities(
     }
     ctx.rows.save({
       ...row,
+      ...ctx.rows.read(row.run),
       capLives: { ...capLives },
       ...(Object.keys(leaseBindings).length > 0 && { leaseBindings: { ...leaseBindings } }),
     });

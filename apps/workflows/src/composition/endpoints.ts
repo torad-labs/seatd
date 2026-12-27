@@ -8,6 +8,7 @@ import {
 } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
+import { programStatus } from "../run/program-status.policy.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
@@ -40,6 +41,7 @@ interface Context {
   store: WorkflowStore;
   rows: Endpoints;
   servicePool: ServicePool;
+  renewals: Map<string, ReturnType<typeof setInterval>>;
   journal: ReturnType<typeof reactions>;
   root: string;
   host: Host;
@@ -53,7 +55,7 @@ function hasManagedCapabilities(plan: Command["plan"]): boolean {
 
 async function waitClusterFrontier(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<boolean> {
   const hasStreams = (row.plan.caps ?? []).some((cap) => cap.kind === "daemon-stream");
-  const runDeadline = row.started + row.plan.objective.timeoutMs;
+  const runDeadline = ctx.journal.read(row.run).cut.deadline;
   if (!hasStreams) {
     scheduleDeadline(ctx, row.run, runDeadline, (id) => wake(ctx, id));
     return false;
@@ -100,7 +102,7 @@ async function advanceCluster(
     }
     return;
   }
-  const checker = clusterChecker(clusterCtx, activeRow, primary);
+  const checker = clusterChecker(clusterCtx, activeRow, primary, { deadlineOverride: cut.deadline });
   await progress(guardedJournal(ctx.journal, signal), run, { checker, now: Date.now });
   return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
 }
@@ -123,7 +125,8 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
 
 function outcome(ctx: Context, row: Lifetime): unknown {
   if (row.live) {
-    return { cut: ctx.journal.read(row.run).cut };
+    const { cut } = ctx.journal.read(row.run);
+    return { cut, ...(cut.mode && programStatus(cut)) };
   }
   return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
 }
@@ -135,9 +138,12 @@ async function processLifetime(
   options?: { readonly isBackground?: boolean },
 ): Promise<unknown> {
   const { run: id, key, plan, started } = row;
-  const deadline = started + plan.objective.timeoutMs;
-  scheduleDeadline(ctx, id, deadline, (runId) => wake(ctx, runId));
-  const leaseTimer = startLeaseRenewals(ctx, id, deadline, signal);
+  const due = row.live ? ctx.journal.read(id).cut.deadline : started + plan.objective.timeoutMs;
+  const deadline = due === Number.MAX_SAFE_INTEGER ? Date.now() + plan.objective.timeoutMs : due;
+  scheduleDeadline(ctx, id, due, (runId) => wake(ctx, runId));
+  if (!ctx.renewals.has(id)) {
+    ctx.renewals.set(id, startLeaseRenewals(ctx, id, ctx.host.signal));
+  }
   const singleCtx = {
     ...ctx,
     scheduleWake(runId: string, due: number): void {
@@ -164,9 +170,18 @@ async function processLifetime(
       }
     }
   } finally {
-    clearInterval(leaseTimer);
     if (!ctx.host.signal.aborted) {
       await settleRun(ctx, row, deadline);
+      const latest = currentRow(ctx, id);
+      if (latest.settled) {
+        clearInterval(ctx.renewals.get(id));
+        ctx.renewals.delete(id);
+      } else if (latest.live) {
+        const { cut } = ctx.journal.read(id);
+        if (cut.deadline === Number.MAX_SAFE_INTEGER && !plan.caps?.some((cap) => cap.kind === "daemon-stream")) {
+          scheduleDeadline(ctx, id, cut.deadline, (runId) => wake(ctx, runId));
+        }
+      }
     }
   }
   return outcome(ctx, currentRow(ctx, id));
@@ -247,6 +262,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
       endpoint: row,
       history: ctx.journal.history(id),
       ...ctx.journal.read(id),
+      ...(row.plan.objective.mode && programStatus(ctx.journal.read(id).cut)),
       ...(artifact && { artifact }),
     });
   }
@@ -271,12 +287,17 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
     journal: reactions(store),
     active: new Map(),
     timers: new Map(),
+    renewals: new Map(),
   };
   host.signal.addEventListener("abort", () => {
     for (const timer of ctx.timers.values()) {
       clearTimeout(timer);
     }
     ctx.timers.clear();
+    for (const timer of ctx.renewals.values()) {
+      clearInterval(timer);
+    }
+    ctx.renewals.clear();
   });
   for (const row of ctx.rows.pending()) {
     wake(ctx, row.run);

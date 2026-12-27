@@ -76,6 +76,7 @@ function bindingOf(deps: ManagedDeps, record: Registration, generation: number):
   const held = io.launchers.get(record.seat);
   if (
     held?.managedSource !== record.source ||
+    JSON.stringify(held.realmPolicy?.grants ?? []) !== JSON.stringify(record.request.realmPolicy?.grants ?? []) ||
     held.scope !== record.scope ||
     held.launcherPid !== record.pid ||
     held.launcherStart !== record.start ||

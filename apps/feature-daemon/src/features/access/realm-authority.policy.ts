@@ -30,20 +30,10 @@ function matchingGrant(
   target: string,
   options: { readonly partition: string | undefined; readonly requiredMode: BindingMode },
 ): RealmTargetGrant | undefined {
-  return grants.find((grant) => {
-    if (grant.target !== target) {
-      return false;
-    }
-    if (grant.mode === "partitioned" && grant.partition !== undefined) {
-      if (options.requiredMode === "partitioned") {
-        return options.partition === grant.partition;
-      }
-      if (options.partition !== undefined && options.partition !== grant.partition) {
-        return false;
-      }
-    }
-    return true;
-  });
+  const matches = grants.filter(
+    (grant) => grant.target === target && (grant.partition === undefined || grant.partition === options.partition),
+  );
+  return matches.find((grant) => bindingModeAllows(grant.mode, options.requiredMode)) ?? matches[0];
 }
 
 function checkOutputPath(check: ScopedRealmCheck): AuthorizationDecision | undefined {
@@ -247,7 +237,7 @@ function authorizeScopedRealm(check: ScopedRealmCheck): AuthorizationDecision {
   if (target === undefined) {
     return checkUntargeted(check);
   }
-  if (target === realm.seat) {
+  if (target === realm.seat && !realm.explicitOnly) {
     return checkSelfTarget(check, target);
   }
   if (realm.ownedChildren.includes(target)) {

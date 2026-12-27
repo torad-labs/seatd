@@ -1,4 +1,4 @@
-import type { ServiceCapability } from "@seatd/workflow/capabilities";
+import type { ServiceCapability } from "@seatd/program/capabilities";
 import type { ServiceLive } from "./lifetime.types.ts";
 import type { Binding } from "./reactions.policy.ts";
 
@@ -18,7 +18,7 @@ interface ServiceTicketStore {
 }
 
 function waiterKey(serviceId: string, run: string): string {
-  return `${serviceId}:${run}`;
+  return JSON.stringify([serviceId, run]);
 }
 
 function toServiceLive(capability: ServiceCapability, record: ServiceTicketRecord): ServiceLive {
@@ -54,6 +54,9 @@ class ServicePool {
     capability: ServiceCapability,
     options: { readonly signal: AbortSignal; readonly deadline: number },
   ): Promise<ServiceLive> {
+    if (options.signal.aborted) {
+      return Promise.reject(options.signal.reason);
+    }
     const existing = this.store.listServiceTickets(capability.id);
     const mine = existing.find((entry) => entry.run === run && entry.state !== "released");
     if (mine?.state === "active") {
@@ -63,7 +66,7 @@ class ServicePool {
     const activeCount = existing.filter((entry) => entry.state === "active").length;
     const queuedCount = existing.filter((entry) => entry.state === "queued").length;
     const nextSeq = existing.reduce((max, entry) => Math.max(max, entry.seq), 0) + 1;
-    const ticketId = mine?.ticketId ?? `svc-${capability.id}-${run}-${nextSeq}`;
+    const ticketId = mine?.ticketId ?? crypto.randomUUID();
 
     if (activeCount < capability.capacity) {
       const record: ServiceTicketRecord = {
@@ -137,7 +140,12 @@ class ServicePool {
 
   release(serviceId: string, run: string, capacity = 1): void {
     this.store.deleteServiceTicket(serviceId, run);
-    this.waiters.delete(waiterKey(serviceId, run));
+    const key = waiterKey(serviceId, run);
+    const waiter = this.waiters.get(key);
+    if (waiter !== undefined) {
+      this.waiters.delete(key);
+      waiter.reject(new Error(`Shared service ${serviceId} ticket withdrawn`));
+    }
     this.promoteNext(serviceId, capacity);
   }
 

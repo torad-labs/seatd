@@ -1,4 +1,4 @@
-import type { Capability, ClusterSpec } from "@seatd/workflow/capabilities";
+import type { Capability, ClusterSpec } from "@seatd/program/capabilities";
 import type { Lifetime } from "./lifetime.types.ts";
 import type { Receipt, Request } from "./reactions.policy.ts";
 import { digest } from "./values.policy.ts";
@@ -105,7 +105,7 @@ function startupOrder(caps: readonly Capability[]): Capability[] {
   return ordered;
 }
 
-/** Reverse-dependency teardown order: explicit `cluster.drainOrder` first, then reverse startup order. */
+/** Explicit preference breaks ties only between independent members, even across nested clusters. */
 function teardownOrder(caps: readonly Capability[], clusters?: readonly ClusterSpec[]): Capability[] {
   const byId = new Map(caps.map((cap) => [cap.id, cap]));
   const orderedIds: string[] = [];
@@ -125,7 +125,21 @@ function teardownOrder(caps: readonly Capability[], clusters?: readonly ClusterS
       orderedIds.push(cap.id);
     }
   }
-  return orderedIds.map((id) => byId.get(id)).filter((cap): cap is Capability => cap !== undefined);
+  const result: Capability[] = [];
+  const pending = new Set(orderedIds);
+  while (pending.size > 0) {
+    const next = orderedIds.find(
+      (id) =>
+        pending.has(id) && !caps.some((cap) => pending.has(cap.id) && cap.dependsOn?.includes(id)),
+    );
+    const cap = next === undefined ? undefined : byId.get(next);
+    if (!cap) {
+      throw new Error("Cyclic capability drain order");
+    }
+    pending.delete(cap.id);
+    result.push(cap);
+  }
+  return result;
 }
 
 function projectContractReceipt(row: Lifetime, request: Request, receipt: Receipt): Receipt {
