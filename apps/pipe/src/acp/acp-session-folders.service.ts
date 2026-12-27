@@ -51,6 +51,7 @@ async function atFolderBoundary(
   state: AcpSessionState,
   asked: Asked,
   apply: () => Promise<JsonRecord> | undefined,
+  destination?: string,
 ): Promise<void> {
   await untilNoOpen(state);
   const { live } = state;
@@ -70,8 +71,14 @@ async function atFolderBoundary(
     await commit();
     return;
   }
+  if (destination !== undefined) {
+    live.pendingCwd = destination;
+  }
   let started: Promise<void> | undefined;
   live.connection.atIdle((): void => {
+    if (live.pendingCwd === destination) {
+      live.pendingCwd = undefined;
+    }
     started = commit();
   });
   await started;
@@ -83,7 +90,7 @@ async function addDirectory(state: AcpSessionState, asked: Asked): Promise<void>
   if (path === undefined) {
     return;
   }
-  const folder = await state.deps.workFolders.find(path, state.cwd);
+  const folder = await state.deps.workFolders.find(path, state.live?.pendingCwd ?? state.cwd);
   if (folder === undefined) {
     state.deps.writeLine(controlError(requestId, `add_directory: no folder is at ${JSON.stringify(path)}`));
     return;
@@ -124,11 +131,11 @@ async function destinationOf(
     return rejectedMove("unsafe_path", "The path has a character that cannot be seen; type it again.");
   }
   const { workFolders } = state.deps;
-  const folder = await workFolders.find(path, state.cwd);
+  const folder = await workFolders.find(path, state.live?.pendingCwd ?? state.cwd);
   if (folder === undefined) {
     return rejectedMove("not_found", `There is no folder at ${path}.`);
   }
-  if (folder === state.cwd) {
+  if (folder === state.cwd && state.live?.pendingCwd === undefined) {
     return movedTo(folder, false);
   }
   if (!(isTrustGiven(request, folder) || (await workFolders.isTrusted(folder)))) {
@@ -139,16 +146,23 @@ async function destinationOf(
 
 async function moveTo(state: AcpSessionState, folder: string): Promise<JsonRecord> {
   const { workFolders } = state.deps;
+  if (folder === state.cwd) {
+    return movedTo(folder, false);
+  }
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   workFolders.moveSession(sessionId, folder);
   moveWorkPlace(state, folder);
   state.live?.connection.configure(startSettingsOf(state));
   state.context.claudeMemory = undefined;
+  await state.sessionRecord.identify({ sessionId });
+  // Multiple staged moves can run at this idle boundary. Only load context from the final place.
+  if (state.cwd !== folder) {
+    return movedTo(folder, true);
+  }
   await loadClaudeMemory(state);
   await rediscoverSkills(state).catch((error: unknown): void => {
     state.deps.log(`seatd-pipe: could not read the skills of ${folder}: ${describeError(error)}`);
   });
-  await state.sessionRecord.identify({ sessionId });
   return movedTo(folder, true);
 }
 
@@ -161,7 +175,7 @@ async function moveSession(state: AcpSessionState, asked: Asked): Promise<void> 
   try {
     const destination = await destinationOf(state, path, asked.request);
     if (typeof destination === "string") {
-      await atFolderBoundary(state, asked, () => moveTo(state, destination));
+      await atFolderBoundary(state, asked, () => moveTo(state, destination), destination);
       return;
     }
     reply = destination;

@@ -22,7 +22,13 @@ import { runAcpSession } from "./acp-session.service.ts";
 const LAUNCHED_IN = "/workspace/project";
 const OTHER = "/workspace/other";
 const UNTRUSTED = "/downloads/unpacked";
-const FOLDERS: ReadonlySet<string> = new Set([LAUNCHED_IN, OTHER, UNTRUSTED, "/data/notes"]);
+const FOLDERS: ReadonlySet<string> = new Set([
+  LAUNCHED_IN,
+  OTHER,
+  UNTRUSTED,
+  "/data/notes",
+  "/workspace/other/notes",
+]);
 
 interface FolderWorld {
   readonly agy: ScriptedAgy;
@@ -129,27 +135,34 @@ test("a session moved to another folder goes on there, its transcript and what D
     world.agy.connection.atIdle = (apply: () => void): void => {
       pending.push(apply);
     };
-    const added = world.ask("add-running", addOf("/data/notes"));
-    await waitUntil(() => pending.length === 1);
-    const moved = world.ask("move-running", moveOf(OTHER));
-    await waitUntil(() => pending.length === 2);
+    const away = world.ask("away", moveOf(OTHER));
+    const added = world.ask("add-running", addOf("notes"));
+    const back = world.ask("back", moveOf(LAUNCHED_IN));
+    const expectedChanges = [away, added, back].length;
+    await waitUntil(() => pending.length === expectedChanges);
     await world.message("steer");
     expect(settingsAsked(world)).toEqual([]);
     expect(world.movedTo).toEqual([]);
     for (const apply of pending) {
       apply();
     }
+    expect((await away)?.response).toMatchObject({ cwd: OTHER, changed: true });
     expect(await added).toMatchObject({ subtype: "success" });
-    expect((await moved)?.response).toMatchObject({ status: "ok", cwd: OTHER, changed: true });
-    expect(settingsAsked(world)).toEqual([
-      { cwd: LAUNCHED_IN, folders: ["/data/notes"], serversOff: [] },
-      { cwd: OTHER, folders: ["/data/notes"], serversOff: [] },
-    ]);
+    expect((await back)?.response).toMatchObject({ cwd: LAUNCHED_IN, changed: true });
+    expect(world.movedTo).toEqual([OTHER, LAUNCHED_IN]);
+    expect(settingsAsked(world).at(-1)).toEqual({
+      cwd: LAUNCHED_IN,
+      folders: ["/workspace/other/notes"],
+      serversOff: [],
+    });
+    world.agy.connection.atIdle = (apply: () => void): void => apply();
+    const moved = await world.ask("move", moveOf(OTHER));
+    expect(moved?.response).toMatchObject({ status: "ok", cwd: OTHER, changed: true });
     // Asked again, it is there already, and nothing is moved or started again.
     const again = await world.ask("again", moveOf(OTHER));
     expect(again?.response).toMatchObject({ status: "ok", cwd: OTHER, changed: false });
-    expect(settingsAsked(world)).toHaveLength(2);
-    expect(world.movedTo).toEqual([OTHER]);
+    expect(settingsAsked(world)).toHaveLength(expectedChanges + 1);
+    expect(world.movedTo).toEqual([OTHER, LAUNCHED_IN, OTHER]);
     await world.message("u-1");
     // A transcript line says the folder it was written in.
     const written = world.transcript

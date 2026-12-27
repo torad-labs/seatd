@@ -39,7 +39,6 @@ import { isHeldWhileServed, serveQueuedControl } from "./acp-served-change.servi
 import { renameSession } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
-import { addDirectory, moveSession } from "./acp-session-folders.service.ts";
 import { type Asked, serveAtOnce } from "./acp-session-immediate.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
 import {
@@ -130,6 +129,10 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
 
 type FromQueue = (state: AcpSessionState, asked: Asked) => Promise<void>;
 
+function configure(state: AcpSessionState, { requestId, request }: Asked): Promise<void> {
+  return configureSession(state, requestId, request);
+}
+
 /** How each request the table serves from the queue is served, there or at once when its route allows. */
 const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
   namingEvery<QueuedRequest, FromQueue>()([
@@ -150,26 +153,10 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
     ],
     ["mcp_read_resource", writeAppResource],
     ["mcp_status", writeMcpStatus],
-    [
-      "set_model",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        configureSession(state, requestId, request),
-    ],
-    [
-      "apply_flag_settings",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        configureSession(state, requestId, request),
-    ],
-    [
-      "get_settings",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        configureSession(state, requestId, request),
-    ],
-    [
-      "list_permission_rules",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        configureSession(state, requestId, request),
-    ],
+    ["set_model", configure],
+    ["apply_flag_settings", configure],
+    ["get_settings", configure],
+    ["list_permission_rules", configure],
     [
       "mcp_set_servers",
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
@@ -181,8 +168,8 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
         handleMcpReconnectControl(state, requestId, request),
     ],
     ["mcp_toggle", handleMcpToggleControl],
-    ["add_directory", addDirectory],
-    ["set_cwd", moveSession],
+    ["add_directory", configure],
+    ["set_cwd", configure],
   ]),
 );
 

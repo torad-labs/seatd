@@ -30,6 +30,8 @@ interface LiveSession {
   roster: AgyRoster;
   /** Chosen for the next process while the current one finishes its work. */
   pendingModel?: string | undefined;
+  /** Base for later relative requests until the selected folder becomes the live one. */
+  pendingCwd?: string | undefined;
   /** When each MCP server was handed to this `agy` process; `agy`'s own servers are watched from its start. */
   readonly mcpWatches: Map<string, McpWatch>;
   readonly ownMcpWatch: McpWatch;
