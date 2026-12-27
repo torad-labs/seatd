@@ -63,8 +63,6 @@ export default cluster("preview", {
     on({when:"Built",wakes:[Done],stops:["failure"]},
       () => awakeable(Done,{deadlineMs:60000,onExpire:stop("failure")})),
     on({when:Done,stops:["success"]}, () => stop("success")),
-    on({when:"terminal.ok",stops:["failure"]}, () => stop("failure")),
-    on({when:"terminal.failed",stops:["failure"]}, () => stop("failure")),
     on({when:"screen.failed",stops:["failure"]}, () => stop("failure")),
     on({when:"turn.failed",stops:["failure"]}, () => stop("failure")),
     on({when:"Error",stops:["failure"]}, () => stop("failure"))

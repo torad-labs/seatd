@@ -193,7 +193,7 @@ async function serve({ name, arguments: input }: Frame): Promise<Reply> {
 
 for await (const line of console) {
   const frame: Frame = JSON.parse(line);
-  await Bun.stdout.write(`${JSON.stringify({ id: frame.id, ...(await serve(frame)) })}\\n`);
+  await Bun.stdout.write(`${JSON.stringify({ id: frame.id, ...(await serve(frame)) })}\n`);
 }
 
 export {};

@@ -129,7 +129,7 @@ test(
     expect(await cli(place, "replay", "lookup.plan.json", "history.json")).toMatchObject({
       disposition: "success",
     });
-    expect(await cli(place, "ps")).toMatchObject({ programs: ["lookup"] });
+    expect(await cli(place, "ps")).toMatchObject({ result: { programs: ["lookup"] } });
     const reopened = await session.restart();
     expect(await reopened.host.replayProgram({ id: "lookup" })).toMatchObject({ disposition: "success" });
   },

@@ -99,7 +99,7 @@ function portsFor(id: string, operations: Operations): Record<string, Port> {
   return ports;
 }
 
-const defaultCleanupMs = 1000;
+const defaultCleanupMs = 5000;
 function endpointOutcomes(operations: Operations): NonNullable<Endpoint["outcomes"]> {
   const outcomes: Record<string, { success: string; failure: string }> = {};
   for (const [action, op] of Object.entries(operations)) {

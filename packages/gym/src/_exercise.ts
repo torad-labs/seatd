@@ -1,18 +1,30 @@
 import { expr } from "@seatd/program/expr";
-import { cap, type Effect, port } from "@seatd/program/program";
+import {
+  type Binding,
+  type Controller,
+  cap,
+  type Effect,
+  type EmitIntent,
+  type Port,
+  port,
+  type RequestIntent,
+} from "@seatd/program/program";
 import type { ExerciseConfig, GradingSuite } from "./gym.ts";
 
-const input = port("Candidate", { subject: "string" });
-const result = port("Finding", { answer: "boolean" });
-const verified = port("Verified", {
+const input: Port = port("Candidate", { subject: "string" });
+const result: Port = port("Finding", { answer: "boolean" });
+const verified: Port = port("Verified", {
   reward: "number",
   evidence: "string",
   cleaned: "boolean",
   end: "string",
 });
-const missing = port("Missing", { reason: "string" });
+const missing: Port = port("Missing", { reason: "string" });
 const inspect: Effect = { input: input.schema, outcomes: { report: result.schema } };
-const production = cap.program("production", { cmd: ["real-command"], actions: { inspect } });
+const production: Binding<{ inspect: Effect }> = cap.program("production", {
+  cmd: ["real-command"],
+  actions: { inspect },
+});
 const fixture = cap.program("fixture", { cmd: ["isolated"], actions: { inspect } });
 const examiner = cap.program("judge", {
   cmd: ["check"],
@@ -24,7 +36,10 @@ const examiner = cap.program("judge", {
   },
 });
 const labels: GradingSuite = { examiner, verified, missing };
-const review = [
+const review: readonly [
+  Controller & { intent: RequestIntent },
+  Controller & { intent: EmitIntent; ports: Readonly<Record<string, Port["schema"]>> },
+] = [
   {
     id: "inspect",
     when: input.name,

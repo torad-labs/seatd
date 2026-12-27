@@ -3,8 +3,30 @@ import { possibleFromIntent } from "./program-checks.policy.ts";
 
 const defaultTimeoutMs = 60_000;
 const defaultLimit = 64;
+/** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
+function operationalEffects(source: Source): Contract["effects"] {
+  const cleanups = new Set<string>();
+  const actions = new Set<string>();
+  for (const rule of source.rules) {
+    const reducer = source.reducers.find((patch) => patch.when === rule.when);
+    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
+      if (exit.kind === "request") {
+        actions.add(exit.action);
+      }
+      if ("onExit" in exit) {
+        for (const cleanup of exit.onExit ?? []) {
+          cleanups.add(cleanup.action);
+        }
+      }
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(source.effects ?? {}).filter(([name]) => !cleanups.has(name) || actions.has(name)),
+  );
+}
+
 function objectiveContract(source: Source): { action: string; contract: Contract } {
-  const effects = source.effects ?? {};
+  const effects = operationalEffects(source);
   const start = source.rules.find((rule) => rule.when === "program.started")?.intent;
   let [action] = Object.keys(effects);
   if (start?.kind === "request") {

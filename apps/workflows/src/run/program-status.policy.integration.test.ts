@@ -214,12 +214,13 @@ test("a public observation narrows the admitted menu without exposing hidden sta
   if (!rule || typeof rule.intent === "string") {
     throw new Error("Missing scanner");
   }
+  const { intent } = rule;
   const offer = (moves: string[]): ReturnType<typeof decide> =>
     decide(
       admission,
       { ...initial(admission, 0), values: { ok: false, privateLot: "x" } },
       {
-        rule: { ...rule, intent: rule.intent },
+        rule: { ...rule, intent },
         seq: 2,
         options: ["open", "close"],
         view: { moves, page: "catalog" },

@@ -148,7 +148,7 @@ async function runCourse(options: Run): Promise<Result> {
   });
   const plan = await campaign(home, { socket, shouldReverse: options.reverse });
   await wire(daemon, { action: "run", id, plan, objective: plan.objective, subject: "initial" });
-  return replayResult(store, { home, id, providers });
+  return await replayResult(store, { home, id, providers });
 }
 
 export { runCourse };
