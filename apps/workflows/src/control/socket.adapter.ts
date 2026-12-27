@@ -221,6 +221,10 @@ async function exchange(
           answer.reject(error);
         }
       },
+      // A peer can finish its write half before the socket closes. No reply can follow EOF.
+      end(): void {
+        answer.reject(hungUp(sent));
+      },
       close(): void {
         answer.reject(hungUp(sent));
       },

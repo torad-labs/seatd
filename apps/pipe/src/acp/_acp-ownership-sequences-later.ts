@@ -127,6 +127,18 @@ const SWEPT_AMID: readonly Named[] = CHANGES.map(({ how, said }) => ({
 
 const NAMED_LATER: readonly Named[] = [
   {
+    name: "a bare failure cannot close a cancelled turn's command when both hook id and task step recur",
+    ops: [
+      witnessed("b", FIRST_STEP),
+      turnEnded("cancel"),
+      backgrounded("b", FIRST_STEP),
+      STUBBORN,
+      stopped(0),
+      FAILED,
+      stopped(0),
+    ],
+  },
+  {
     name: "a failure after a reused hook id cannot close the earlier background launch",
     ops: [
       witnessed("b", LAST_STEP),

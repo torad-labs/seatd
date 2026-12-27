@@ -13,6 +13,8 @@ import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import { ENV, invoke, LIMIT_MS, PEER } from "./_native-binding-cli.ts";
 
+const DISCONNECTED = /disconnected|ECONNRESET|Connection reset/iu;
+
 function grading(home: string, ledger: string, namespace: string): string {
   return `
 import {cap,program,on,port,reduce,stop} from "@seatd/program";
@@ -95,16 +97,20 @@ test(
       // Freeze the writer so the independent launcher can persist application
       // evidence without allowing the controller to commit its receipt.
       process.kill(daemon.pid, "SIGSTOP");
-      peer.write("release");
-      await becomes("the original grade in the launcher journal", async () =>
-        (await readFrames(directory, 0)).find(
-          ({ frame }) =>
-            frame.kind === "fact" && frame.fact === "application" && frame.payload.id === operation.id,
-        ),
-      );
-      process.kill(daemon.pid, "SIGKILL");
-      await daemon.kill();
-      await expect(pending).rejects.toThrow();
+      try {
+        peer.write("release");
+        await becomes("the original grade in the launcher journal", async () =>
+          (await readFrames(directory, 0)).find(
+            ({ frame }) =>
+              frame.kind === "fact" && frame.fact === "application" && frame.payload.id === operation.id,
+          ),
+        );
+      } finally {
+        // Kill before the fixture resumes the child: it must never accept the receipt.
+        process.kill(daemon.pid, "SIGKILL");
+        await daemon.kill();
+      }
+      await expect(pending).rejects.toThrow(DISCONNECTED);
       daemon = await bootPlainDaemon(place, ENV);
       await submit();
       const recovered = await daemon.host.programs.show({ id });
