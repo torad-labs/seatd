@@ -128,7 +128,10 @@ function transition(
 ): { state: Fields; intent: ControllerIntent } {
   const state = nextState(trial, prior, when, event);
   for (const rule of trial.rules) {
-    if (rule.when === when && "intent" in rule && rule.intent.kind === "match") {
+    if (rule.when === when && "intent" in rule) {
+      if (rule.intent.kind !== "match") {
+        return { state, intent: rule.intent };
+      }
       for (const branch of rule.intent.branches) {
         if (!branch.guard || evalExpr(branch.guard, { state, event }) === true) {
           return { state, intent: branch.intent };

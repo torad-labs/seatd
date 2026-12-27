@@ -15,10 +15,10 @@ import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
 import type { Admission, Binding, Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
+import { callerTurn } from "./managed-caller.ts";
 import type { ContinueRun } from "./run-host.types.ts";
 
 const SEAT_LENGTH = 16;
-
 interface SingleDriveContext {
   readonly continuation?: Promise<ContinueRun>;
   readonly root: string;
@@ -27,7 +27,6 @@ interface SingleDriveContext {
   readonly host: { readonly signal?: AbortSignal; changed(run: string): void };
   scheduleWake?(run: string, deadline: number): void;
 }
-
 function guardedJournal(journal: Journal, signal: AbortSignal): Journal {
   return {
     admission(run: string): Admission {
@@ -44,7 +43,6 @@ function guardedJournal(journal: Journal, signal: AbortSignal): Journal {
     },
   };
 }
-
 async function checkerForSingle(
   ctx: SingleDriveContext,
   spec: Spec,
@@ -71,7 +69,6 @@ async function checkerForSingle(
   }
   return await endpointChecker(ctx.root, spec, live, signal);
 }
-
 async function drainSingleFinalizers(
   ctx: SingleDriveContext,
   row: Lifetime,
@@ -97,7 +94,6 @@ async function drainSingleFinalizers(
     bindingFor: (): Binding => live.binding,
   });
 }
-
 async function syncSingleEpochAndFinalizers(
   ctx: SingleDriveContext,
   run: string,
@@ -118,6 +114,20 @@ async function syncSingleEpochAndFinalizers(
     }
   }
 }
+function commitWasmProof(ctx: SingleDriveContext, spec: Spec, cut: Cut): boolean {
+  const { run } = spec;
+  if (spec.endpoint.confinement?.provider === "wasm-v1" && cut.phase === "sent" && cut.request) {
+    const receipt = ctx.rows.broker.proof(spec.key, cut.request);
+    if (receipt) {
+      ctx.journal.commit(run, ctx.journal.read(run).revision, {
+        input: { kind: "receipt", receipt },
+        at: Date.now(),
+      });
+      return true;
+    }
+  }
+  return false;
+}
 
 async function advanceSingle(
   ctx: SingleDriveContext,
@@ -136,6 +146,9 @@ async function advanceSingle(
     }
     return;
   }
+  if (cut.request && callerTurn(ctx.journal.admission(run).plan, cut)) {
+    return;
+  }
   if (cut.request?.attachment && (cut.phase === "committed" || cut.phase === "sent")) {
     if (!ctx.continuation) {
       throw new Error("Missing attachment controller");
@@ -148,15 +161,8 @@ async function advanceSingle(
       }
     });
   }
-  if (spec.endpoint.confinement?.provider === "wasm-v1" && cut.phase === "sent" && cut.request) {
-    const receipt = ctx.rows.broker.proof(spec.key, cut.request);
-    if (receipt) {
-      ctx.journal.commit(run, ctx.journal.read(run).revision, {
-        input: { kind: "receipt", receipt },
-        at: Date.now(),
-      });
-      return advanceSingle(ctx, spec, live, signal);
-    }
+  if (commitWasmProof(ctx, spec, cut)) {
+    return advanceSingle(ctx, spec, live, signal);
   }
   const checker = await checkerForSingle(ctx, spec, live, signal);
   await progress(guardedJournal(ctx.journal, signal), run, {

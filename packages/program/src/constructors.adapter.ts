@@ -1,6 +1,6 @@
 import ts from "typescript";
-import type { PermittedArgument } from "./constructor-arguments.adapter.ts";
-import { capture, expressionCall } from "./constructor-bindings.adapter.ts";
+import { capture, sdkCall } from "./constructor-bindings.adapter.ts";
+import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { fail } from "./lower-expression.adapter.ts";
 
 function forbidden(node: ts.Node): boolean {
@@ -19,11 +19,7 @@ function forbidden(node: ts.Node): boolean {
   );
 }
 // Constructor callbacks are declaration code, not an escape hatch for side effects.
-function constructors(
-  fn: ts.ArrowFunction,
-  pattern: ts.ObjectBindingPattern,
-  permitted?: PermittedArgument,
-): void {
+function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern, scope: ConstructorScope): void {
   const names = new Set<string>();
   for (const entry of pattern.elements) {
     if (!(ts.isIdentifier(entry.name) && !entry.initializer && !entry.dotDotDotToken)) {
@@ -37,14 +33,14 @@ function constructors(
   if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length !== 1 || fn.parameters[0]?.initializer) {
     fail(fn);
   }
-  inspectBody(fn.body, names, permitted);
+  inspectBody(fn.body, names, scope);
 }
 
-function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, permitted?: PermittedArgument): void {
+function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, scope: ConstructorScope): void {
   const active = new Set<ts.Expression>();
   const checked = new Set<ts.Expression>();
   function inspectCapture(node: ts.Identifier): void {
-    const value = capture(node, permitted);
+    const value = capture(node, scope);
     if (!value || checked.has(value)) {
       return;
     }
@@ -59,8 +55,14 @@ function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, permitted
   function inspectCall(node: ts.CallExpression): void {
     const callee = node.expression;
     const isConstructor = active.size === 0 && ts.isIdentifier(callee) && names.has(callee.text);
-    if (!(isConstructor || expressionCall(callee))) {
+    if (!(isConstructor || sdkCall(callee, scope, active.size > 0))) {
       fail(node);
+    }
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      (callee.name.text === "client" || callee.name.text === "from")
+    ) {
+      inspect(callee.expression);
     }
     for (const arg of node.arguments) {
       inspect(arg);

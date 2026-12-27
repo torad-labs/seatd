@@ -69,7 +69,7 @@ Import `program`, `on`, `reduce`, `port`, `stop`, `emit`, `cap`, `cluster` and `
 - Use `cluster` to combine owned seats, borrowed clients and typed wires under one action and wall-time budget. The [dispatch program](https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts) passes a printer result to a scanner.
 - An autonomous program needs a bounded way forward. For human input, use an attended program with a named policy and [menu](Observers.md). For a shared provider, see the [service lab](Managed-Lab.md).
 
-Use `callerAction` for work the submitting caller owns. The action name stays `draft`, not `writer.draft`, and no seat starts. In TypeScript, declare the action in `requests` and call it with typed event data:
+Use `callerAction` for work the submitting caller owns. The request keeps its external name, such as `draft`, and never runs on a seat. A mixed plan may also launch managed capabilities. Give caller actions names distinct from both qualified and bare capability actions. The host answers only the current caller request; managed effects still require evidence from their own endpoints. In TypeScript, list the action in `requests` and call it with typed event data:
 
 ```ts
 import { callerAction, on } from "@seatd/program";
@@ -80,9 +80,15 @@ const requestDraft = on({ when: "program.started", requests: [draft] }, start =>
 
 When constructing an intent synchronously, use `draft.from({ topic: "topic" })`. The value names a state key to read, not a literal or an event field.
 
+Use `programAction` instead when the launch objective decides who handles an action. For example, a portable fragment can run with a host-supplied endpoint. A mixed objective must pin `caller: true` on each caller-owned effect. An action cannot change ownership through a redirect.
+
 The issuing rule determines the charge. Each committed request counts once against the cluster that defines the rule and each ancestor. A parent rule borrowing a child's action does not spend the child's budget unless the rule also belongs to that child. A binding-only group meters requests to its owned bindings.
 
-Declare `truncated: "boolean"` in the stdio outcome to distinguish complete output from a prefix. When `truncated` is true, the driver does not parse the prefix as JSON. `outputBytes` and `outputDigest` describe the full stream. If a request is displaced, the built-in stdio launcher can interrupt the specific invocation it owns, not the whole seat or a borrowed provider.
+The stdio driver captures a bounded UTF-8 prefix and reports the complete stream’s `outputBytes` and `outputDigest`. It parses JSON only from complete output. A tool’s own JSON field named `truncated` keeps its value; otherwise that field describes the capture.
+
+A replacement fences the old key before interrupting its owned stdio invocation or targeting a supported agent turn. For a JSON lines tool or custom adapter without targeted cancellation, reconciliation waits within the run deadline. A revoked confined operation may remain unresolved; a successor cannot use it as proof. A shared ticket never authorizes stopping the provider.
+
+An expiring wait can end in failure or exhaustion without proving success, including through a named expiry handler. A retry must spend a finite allowance. A success path must still satisfy the monitor and all required receipts. A policy that forbids a mandatory settlement duty is rejected before launch.
 
 A service client can rebind to a replacement provider only before a fresh claim. Delivery and recovery of an outstanding operation stay pinned to the original provider.
 

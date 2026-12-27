@@ -214,7 +214,7 @@ function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): vo
   const { epoch, revision, revisions, pages, turns, valid, ended, ready, advanced } = state;
   const { seen, historyPatch, revisionPatch } = revisionHistory(revisions, pages);
   const version = expr.event("observationVersion");
-  reducers.push(
+  const fences: Reducer[] = [
     {
       id: `${name}.baseline`,
       when: ready.name,
@@ -236,7 +236,22 @@ function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): vo
         [turns]: expr.add(expr.state(turns), expr.lit(1)),
       },
     },
-  );
+  ];
+  for (const fenceReducer of fences) {
+    const index = reducers.findIndex(({ when }) => when === fenceReducer.when);
+    const participant = reducers[index];
+    if (participant) {
+      // Both computations see the same pre-event state; a second reducer
+      // would violate the program's single writer per event.
+      reducers[index] = {
+        ...participant,
+        patch: { ...participant.patch, ...fenceReducer.patch },
+        compute: { ...participant.compute, ...fenceReducer.compute },
+      };
+    } else {
+      reducers.push(fenceReducer);
+    }
+  }
 }
 
 function currentObservation(state: EpisodeState, remaining: Expr, requiresEcho = false): Expr {

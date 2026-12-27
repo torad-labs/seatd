@@ -162,6 +162,9 @@ function validateRoute(goal: CheckObjective, route: Route): void {
 function pinRoute(goal: CheckObjective, route: Route): Route {
   validateRoute(goal, route);
   const { action, refusal, forbid } = route;
+  if (forbid && goal.duties?.some((duty) => duty.action === action)) {
+    throw new Error(`${action}: forbidden settlement duty cannot complete`);
+  }
   const redirect = route.redirect ?? route.intercept;
   if (refusal !== undefined && (!named(refusal) || forbid !== true)) {
     throw new Error(`${action}: refusal requires a named event and forbid`);

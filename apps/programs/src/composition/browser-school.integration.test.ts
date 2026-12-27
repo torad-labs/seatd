@@ -189,7 +189,7 @@ function runSchoolCampaign(plan: ProgramPlan, objective: CheckObjective): Campai
   };
 }
 
-test("Browser School runs end-to-end on unified v2 with reversed rule equivalence and zero-dispatch replay", () => {
+test("Browser School runs end-to-end with reversed rule equivalence and zero-dispatch replay", () => {
   const forward = buildBrowserSchool({ isReversed: false });
   const reversed = buildBrowserSchool({ isReversed: true });
   expect(reversed.plan).toEqual(forward.plan);

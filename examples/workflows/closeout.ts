@@ -1,5 +1,4 @@
-import { on, program, reduce, callerAction, spec, stop } from "@seatd/program";
-import { expr } from "@seatd/program/expr";
+import { on, program, reduce, programAction, spec, stop } from "@seatd/program";
 import { checked, receipt } from "./checks.ts";
 import { closeout } from "./sessions.ts";
 
@@ -14,14 +13,7 @@ const receiptGate = spec("receipt-gate", {
     checking: {
       kind: "hot",
       on: {
-        "receipt.checked": [
-          {
-            to: "passed",
-            guard: expr.eq(expr.event("ok"), expr.lit(true)),
-            patch: { isVerified: expr.lit(true) },
-          },
-          { to: "failed" },
-        ],
+        "receipt.checked": reading => reading.ok === true ? ({to:"passed",state:{isVerified:true}}) : "failed",
       },
     },
     passed: { kind: "cold" },
@@ -30,12 +22,12 @@ const receiptGate = spec("receipt-gate", {
 });
 
 const initial = { study: "", channel: "", hasQuestions: false, ideas: "", answers: "" };
-const measure = callerAction("measure",closeout.measure.input);
-const verify = callerAction("receipt",receipt.input);
-const wrapup = callerAction("wrapup",closeout.wrapup.input);
-const brainstorm = callerAction("brainstorm",closeout.brainstorm.input);
-const answer = callerAction("answer",closeout.answer.input);
-const draft = callerAction("draft",closeout.draft.input);
+const measure = programAction("measure",closeout.measure.input);
+const verify = programAction("receipt",receipt.input);
+const wrapup = programAction("wrapup",closeout.wrapup.input);
+const brainstorm = programAction("brainstorm",closeout.brainstorm.input);
+const answer = programAction("answer",closeout.answer.input);
+const draft = programAction("draft",closeout.draft.input);
 
 export default program({
   name: "closeout",

@@ -42,6 +42,7 @@ import {
   exits as outcomes,
   type Reducer,
   type RequestIntent,
+  MAX_REQUESTS as requestCeiling,
   type Shape,
   type Source,
   type SpecMonitor,
@@ -51,15 +52,15 @@ import {
 // an unchecked constructor callback that the static lowering pass never saw.
 declare const programCheckedHandlerTag: string | undefined;
 const exits: typeof outcomes = outcomes;
-interface CallerAction<S extends Shape> extends Action<Input<S>, undefined> {
+interface ProgramAction<S extends Shape> extends Action<Input<S>, undefined> {
   from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
 }
 
-/** An unqualified request answered by the submitting host, not by a seat. */
-function callerAction<const S extends Shape>(key: string, input: S): CallerAction<S> {
+/** The launch objective supplies the binding, including its unqualified action name. */
+function programAction<const S extends Shape>(key: string, input: S): ProgramAction<S> {
   return Object.assign(
     (): never => {
-      throw new Error("Compile caller action calls with buildProgram or use .from() for state reads");
+      throw new Error("Compile action calls with buildProgram or use .from() for state reads");
     },
     {
       key,
@@ -70,6 +71,19 @@ function callerAction<const S extends Shape>(key: string, input: S): CallerActio
       },
     },
   );
+}
+
+/** A caller action cannot be rebound to a managed endpoint, even by a matching bare name. */
+function callerAction<const S extends Shape>(
+  key: string,
+  input: S,
+): ProgramAction<S> & { readonly isCallerAction: true } {
+  return Object.assign(programAction(key, input), {
+    isCallerAction: true as const,
+    from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
+      return { kind: "request", action: key, caller: true, reads };
+    },
+  });
 }
 
 const cap: typeof capabilities = capabilities;
@@ -254,6 +268,7 @@ export type {
   StreamCapability,
   Subscription,
 } from "./program-data.types.ts";
+export const MAX_REQUESTS: number = requestCeiling;
 export {
   attach,
   awakeable,
@@ -268,6 +283,7 @@ export {
   on,
   port,
   program,
+  programAction,
   reduce,
   scope,
   spec,

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { compile } from "./_compiler.ts";
-import type { Source, SpecMonitor } from "./program-data.types.ts";
+import type { Exit, Source, SpecMonitor } from "./program-data.types.ts";
 
 const ready = "Ready";
 const saved = "Saved";
@@ -134,11 +134,11 @@ test("a same-event failure branch cannot stop hot behind a cooling guard", () =>
 
 test("a hot wait may expire to failure but cannot certify a hot success", () => {
   const monitor = { ...gate({ [saved]: "passed" }), observes: ["program.started", ready, saved] };
-  function waiting(disposition: "success" | "failure", deadlineMs = 100): Source {
+  function waiting(onExpire: Exit, deadlineMs = 100): Source {
     return {
       ...source,
       specs: [monitor],
-      limit: 1,
+      limit: 2,
       awakeables: { [saved]: {} },
       effects: { prepare: { input: {}, outcomes: { [ready]: {} } } },
       rules: [
@@ -147,13 +147,33 @@ test("a hot wait may expire to failure but cannot certify a hot success", () => 
           id: "await",
           when: ready,
           wakes: [saved],
-          intent: { kind: "awakeable", port: saved, deadlineMs, onExpire: { kind: "stop", disposition } },
+          intent: { kind: "awakeable", port: saved, deadlineMs, onExpire },
         },
         { id: "done", when: saved, intent: { kind: "stop", disposition: "success" } },
       ],
     };
   }
-  expect(compile("program", waiting("failure")).objective.contract?.proof).toBe(saved);
-  expect(() => compile("program", waiting("failure", 0))).toThrow("positive awakeable deadline");
-  expect(() => compile("program", waiting("success"))).toThrow("missing independent proof");
+  expect(
+    compile("program", waiting({ kind: "stop", disposition: "failure" })).objective.contract?.proof,
+  ).toBe(saved);
+  const exhausted = waiting({ kind: "stop", disposition: "exhausted" });
+  expect(compile("program", exhausted).specs).toHaveLength(1);
+  const retry = waiting({ kind: "request", action: "prepare", reads: {} });
+  expect(compile("program", retry).objective.contract?.proof).toBe(saved);
+  const routed = waiting({ kind: "emit", port: "expired" });
+  const expired = {
+    ...routed,
+    emits: { expired: {} },
+    rules: [
+      ...routed.rules,
+      { id: "timeout", when: "expired", intent: { kind: "stop" as const, disposition: "failure" as const } },
+    ],
+  };
+  expect(compile("program", expired).objective.contract?.proof).toBe(saved);
+  expect(() => compile("program", waiting({ kind: "stop", disposition: "failure" }, 0))).toThrow(
+    "positive awakeable deadline",
+  );
+  expect(() => compile("program", waiting({ kind: "stop", disposition: "success" }))).toThrow(
+    "missing independent proof",
+  );
 });

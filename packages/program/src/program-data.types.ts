@@ -18,6 +18,7 @@ import type { SchemaRegistry, Shape } from "./field-schema.policy.ts";
 import type { Controller, Reducer } from "./program-intents.types.ts";
 
 interface Effect {
+  readonly caller?: true;
   readonly input: Shape;
   readonly outcomes: Readonly<Record<string, Shape>>;
   readonly cap?: string;
@@ -182,7 +183,7 @@ interface ProgramData {
   readonly objective: CheckObjective;
 }
 
-/** Single unified composable Program v2 schema (no v3-v6 version silos). */
+/** Serializable program data shared by composition, admission and replay. */
 interface ProgramPlan extends ProgramData {
   readonly version: 2;
   readonly endpoint?: Endpoint;
@@ -194,6 +195,9 @@ interface ProgramPlan extends ProgramData {
 }
 
 type ReactionPlan = ProgramPlan;
+
+// Execution length is independent of declaration width and the default action allowance.
+const MAX_REQUESTS = 256;
 
 export type {
   BindingMode,
@@ -265,4 +269,5 @@ export type {
   Source,
   Subscription,
 };
-export { exits };
+
+export { exits, MAX_REQUESTS };

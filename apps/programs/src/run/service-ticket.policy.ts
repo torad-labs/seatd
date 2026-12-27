@@ -63,6 +63,9 @@ function verifyTicket({ ticket, plan }: Admission): void {
 }
 
 function ticketFor(admission: Admission, action: string): Ticket | undefined {
+  if (admission.plan.objective.contract?.effects[action]?.caller === true) {
+    return;
+  }
   const routedCap = resolveCapabilityAction(admission.plan.caps ?? [], action)?.capability;
   let { ticket } = admission;
   if (routedCap?.kind === "service" && admission.serviceTickets) {

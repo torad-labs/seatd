@@ -92,6 +92,23 @@ function guardedActions(
   return actions;
 }
 
+function fencePrefix(name: string, config: WorldEpisode, ports: EpisodePorts): string {
+  const occupied = new Set([
+    ...Object.keys(config.initial ?? {}),
+    ...ports.reducers.map(({ id }) => id),
+    ...ports.rules.map(({ id }) => id),
+  ]);
+  const keys = ["epoch", "revision", "revisions", "pages", "turns", "valid", "ended", "baseline", "advance"];
+  const isOccupied = (candidate: string): boolean => keys.some((key) => occupied.has(`${candidate}.${key}`));
+  let prefix = name;
+  let suffix = 0;
+  while (isOccupied(prefix)) {
+    suffix += 1;
+    prefix = `${name}.world${suffix}`;
+  }
+  return prefix;
+}
+
 function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): Controls {
   const { world } = config;
   const { reset, apply, reducers } = ports;
@@ -106,13 +123,14 @@ function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): C
   fence(ready.schema);
   fence(apply.input);
   fence(advanced.schema);
-  const epoch = `${name}.epoch`;
-  const revision = `${name}.revision`;
-  const revisions = `${name}.revisions`;
-  const pages = `${name}.pages`;
-  const turns = `${name}.turns`;
-  const valid = `${name}.valid`;
-  const ended = `${name}.ended`;
+  const prefix = fencePrefix(name, config, ports);
+  const epoch = `${prefix}.epoch`;
+  const revision = `${prefix}.revision`;
+  const revisions = `${prefix}.revisions`;
+  const pages = `${prefix}.pages`;
+  const turns = `${prefix}.turns`;
+  const valid = `${prefix}.valid`;
+  const ended = `${prefix}.ended`;
   const state: EpisodeState = { epoch, revision, revisions, pages, turns, ready, advanced, valid, ended };
   const initial = {
     [epoch]: "",
@@ -131,7 +149,7 @@ function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): C
   defaultRules(name, config, ports, state);
   const actions = guardedActions(name, config, ports, state);
   const loop = `${name}.observe`;
-  addReducers(name, state, reducers);
+  addReducers(prefix, state, reducers);
   const fenced = actions.map((rule) => {
     const scoped = bindRule(rule, {
       allowed: ports.allowed,

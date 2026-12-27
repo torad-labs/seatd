@@ -1,4 +1,4 @@
-import { on, port, program, reduce, callerAction, stop } from "@seatd/program";
+import { on, port, program, reduce, programAction, stop } from "@seatd/program";
 
 
 const turn = port<{ done: boolean; channel: string }>("turn.done", { done: "boolean", channel: "string" });
@@ -6,12 +6,12 @@ const finalReceipt = port<{ ok: boolean }>("final-receipt.done", { ok: "boolean"
 
 // The caller supplies the action contracts and answers these requests.
 const protocol = {protocol:"string"} as const;
-const snapshot=callerAction("snapshot",protocol);
-const framing=callerAction("framing",protocol);
-const confirm=callerAction("confirm",protocol);
-const pause=callerAction("pause",protocol);
-const runTurn=callerAction("turn",{brief:"string"});
-const verify=callerAction("final-receipt",{channel:"string"});
+const snapshot=programAction("snapshot",protocol);
+const framing=programAction("framing",protocol);
+const confirm=programAction("confirm",protocol);
+const pause=programAction("pause",protocol);
+const runTurn=programAction("turn",{brief:"string"});
+const verify=programAction("final-receipt",{channel:"string"});
 const initial={
     protocol: "",
     brief: "",

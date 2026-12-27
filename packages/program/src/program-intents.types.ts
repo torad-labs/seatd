@@ -8,6 +8,7 @@ interface CleanupIntent {
 }
 
 interface RequestIntent {
+  readonly caller?: true;
   readonly kind: "request";
   readonly reply?: { readonly field: string; readonly accepted: string; readonly wake: AwakeableIntent };
   readonly action: string;

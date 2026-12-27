@@ -10,9 +10,10 @@ import {
   type CleanupIntent,
   type Contract,
   type Controller,
-  callerAction,
+  MAX_REQUESTS,
   on,
   program,
+  programAction,
   reduce,
   type Shape,
   type Source,
@@ -27,7 +28,7 @@ import {
 } from "./dialect.ts";
 import { episode as createEpisode } from "./episode.ts";
 import { exercise as createExercise } from "./exercise.ts";
-import { MAX_REQUESTS } from "./exercise-budget.ts";
+
 import type { GradingSuite } from "./grading.ts";
 import type {
   BatchManifest,
@@ -115,7 +116,7 @@ function reset(action = "reset", cleanup?: CleanupIntent): Controller {
 
 /** Both fresh and subsequent observations pin the exact epoch and revision consumed by the step. */
 function step(when: "ready" | "advanced", action = "step"): Controller {
-  const turn = callerAction(action, { subject: "string", epoch: "string", observationVersion: "string" });
+  const turn = programAction(action, { subject: "string", epoch: "string", observationVersion: "string" });
   return {
     id: `act.${when}`,
     when,

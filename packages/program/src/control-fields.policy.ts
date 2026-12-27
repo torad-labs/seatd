@@ -10,7 +10,7 @@ function fields(value: unknown, names: readonly string[]): void {
 function exitFields(exit: Exit): void {
   switch (exit.kind) {
     case "request":
-      fields(exit, ["kind", "action", "reads", "cap", "payload", "onExit", "reply"]);
+      fields(exit, ["kind", "action", "reads", "cap", "caller", "payload", "onExit", "reply"]);
       if (exit.reply) {
         fields(exit.reply, ["field", "accepted", "wake"]);
         exitFields(exit.reply.wake);

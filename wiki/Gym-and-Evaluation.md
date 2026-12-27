@@ -45,7 +45,9 @@ export default program({
 
 Spreading `...trial` carries the scoped initial state, capability substitutions, sealed examiner monitor and required receipts into the host program. Production capability bindings never enter the exercise grants.
 
-For a wrapped participant, set `mode: "interactive"` alongside `limits: { turns: 6, duration: "2m" }` to use the world's `reset` and `apply` protocol. Limits alone do not give an ordinary action named `apply` interactive semantics. A world-only `episode` defaults to interactive mode; use `mode: "native"` for a single `episode` action.
+For `episode`, a participant using a world with `reset` and `apply` inherits the interactive fence. For an ordinary `exercise`, set `mode: "interactive"` to request that protocol. Limits alone do not turn a repository action named `apply` into an interactive step. A world-only `episode` defaults to interactive mode; use `mode: "native"` for a single `episode` action.
+
+The request budget includes reset, each turn’s work, the terminal response path and grading. An explicit episode budget may exceed the 64-request default, up to 256 requests. Participant state and world observation fences are independent.
 
 Declare `goalAlreadyMet: "boolean"` on reset success. After injecting the task, the world must report `goalAlreadyMet: false` and nonempty strings for `epoch` and `observationVersion`. Each `apply` uses the current pair and returns the same epoch, a previously unused nonempty version and a boolean `terminal`. A nonterminal result at the turn limit is incomplete, not a scored loss.
 

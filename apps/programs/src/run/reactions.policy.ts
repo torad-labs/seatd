@@ -3,6 +3,7 @@ import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { expireChoice, resolveChoice } from "./choice.policy.ts";
 import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
+import { resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
@@ -13,7 +14,7 @@ import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
-import type { Admission, Binding, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
+import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 import { acknowledge } from "./reply-handle.policy.ts";
 
 const initial: typeof initialCut = initialCut;
@@ -45,7 +46,6 @@ function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; a
   }
   return check(admission, before, { seq, rule: { id: rule.id, intent: rule.intent } });
 }
-
 function check(
   admission: Admission,
   before: Cut,
@@ -75,7 +75,6 @@ function check(
   }
   return settle(admission, before, { seq, rule: rule.id });
 }
-
 function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: number }): Cut {
   if (!matchesReceipt(before.request, receipt)) {
     throw new Error("Conflicting application evidence");
@@ -93,7 +92,6 @@ function answer(before: Cut, receipt: Receipt, { seq, at }: { seq: number; at: n
     ...(receipt.fields !== undefined && { eventPayload: receipt.fields }),
   };
 }
-
 function invalidate(admission: Admission, before: Cut, input: Extract<Input, { kind: "invalidate" }>): Cut {
   let expected = admission.version;
   if (input.reason === "superseded") {
@@ -124,19 +122,7 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
     owner: admission.principal,
   };
 }
-
 type StepOptions = Omit<Entry, "cut">;
-interface CommitOptions {
-  serviceLaunch?: Binding | undefined;
-  input: Input;
-  at: number;
-}
-interface Journal {
-  admission(run: string): Admission;
-  read(run: string): { revision: number; cut: Cut };
-  commit(run: string, revision: number, options: CommitOptions): Cut | undefined;
-}
-
 function dispatch(admission: Admission, before: Cut, seq: number): Cut {
   const { request } = before;
   if (
@@ -147,7 +133,6 @@ function dispatch(admission: Admission, before: Cut, seq: number): Cut {
   }
   return { ...before, phase: "sent", cause: seq };
 }
-
 function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): Cut | undefined {
   const { input, at, seq } = step;
   if (input.kind === "invalidate") {
@@ -252,8 +237,22 @@ function verifyLateReceipt(admission: Admission, prior: Entry | undefined, recei
   if (prior?.input.kind !== "dispatch" || !matchesReceipt(prior.cut.request, receipt)) {
     throw new Error("Late receipt has no matching dispatch");
   }
-  verifyOutcome(admission, prior.cut, receipt);
   validateFindings(admission, prior.cut, receipt);
+  // The agent protocol records cancellation, not a controller outcome.
+  // It may be archived against a displaced prompt, never used as a proof.
+  if (
+    receipt.outcome === "check.unknown" &&
+    receipt.fields?.turnOutcome === "cancelled" &&
+    typeof receipt.fields.turnId === "string" &&
+    receipt.fields.turnId.length > 0 &&
+    (receipt.request.action === "prompt" || receipt.request.action.endsWith(".prompt"))
+  ) {
+    const member = resolveCapabilityAction(admission.plan.caps ?? [], receipt.request.action)?.capability;
+    if (member?.kind === "pipe-agent" || admission.plan.endpoint?.template.io === "agent") {
+      return;
+    }
+  }
+  verifyOutcome(admission, prior.cut, receipt);
 }
 
 /** Data only. Never accept a dispatcher, database connection or executable plan. */
@@ -287,6 +286,15 @@ function replay(history: History): Cut {
   return cut;
 }
 
-export type { Admission, Binding, Cut, Entry, Receipt, Request } from "./reactions.types.ts";
-export type { CommitOptions, History, Journal };
+export type {
+  Admission,
+  Binding,
+  CommitOptions,
+  Cut,
+  Entry,
+  Journal,
+  Receipt,
+  Request,
+} from "./reactions.types.ts";
+export type { History };
 export { advance, initial, replay, verifyLateReceipt };

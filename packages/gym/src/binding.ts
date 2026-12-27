@@ -1,4 +1,5 @@
 import { routeAction } from "@seatd/program/authority";
+import { expr } from "@seatd/program/expr";
 import {
   type Binding,
   type Choice,
@@ -8,9 +9,11 @@ import {
   type Effect,
   type Exit,
   type Expr,
+  type Fields,
   type Port,
   port,
   type Reducer,
+  type RequestIntent,
   type Route,
   type Shape,
 } from "@seatd/program/program";
@@ -60,10 +63,16 @@ function substitution(production: readonly Handle[], world: Handle): Route[] {
   return routes;
 }
 
+interface Refusal {
+  readonly event: string;
+  readonly shape: Shape;
+  readonly payload: Fields;
+}
+
 interface Scope {
   readonly routes: readonly Route[];
   readonly participantRoutes?: readonly Route[];
-  readonly refusals?: ReadonlyMap<string, string>;
+  readonly refusals?: ReadonlyMap<string, Refusal>;
   readonly allowed: ReadonlyMap<string, string>;
   readonly locals: ReadonlyMap<string, string>;
   readonly sealed: ReadonlySet<string>;
@@ -77,10 +86,10 @@ interface Scope {
 
 function resolve(action: string, scope: Scope): { action: string; cap: string } {
   const proposed = routeAction({ action, routes: scope.participantRoutes ?? [], timeoutMs: 1 }, action);
-  if (proposed === undefined && scope.refusals?.has(action) !== true) {
+  if (proposed === undefined) {
     throw new Error(`Forbidden participant action: ${action}`);
   }
-  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed ?? action);
+  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed);
   if (target !== undefined && target.length > 0) {
     const cap = scope.allowed.get(target);
     if (cap !== undefined && cap.length > 0) {
@@ -97,21 +106,32 @@ function cleanups(entries: readonly CleanupIntent[] | undefined, scope: Scope): 
   return { onExit: entries.map((entry) => ({ ...entry, ...resolve(entry.action, scope) })) };
 }
 
+function bindReply(exit: RequestIntent, scope: Scope): RequestIntent {
+  if (!exit.reply) {
+    return exit;
+  }
+  const wake = bindExit(exit.reply.wake, scope);
+  if (wake.kind !== "awakeable") {
+    throw new Error("Expected a reply wake");
+  }
+  return { ...exit, reply: { ...exit.reply, wake } };
+}
+
 function bindExit(exit: Exit, scope: Scope): Exit {
   if (exit.kind === "stop") {
     throw new Error("The exercise host, not its participant, owns settlement");
   }
   const cleanup = cleanups(exit.onExit, scope);
   if (exit.kind === "request") {
-    const target = resolve(exit.action, scope);
-    let bound = exit;
-    if (exit.reply) {
-      const wake = bindExit(exit.reply.wake, scope);
-      if (wake.kind !== "awakeable") {
-        throw new Error("Expected a reply wake");
-      }
-      bound = { ...exit, reply: { ...exit.reply, wake } };
+    const refusal = scope.refusals?.get(exit.action);
+    if (refusal) {
+      const payload = Object.fromEntries(
+        Object.entries(refusal.payload).map(([key, value]) => [key, expr.lit(value)]),
+      );
+      return { kind: "emit", port: scope.locals.get(refusal.event) ?? refusal.event, payload, ...cleanup };
     }
+    const target = resolve(exit.action, scope);
+    const bound = bindReply(exit, scope);
     if (target.action === scope.fence?.action) {
       const { epoch, observationVersion } = scope.fence;
       const reads = Object.fromEntries(
@@ -164,12 +184,28 @@ function bindRule(rule: Rule, scope: Scope): Rule {
   }
   const local = (key: string): string => scope.locals.get(key) ?? key;
   const ports = Object.entries(rule.ports ?? {}).map(([key, shape]) => [local(key), shape]);
+  const emits = new Set(rule.emits?.map(local));
+  if (scope.refusals && scope.refusals.size > 0) {
+    const actions = new Set<string>();
+    requested(rule.intent, actions);
+    for (const action of actions) {
+      const refusal = scope.refusals.get(action);
+      if (refusal) {
+        emits.add(local(refusal.event));
+        ports.push([local(refusal.event), refusal.shape]);
+      }
+    }
+  }
   return {
     ...rule,
     when: local(rule.when),
     intent: bindIntent(rule.intent, scope),
-    ...(rule.requests && { requests: rule.requests.map((action) => resolve(action, scope).action) }),
-    ...(rule.emits && { emits: rule.emits.map(local) }),
+    ...(rule.requests && {
+      requests: rule.requests
+        .filter((action) => scope.refusals?.has(action) !== true)
+        .map((action) => resolve(action, scope).action),
+    }),
+    ...(emits.size > 0 && { emits: [...emits] }),
     ...(rule.wakes && { wakes: rule.wakes.map(local) }),
     ports: Object.fromEntries(ports),
   };
@@ -214,5 +250,5 @@ function activeBindings(caps: readonly Binding[], rules: readonly (Rule | Reduce
   });
 }
 
-export type { Handle, Rule, Scope };
+export type { Handle, Refusal, Rule, Scope };
 export { activeBindings, bindRule, compatible, outcome, requested, resolve, substitution };

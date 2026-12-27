@@ -6,7 +6,7 @@ import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { resolveCapabilityAction } from "../run/cluster-order.policy.ts";
 import { clusterChecker } from "../run/cluster-runtime.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
-import type { Entry } from "../run/reactions.policy.ts";
+import type { Entry, Receipt } from "../run/reactions.policy.ts";
 import type { Checker } from "../run/reactions.service.ts";
 import type { Request } from "../run/reactions.types.ts";
 import { checkerForSingle } from "./run-single.ts";
@@ -18,7 +18,11 @@ interface SettlementContext extends Pick<ClusterRuntimeContext, "root" | "rows" 
 
 // The new epoch owns control, but an earlier sent request still owns its receipt.
 // Recovery reads only the old dispatch. It never sends under the successor's key.
-async function reconcileDisplaced(ctx: SettlementContext, row: Lifetime): Promise<void> {
+async function reconcileDisplaced(
+  ctx: SettlementContext,
+  row: Lifetime,
+  signal = ctx.host.signal,
+): Promise<void> {
   const { run, live } = row;
   if (!live) {
     return;
@@ -31,11 +35,13 @@ async function reconcileDisplaced(ctx: SettlementContext, row: Lifetime): Promis
   let settled = Promise.resolve();
   for (const { dispatch, isReplaced } of displaced(entries).values()) {
     settled = settled.then(() => {
-      const request = entries[dispatch - 1]?.cut.request;
-      if (!request) {
+      const sent = entries[dispatch - 1]?.cut;
+      const request = sent?.request;
+      if (!(sent && request)) {
         throw new Error("Missing original dispatch");
       }
-      return reconcileRequest(ctx, row, { live, request, dispatch, isReplaced });
+      const originalDeadline = sent.runDeadline ?? sent.deadline;
+      return reconcileRequest(ctx, row, { live, request, dispatch, isReplaced, originalDeadline, signal });
     });
   }
   await settled;
@@ -95,10 +101,9 @@ async function displacedChecker(
   ctx: SettlementContext,
   row: Lifetime,
   live: NonNullable<Lifetime["live"]>,
-  deadline: number,
+  { deadline, signal }: { deadline: number; signal: AbortSignal },
 ): Promise<Checker> {
   const { run, plan, key } = row;
-  const { signal } = ctx.host;
   let checker: Checker;
   if (plan.endpoint) {
     checker = await checkerForSingle(ctx, { run, key, endpoint: plan.endpoint, deadline }, live, signal);
@@ -113,6 +118,12 @@ async function displacedChecker(
   return checker;
 }
 
+function isIsolated(row: Lifetime, owner: Capability | undefined): boolean {
+  return (
+    row.plan.endpoint?.confinement?.provider === "isolate" ||
+    (owner !== undefined && row.capLives?.[owner.id]?.kind === "isolate")
+  );
+}
 async function reconcileRequest(
   ctx: SettlementContext,
   row: Lifetime,
@@ -121,33 +132,63 @@ async function reconcileRequest(
     request,
     dispatch,
     isReplaced,
-  }: Displacement & { live: NonNullable<Lifetime["live"]>; request: Request },
+    originalDeadline,
+    signal,
+  }: Displacement & {
+    live: NonNullable<Lifetime["live"]>;
+    request: Request;
+    originalDeadline: number;
+    signal: AbortSignal;
+  },
 ): Promise<void> {
   const { run, plan } = row;
-  const { signal } = ctx.host;
+  if (plan.objective.contract?.effects[request.action]?.caller === true) {
+    return;
+  }
   const owner = resolveCapabilityAction(plan.caps ?? [], request.action)?.capability;
   // No read can prove the effect of an interrupted PTY write. Never synthesize
   // evidence from a fresh screen; the superseded dispatch remains inspectable.
   if (isReplaced && owner?.kind === "terminal") {
     return;
   }
-  const deadline = Date.now() + (plan.endpoint?.cleanupMs ?? cleanupBudgetFor(row));
-  const checker = await displacedChecker(ctx, row, live, deadline);
   const withdrawing = isWithdrawing(row, request, owner);
+  const isSuperseded = isReplaced && !withdrawing;
+  const { cut } = ctx.journal.read(run);
+  // A supersession isn't teardown. A protocol without a cancellation verb
+  // retains its original finite allowance, never a fresh one on restart.
+  let deadline = Date.now() + (plan.endpoint?.cleanupMs ?? cleanupBudgetFor(row));
+  if (isSuperseded && cut.phase !== "closed") {
+    deadline = Math.min(originalDeadline, cut.runDeadline ?? cut.deadline);
+  }
+  const checker = await displacedChecker(ctx, row, live, { deadline, signal });
   let mode: "recorded" | undefined;
   if (withdrawing || isReplaced) {
     mode = "recorded";
   }
   let receipt = await checker.lookup(request, mode);
-  if (isReplaced && !withdrawing && !receipt) {
+  if (isSuperseded && !receipt) {
     signal.throwIfAborted();
+    // Revocation kills and reaps the isolated child before the new drive
+    // starts. No bound artifact means no outcome to invent or send again.
+    if (isIsolated(row, owner)) {
+      return;
+    }
     await interruptInvocation(ctx.root, row, request, { deadline, signal });
     // A transport acknowledgement is not proof that the old process stopped.
     // Require its own application result before reusing the command binding.
     receipt = await checker.lookup(request);
   }
   signal.throwIfAborted();
-  if (!receipt && withdrawing) {
+  recordDisplaced(ctx, { run, dispatch }, receipt, withdrawing);
+}
+
+function recordDisplaced(
+  ctx: SettlementContext,
+  { run, dispatch }: { run: string; dispatch: number },
+  receipt: Receipt | undefined,
+  isWithdrawingRequest: boolean,
+): void {
+  if (!receipt && isWithdrawingRequest) {
     return;
   }
   if (!receipt) {

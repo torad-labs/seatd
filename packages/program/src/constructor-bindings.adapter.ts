@@ -1,149 +1,146 @@
 import ts from "typescript";
-import type { PermittedArgument } from "./constructor-arguments.adapter.ts";
+import { immutable, literalArguments } from "./constructor-arguments.adapter.ts";
+import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { expr } from "./expr.policy.ts";
-import { fail } from "./lower-expression.adapter.ts";
+import { fail, unwrap } from "./lower-expression.adapter.ts";
 
-function binds(name: ts.BindingName, key: string): boolean {
-  if (ts.isIdentifier(name)) {
-    return name.text === key;
+function sdkName(node: ts.Expression, scope: ConstructorScope): string | undefined {
+  const path: string[] = [];
+  let root = node;
+  while (ts.isPropertyAccessExpression(root)) {
+    path.unshift(root.name.text);
+    root = root.expression;
   }
-  return name.elements.some((entry) => ts.isBindingElement(entry) && binds(entry.name, key));
-}
-
-function imported(
-  statement: ts.ImportDeclaration,
-  key: string,
-): ts.ImportSpecifier | ts.NamespaceImport | undefined {
-  const names = statement.importClause?.namedBindings;
-  if (!names) {
+  if (!ts.isIdentifier(root)) {
     return;
   }
-  if (ts.isNamedImports(names)) {
-    return names.elements.find((entry) => entry.name.text === key);
+  const entry = scope.declaration(root);
+  if (!(entry && (ts.isImportSpecifier(entry) || ts.isNamespaceImport(entry)))) {
+    return;
   }
-  if (names.name.text === key) {
-    return names;
+  const statement = ts.findAncestor(entry, ts.isImportDeclaration);
+  if (!(statement && ts.isStringLiteral(statement.moduleSpecifier))) {
+    return;
   }
+  if (ts.isImportSpecifier(entry)) {
+    path.unshift((entry.propertyName ?? entry.name).text);
+  }
+  return sdkMember(statement.moduleSpecifier.text, path);
 }
 
-function constant(list: ts.VariableDeclarationList, node: ts.Identifier): ts.Expression | undefined {
-  const declaration = list.declarations.find((entry) => binds(entry.name, node.text));
-  if (declaration === undefined) {
+function sdkMember(specifier: string, path: readonly string[]): string | undefined {
+  const [base, method] = path;
+  if (
+    specifier === "@seatd/program/expr" &&
+    base === "expr" &&
+    path.length === 2 &&
+    method &&
+    Object.hasOwn(expr, method)
+  ) {
+    return base;
+  }
+  if (!["@seatd/program", "@seatd/program/program", "@seatd/program/capabilities"].includes(specifier)) {
     return;
+  }
+  if (path.length === 1 && (base === "port" || base === "callerAction")) {
+    return base;
   }
   if (
-    !(
-      ts.isIdentifier(declaration.name) &&
-      declaration.initializer &&
-      list.getFirstToken()?.kind === ts.SyntaxKind.ConstKeyword
-    )
+    base === "cap" &&
+    path.length === 2 &&
+    method &&
+    ["service", "program", "stream", "endpoint"].includes(method)
   ) {
-    fail(node);
-  }
-  return declaration.initializer;
-}
-
-function local(
-  scope: ts.SourceFile | ts.Block,
-  node: ts.Identifier,
-): ts.Expression | ts.ImportSpecifier | ts.NamespaceImport | undefined {
-  for (const statement of scope.statements) {
-    if (ts.isImportDeclaration(statement)) {
-      const entry = imported(statement, node.text);
-      if (entry) {
-        return entry;
-      }
-    }
-    if (ts.isVariableStatement(statement)) {
-      const value = constant(statement.declarationList, node);
-      if (value) {
-        return value;
-      }
-    }
-    if (
-      (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) &&
-      statement.name?.text === node.text
-    ) {
-      fail(node);
-    }
+    return method;
   }
 }
 
-function binding(
-  node: ts.Identifier,
-): ts.Expression | ts.ImportSpecifier | ts.NamespaceImport | ts.ParameterDeclaration {
-  for (let scope: ts.Node | undefined = node.parent; scope; scope = scope.parent) {
-    if (ts.isBlock(scope) || ts.isSourceFile(scope)) {
-      const value = local(scope, node);
-      if (value) {
-        return value;
-      }
+function sdkCall(node: ts.Expression, scope: ConstructorScope, isCaptured: boolean): boolean {
+  const sdk = sdkName(node, scope);
+  if (sdk === "expr") {
+    return true;
+  }
+  if (sdk !== undefined) {
+    return isCaptured;
+  }
+  if (!(ts.isPropertyAccessExpression(node) && (node.name.text === "client" || node.name.text === "from"))) {
+    return false;
+  }
+  const service = node.expression;
+  if (!ts.isIdentifier(service)) {
+    return false;
+  }
+  const declaration = scope.declaration(service);
+  if (!(declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)) {
+    return false;
+  }
+  const value = unwrap(declaration.initializer);
+  if (!ts.isCallExpression(value)) {
+    return false;
+  }
+  const builder = sdkName(value.expression, scope);
+  if (node.name.text === "from") {
+    return builder === "callerAction";
+  }
+  return builder === "service";
+}
+
+function initializer(declaration: ts.VariableDeclaration, node: ts.Identifier): ts.Expression {
+  const list = declaration.parent;
+  if (
+    !(ts.isVariableDeclarationList(list) && ts.isIdentifier(declaration.name)) ||
+    list.getFirstToken()?.kind !== ts.SyntaxKind.ConstKeyword
+  ) {
+    return fail(node);
+  }
+  if (ts.isForOfStatement(list.parent)) {
+    if (list.parent.awaitModifier) {
+      return fail(node);
     }
-    if (ts.isFunctionLike(scope)) {
-      const parameter = scope.parameters.find((entry) => binds(entry.name, node.text));
-      if (parameter) {
-        return parameter;
+    return list.parent.expression;
+  }
+  return declaration.initializer ?? fail(node);
+}
+
+function namespaceValue(node: ts.Identifier, scope: ConstructorScope): ts.Expression | undefined {
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
+    const imported = scope.declaration(node);
+    if (imported && ts.isNamespaceImport(imported) && ts.isIdentifier(parent.name)) {
+      const target = scope.declaration(parent.name);
+      if (!(target && ts.isVariableDeclaration(target))) {
+        return fail(node);
       }
+      immutable(parent.name, scope);
+      return initializer(target, node);
     }
+  }
+}
+
+function capture(node: ts.Identifier, scope: ConstructorScope): ts.Expression | undefined {
+  const { parent } = node;
+  if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node) {
+    return;
+  }
+  const member = namespaceValue(node, scope);
+  if (member) {
+    return member;
+  }
+  const declaration = scope.declaration(node);
+  if (!declaration && node.text === "undefined") {
+    return;
+  }
+  if (!declaration) {
+    return fail(node);
+  }
+  immutable(node, scope);
+  if (ts.isParameter(declaration) && literalArguments(declaration, scope.references)) {
+    return;
+  }
+  if (ts.isVariableDeclaration(declaration)) {
+    return initializer(declaration, node);
   }
   return fail(node);
 }
 
-function expressionImport(root: ts.Expression, isNamespace: boolean): boolean {
-  if (!ts.isIdentifier(root)) {
-    return false;
-  }
-  const value = binding(root);
-  if (!(ts.isImportSpecifier(value) || ts.isNamespaceImport(value))) {
-    return false;
-  }
-  const statement = ts.findAncestor(value, ts.isImportDeclaration);
-  if (
-    !(
-      statement &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
-      statement.moduleSpecifier.text === "@seatd/program/expr"
-    )
-  ) {
-    return false;
-  }
-  if (ts.isImportSpecifier(value)) {
-    return !isNamespace && (value.propertyName ?? value.name).text === "expr";
-  }
-  return isNamespace;
-}
-
-function expressionCall(node: ts.Expression): boolean {
-  if (!(ts.isPropertyAccessExpression(node) && Object.hasOwn(expr, node.name.text))) {
-    return false;
-  }
-  const base = node.expression;
-  if (ts.isPropertyAccessExpression(base) && base.name.text === "expr") {
-    return expressionImport(base.expression, true);
-  }
-  return expressionImport(base, false);
-}
-
-function capture(node: ts.Identifier, permitted?: PermittedArgument): ts.Expression | undefined {
-  const { parent } = node;
-  if (
-    node.text === "undefined" ||
-    ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node)
-  ) {
-    return;
-  }
-  const value = binding(node);
-  // A default is not proof of the value supplied by a caller.
-  if (ts.isParameter(value)) {
-    if (permitted?.(value) === true) {
-      return;
-    }
-    return fail(node);
-  }
-  if (ts.isImportSpecifier(value) || ts.isNamespaceImport(value)) {
-    return fail(node);
-  }
-  return value;
-}
-
-export { capture, expressionCall };
+export { capture, sdkCall };

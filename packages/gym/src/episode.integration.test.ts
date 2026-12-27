@@ -6,19 +6,29 @@ import { compileProgram, verifyReactions } from "@seatd/program/reactions";
 import { authored, builderTrial, hosted, input, labels, request, result, transition } from "./_exercise.ts";
 import type { episode } from "./gym.ts";
 
-test("interactive transitions reject any prior revision and stop at the final turn", () => {
-  const observation = { epoch: "string", observationVersion: "string" } as const;
-  const apply = {
-    input: observation,
-    outcomes: { step: { ...observation, ...result.schema, terminal: "boolean" } },
-  } as const;
-  const limits = { turns: 2, duration: "1m" };
+const revisionSchema = { epoch: "string", observationVersion: "string" } as const;
+const revisionApply = {
+  input: revisionSchema,
+  outcomes: { step: { ...revisionSchema, ...result.schema, terminal: "boolean" } },
+} as const;
+const revisionCase = {
+  observation: revisionSchema,
+  apply: revisionApply,
+  limits: { turns: 2, duration: "1m" },
+} as const;
+
+test("an interactive reset must attest whether the goal is already met", () => {
+  const { observation, apply, limits } = revisionCase;
   const unchecked = cap.program("unchecked", {
     io: "jsonl",
     cmd: ["fixture"],
     actions: { reset: { input: input.schema, outcomes: { ready: observation } }, apply },
   });
   expect(() => authored("episode", "trial", { world: unchecked, labels, limits })).toThrow("goalAlreadyMet");
+});
+
+test("interactive transitions reject any prior revision and stop at the final turn", () => {
+  const { observation, apply, limits } = revisionCase;
   const world = cap.program("world", {
     io: "jsonl",
     cmd: ["fixture"],
@@ -40,12 +50,16 @@ test("interactive transitions reject any prior revision and stop at the final tu
     const replay = { ...step, observationVersion, terminal: true };
     expect(transition(trial, first.state, "step", replay).intent).toMatchObject(rejected);
   }
-  const turnLimit = 258;
+  const turnLimit = 254;
   const long = authored<ReturnType<typeof episode>>("episode", "trial", {
     world,
     labels,
     limits: { ...limits, turns: turnLimit },
   });
+  expect(long.limit).toBe(turnLimit + 2);
+  expect(() =>
+    authored("episode", "trial", { world, labels, limits: { ...limits, turns: turnLimit + 1 } }),
+  ).toThrow("256");
   let cursor = transition(long, long.initial, "ready", ready);
   for (let turn = 1; turn < turnLimit; turn += 1) {
     cursor = transition(long, cursor.state, "step", { ...step, observationVersion: `r${turn}` });
@@ -235,8 +249,10 @@ test("24 turns with separate start and repeat service sites compile as 24 servic
     });
   }
   expect(cursor.intent).toMatchObject({ kind: "emit", port: "play.Finding" });
-  const ceiling = 64;
-  expect(reboundTrial(ceiling, false).limit).toBe(ceiling);
+  const ceiling = 256;
+  const full = (ceiling - 2) / 2;
+  expect(reboundTrial(full, false).limit).toBe(ceiling);
+  expect(() => reboundTrial(full + 1, false)).toThrow("256");
 });
 
 test("builder and auxiliary world requests fit before each apply without buying a third turn", () => {

@@ -1,89 +1,177 @@
 import ts from "typescript";
+import type { ConstructorScope } from "./constructor-scope.adapter.ts";
+import { fail, unwrap } from "./lower-expression.adapter.ts";
 
-// A factory supplied in an author module may close over a parameter only
-// when all references are direct calls with a literal at that position.
-function literal(value: ts.Expression | undefined): boolean {
+function factoryName(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
+  if (ts.isFunctionDeclaration(fn)) {
+    return fn.name;
+  }
+  if (ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) {
+    return fn.parent.name;
+  }
+}
+
+function literal(value: ts.Expression): boolean {
+  const input = unwrap(value);
   return (
-    value !== undefined &&
-    (ts.isStringLiteral(value) ||
-      ts.isNumericLiteral(value) ||
-      value.kind === ts.SyntaxKind.TrueKeyword ||
-      value.kind === ts.SyntaxKind.FalseKeyword ||
-      value.kind === ts.SyntaxKind.NullKeyword)
+    ts.isStringLiteralLike(input) ||
+    ts.isNumericLiteral(input) ||
+    input.kind === ts.SyntaxKind.TrueKeyword ||
+    input.kind === ts.SyntaxKind.FalseKeyword ||
+    input.kind === ts.SyntaxKind.NullKeyword
   );
 }
 
-function uses(source: ts.SourceFile, name: ts.Identifier, index: number): number {
-  let count = 0;
-  function visit(node: ts.Node): void {
-    if (ts.isIdentifier(node) && node !== name && node.text === name.text) {
-      const call = node.parent;
-      if (
-        !ts.isCallExpression(call) ||
-        call.expression !== node ||
-        call.arguments.some(ts.isSpreadElement) ||
-        !literal(call.arguments[index])
-      ) {
-        count = Number.NaN;
-        return;
-      }
-      count += 1;
-    }
-    ts.forEachChild(node, visit);
+function literalArguments(
+  parameter: ts.ParameterDeclaration,
+  references: (name: ts.Identifier) => readonly ts.Identifier[],
+): boolean {
+  const fn = parameter.parent;
+  const name = factoryName(fn);
+  if (!name || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) {
+    return false;
   }
-  visit(source);
-  return count;
-}
-
-function imports(source: ts.SourceFile, target: string, name: string, index: number): number {
-  let count = 0;
-  for (const statement of source.statements) {
-    if (
-      (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
-      statement.moduleSpecifier &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
-      statement.moduleSpecifier.text === target
-    ) {
-      if (!ts.isImportDeclaration(statement)) {
-        return Number.NaN;
-      }
-      const names = statement.importClause?.namedBindings;
-      if (!(names && ts.isNamedImports(names))) {
-        return Number.NaN;
-      }
-      const match = names.elements.filter((entry) => (entry.propertyName ?? entry.name).text === name);
-      count += match.reduce((total, entry) => total + uses(source, entry.name, index), 0);
-    }
-  }
-  return count;
-}
-
-type PermittedArgument = (parameter: ts.ParameterDeclaration) => boolean;
-function literalArguments(target: string, sources: ReadonlyMap<string, string>): PermittedArgument {
-  return (parameter: ts.ParameterDeclaration): boolean => {
-    const fn = parameter.parent;
-    if (
-      !(
-        ts.isFunctionDeclaration(fn) &&
-        fn.name &&
-        ts.isSourceFile(fn.parent) &&
-        ts.isIdentifier(parameter.name)
-      ) ||
-      parameter.dotDotDotToken
-    ) {
+  const index = fn.parameters.indexOf(parameter);
+  const uses = references(name).filter(
+    (use) => use !== name && !ts.isImportSpecifier(use.parent) && !ts.isExportSpecifier(use.parent),
+  );
+  for (const use of uses) {
+    const call = use.parent;
+    if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) {
       return false;
     }
-    const index = fn.parameters.indexOf(parameter);
-    let count = uses(fn.parent, fn.name, index);
-    for (const [file, text] of sources) {
-      if (file !== fn.parent.fileName && text.includes(target)) {
-        const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-        count += imports(source, target, fn.name.text, index);
-      }
+    const value = call.arguments[index] ?? parameter.initializer;
+    if (!(value && literal(value))) {
+      return false;
     }
-    return count > 0;
-  };
+  }
+  return uses.length > 0;
 }
 
-export type { PermittedArgument };
-export { literalArguments };
+function access(node: ts.Node): ts.Node {
+  let current = node;
+  for (;;) {
+    const parent: ts.Node = current.parent;
+    if (
+      (ts.isPropertyAccessExpression(parent) ||
+        ts.isElementAccessExpression(parent) ||
+        ts.isAsExpression(parent) ||
+        ts.isParenthesizedExpression(parent) ||
+        ts.isNonNullExpression(parent)) &&
+      parent.expression === current
+    ) {
+      current = parent;
+    } else {
+      return current;
+    }
+  }
+}
+
+function writes(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isBinaryExpression(parent)) {
+    return (
+      parent.left === node &&
+      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    );
+  }
+  if (ts.isPrefixUnaryExpression(parent)) {
+    return (
+      parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken
+    );
+  }
+  return (
+    ts.isDeleteExpression(parent) ||
+    ts.isPostfixUnaryExpression(parent) ||
+    ((ts.isForInStatement(parent) || ts.isForOfStatement(parent)) && parent.initializer === node)
+  );
+}
+
+const mutators = new Set([
+  "push",
+  "pop",
+  "splice",
+  "shift",
+  "unshift",
+  "reverse",
+  "sort",
+  "fill",
+  "copyWithin",
+  "set",
+  "delete",
+  "clear",
+]);
+const writesFirst = new Set([
+  "Object.assign",
+  "Object.defineProperty",
+  "Object.defineProperties",
+  "Reflect.set",
+  "Reflect.deleteProperty",
+]);
+function mutatingCall(call: ts.CallExpression, value: ts.Node): boolean {
+  if (call.arguments[0] === value) {
+    return writesFirst.has(call.expression.getText());
+  }
+  if (call.expression !== value) {
+    return false;
+  }
+  if (ts.isPropertyAccessExpression(value)) {
+    return mutators.has(value.name.text);
+  }
+  return (
+    ts.isElementAccessExpression(value) &&
+    ts.isStringLiteralLike(value.argumentExpression) &&
+    mutators.has(value.argumentExpression.text)
+  );
+}
+
+/** A const binding alone says nothing about writes through an alias or a property. */
+function immutable(name: ts.Identifier, scope: ConstructorScope): void {
+  const aliases = new Set([name]);
+  for (const alias of aliases) {
+    for (const use of scope.references(alias)) {
+      const value = access(use);
+      if (writes(value)) {
+        fail(use, "impure constructor capture: mutated value");
+      }
+      const { parent } = value;
+      if (ts.isVariableDeclaration(parent) && parent.initializer === value && ts.isIdentifier(parent.name)) {
+        aliases.add(parent.name);
+      }
+      const parameter = helperParameter(parent, value, scope);
+      if (parameter) {
+        aliases.add(parameter);
+      }
+    }
+  }
+}
+
+// Follow the bound parameter, not its spelling. The alias set also terminates
+// forwarding cycles between helpers.
+function helperParameter(call: ts.Node, value: ts.Node, scope: ConstructorScope): ts.Identifier | undefined {
+  if (!ts.isCallExpression(call)) {
+    return;
+  }
+  if (mutatingCall(call, value)) {
+    fail(value, "impure constructor capture: mutated value");
+  }
+  if (call.expression === value || !ts.isExpression(value)) {
+    return;
+  }
+  const target = scope.helper(call);
+  if (!target) {
+    return;
+  }
+  const index = call.arguments.indexOf(value);
+  const parameter = target.parameters[index] ?? target.parameters.find((entry) => entry.dotDotDotToken);
+  if (
+    !(parameter && ts.isIdentifier(parameter.name)) ||
+    call.arguments.slice(0, index).some(ts.isSpreadElement)
+  ) {
+    return fail(value, "impure constructor capture: unresolved helper argument");
+  }
+  return parameter.name;
+}
+
+export { immutable, literalArguments };

@@ -7,18 +7,9 @@ import {
   port,
   type Reducer,
   type Route,
-  type Shape,
   type Source,
 } from "@seatd/program/program";
-import {
-  activeBindings,
-  bindRule,
-  type Handle,
-  type Rule,
-  requested,
-  type Scope,
-  substitution,
-} from "./binding.ts";
+import { activeBindings, type Handle, type Rule, requested, substitution } from "./binding.ts";
 import { capture } from "./dialect.ts";
 import { interactive } from "./episode-controls.ts";
 import { budget, type Common, type Limits } from "./exercise-budget.ts";
@@ -29,6 +20,7 @@ import {
   inherited,
   participantRefusals,
 } from "./exercise-contract.ts";
+import { participantLocals, reachableParticipant, scopedRules } from "./exercise-flow.ts";
 import { type Assessment, grading, project } from "./grading.ts";
 import type { CaptureSpec } from "./gym.types.ts";
 import { isPresent } from "./roles.ts";
@@ -135,26 +127,6 @@ function participantSource(name: string, participant: ExerciseConfig["participan
   return { name, initial: {}, rules, reducers };
 }
 
-function scopedRules(source: Source, scope: Scope): (Rule | Reducer)[] {
-  const rules = source.rules.map((rule: Rule) => {
-    const ports: Record<string, Shape> = { ...rule.ports };
-    for (const key of [...(rule.emits ?? []), ...(rule.wakes ?? [])]) {
-      const shape = source.emits?.[key] ?? source.awakeables?.[key];
-      if (shape) {
-        ports[key] = shape;
-      }
-    }
-    return bindRule({ ...rule, ports }, scope);
-  });
-  const reducers = source.reducers.map((reducer) => {
-    if (scope.sealed.has(reducer.when)) {
-      throw new Error(`Participant cannot reduce sealed port: ${reducer.when}`);
-    }
-    return { ...reducer, when: scope.locals.get(reducer.when) ?? reducer.when };
-  });
-  return [...rules, ...reducers];
-}
-
 function launchRule(name: string, world: Handle, input: Port, open: Port): Rule {
   const entry = `${name}.${input.name}`;
   const onExit = cleanup(world, input);
@@ -176,7 +148,7 @@ function participantControls(
   name: string,
   config: ExerciseConfig,
   bound: (Rule | Reducer)[],
-  ports: { allowed: Map<string, string>; incomplete: Port; target: Port },
+  ports: { allowed: Map<string, string>; incomplete: Port; target: Port; initial: Fields },
 ): Pick<Exercise, "rules" | "initial"> {
   const { world, limits } = config;
   if (config.mode !== "interactive") {
@@ -204,7 +176,7 @@ function participantControls(
   }
   const fenced = interactive(
     name,
-    { ...config, limits, rules },
+    { ...config, limits, rules, initial: ports.initial },
     {
       input: port(`${name}.${config.input.name}`, config.input.schema),
       result: ports.target,
@@ -219,7 +191,13 @@ function participantControls(
   return { rules: [...reducers, ...fenced.actions], initial: fenced.initial };
 }
 
-function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
+function validatedParticipant(
+  name: string,
+  config: ExerciseConfig,
+): {
+  participant: Source;
+  production: readonly Handle[];
+} {
   const { result, input, replaces } = config;
   let production: readonly Handle[];
   if ("id" in replaces) {
@@ -234,32 +212,54 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   if (!participant.rules.some((rule) => rule.when === input.name)) {
     throw new Error("Missing participant input subscription");
   }
+  return { participant, production };
+}
+
+function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
+  const { result, input } = config;
+  const { participant, production } = validatedParticipant(name, config);
   const scoped = compose(name, [fragment(name, { ...participant, caps: [] })]);
-  const locals = new Map<string, string>([
-    [input.name, `${name}.${input.name}`],
-    [result.name, `${name}.${result.name}`],
-  ]);
-  for (const rule of participant.rules) {
-    for (const key of [...(rule.emits ?? []), ...(rule.wakes ?? [])]) {
-      locals.set(key, `${name}.${key}`);
-    }
-  }
   const target = port(`${name}.${result.name}`, result.schema);
   const options = { input, result: target, production };
   const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, options);
   const launch = launchRule(name, config.world, input, trial.open);
   const refusals = participantRefusals(participant, production, result.name);
+  const locals = participantLocals(name, participant, { input, result, sealed, refusals });
   const scope = { locals, allowed, sealed, routes, refusals, participantRoutes: participant.routes ?? [] };
-  const bound = scopedRules(scoped, scope);
+  const roots = [
+    `${name}.${input.name}`,
+    ...(scoped.scopes ?? []).flatMap(({ events }) => events.map((event) => locals.get(event) ?? event)),
+  ];
+  const bound = reachableParticipant(scopedRules(scoped, scope), scope, trial.caps, roots);
   const controls = participantControls(name, config, bound, {
     allowed,
     incomplete: trial.incomplete,
+    initial: scoped.initial,
     target,
   });
   const rules = [launch, ...controls.rules, ...gradingRules];
   const caps = activeBindings(trial.caps, rules);
-  const metadata = inherited(name, scoped, { scope, caps, production, world: config.world });
-  const bounds = config.limits && budget(config.limits, config, bound, config.mode === "interactive");
+  const metadata = inherited(name, scoped, {
+    scope,
+    caps,
+    production,
+    world: config.world,
+    ...(refusals.size > 0 && { live: new Set(bound.map((rule) => rule.when)) }),
+  });
+  const bounds =
+    config.limits &&
+    budget(config.limits, config, rules, {
+      isInteractive: config.mode === "interactive",
+      participantWithGrade: metadata.limit,
+    });
+  if (
+    config.mode === "interactive" &&
+    bounds &&
+    metadata.limit !== undefined &&
+    metadata.limit < bounds.limit
+  ) {
+    throw new Error(`Participant limit cannot complete ${bounds.limit} episode requests including grade`);
+  }
   return {
     ...trial,
     ...metadata,

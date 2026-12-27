@@ -1,4 +1,4 @@
-import { callerAction, on, program, reduce } from "@seatd/program";
+import { programAction, on, program, reduce } from "@seatd/program";
 import { compileProgram } from "@seatd/program/reactions";
 
 // The host owns Git and the checked tree. Only requests and receipts cross this boundary.
@@ -38,12 +38,12 @@ export function campaignPlan(mode: "branch" | "pr") {
 
   // The installer embeds these declarations as JSON and regenerates them on rollback.
   // Keep the caller's unqualified stage names and the serialized field order.
-  const build = callerAction("build",effects.build.input);
-  const review = callerAction("review",effects.review.input);
-  const check = callerAction("check",effects.check.input).from(checkedReads);
-  const land = callerAction("land",effects.land.input);
+  const build = programAction("build",effects.build.input);
+  const review = programAction("review",effects.review.input);
+  const check = programAction("check",effects.check.input).from(checkedReads);
+  const land = programAction("land",effects.land.input);
   const next = effects.publish
-    ? callerAction("publish",effects.publish.input).from({commitSha:"commitSha",treeSha:"treeSha",reviewer:"reviewer"})
+    ? programAction("publish",effects.publish.input).from({commitSha:"commitSha",treeSha:"treeSha",reviewer:"reviewer"})
     : check;
 
   const source = program({

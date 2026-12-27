@@ -104,7 +104,11 @@ A program-only consumer can import `connectPrograms` from `@seatd/client/program
 
 See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts) and [the attended program](../examples/programs/attended.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
 
-Declare `truncated: "boolean"` in the stdio outcome to distinguish complete output from a prefix. When `truncated` is true, the driver does not parse the prefix as JSON. `outputBytes` and `outputDigest` describe the full stream. If a request is displaced, the built-in stdio launcher can interrupt the specific invocation it owns, not the whole seat or a borrowed provider.
+The stdio driver captures a bounded UTF-8 prefix and reports the complete stream’s `outputBytes` and `outputDigest`. It parses JSON only from complete output. A tool’s own JSON field named `truncated` keeps its value; otherwise that field describes the capture.
+
+A replacement fences the old key before interrupting its owned stdio invocation or targeting a supported agent turn. For a JSON lines tool or custom adapter without targeted cancellation, reconciliation waits within the run deadline. A revoked confined operation may remain unresolved; a successor cannot use it as proof. A shared ticket never authorizes stopping the provider.
+
+An expiring wait can end in failure or exhaustion without proving success, including through a named expiry handler. A retry must spend a finite allowance. A success path must still satisfy the monitor and all required receipts. A policy that forbids a mandatory settlement duty is rejected before launch.
 
 A service client can rebind to a replacement provider only before a fresh claim. Delivery and recovery of an outstanding operation stay pinned to the original provider.
 
@@ -118,7 +122,7 @@ To handle an explicit policy refusal, declare the named refusal outcome on the a
 
 ## Integrate an existing owner
 
-Use `callerAction` for work the submitting caller owns. The action name stays `draft`, not `writer.draft`, and no seat starts. In TypeScript, declare the action in `requests` and call it with typed event data:
+Use `callerAction` for work the submitting caller owns. The request keeps its external name, such as `draft`, and never runs on a seat. A mixed plan may also launch managed capabilities. Give caller actions names distinct from both qualified and bare capability actions. The host answers only the current caller request; managed effects still require evidence from their own endpoints. In TypeScript, list the action in `requests` and call it with typed event data:
 
 ```ts
 import { callerAction, on } from "@seatd/program";
@@ -128,6 +132,8 @@ const requestDraft = on({ when: "program.started", requests: [draft] }, start =>
 ```
 
 When constructing an intent synchronously, use `draft.from({ topic: "topic" })`. The value names a state key to read, not a literal or an event field.
+
+Use `programAction` instead when the launch objective decides who handles an action. For example, a portable fragment can run with a host-supplied endpoint. A mixed objective must pin `caller: true` on each caller-owned effect. An action cannot change ownership through a redirect.
 
 If another application already owns a side effect, keep that ownership. The [campaign](../integrations/campaign/) requests checked work on a pinned tree. The [research program](../integrations/research/) waits for independent approval and a final receipt. Neither should infer acceptance from a worker exiting. Return the original request, stable application identity, outcome and matching fields. After a lost reply reconcile by operation identity; replay never dispatches a write.
 
@@ -303,7 +309,9 @@ pins, generated identities, reads and assumptions. The map carries no authority.
 
 ### Interactive Gym programs
 
-For a wrapped participant, set `mode: "interactive"` alongside `limits: { turns: 6, duration: "2m" }` to use the world's `reset` and `apply` protocol. Limits alone do not give an ordinary action named `apply` interactive semantics. A world-only `episode` defaults to interactive mode; use `mode: "native"` for a single `episode` action.
+For `episode`, a participant using a world with `reset` and `apply` inherits the interactive fence. For an ordinary `exercise`, set `mode: "interactive"` to request that protocol. Limits alone do not turn a repository action named `apply` into an interactive step. A world-only `episode` defaults to interactive mode; use `mode: "native"` for a single `episode` action.
+
+The request budget includes reset, each turn’s work, the terminal response path and grading. An explicit episode budget may exceed the 64-request default, up to 256 requests. Participant state and world observation fences are independent.
 
 Declare `goalAlreadyMet: "boolean"` on reset success. After injecting the task, the world must report `goalAlreadyMet: false` and nonempty strings for `epoch` and `observationVersion`. Each `apply` uses the current pair and returns the same epoch, a previously unused nonempty version and a boolean `terminal`. A nonterminal result at the turn limit is incomplete, not a scored loss.
 
