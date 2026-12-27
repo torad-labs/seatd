@@ -24,8 +24,10 @@ function fullStepContentOf(
       const content = stringField(record, "content");
       const isTheStep =
         stringField(record, "type") === step.kind && numberField(record, "step_index") === step.stepIndex;
-      const isCut = arrayField(record, "truncated_fields").includes("content");
-      if (isTheStep && !isCut && content !== undefined && content.trim().length > 0) {
+      // Full checkpoints can retain the short record's flag. Only a reply preview competes with a live stream.
+      const isPreview =
+        step.kind === "PLANNER_RESPONSE" && arrayField(record, "truncated_fields").includes("content");
+      if (isTheStep && !isPreview && content !== undefined && content.trim().length > 0) {
         return content;
       }
     }
