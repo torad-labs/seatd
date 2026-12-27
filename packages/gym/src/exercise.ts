@@ -29,6 +29,7 @@ import {
   inherited,
   participantRefusals,
 } from "./exercise-contract.ts";
+import { flow, reachable } from "./exercise-flow.ts";
 import { type Assessment, grading, project } from "./grading.ts";
 import type { CaptureSpec } from "./gym.types.ts";
 import { isPresent } from "./roles.ts";
@@ -172,11 +173,40 @@ function launchRule(name: string, world: Handle, input: Port, open: Port): Rule 
   };
 }
 
+function reachableParticipant(
+  bound: (Rule | Reducer)[],
+  scope: Scope,
+  caps: readonly Binding[],
+  roots: string[],
+): (Rule | Reducer)[] {
+  if (!scope.refusals?.size) {
+    return bound;
+  }
+  // A live sibling can also produce the denied outcome. Forward that
+  // receipt to the same handler without aliasing an emit to a receipt.
+  const bridges = new Map<string, Rule>();
+  for (const { event, shape } of scope.refusals.values()) {
+    const local = scope.locals.get(event);
+    if (local !== undefined) {
+      bridges.set(event, {
+        id: `${local}.forward`,
+        when: event,
+        emits: [local],
+        ports: { [local]: shape },
+        intent: { kind: "emit", port: local, payload: project(shape) },
+      });
+    }
+  }
+  const candidates = [...bound, ...bridges.values()];
+  const live = reachable(flow(caps, candidates), roots);
+  return candidates.filter((rule) => live.has(rule.when));
+}
+
 function participantControls(
   name: string,
   config: ExerciseConfig,
   bound: (Rule | Reducer)[],
-  ports: { allowed: Map<string, string>; incomplete: Port; target: Port },
+  ports: { allowed: Map<string, string>; incomplete: Port; target: Port; initial: Fields },
 ): Pick<Exercise, "rules" | "initial"> {
   const { world, limits } = config;
   if (config.mode !== "interactive") {
@@ -204,7 +234,7 @@ function participantControls(
   }
   const fenced = interactive(
     name,
-    { ...config, limits, rules },
+    { ...config, limits, rules, initial: ports.initial },
     {
       input: port(`${name}.${config.input.name}`, config.input.schema),
       result: ports.target,
@@ -249,17 +279,43 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, options);
   const launch = launchRule(name, config.world, input, trial.open);
   const refusals = participantRefusals(participant, production, result.name);
+  const refusalEvents = new Set([...refusals.values()].map(({ event }) => event));
+  for (const event of refusalEvents) {
+    if (sealed.has(event) || locals.has(event) || locals.has(`refusal.${event}`)) {
+      throw new Error(`Invalid refusal event: ${event}`);
+    }
+    locals.set(event, `${name}.refusal.${event}`);
+  }
   const scope = { locals, allowed, sealed, routes, refusals, participantRoutes: participant.routes ?? [] };
-  const bound = scopedRules(scoped, scope);
+  const roots = [
+    `${name}.${input.name}`,
+    ...(scoped.scopes ?? []).flatMap(({ events }) => events.map((event) => locals.get(event) ?? event)),
+  ];
+  const bound = reachableParticipant(scopedRules(scoped, scope), scope, trial.caps, roots);
   const controls = participantControls(name, config, bound, {
     allowed,
     incomplete: trial.incomplete,
+    initial: scoped.initial,
     target,
   });
   const rules = [launch, ...controls.rules, ...gradingRules];
   const caps = activeBindings(trial.caps, rules);
-  const metadata = inherited(name, scoped, { scope, caps, production, world: config.world });
-  const bounds = config.limits && budget(config.limits, config, bound, config.mode === "interactive");
+  const metadata = inherited(name, scoped, {
+    scope,
+    caps,
+    production,
+    world: config.world,
+    ...(refusals.size > 0 && { live: new Set(bound.map((rule) => rule.when)) }),
+  });
+  const bounds = config.limits && budget(config.limits, config, rules, config.mode === "interactive");
+  if (
+    config.mode === "interactive" &&
+    bounds &&
+    metadata.limit !== undefined &&
+    metadata.limit < bounds.limit
+  ) {
+    throw new Error(`Participant limit cannot complete ${bounds.limit} episode requests including grade`);
+  }
   return {
     ...trial,
     ...metadata,

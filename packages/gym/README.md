@@ -80,19 +80,27 @@ Every interactive reset must declare `goalAlreadyMet: "boolean"` on its success
 outcome and report the state **after** injection. Each successful apply must
 advance the observation version within that same epoch.
 The episode requires false before handing the observation to the participant.
-For a wrapped participant, set `mode: "interactive"` alongside `limits` to
-use these checks. Limits alone leave an ordinary action named `apply` alone.
+For a wrapped participant, `episode` uses these checks by default when
+the world provides both `reset` and `apply`. Use `exercise` for an ordinary
+participant; its limits alone never opt into interactive behavior. To request
+the same fences explicitly on an exercise, set `mode: "interactive"`.
+Participant state stays separate from the world fence. Reductions on the
+same observation read the same prior state.
 A service may return only the move: the world request uses the pinned epoch
 and version. If a reply echoes either field, both must match. Interactive
 lessons and `interactive(recipe)` require the reset flag and return the epoch
 and a new observation version on both `advanced` and `closed`.
 
 Builder, service and auxiliary world calls consume requests, not turns.
-The generated allowance includes those call sites and treats the first and
-subsequent turn handlers as alternatives. A program still has at most 64
-requests, including reset and grade; smaller participant limits still apply.
-A contracted veto is carried onto the replacement action: the runtime
-returns the declared refusal event without dispatching it. A veto without
-a refusal or an incompatible fixture remains an expansion error.
-For a native or wrapped task, the independent grade can also declare this
-field on its verified port. A solved baseline cannot certify a positive grade.
+Budget for the whole path: reset, planning and application for each turn,
+any terminal summary, then the independent grade. Two turns with one plan
+per turn and a final summary need seven requests. Expansion rejects an
+interactive path that exceeds the participant allowance or the program
+maximum of 64 requests; it never silently cuts off the grade.
+
+A contracted veto becomes a scoped refusal event at the original request.
+It cannot dispatch even if the host uses just the rules, bindings and
+monitors. An allowed request to the same fixture action remains independent.
+A refusal is not an application receipt. An uncontracted veto still fails
+expansion. For a native or wrapped task the examiner may also attest
+`goalAlreadyMet`; an already solved task cannot certify a positive grade.

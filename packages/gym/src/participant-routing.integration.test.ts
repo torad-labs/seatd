@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { refusalFor, routeAction } from "@seatd/program/authority";
+import { routeAction } from "@seatd/program/authority";
+import { expr } from "@seatd/program/expr";
 import { fragment } from "@seatd/program/fragments";
 import { cap, program } from "@seatd/program/program";
 import { compileProgram, verifyReactions } from "@seatd/program/reactions";
-import { authored, config, hosted, inspect, result, review } from "./_exercise.ts";
+import { authored, config, hosted, inspect, result, review, transition } from "./_exercise.ts";
 import type { episode } from "./gym.ts";
 
 const limits = { turns: 2, duration: "1m" };
@@ -80,14 +81,93 @@ test("a contracted participant veto delivers the fixture refusal and leaves a vi
   const trial = authored<ReturnType<typeof episode>>("exercise", "scoped", options);
   const plan = compileProgram(hosted(trial));
   const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective);
-  expect(routeAction(restored.objective, "fixture.publish")).toBeUndefined();
-  expect(refusalFor(restored.objective, "fixture.publish")).toEqual({
-    event: "denied",
-    payload: { action: "fixture.publish", reason: "forbidden" },
+  expect(restored.objective.contract?.effects["fixture.publish"]).toBeUndefined();
+  expect(restored.bank["scoped.Candidate"]?.intent).toMatchObject({
+    kind: "emit",
+    port: "scoped.refusal.denied",
+    payload: { action: expr.lit("repository.publish"), reason: expr.lit("forbidden") },
   });
-  expect(restored.bank.denied?.intent).toMatchObject({ action: "fixture.inspect" });
+  expect(restored.bank["scoped.refusal.denied"]?.intent).toMatchObject({ action: "fixture.inspect" });
+  const minimal = compileProgram(
+    program({
+      name: "minimal",
+      caps: trial.caps,
+      specs: trial.specs,
+      rules: [
+        {
+          id: "begin",
+          when: "program.started",
+          emits: [trial.open.name],
+          ports: { [trial.open.name]: trial.open.schema },
+          intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
+        },
+        ...trial.rules,
+        { id: "complete", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
+        { id: "fail", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
+      ],
+    }),
+  );
+  expect(minimal.bank["scoped.Candidate"]?.intent).toEqual(restored.bank["scoped.Candidate"]?.intent);
   expect(routeAction(restored.objective, "fixture.inspect")).toBe("fixture.inspect");
-  expect(JSON.stringify(plan)).not.toContain("repository.publish");
+  expect(plan.caps?.some((capability) => capability.id === replaces.id)).toBe(false);
   const missing = { ...participant, routes: [{ action, forbid: true, refusal: "unknown" }] };
   expect(() => authored("exercise", "invalid", { ...options, participant: missing })).toThrow("refusal");
+});
+
+test("a shared fixture can publish for staging while a vetoed proposal emits only a refusal", () => {
+  const actions = {
+    publish: { input: inspect.input, outcomes: { stored: result.schema, denied: { reason: "string" } } },
+  } as const;
+  const stage = cap.program("staging", { io: "jsonl", cmd: ["stage"], actions });
+  const release = cap.program("release", { io: "jsonl", cmd: ["release"], actions });
+  const world = cap.program("fixture", { io: "jsonl", cmd: ["fixture"], actions });
+  const proposal = (capability: typeof stage) => ({
+    ...review[0].intent,
+    cap: capability.id,
+    action: capability.actions.publish.key,
+  });
+  const participant = program({
+    name: "publish",
+    caps: [stage, release],
+    routes: [{ action: release.actions.publish.key, forbid: true, refusal: "denied" }],
+    rules: [
+      {
+        ...review[0],
+        requests: [stage.actions.publish.key, release.actions.publish.key],
+        intent: {
+          kind: "match",
+          branches: [
+            { guard: expr.eq(expr.event("subject"), expr.lit("preview")), intent: proposal(stage) },
+            { intent: proposal(release) },
+          ],
+        },
+      },
+      { ...review[1], when: "stored" },
+      {
+        ...review[1],
+        id: "declined",
+        when: "denied",
+        intent: { kind: "emit", port: result.name, payload: { answer: expr.lit(false) } },
+      },
+    ],
+  });
+  const trial = authored<ReturnType<typeof episode>>("exercise", "shared", {
+    ...config,
+    participant,
+    replaces: [stage, release],
+    world,
+    limits,
+  });
+  const plan = compileProgram(hosted(trial));
+  expect(routeAction(plan.objective, "fixture.publish")).toBe("fixture.publish");
+  expect(transition(trial, trial.initial, "shared.Candidate", { subject: "preview" }).intent).toMatchObject({
+    kind: "request",
+    action: "fixture.publish",
+  });
+  expect(transition(trial, trial.initial, "shared.Candidate", { subject: "commit" }).intent).toMatchObject({
+    kind: "emit",
+    port: "shared.refusal.denied",
+    payload: { reason: expr.lit("forbidden") },
+  });
+  expect(plan.bank.denied?.intent).toMatchObject({ kind: "emit", port: "shared.refusal.denied" });
 });

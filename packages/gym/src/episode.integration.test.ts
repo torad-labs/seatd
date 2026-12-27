@@ -40,12 +40,16 @@ test("interactive transitions reject any prior revision and stop at the final tu
     const replay = { ...step, observationVersion, terminal: true };
     expect(transition(trial, first.state, "step", replay).intent).toMatchObject(rejected);
   }
-  const turnLimit = 258;
+  const turnLimit = 62;
   const long = authored<ReturnType<typeof episode>>("episode", "trial", {
     world,
     labels,
     limits: { ...limits, turns: turnLimit },
   });
+  expect(long.limit).toBe(turnLimit + 2);
+  expect(() =>
+    authored("episode", "trial", { world, labels, limits: { ...limits, turns: turnLimit + 1 } }),
+  ).toThrow("64");
   let cursor = transition(long, long.initial, "ready", ready);
   for (let turn = 1; turn < turnLimit; turn += 1) {
     cursor = transition(long, cursor.state, "step", { ...step, observationVersion: `r${turn}` });
@@ -236,7 +240,9 @@ test("24 turns with separate start and repeat service sites compile as 24 servic
   }
   expect(cursor.intent).toMatchObject({ kind: "emit", port: "play.Finding" });
   const ceiling = 64;
-  expect(reboundTrial(ceiling, false).limit).toBe(ceiling);
+  const full = (ceiling - 2) / 2;
+  expect(reboundTrial(full, false).limit).toBe(ceiling);
+  expect(() => reboundTrial(full + 1, false)).toThrow("64");
 });
 
 test("builder and auxiliary world requests fit before each apply without buying a third turn", () => {
