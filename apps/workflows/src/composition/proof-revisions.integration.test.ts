@@ -217,9 +217,23 @@ test("a correction between grading and retirement defeats the pending success", 
   step(j, { kind: "reduce" });
   const prior = j.read(run);
   expect(prior.cut.pendingDisposition).toBe("success");
-  observe(j, replace(changes[0]));
+  const first = replace(changes[0]);
+  const second = { ...first, sequence: 3, reference: "further revision" };
+  observe(j, first);
+  observe(j, second);
+  observe(j, first);
+  expect(j.cursors(run).proofRevision).toMatchObject({
+    ordinal: 2,
+    state: "invalidated",
+    previous: first,
+    input: { fact: second },
+  });
   const cleanup = { kind: "settleCleanup", result: "proven" } as const;
   expect(j.commit(run, prior.revision, { at: 3, input: cleanup })).toBeUndefined();
   step(j, cleanup);
-  expect(replay(j.history(run))).toMatchObject({ cleanup: "proven", disposition: "invalidated" });
+  expect(replay(j.history(run))).toMatchObject({
+    cleanup: "proven",
+    disposition: "invalidated",
+    frontier: { revised: [second] },
+  });
 });

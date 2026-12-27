@@ -25,6 +25,8 @@ interface Frontier {
   readonly ports: readonly EvidencePort[];
   readonly mailbox: readonly Captured[];
   readonly consumed: readonly Captured[];
+  /** Latest revision per port while cleanup drains. The workload mailbox remains frozen. */
+  readonly revised?: readonly Observation[];
 }
 
 /** The typed port, not the transport object's insertion order, defines the payload bytes. */
@@ -202,8 +204,31 @@ function changeOf(
 }
 
 function receivedThrough(frontier: Frontier, fact: Observation): number | undefined {
-  return frontier.mailbox.findLast((row) => sameSource(row.fact, fact))?.fact.sequence;
+  return (
+    frontier.revised?.findLast((change) => sameSource(change, fact))?.sequence ??
+    frontier.mailbox.findLast((row) => sameSource(row.fact, fact))?.fact.sequence
+  );
+}
+
+function revisedFrontier(frontier: Frontier | undefined, fact: Observation, reason: string): Frontier {
+  const prior =
+    frontier?.revised?.find((row) => row.id === fact.id) ??
+    frontier?.mailbox.find((row) => row.fact.id === fact.id)?.fact;
+  if (!(frontier && prior) || changeOf(prior, fact, receivedThrough(frontier, fact)) !== reason) {
+    throw new Error("Invalid evidence revision");
+  }
+  const others = frontier.revised?.filter((row) => row.id !== fact.id) ?? [];
+  return { ...frontier, revised: [...others, fact] };
 }
 
 export type { Frontier, Observation };
-export { capture, changeOf, duplicate, nextEvidence, observationBytes, receivedThrough, sources };
+export {
+  capture,
+  changeOf,
+  duplicate,
+  nextEvidence,
+  observationBytes,
+  receivedThrough,
+  revisedFrontier,
+  sources,
+};

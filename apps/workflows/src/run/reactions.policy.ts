@@ -3,7 +3,7 @@ import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
-import { changeOf, receivedThrough } from "./evidence.policy.ts";
+import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
 import { initial as initialCut, positive } from "./initial.policy.ts";
@@ -101,16 +101,8 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
     expected += 1;
   }
   const { fact } = input;
-  if (fact) {
-    const { frontier } = before;
-    const prior = frontier?.mailbox.find((row) => row.fact.id === fact.id);
-    if (
-      !(frontier && prior) ||
-      input.version !== fact.version ||
-      changeOf(prior.fact, fact, receivedThrough(frontier, fact)) !== input.reason
-    ) {
-      throw new Error("Invalid evidence revision");
-    }
+  if (fact && input.version !== fact.version) {
+    throw new Error("Invalid evidence version");
   }
   if (
     (before.phase === "closed" && before.cleanup !== "pending") ||
@@ -124,6 +116,7 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
   const awakeables = cancelAllAwakeables(cut.awakeables);
   return {
     ...cut,
+    ...(fact && { frontier: revisedFrontier(before.frontier, fact, input.reason) }),
     ...(finalizers !== undefined && { finalizers }),
     ...(awakeables !== undefined && { awakeables }),
     phase: "closed",
