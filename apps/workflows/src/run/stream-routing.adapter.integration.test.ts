@@ -163,7 +163,12 @@ test(
       expect(store.readStreamCursor(run, second.id)).toBeUndefined();
       const recovered = await pollDaemonStreamBatch(root.path, { ...options, store });
       expect(recovered.observations).toMatchObject([
-        { kind: "gap", fromCursor: 0, toCursor: 1, reason: expect.stringContaining("finished") },
+        {
+          kind: "gap",
+          fromCursor: 0,
+          toCursor: 1,
+          reason: "Channel finished: delivery uncertain after interrupted waitFor",
+        },
       ]);
       expect(pending.has("finished")).toBe(true);
       expect(store.commitStreamBatch(run, { ...capture, ...recovered })).toBe(1);
