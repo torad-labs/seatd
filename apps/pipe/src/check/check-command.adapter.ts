@@ -15,7 +15,7 @@ import {
   triggerErrorsIn,
   writeAttempt,
 } from "./check-host.adapter.ts";
-import { joinFinished, publishReport, sameCheckKey, waitForCheck } from "./check-join.adapter.ts";
+import { INTERRUPTED_EXIT, joinFinished, publishReport, sameCheckKey, waitForCheck } from "./check-join.adapter.ts";
 import { loadChecks, profilesFileIn, selectedChecks } from "./check-load.adapter.ts";
 import { checkOwner, releaseLock, takeLock } from "./check-lock.adapter.ts";
 import { verdictOf } from "./check-measure.policy.ts";
@@ -35,8 +35,6 @@ import { dueAt } from "./check-trigger.policy.ts";
 const USAGE_EXIT = 2;
 const FAILED_EXIT = 1;
 const NOT_RUN_EXIT = 3;
-/** A run a stop signal ended, as a shell reports a program ended by SIGINT. */
-const INTERRUPTED_EXIT = 130;
 /** Each outcome's exit: every question passed, one failed or went unanswered, or the check could not run. */
 const EXITS: Readonly<Record<CheckOutcome, number>> = {
   passed: 0,
@@ -153,9 +151,11 @@ async function runLocked(
     if (!args.isJson) {
       process.stderr.write(`${busy}. Waiting for its result. Ctrl-C cancels the wait.\n`);
     }
-    if (!(await waitForCheck(root, { harness: check.harness, me, signals: input.signals }))) {
+    const acquired = await waitForCheck(root, { harness: check.harness, me, signals: input.signals, owner });
+    if (!acquired) {
       return INTERRUPTED_EXIT;
     }
+    owner = acquired.owner;
   }
   try {
     if (args.keep === undefined && owner !== undefined) {
@@ -172,7 +172,7 @@ async function runLocked(
       { check, root, env: checkEnvOf(Bun.env), keep: args.keep, trigger: args.trigger },
       { realAgent: input.realAgent, signals: input.signals },
     );
-    if (args.keep === undefined) {
+    if (args.keep === undefined && !facts.isInterrupted) {
       publishReport(root, {
         harness: check.harness,
         owner: me.token,
