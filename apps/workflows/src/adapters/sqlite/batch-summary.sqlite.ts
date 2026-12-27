@@ -37,6 +37,7 @@ function grade(slot: Item): "success" | "loss" | "invalid" | "unresolved" | "ski
     case "success":
     case "graduated":
       return "success";
+    case "loss":
     case "failure":
     case "exhausted":
       return "loss";

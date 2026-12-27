@@ -182,7 +182,6 @@ test("a teaching channel issues the measured gain, never the mapped player score
       suite: "transfer@1",
       event: "practice.assessed",
       code: "complete",
-      "receipt.fields.servedCheckpoint": author.checkpoint,
       "receipt.fields.unassisted": true,
       "receipt.fields.completeContributors": true,
     };

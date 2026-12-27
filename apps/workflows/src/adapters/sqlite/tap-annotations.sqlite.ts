@@ -4,6 +4,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
 import { issuer, resolvePath } from "./causal.sqlite.ts";
 import { identifier, MAX_FIELDS, numberIn, select, type TapProfile } from "./tap-fields.sqlite.ts";
+import { contradiction } from "./tap-verdict.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Database = WorkflowStore["db"];
@@ -116,8 +117,9 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
     .get(...address);
   const next = ordinal(db, run) + 1;
   const cursor = revision + next;
+  const conflicts = contradiction(db, address, fields);
   if (prior) {
-    if (prior.disputed === 0 && prior.fields !== fields) {
+    if (prior.disputed === 0 && (conflicts ?? prior.fields !== fields)) {
       dispute(db, { run, slot: prior.slot, cursor, next });
       correct(db, address, prior.slot, revision);
     }
@@ -143,6 +145,11 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
     next,
     inserted.lastInsertRowid,
   ]);
+  if (conflicts) {
+    const slot = Number(inserted.lastInsertRowid);
+    dispute(db, { run, slot, cursor: cursor + 1, next: next + 1 });
+    correct(db, address, slot, revision);
+  }
 }
 
 function dispute(

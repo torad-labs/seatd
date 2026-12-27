@@ -5,11 +5,13 @@ import {
   type NativeSpan,
   type OutcomeGrant,
 } from "./signal-export.policy.ts";
+import { acknowledgeNative, linkSample, matchesSample, type NativeGrant, publishNative, revoke, sampleSchema } from "./signal-export-samples.sqlite.ts";
 import type { SubscriptionAddress } from "./signals.types.ts";
 
 const activeDelivery = `EXISTS (
   SELECT 1 FROM active_signal_allocations a
-  WHERE a.view=export_deliveries.view AND a.allocation=export_deliveries.allocation)`;
+  WHERE a.view=export_deliveries.view AND a.allocation=export_deliveries.allocation)
+  AND NOT EXISTS (SELECT 1 FROM signal_feed_gaps g WHERE g.view=export_deliveries.view)`;
 
 const schema = `
   CREATE INDEX IF NOT EXISTS signal_allocation_lookup
@@ -30,7 +32,13 @@ const schema = `
     UPDATE export_deliveries SET withdrawn=1 WHERE view=OLD.view
       AND allocation=json_extract(OLD.record,'$.id');
   END;
-  UPDATE export_deliveries SET withdrawn=1 WHERE withdrawn=0 AND NOT ${activeDelivery};`;
+  ${sampleSchema}
+  CREATE TRIGGER IF NOT EXISTS export_gap AFTER INSERT ON signal_feed_gaps
+  BEGIN
+    UPDATE export_deliveries SET withdrawn=1 WHERE view=NEW.view;
+    UPDATE training_publications SET revoked=1 WHERE view=NEW.view;
+  END;
+  UPDATE export_deliveries SET withdrawn=1 WHERE withdrawn=0 AND NOT (${activeDelivery});`;
 
 type Publication =
   | { readonly status: "excluded"; readonly reason: string }
@@ -80,17 +88,32 @@ class SignalExports {
     db.transaction(() => db.run(schema)).immediate();
   }
 
+  publishNative(address: SubscriptionAddress, grant: NativeGrant): string {
+    return publishNative(this.db, address, grant);
+  }
+
+  revoke(consumer: string, delivery: string): void {
+    revoke(this.db, consumer, delivery);
+  }
+
   publish(address: SubscriptionAddress, grant: ExportGrant | OutcomeGrant, span?: NativeSpan): Publication {
-    const eligibility = exportEligibility(grant, span);
-    if (!eligibility.eligible) {
-      return excluded(eligibility.reason);
-    }
     const { run, subscriber, revision } = address;
     if (run !== grant.run) {
       return excluded("foreign-run");
     }
     const { allocation, consumer, purpose, decision, checkpoint } = grant;
     requireName(consumer);
+    const delivery = digest([run, subscriber, revision, allocation, consumer, purpose]);
+    if (grant.revoked && this.db.query("SELECT 1 FROM export_deliveries WHERE delivery=?").get(delivery)) {
+      this.revoke(consumer, delivery);
+    }
+    const eligibility = exportEligibility(grant, span);
+    if (!eligibility.eligible) {
+      return excluded(eligibility.reason);
+    }
+    if (grant.purpose !== "outcome" && grant.sample && !matchesSample(grant.sample, span?.sample)) {
+      return excluded("unverified-native-sample");
+    }
     const { db } = this;
     return db
       .transaction((): Publication => {
@@ -125,8 +148,7 @@ class SignalExports {
         if (purpose === "demonstration" && member.value <= 0) {
           return excluded("not-a-win");
         }
-        const delivery = digest([run, subscriber, revision, allocation, consumer, purpose]);
-        db.run(
+        const inserted = db.run(
           `INSERT OR IGNORE INTO export_deliveries
         (delivery,view,allocation,consumer,purpose,reference,label) VALUES (?,?,?,?,?,?,?)`,
           [delivery, member.view, allocation, consumer, purpose, eligibility.reference, member.label],
@@ -138,6 +160,14 @@ class SignalExports {
           .get(delivery);
         if (!prior || prior.reference !== eligibility.reference || prior.withdrawn !== 0) {
           return excluded("superseded-delivery");
+        }
+        if (grant.purpose !== "outcome" && grant.sample) {
+          if (inserted.changes === 0 && !db.query("SELECT 1 FROM training_publications WHERE delivery=?").get(delivery)) {
+            return excluded("unbound-native-sample");
+          }
+          linkSample(db, {
+            delivery, sample: grant.sample, consumer, view: member.view, reference: prior.reference, isNative: false,
+          });
         }
         if (prior.receipt !== null) {
           return { status: "acknowledged", delivery, receipt: prior.receipt };
@@ -154,7 +184,7 @@ class SignalExports {
        AND withdrawn=0 AND (receipt IS NULL OR receipt=?) AND ${activeDelivery}`,
       [receipt, consumer, delivery, receipt],
     );
-    if (result.changes !== 1) {
+    if (result.changes !== 1 && !acknowledgeNative(this.db, consumer, delivery, receipt)) {
       throw new Error("Unknown, superseded or conflicting export acknowledgement");
     }
   }

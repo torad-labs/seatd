@@ -7,7 +7,7 @@ subscriber cannot schedule operations or settle a run.
 ```ts
 import { cap } from "@seatd/program";
 import type { Rule } from "@seatd/signals";
-import { SignalSubscriber } from "@seatd/signals/subscriber";
+import { observeProgram } from "@seatd/signals/subscriber";
 import { SqliteSignalStore } from "@seatd/signals/sqlite";
 
 const checks: readonly Rule[] = [{
@@ -21,15 +21,19 @@ const checks: readonly Rule[] = [{
 const inspector = cap.program("inspector", {
   cmd: ["inspect"], io: "jsonl", signals: checks,
   actions: { check: { input: { subject: "string" }, outcomes: {
-    "inspection.finished": { subject: "string", code: "string", suite: "string", split: "string" },
+    "inspection.finished": {
+      subject: "string", code: "string", suite: "string", split: "string",
+      applied: "string", proposed: "string", baselineClean: "boolean",
+      unassisted: "boolean", completeContributors: "boolean",
+    },
   } } },
 });
 
-// External consumer: source uses the host's authorized deltas and ack methods.
+// External consumer: discover the pinned grants on the authenticated connection.
 using store = new SqliteSignalStore("signals.sqlite");
-const consumer = new SignalSubscriber(source, store);
-for (const subscription of await consumer.follow(run, admittedPlan)) {
-  const page = consumer.allocations({ ...subscription, after: 0, limit: 32 });
+const { reader, subscriptions, refresh } = await observeProgram(host.programs, run, store);
+for (const subscription of subscriptions) {
+  const page = reader.allocations({ ...subscription, after: 0, limit: 32 });
   // Consume page.changes and persist page.through with the downstream changes.
 }
 ```
@@ -37,8 +41,8 @@ for (const subscription of await consumer.follow(run, admittedPlan)) {
 The host automatically activates a host-only grant per admitted binding. Descriptors
 cannot choose readers, request extra fields or use another endpoint's issuer.
 The binding controls event and suite; the host derives the issuer from the
-applied action. Labels must be distinct within a run. Call `follow` on delivery
-notifications and restart to resume from the external store. A revoked grant
+applied action. Labels must be distinct within a run. Call `refresh()` on delivery
+notifications and reopen the observer after restart to resume from the external store. A revoked grant
 stays revoked. A failed consumer cannot change a program's operational result.
 
 The database must be separate from the operational journal. Consume signed
@@ -64,8 +68,9 @@ in its arguments and verified receipt. For joint evidence it also supplies
 applied choice in the same run and input version. The issuer is the bound
 capability ID, never a field provided by the endpoint. A host correction names the
 applied report operation, its outcome as `kind`, the exact subject as `key`
-and its input version. Contradictory annotations for that same address append
-one withdrawal and one dispute. The subscriber receives no annotation content.
+and its input version. A single host annotation with
+`fields: { suite, code }` contradicting the original mapped verdict appends
+one withdrawal and one dispute. Repeating it is idempotent. The subscriber receives no annotation content.
 Sealed or unrelated notes cannot revoke a label.
 
 Weights may also be keyed by exact decision IDs. Multiple paths to the same decision count once.
@@ -78,7 +83,12 @@ objective needs a new channel identity.
 A valid verdict can still have no eligible model decision. The tap must identify
 the decision as model-owned and its authenticated actor must match the role.
 A human override, shadow answer or fixed rule is not a model decision. The
-trusted report needs the same served checkpoint, equal nonempty proposed and
+model provider calls `programs.call("select", { id, selection, servedCheckpoint })`
+on its authenticated role connection with the immutable identity it actually
+served. This must equal the checkpoint admitted for that menu. Omitting it
+does not block the operational choice but prevents model credit. A field on
+an applying tool's receipt can never supply or replace that identity.
+The trusted report needs equal nonempty proposed and
 applied digests, a clean baseline, no assistance and a closed contributor set.
 If any condition fails the label survives, with an exclusion instead of credit.
 
@@ -116,3 +126,15 @@ Read `withdrawals(consumer)` for corrections and record each removal with
 `acknowledgeWithdrawal`. This outbox never rolls back a trainer update.
 `offline` can reinterpret an acknowledged label with a different versioned
 mapping; its result is neither an allocation nor a new consumption right.
+
+### Authorizing a scheduled use
+
+For a credit-backed delivery include the same native `sample` on the grant
+and capture span. Bind the returned `publication` delivery ID in both
+`consumption.plan` and `consumption.claim`. Reward-free samples instead use
+`exports.publishNative` on a separate approved empty-channel view. Neither
+publication authorizes dispatch until acknowledged by the designated consumer.
+The claim transaction rechecks the exact manifest, active allocation, current
+publication and gap status. Use `exports.revoke(consumer, delivery)` to remove
+permission. A withdrawal blocks pending uses; it never undoes a committed
+update or permits a second dispatch after a lost response.

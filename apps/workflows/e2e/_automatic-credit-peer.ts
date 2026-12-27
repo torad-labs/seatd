@@ -108,7 +108,6 @@ function evidence(subject: string): Reply["fields"] {
     baselineClean: output(proposal.baseline) === 1,
     completeContributors: changed === "candidate.ts\noutput.json",
     unassisted: applied === proposal.proposed,
-    servedCheckpoint: "draft-v1",
   };
 }
 

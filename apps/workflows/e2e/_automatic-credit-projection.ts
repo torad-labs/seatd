@@ -1,15 +1,11 @@
+import { serveEditor } from "./_review-policy.ts";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { connectWorkflows } from "@seatd/client/workflow-client";
-import { MemorySignalStore } from "@seatd/signals/memory";
-import { SignalSubscriber } from "@seatd/signals/subscriber";
+import { observeProgram, type SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
   AllocationPage,
   SignalStore,
   SignalSubscription,
-  TapAckRequest,
-  TapDeltaPage,
-  TapDeltaRequest,
-  TapDeltaSource,
 } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
@@ -38,60 +34,21 @@ function decisions({ entries }: History): Decision[] {
   });
 }
 
-async function chooseAsEditor(daemon: PlainDaemon, id: string, option: string): Promise<unknown> {
+async function chooseAsEditor(daemon: PlainDaemon, id: string, task: string): Promise<unknown> {
   const token = (await Bun.file(`${daemon.place.root}/editor.token`).text()).trim();
   const editor = connectWorkflows(daemon.socketPath, { token, role: "editor" });
   const menu: Omit<Menu, "role"> = JSON.parse(JSON.stringify(await editor.menu({ id })));
-  if (menu.run !== id || !menu.options.includes(option) || menu.checkpoint !== "draft-v1") {
+  const { option, servedCheckpoint } = serveEditor(menu.options, task);
+  if (menu.run !== id || menu.checkpoint !== servedCheckpoint) {
     throw new Error("Unexpected editor assignment");
   }
   const { run, decision, revision, checkpoint } = menu;
-  await editor.select({ id, selection: { run, decision, revision, checkpoint, option } });
+  await editor.call("select", { id, selection: { run, decision, revision, checkpoint, option }, servedCheckpoint });
   return await daemon.host.programs.recover({ id }, { timeoutMs: 60_000 });
-}
-
-function readerFor(host: SeatdClient, store: SignalStore = new MemorySignalStore()): SignalSubscriber {
-  const source: TapDeltaSource = {
-    async deltas({ run: id, subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
-      const page = await host.programs.call("deltas", { id, subscriber, revision, after, limit });
-      return JSON.parse(JSON.stringify(page));
-    },
-    async ack({
-      run: id,
-      subscriber,
-      revision,
-      through,
-    }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
-      const ack = await host.programs.ack({ id, subscriber, revision, through });
-      return JSON.parse(JSON.stringify(ack));
-    },
-  };
-  return new SignalSubscriber(source, store, { pageLimit: 2 });
-}
-
-type Plan = History["admission"]["plan"];
-type Binding = NonNullable<Parameters<SignalSubscriber["follow"]>[1]["endpoint"]>;
-
-function binding({ template, signals }: NonNullable<Plan["endpoint"]>): Binding {
-  return { template, signals: (signals ?? []).map((rule) => ({ ...rule })) };
-}
-
-function follow(reader: SignalSubscriber, id: string, plan: Plan): Promise<readonly SignalSubscription[]> {
-  const { endpoint, caps } = plan;
-  return reader.follow(id, {
-    ...(endpoint && { endpoint: binding(endpoint) }),
-    caps: (caps ?? []).map((cap) => {
-      if ("endpoint" in cap && cap.endpoint) {
-        return { id: cap.id, endpoint: binding(cap.endpoint) };
-      }
-      return { id: cap.id };
-    }),
-  });
 }
 
 async function project(
   host: SeatdClient,
-  history: History,
   store: SignalStore,
 ): Promise<{
   page: AllocationPage;
@@ -100,8 +57,7 @@ async function project(
   subscription: SignalSubscription;
 }> {
   const { run: id } = address;
-  const reader = readerFor(host, store);
-  const [subscription] = await follow(reader, id, history.admission.plan);
+  const { reader, subscriptions: [subscription] } = await observeProgram(host.programs, id, store, { pageLimit: 2 });
   if (!subscription) {
     throw new Error("Missing binding subscription");
   }
@@ -196,4 +152,4 @@ async function stripped(home: string, history: History): Promise<void> {
   }
 }
 
-export { address, chooseAsEditor, decisions, follow, project, readerFor, reproduce, stripped };
+export { address, chooseAsEditor, decisions, project, reproduce, stripped };

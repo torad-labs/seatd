@@ -1,9 +1,11 @@
+import { MemorySignalStore } from "@seatd/signals/memory";
+import { observeProgram } from "@seatd/signals/subscriber";
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { verifyReactions } from "@seatd/program/reactions";
 import type { SignalChange } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import type { Cut, History, Receipt } from "../src/run/reactions.policy.ts";
-import { chooseAsEditor, follow, readerFor, stripped } from "./_automatic-credit-projection.ts";
+import { chooseAsEditor, stripped } from "./_automatic-credit-projection.ts";
 import { git, head } from "./_review-repository.ts";
 
 interface Submission {
@@ -49,8 +51,9 @@ async function submit(
   ) {
     throw new Error("No applied Git change for the selected edit");
   }
-  const reader = readerFor(host);
-  const subscription = (await follow(reader, id, snapshot.history.admission.plan)).find(
+  const observed = await observeProgram(host.programs, id, new MemorySignalStore());
+  const { reader } = observed;
+  const subscription = observed.subscriptions.find(
     (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
   );
   if (!subscription) {
@@ -60,7 +63,7 @@ async function submit(
   if (!Bun.deepEquals(page.gaps, [])) {
     throw new Error("Unexpected review gap");
   }
-  await follow(reader, id, snapshot.history.admission.plan);
+  await observed.refresh();
   if (!Bun.deepEquals(reader.allocations({ ...subscription, after: page.through, limit: 32 }).changes, [])) {
     throw new Error("Repeated review allocation");
   }
@@ -90,8 +93,9 @@ async function restoredReview(
   );
   await stripped(`${daemon.place.dir}/clean`, history);
   const replay = await host.replayProgram({ id });
-  const reader = readerFor(host);
-  const subscription = (await follow(reader, id, history.admission.plan)).find(
+  const observed = await observeProgram(host.programs, id, new MemorySignalStore());
+  const { reader } = observed;
+  const subscription = observed.subscriptions.find(
     (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
   );
   if (!subscription) {

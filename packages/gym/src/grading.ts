@@ -126,14 +126,23 @@ function gradeMonitor(
     initial: "idle",
     isSealed: true,
     successStates: ["accepted"],
-    state: {},
+    // Completion and eligibility are independent: a loss still certifies the
+    // episode. Only the examiner receipt can update this private predicate.
+    state: { batchSuccess: null },
     states: {
       idle: { kind: "cold", on: { [open.name]: "playing" } },
       playing: { kind: "hot", on: { [result.name]: "checking", [incomplete.name]: "invalid" } },
       checking: {
         kind: "hot",
         on: {
-          [verified.name]: [{ to: "accepted", guard: usable }, { to: "invalid" }],
+          [verified.name]: [
+            {
+              to: "accepted",
+              guard: usable,
+              patch: { batchSuccess: expr.eq(expr.event("reward"), expr.lit(1)) },
+            },
+            { to: "invalid" },
+          ],
           [missing.name]: "invalid",
         },
       },

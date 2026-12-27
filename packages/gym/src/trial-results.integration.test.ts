@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Attempt, type AttemptReceipt, settleTrials, type TrialsPlan } from "./gym.ts";
+import { type Attempt, type AttemptReceipt, reduceTrials, settleTrials, type TrialsPlan } from "./gym.ts";
 
 const REPEATS = 6;
 const PREFIX = 4;
@@ -65,6 +65,15 @@ test("fresh logical slots restart per group and collect all losses in manifest o
   const positions = Array.from({ length: REPEATS }, (_, slot) => slot);
   expect(subjects.map((row) => row.slot)).toEqual([...positions, ...positions]);
   expect(new Set(subjects.map((row) => row.policySeed)).size).toBe(TOTAL);
+  const resumed = rows.slice(0, REPEATS + 1);
+  expect(settleTrials(work, admitted, resumed)).toEqual({
+    status: "interrupted",
+    missing: admitted.slice(resumed.length).map((item) => item.id),
+    physical: TOTAL,
+  });
+  expect(() => reduceTrials(work, resumed)).toThrow("one receipt per trial");
+  const completed = reduceTrials(work, [...rows.slice(resumed.length).toReversed(), ...resumed]);
+  expect(completed.map((row) => row.id)).toEqual(work.batch.slots.map((slot) => slot.id));
   expect(settleTrials(work, admitted, rows.toReversed())).toEqual({
     status: "complete",
     receipts: rows,

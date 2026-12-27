@@ -18,17 +18,21 @@ const trial = exercise("sample", {
 
 export default program({
   name: "campaign",
-  caps: trial.caps,
-  specs: trial.specs,
-  initial: trial.initial,
+  ...trial,
   rules: [
     on({ when: Started, emits: [trial.open] }, item => emit(trial.open, item)),
     ...trial.rules,
-    on({ when: trial.graded, stops: ["graded"] }, grade => stop("graded", grade)),
+    on({ when: trial.graded, stops: ["graded"], successStops: ["graded"] }, grade => stop("graded", grade)),
     on({ when: trial.incomplete, stops: ["incomplete"] }, gap => stop("incomplete", gap)),
   ],
 })
 ```
+
+The explicit success label means the exercise completed. The sealed examiner
+records batch eligibility separately: only a verified reward of one counts
+toward a success target. A zero is a completed loss, not a retry or a win.
+Spread the trial before setting the host rules to carry its scoped state,
+schemas, monitors, membership and required application receipts into the host.
 
 The fixture implements matching action names, inputs and outcomes, including
 disposable sinks for production writes. Requests are rebound in the local copy,

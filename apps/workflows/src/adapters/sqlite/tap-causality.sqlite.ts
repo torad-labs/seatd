@@ -1,7 +1,6 @@
 import type { Fields } from "@seatd/program/reactions";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
 import { type Decision, issuer, resolvePath } from "./causal.sqlite.ts";
-import { GRANT_PREFIX } from "./tap-bindings.sqlite.ts";
 import { project, select, type TapProfile } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -47,42 +46,11 @@ function channelsFor(
   );
 }
 
-function attestation(
-  admission: Admission,
-  grant: TapProfile,
-  sources: readonly TapProfile[],
-  suite: unknown,
-): (action: string, event: string, fields: Fields) => string | undefined {
-  return (action: string, event: string, fields: Fields): string | undefined => {
-    const owner = issuer(admission, action);
-    if (
-      channelsFor(grant, owner, event, fields)?.length ||
-      (fields.suite === suite && sources.some((source) => channelsFor(source, owner, event, fields)?.length))
-    ) {
-      return textField(fields.servedCheckpoint);
-    }
-    return undefined;
-  };
-}
-
 function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (entry: Entry) => Projection {
   if (!grant.fields.includes("operation.decision")) {
     return (entry: Entry): Projection => ({ fields: project(grant, entry) });
   }
   const admission = admissionFor(db, run);
-  // A verdict may refer to a different issuer's application. Only live host binding
-  // grants for that suite can attest the linked choice; never forward their fields.
-  const sources: TapProfile[] = [];
-  if (grant.reader === "host" && grant.id.startsWith(GRANT_PREFIX)) {
-    const rows = db
-      .query<{ profile: string }, [string, string]>(
-        "SELECT profile FROM tap_grants WHERE run=? AND subscriber GLOB ? AND revoked=0",
-      )
-      .all(run, `${GRANT_PREFIX}*`);
-    for (const row of rows) {
-      sources.push(JSON.parse(row.profile));
-    }
-  }
   return (entry: Entry): Projection => {
     const { input, cut } = entry;
     if (input.kind !== "receipt") {
@@ -98,7 +66,7 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
     if (channels?.length === 0) {
       return { fields: redacted };
     }
-    const path = resolvePath(db, run, entry, attestation(admission, grant, sources, fields.suite));
+    const path = resolvePath(db, run, entry);
     if (path && "restriction" in path) {
       return { fields: redacted, restriction: path.restriction };
     }

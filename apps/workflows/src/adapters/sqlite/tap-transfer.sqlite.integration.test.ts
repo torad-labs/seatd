@@ -13,8 +13,7 @@ const outcome = {
   split: "string",
   suite: "string",
   comparison: "string",
-  servedCheckpoint: "string",
-  unassisted: "boolean",
+  applied: "string", proposed: "string", unassisted: "boolean", baselineClean: "boolean", completeContributors: "boolean",
 } as const;
 const provider = {
   cmd: ["checker"],
@@ -91,8 +90,7 @@ function observation(suite: string, split: string): { manual: string; bound: str
     suite,
     split,
     comparison: "paired-panel",
-    servedCheckpoint: "snapshot",
-    unassisted: true,
+    applied: "patch", proposed: "patch", unassisted: true, baselineClean: true, completeContributors: true,
   };
   const receipt = { request, application: "applied", outcome: "inspected", fields };
   journal.commit(id, 2, { input: { kind: "receipt", receipt }, at: 3 });
@@ -127,7 +125,7 @@ test("one issuer's player channel cannot inherit its transfer panel", () => {
     expect(report.manual).not.toContain("paired-panel");
   }
   expect(permitted.bound).toContain("paired-panel");
-  expect(player.bound).toContain("snapshot");
+  expect(player.bound).toContain("patch");
   expect(player.bound).not.toContain("paired-panel");
   expect(other.bound).not.toMatch(hidden);
   expect(exam.bound).not.toMatch(sealed);

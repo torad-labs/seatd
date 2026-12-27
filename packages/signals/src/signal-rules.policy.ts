@@ -235,7 +235,6 @@ function bindSignals(
     "receipt.fields.baselineClean",
     "receipt.fields.unassisted",
     "receipt.fields.completeContributors",
-    "receipt.fields.servedCheckpoint",
     "receipt.fields.proposed",
   ];
   if (input.signals.some((rule) => rule.credit.policy === "transfer@1")) {

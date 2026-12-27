@@ -5,6 +5,7 @@ import { replay } from "../../run/reactions.policy.ts";
 import type { Binding, Cut, Input } from "../../run/reactions.types.ts";
 import { withTapStore } from "./_tap.ts";
 import { verifiedPlan } from "./_verified-plan.ts";
+import { Choices } from "./choices.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
@@ -19,6 +20,7 @@ const effect = {
   suite: "string",
   code: "string",
   servedCheckpoint: "string",
+  applied: "string", proposed: "string", unassisted: "boolean", baselineClean: "boolean", completeContributors: "boolean",
 } as const;
 const endpoint = {
   template: { id: "writer", argv: ["writer"], cwd: "/tmp", workspace: "shared", adapter: "test" },
@@ -131,7 +133,7 @@ function reporter(step: (input: Input) => Cut): (outcome: string, fields: Fields
     if (!request) {
       throw new Error("Missing paired request");
     }
-    const evidence = { code: "ok", suite: "pair", servedCheckpoint: "later", ...fields };
+    const evidence = { code: "ok", suite: "pair", servedCheckpoint: "later", applied: "patch", proposed: "patch", unassisted: true, baselineClean: true, completeContributors: true, ...fields };
     const receipt = { request, application: request.operation, outcome, fields: evidence };
     step({ kind: "receipt", receipt });
   };
@@ -152,7 +154,7 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
       kind: "select",
       actor,
       selection: { run, decision: "edit", revision: choice.revision, checkpoint, option },
-      servedCheckpoint: "forged",
+      ...(permissions.served !== "" && { servedCheckpoint: permissions.served ?? checkpoint }),
     });
   }
   step({ kind: "reduce" });
@@ -164,7 +166,7 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
     split: "training",
     learning: true,
     suite: permissions.suite ?? "pair",
-    servedCheckpoint: permissions.served ?? "served",
+    servedCheckpoint: "forged",
   });
   answer("replacement", "yes", "author");
   report("finished", {
@@ -218,7 +220,7 @@ test("a late report after a policy change and restart retains both original choi
     expect(earlier).toMatchObject({
       deltas: expect.arrayContaining([
         expect.objectContaining({
-          causality: [expect.objectContaining({ actor: "author", mode: "model", checkpoint: "served" })],
+          causality: [expect.objectContaining({ actor: "author", mode: "model", checkpoint: "original" })],
         }),
       ]),
     });
@@ -227,7 +229,7 @@ test("a late report after a policy change and restart retains both original choi
         {
           fields: { subject: "primary", code: "ok" },
           causality: [
-            { path: "subject", mode: "model", actor: "author", role: "author", checkpoint: "served" },
+            { path: "subject", mode: "model", actor: "author", role: "author", checkpoint: "original" },
             {
               path: "contributor",
               mode: "human",
@@ -255,7 +257,7 @@ test("an override by the host is not promoted to the serving role", () => {
   });
 });
 
-for (const permissions of [{ suite: "unbound" }, { served: "" }]) {
+for (const permissions of [{ served: "mismatched" }, { served: "" }]) {
   test(`a later verdict cannot certify an applied choice with ${JSON.stringify(permissions)}`, () => {
     using store = new WorkflowStore(":memory:");
     expect(commitPair(store, permissions)).toEqual(["original", "replacement"]);
@@ -264,7 +266,7 @@ for (const permissions of [{ suite: "unbound" }, { served: "" }]) {
     expect(page).toMatchObject({
       deltas: [
         {
-          fields: { "receipt.fields.servedCheckpoint": "later" },
+          fields: { code: "ok" },
           causality: [{ mode: "unverified", checkpoint: "" }, { mode: "human" }],
         },
       ],
@@ -292,3 +294,28 @@ for (const [restriction, permissions] of [
     });
   });
 }
+
+test("only the policy role may attest the served checkpoint for its exact outstanding menu", () => {
+  using store = new WorkflowStore(":memory:");
+  admitPair(store, {});
+  const step = advancePair(store);
+  step({ kind: "reduce" });
+  reporter(step)("ready", { done: false, subject: "seed", split: "train", learning: true });
+  const { choice } = step({ kind: "reduce" });
+  if (!choice) {
+    throw new Error("Expected a menu");
+  }
+  const choices = new Choices(store);
+  const selection = { run, decision: choice.decision, revision: choice.revision, checkpoint: choice.checkpoint, option: "no" };
+  const message = { id: run, action: "select", selection, servedCheckpoint: "original" };
+  expect(() => choices.submit(message, "host")).toThrow();
+  expect(() => choices.submit(message, "other")).toThrow();
+  expect(() => choices.submit({ ...message, servedCheckpoint: "replacement" }, "author")).toThrow();
+  const first = choices.submit(message, "author");
+  expect(first.reply).toEqual({ accepted: true, revision: choice.revision });
+  expect(choices.submit(message, "author").reply).toEqual(first.reply);
+  expect(() => choices.submit({ id: run, action: "select", selection }, "author")).toThrow("Conflicting");
+  expect(reactions(store).history(run).entries.at(-1)?.input).toMatchObject({
+    kind: "select", actor: "author", servedCheckpoint: "original",
+  });
+});
