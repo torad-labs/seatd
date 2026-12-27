@@ -12,16 +12,48 @@ const inspect = ofThisPlatform<() => InspectPeer>({
   darwin: () => darwinPeerInspector(createDarwinProcessFacts()),
 })();
 
+// If a transfer changes the kernel peer, authority must be refused rather
+// than following the descriptor. Otherwise the original identity must survive.
+function expectedPeer(fd: number, first: ControlPeer): ControlPeer | undefined {
+  const current = inspect(fd);
+  if (
+    (current.kind === "live" &&
+      current.identity.pid === first.pid &&
+      current.identity.start === first.start) ||
+    (current.kind === "numeric" &&
+      first.numeric &&
+      current.pid === first.pid &&
+      current.observedStart === first.start)
+  ) {
+    return first;
+  }
+  return undefined;
+}
+
+function transferredPeer(identify: () => ControlPeer): ControlPeer | undefined {
+  try {
+    return identify();
+  } catch (error) {
+    if (error instanceof Error && error.message === "Control requires an identifiable socket peer") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 test("a transferred descriptor still names its connector, never its surviving writer", async () => {
   const path = `/tmp/peer-${crypto.randomUUID()}.sock`;
-  const opened = Promise.withResolvers<() => ControlPeer>();
+  const opened = Promise.withResolvers<{ identify(): ControlPeer; fd: number }>();
   const transferred = Promise.withResolvers<void>();
   const survived = Promise.withResolvers<void>();
   const server = Bun.listen({
     unix: path,
     socket: {
       open(peer: Bun.Socket<undefined>): void {
-        opened.resolve(capturePeer(peer, inspect));
+        if (!("fd" in peer) || typeof peer.fd !== "number") {
+          throw new Error("Missing socket descriptor");
+        }
+        opened.resolve({ identify: capturePeer(peer, inspect), fd: peer.fd });
       },
       data(_socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
         if (chunk[0] === 1) {
@@ -56,7 +88,7 @@ test("a transferred descriptor still names its connector, never its surviving wr
   `;
   const child = Bun.spawn([process.execPath, "-e", script, path, writer, controlPath]);
   try {
-    const identify = await opened.promise;
+    const { identify, fd } = await opened.promise;
     const first = identify();
     const legacy = ofThisPlatform({
       linux: () => linuxPeerSupport(createLinuxProcessFacts()) === "legacy",
@@ -64,7 +96,7 @@ test("a transferred descriptor still names its connector, never its surviving wr
     })();
     expect(first).toEqual({ pid: child.pid, start: expect.any(String), ...(legacy && { numeric: true }) });
     await transferred.promise;
-    expect(identify()).toEqual(first);
+    expect(transferredPeer(identify)).toEqual(expectedPeer(fd, first));
     const gate = await control.promise;
     child.kill("SIGKILL");
     await child.exited;

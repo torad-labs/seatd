@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { managed } from "@seatd/client/seatd-client";
+import {
+  bootPlainDaemon,
+  type PlainDaemon,
+  plainPlace,
+  removePlace,
+} from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { becomes } from "../../feature-daemon/e2e/_real-daemon.ts";
+import { readFrames } from "../src/adapters/host-files/workflow-files.adapter.ts";
+import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
+import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import { ENV, invoke, LIMIT_MS, PEER } from "./_native-binding-cli.ts";
 
@@ -48,6 +58,19 @@ function pauseAfterApplication(
   };
 }
 
+async function applicationDirectory(daemon: PlainDaemon): Promise<string> {
+  using store = new WorkflowStore(`${daemon.place.root}/workflows.sqlite`);
+  const endpoint = new Endpoints(store).readServiceEndpoint("grades");
+  if (!endpoint) {
+    throw new Error("Missing grader provider");
+  }
+  const launch = await managed(daemon.host, { op: "inspect", launchKey: endpoint.key });
+  if (!launch.ok) {
+    throw new Error(launch.error.reason);
+  }
+  return launch.value.directory;
+}
+
 test(
   "daemon loss between native application and acceptance recovers one receipt and one credit",
   async () => {
@@ -68,9 +91,20 @@ test(
       expect(before).toMatchObject({ cut: { phase: "sent", values: { credits: 0 } } });
       const applied = await Bun.file(ledger).text();
       const operation: { id: string } = JSON.parse(applied);
+      const directory = await applicationDirectory(daemon);
+      // Freeze the writer so the independent launcher can persist application
+      // evidence without allowing the controller to commit its receipt.
+      process.kill(daemon.pid, "SIGSTOP");
+      peer.write("release");
+      await becomes("the original grade in the launcher journal", async () =>
+        (await readFrames(directory, 0)).find(
+          ({ frame }) =>
+            frame.kind === "fact" && frame.fact === "application" && frame.payload.id === operation.id,
+        ),
+      );
+      process.kill(daemon.pid, "SIGKILL");
       await daemon.kill();
       await expect(pending).rejects.toThrow();
-      peer.write("release");
       daemon = await bootPlainDaemon(place, ENV);
       await submit();
       const recovered = await daemon.host.programs.show({ id });
