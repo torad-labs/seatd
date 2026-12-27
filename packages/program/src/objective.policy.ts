@@ -10,8 +10,7 @@ import type {
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 
-const defaultTimeoutMs = 60_000;
-const defaultLimit = 64;
+import { aggregateBudget } from "./cluster-budget.policy.ts";
 /** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
 function operationalEffects(source: Source): Contract["effects"] {
   const cleanups = new Set<string>();
@@ -47,7 +46,7 @@ function objectiveContract(source: Source): { action: string; contract: Contract
     action,
     contract: {
       scope: source.name,
-      limit: source.limit ?? clusters?.[0]?.budget.maxActions ?? defaultLimit,
+      limit: source.limit ?? aggregateBudget(clusters).maxActions,
       effects,
       ...(source.requiredReceipts && { requiredReceipts: source.requiredReceipts }),
       ...(source.members && { members: source.members }),
@@ -76,7 +75,7 @@ function deriveObjective(source: Source): CheckObjective {
   } = source;
   return {
     ...objectiveContract(source),
-    timeoutMs: source.timeoutMs ?? clusters?.[0]?.budget.timeoutMs ?? defaultTimeoutMs,
+    timeoutMs: source.timeoutMs ?? aggregateBudget(clusters).timeoutMs,
     mode: mode ?? "autonomous",
     ...(caps && { caps }),
     ...(clusters && { clusters }),
@@ -84,6 +83,7 @@ function deriveObjective(source: Source): CheckObjective {
     ...(scopes && { scopes }),
     ...(endpoint && { endpoint }),
     ...(policy && { policy }),
+    ...(source.routes && { routes: source.routes }),
     ...(resources && { resources }),
     ...(realmPolicy && { realmPolicy }),
     ...(extension && { extension }),

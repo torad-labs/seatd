@@ -7,6 +7,7 @@ import { checkDelegation, requireSubset } from "./objective.policy.ts";
 import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
+import { matchesShape } from "./schema-match.policy.ts";
 import { validateClusters } from "./scopes.policy.ts";
 import { vocabulary } from "./vocabulary.policy.ts";
 import { checkWorkspaceWaits } from "./wait.policy.ts";
@@ -260,6 +261,25 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     const effect = parent.contract?.effects[original.id];
     if (!isWait && (!effect || Object.keys(effect.outcomes).length !== 2)) {
       throw new Error(`${original.id}: expected attachment success and refusal outcomes`);
+    }
+    if (!isWait && effect) {
+      const [, refusal] = Object.keys(effect.outcomes);
+      const shape = refusal && effect.outcomes[refusal];
+      const cases = ["refused", "failure", "cancelled", "incomplete"];
+      if (
+        !shape ||
+        cases.some((status) => {
+          const available = { status, reason: status === "refused" ? "forbidden" : status };
+          return !matchesShape(
+            shape,
+            Object.fromEntries(Object.entries(available).filter(([key]) => Object.hasOwn(shape, key))),
+            parent.contract?.schemas,
+          );
+        }) ||
+        (Object.hasOwn(shape, "reason") && shape.reason !== "string")
+      ) {
+        throw new Error(original.id + ": unsupported attachment refusal payload");
+      }
     }
     const port = grant(original, inherited);
     requireSubset(port.realmPolicy, parent.realmPolicy, port.id);

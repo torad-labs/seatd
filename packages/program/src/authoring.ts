@@ -4,7 +4,7 @@ import { agreement, declarations, dictionary, union } from "./declarations.polic
 import type { Expr, Fields } from "./expr.policy.ts";
 import type { Effect, Source } from "./program-data.types.ts";
 import type { Controller, ControllerIntent, Exit, Reducer } from "./program-intents.types.ts";
-import type { Shape } from "./schema-v2.policy.ts";
+import { compareKey, type Shape } from "./schema-v2.policy.ts";
 
 interface Signature<T> {
   readonly id?: string;
@@ -223,7 +223,9 @@ function clusterSpecs(member: ClusterSpec | Unit): readonly ClusterSpec[] {
 
 function assemble(def: Definition): Source {
   const { caps = [], clusters = [], rules, initial = {}, reducers = [], ...base } = def;
-  const units = clusters.filter((member): member is Unit => "spec" in member);
+  const units = clusters
+    .filter((member): member is Unit => "spec" in member)
+    .toSorted((a, b) => compareKey(a.spec.name, b.spec.name));
   const effects: Record<string, Effect> = {};
   const owned = caps.map((member) => {
     const local: Record<string, Effect> = {};
@@ -237,14 +239,11 @@ function assemble(def: Definition): Source {
     [...owned, ...units.flatMap((unit) => unit.caps ?? [])],
     (member) => member.id,
   );
-  const allClusters = union("cluster", clusters.flatMap(clusterSpecs), (entry) => entry.name);
+  const allClusters = union("cluster", clusters.flatMap(clusterSpecs), (entry) => entry.name).toSorted(
+    (a, b) => compareKey(a.name, b.name),
+  );
   const endpoint = agreement("endpoint", [def.endpoint, ...units.map((unit) => unit.endpoint)]);
-  let inherited: Unit | undefined;
-  if (units.length === 1) {
-    [inherited] = units;
-  }
-  const limit = def.limit ?? inherited?.limit;
-  const timeoutMs = def.timeoutMs ?? inherited?.timeoutMs;
+  const { limit, timeoutMs } = def;
   const { state, controls, patches, emits, awakeables } = collectRules({
     initial,
     reducers,

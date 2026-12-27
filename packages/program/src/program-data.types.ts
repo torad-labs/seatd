@@ -94,6 +94,7 @@ interface Route {
   readonly redirect?: string;
   readonly intercept?: string;
   readonly forbid?: true;
+  readonly refusal?: string;
 }
 
 /** The launchers' contract, supplied independently of the program being checked. */
@@ -125,6 +126,7 @@ interface CheckObjective extends Execution {
 }
 
 interface Source extends Execution, Completion {
+  readonly routes?: readonly Route[];
   readonly effects?: Readonly<Record<string, Effect>>;
   readonly emits?: Readonly<Record<string, Shape>>;
   readonly awakeables?: Readonly<Record<string, Shape>>;

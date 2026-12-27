@@ -1,8 +1,9 @@
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
+import { clustersForAction as clusterOwners } from "./cluster-budget.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
-import { completion } from "./declarations.policy.ts";
+import { completion, union } from "./declarations.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
 import {
@@ -104,14 +105,27 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
   }
   const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
   let pinned: CheckObjective = { ...ordered(objective, ids), contract };
-  if (objective.routes !== undefined) {
-    pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
+  if (objective.routes !== undefined || source.routes !== undefined) {
+    const routes = objective.routes ?? [];
+    for (const route of source.routes ?? [])
+      if (
+        route.forbid &&
+        !routes.some((item) => item.action === route.action && item.forbid && item.refusal === route.refusal)
+      )
+        throw new Error(route.action + ": caller objective omits declared prohibition");
+    pinned = { ...pinned, routes: routesFor({ ...objective, contract }, routes) };
   }
   const effects = authorContract(contract, pinned.routes ?? []);
   const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
     ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
-    ...(objective.clusters !== undefined && { extraClusters: objective.clusters }),
+    ...(objective.clusters !== undefined && {
+      extraClusters: union(
+        "cluster",
+        [...objective.clusters, ...(source.clusters ?? [])],
+        (cluster) => cluster.name,
+      ),
+    }),
     ...(objective.caps !== undefined && { extraCaps: objective.caps }),
   });
   checkStartIntent(
@@ -221,6 +235,7 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
   return plan;
 }
 
+const clustersForAction: typeof clusterOwners = clusterOwners;
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
 
@@ -257,6 +272,7 @@ export type {
 } from "./program.types.ts";
 export {
   checkWorkspaceWaits,
+  clustersForAction,
   compileProgram,
   compileReactions,
   confinedEndpoint,

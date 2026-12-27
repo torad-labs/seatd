@@ -1,0 +1,96 @@
+import { canonical } from "./declarations.policy.ts";
+import { isCertified, toTransitions } from "./monitor-runtime.policy.ts";
+import type { ControllerIntent, Exit, Expr, Shape, SpecMonitor } from "./program-data.types.ts";
+
+interface Path {
+  readonly exit: Exit;
+  readonly facts: ReadonlyMap<string, boolean>;
+}
+
+/** A monitor's private state and a controller's state are never the same input. */
+function eventKey(guard: Expr): string | undefined {
+  const key = canonical(guard);
+  if (key.includes('"op":"state"')) return;
+  return key;
+}
+function decision(guard: Expr | undefined, facts: ReadonlyMap<string, boolean>): boolean | undefined {
+  if (!guard) return true;
+  if (guard.op === "lit") return guard.value === true;
+  const key = eventKey(guard);
+  if (key !== undefined) return facts.get(key);
+  return undefined;
+}
+function remember(facts: Map<string, boolean>, guard: Expr, shape: Shape, value: boolean): void {
+  const key = eventKey(guard);
+  if (key === undefined) return;
+  facts.set(key, value);
+  if (guard.op === "not" && guard.arg.op === "not" && guard.arg.truthy) {
+    const field = guard.arg.arg;
+    if (field.op === "event" && field.path.length === 1 && shape[field.path[0] ?? ""] === "boolean") {
+      facts.set(canonical({ op: "eq", left: field, right: { op: "lit", value: true } }), value);
+      facts.set(canonical({ op: "eq", left: field, right: { op: "lit", value: false } }), !value);
+    }
+  }
+}
+function paths(
+  intent: ControllerIntent,
+  shape: Shape,
+  facts: ReadonlyMap<string, boolean> = new Map(),
+): Path[] {
+  if (intent.kind === "match") {
+    const previous = new Map(facts);
+    const result: Path[] = [];
+    for (const branch of intent.branches) {
+      const applies = decision(branch.guard, previous);
+
+      if (applies !== false) {
+        const selected = new Map(previous);
+        if (branch.guard) remember(selected, branch.guard, shape, true);
+        result.push(...paths(branch.intent, shape, selected));
+      }
+      if (applies === true) break;
+      if (branch.guard) remember(previous, branch.guard, shape, false);
+    }
+    return result;
+  }
+  if (intent.kind === "choose") {
+    const choices = "options" in intent ? Object.values(intent.options) : [intent.yes, intent.no];
+    return choices.flatMap((choice) => paths(choice, shape, facts));
+  }
+  if (intent.kind === "awakeable") return [{ exit: intent, facts }, ...paths(intent.onExpire, shape, facts)];
+  return [{ exit: intent, facts }];
+}
+interface Transition {
+  state: string;
+  opaque: boolean;
+}
+function possible(
+  monitor: SpecMonitor,
+  from: string,
+  context: { event: string; facts: ReadonlyMap<string, boolean> },
+): Transition[] {
+  const raw = monitor.states[from]?.on?.[context.event];
+  const result: Transition[] = [];
+  let opaque = false;
+  if (raw) {
+    for (const transition of toTransitions(raw)) {
+      const applies = decision(transition.guard, context.facts);
+      if (transition.guard && eventKey(transition.guard) === undefined) opaque = true;
+      if (applies !== false) result.push({ state: transition.to, opaque });
+      if (applies === true) return result;
+    }
+  }
+  result.push({ state: from, opaque });
+  return result;
+}
+
+function unsafeSuccess(monitor: SpecMonitor, states: readonly Transition[]): string | undefined {
+  const hot = states.find((item) => monitor.states[item.state]?.kind === "hot");
+  if (hot) return "hot (" + hot.state + ")";
+  const certified = states.some((item) => isCertified(monitor, item.state));
+  // Dynamic private-state predicates remain a runtime settlement obligation.
+  if (states.some((item) => !isCertified(monitor, item.state) && (!certified || !item.opaque))) {
+    return "uncertified (" + states.map((item) => item.state).join("/") + ")";
+  }
+}
+export { paths, possible, unsafeSuccess };
