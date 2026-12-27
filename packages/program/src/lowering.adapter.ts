@@ -1,4 +1,5 @@
 import ts from "typescript";
+import type { PermittedArgument } from "./constructor-arguments.adapter.ts";
 import { constructors } from "./constructors.adapter.ts";
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
@@ -12,6 +13,7 @@ interface Edit {
   value: string;
 }
 interface Context {
+  permitted: PermittedArgument | undefined;
   isModule: boolean;
   readonly marker: string | undefined;
   namespaces: Set<string>;
@@ -115,14 +117,18 @@ function controller(node: ts.CallExpression, ctx: Context): void {
   if (!(arg && fn)) {
     fail(node, "expected a signature and handler");
   }
-  const signature = signatureOf(arg);
-  validateSuccessStops(signature);
   if (!ts.isArrowFunction(fn)) {
     fail(fn, "expected inline arrow");
   }
   const [parameter] = fn.parameters;
-  if (parameter && ts.isObjectBindingPattern(parameter.name) && signature.has("id")) {
-    constructors(fn, parameter.name, ctx);
+  let pattern: ts.ObjectBindingPattern | undefined;
+  if (parameter && ts.isObjectBindingPattern(parameter.name)) {
+    pattern = parameter.name;
+  }
+  const signature = signatureOf(arg, pattern !== undefined);
+  validateSuccessStops(signature);
+  if (pattern && signature.has("id")) {
+    constructors(fn, pattern, ctx.permitted);
     if (ctx.marker !== undefined) {
       replace(ctx, fn, `Object.assign((${fn.getText()}),{${JSON.stringify(ctx.marker)}:true})`);
     }
@@ -230,6 +236,7 @@ function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, st
 function lowerSource(
   file: string,
   options: {
+    permitted?: PermittedArgument;
     isModule?: boolean;
     library?: HelperScope;
     locations?: Map<string, string>;
@@ -244,6 +251,7 @@ function lowerSource(
     helpers,
     aliases: new Map(),
     namespaces: new Set(),
+    permitted: options.permitted,
     isModule: options.isModule ?? false,
     marker: options.locations?.get("@tag"),
     sealed: new Set(),

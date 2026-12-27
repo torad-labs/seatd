@@ -1,5 +1,7 @@
 import ts from "typescript";
-import { fail, reference } from "./lower-expression.adapter.ts";
+import type { PermittedArgument } from "./constructor-arguments.adapter.ts";
+import { capture, expressionCall } from "./constructor-bindings.adapter.ts";
+import { fail } from "./lower-expression.adapter.ts";
 
 function forbidden(node: ts.Node): boolean {
   return (
@@ -16,21 +18,11 @@ function forbidden(node: ts.Node): boolean {
     ts.isFunctionLike(node)
   );
 }
-function expressionCall(
-  callee: string,
-  ctx: { isModule: boolean; aliases: ReadonlyMap<string, string> },
-): boolean {
-  const dot = callee.indexOf(".");
-  return (
-    callee.startsWith("expr.") ||
-    (ctx.isModule && dot > 0 && ctx.aliases.get(callee.slice(0, dot)) === "expr")
-  );
-}
 // Constructor callbacks are declaration code, not an escape hatch for side effects.
 function constructors(
   fn: ts.ArrowFunction,
   pattern: ts.ObjectBindingPattern,
-  ctx: { isModule: boolean; aliases: ReadonlyMap<string, string> },
+  permitted?: PermittedArgument,
 ): void {
   const names = new Set<string>();
   for (const entry of pattern.elements) {
@@ -45,28 +37,55 @@ function constructors(
   if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length !== 1 || fn.parameters[0]?.initializer) {
     fail(fn);
   }
+  inspectBody(fn.body, names, permitted);
+}
+
+function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, permitted?: PermittedArgument): void {
+  const active = new Set<ts.Expression>();
+  const checked = new Set<ts.Expression>();
+  function inspectCapture(node: ts.Identifier): void {
+    const value = capture(node, permitted);
+    if (!value || checked.has(value)) {
+      return;
+    }
+    if (active.has(value)) {
+      fail(node, "cyclic constructor capture");
+    }
+    active.add(value);
+    inspect(value);
+    active.delete(value);
+    checked.add(value);
+  }
+  function inspectCall(node: ts.CallExpression): void {
+    const callee = node.expression;
+    const isConstructor = active.size === 0 && ts.isIdentifier(callee) && names.has(callee.text);
+    if (!(isConstructor || expressionCall(callee))) {
+      fail(node);
+    }
+    for (const arg of node.arguments) {
+      inspect(arg);
+    }
+  }
   function inspect(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
-      const callee = reference(node.expression);
-      if (!(names.has(callee) || expressionCall(callee, ctx))) {
-        fail(node);
-      }
-    } else if (
-      ts.isIdentifier(node) &&
-      ["Date", "Math", "process", "Bun", "globalThis", "fetch"].includes(node.text)
-    ) {
-      fail(node);
-    } else if (
-      ts.isStatement(node) &&
-      !(ts.isReturnStatement(node) || ts.isBlock(node) || ts.isIfStatement(node))
-    ) {
+      inspectCall(node);
+      return;
+    }
+    if (ts.isIdentifier(node)) {
+      inspectCapture(node);
+      return;
+    }
+    if (ts.isTypeNode(node)) {
+      return;
+    }
+    if (ts.isStatement(node) && !(ts.isReturnStatement(node) || ts.isBlock(node) || ts.isIfStatement(node))) {
       fail(node);
     } else if (forbidden(node)) {
       fail(node);
     }
     ts.forEachChild(node, inspect);
   }
-  inspect(fn.body);
+  inspect(body);
 }
 
 export { constructors };

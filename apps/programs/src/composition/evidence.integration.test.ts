@@ -124,10 +124,11 @@ function observation(
   };
 }
 
-test("a closed wait has no witness; an independent alternative breaks the cycle", () => {
+test("hard predecessors cannot form a cycle; a direct producer can satisfy an alternative", () => {
   const left = { id: "a", producer: "feed", generation: 1, after: ["b"] };
   const right = { id: "b", producer: "feed", generation: 1, after: [], anyOf: ["a"] };
-  expect(() => program([left, right])).toThrow("Closed evidence wait");
+  expect(() => program([left, { ...right, after: ["a"] }])).toThrow("Closed evidence wait");
+  expect(program([left, right]).plan.version).toBe(2);
   expect(program([left, { ...right, anyOf: ["a", "first"] }, ...requires]).plan.version).toBe(2);
 });
 

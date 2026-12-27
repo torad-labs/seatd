@@ -102,8 +102,7 @@ test("cyclic membership and a forged child reference fail before issuing work", 
   ).toThrow("Cyclic nested clusters");
 });
 
-test("sibling rules borrow one service without consuming each other's action budgets", () => {
-  const longestWallMs = 200;
+function siblingClusters(longestWallMs: number): { first: Unit; second: Unit } {
   const service = cap.service("render", {
     access: "shared",
     revision: "v1",
@@ -132,6 +131,12 @@ test("sibling rules borrow one service without consuming each other's action bud
       on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
     ],
   });
+  return { first, second };
+}
+
+test("sibling rules borrow one service without consuming each other's action budgets", () => {
+  const longestWallMs = 200;
+  const { first, second } = siblingClusters(longestWallMs);
   const parent = cluster("parent", {
     seats: {},
     clusters: [first, second],
@@ -145,6 +150,20 @@ test("sibling rules borrow one service without consuming each other's action bud
   ]);
   expect(clustersForAction(plan, "shared.store", "publish").map((unit) => unit.name)).toEqual([
     "parent",
+    "second",
+  ]);
+  const enclosing = cluster("enclosing", {
+    seats: {},
+    clusters: [second],
+    budget: { maxActions: 2, maxWallMs: longestWallMs },
+    rules: [on({ id: "parent-load", when: "program.started" }, ({ request }) => request("shared.load", {}))],
+  });
+  const delegated = compile("program", enclosing);
+  expect(clustersForAction(delegated, "shared.load", "parent-load").map((unit) => unit.name)).toEqual([
+    "enclosing",
+  ]);
+  expect(clustersForAction(delegated, "shared.store", "publish").map((unit) => unit.name)).toEqual([
+    "enclosing",
     "second",
   ]);
   const siblings = compile("program", program({ name: "sibling", clusters: [second, first], rules: [] }));
@@ -164,4 +183,48 @@ test("a separately reserved settlement duty is not another member work request",
   expect(plan.objective.contract?.limit).toBe(1);
   expect(clustersForAction(plan, duty.action, duty.id)).toEqual([]);
   expect(clustersForAction(plan, duty.action, "read").map((unit) => unit.name)).toEqual(["read"]);
+});
+
+test("an outside rule spends only the root allowance on a borrowed service", () => {
+  const loaded = "Loaded";
+  const provider = cap.service("store", {
+    access: "shared",
+    revision: "v1",
+    capacity: 1,
+    queue: 1,
+    io: "jsonl",
+    cmd: ["store"],
+    actions: {
+      load: { input: {}, outcomes: { [loaded]: {} } },
+      parse: { input: {}, outcomes: { [parsed]: {} } },
+      save: { input: {}, outcomes: { [saved]: {} } },
+    },
+  });
+  const shared = provider.client("shared", { use: ["load", "parse", "save"] });
+  const budget = { maxActions: 1, maxWallMs: 200 };
+  const first = cluster("first", {
+    seats: {},
+    clients: { shared },
+    budget,
+    rules: [on({ id: "parse", when: loaded }, ({ request }) => request("shared.parse", {}))],
+  });
+  const second = cluster("second", {
+    seats: {},
+    clients: { shared },
+    budget,
+    rules: [
+      on({ id: "save", when: parsed }, ({ request }) => request("shared.save", {})),
+      on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
+    ],
+  });
+  const source = program({
+    name: "document",
+    limit: 3,
+    clusters: [first, second],
+    rules: [on({ id: "load", when: "program.started" }, ({ request }) => request("shared.load", {}))],
+  });
+  const plan = compile("program", source);
+  expect(clustersForAction(plan, "shared.load", "load")).toEqual([]);
+  expect(clustersForAction(plan, "shared.parse", "parse").map((unit) => unit.name)).toEqual(["first"]);
+  expect(clustersForAction(plan, "shared.save", "save").map((unit) => unit.name)).toEqual(["second"]);
 });

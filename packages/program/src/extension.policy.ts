@@ -1,4 +1,3 @@
-import { isControlKind } from "@seatd/protocol/pipe-actions";
 import { requests } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
 import { fields } from "./control-fields.policy.ts";
@@ -6,7 +5,7 @@ import { endpointFor } from "./endpoint.policy.ts";
 import { checkAttachmentOutcomes } from "./extension-outcomes.policy.ts";
 import { checkDelegation, requireSubset } from "./objective.policy.ts";
 import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } from "./program.types.ts";
-import { certify, evidence, named, ordered } from "./requirements.policy.ts";
+import { certify, evidence, named, ordered, reservedAction } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
 import { validateClusters } from "./scopes.policy.ts";
 import { vocabulary } from "./vocabulary.policy.ts";
@@ -205,7 +204,7 @@ function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPor
   if (
     !(Array.isArray(actions) && actions.every(named)) ||
     new Set(actions).size !== actions.length ||
-    actions.some((action) => isControlKind(action) || (inherited && !inherited.includes(action)))
+    actions.some((action) => reservedAction(action) || (inherited && !inherited.includes(action)))
   ) {
     throw new Error(`${id}: invalid or widened action grant`);
   }

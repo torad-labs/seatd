@@ -210,7 +210,7 @@ reaches.
 To check only some of what a branch holds, name the files:
 
 ```sh
-bun run check:changed apps/pipe/src/acp/agy-sign-in.service.ts
+bun run check:changed apps/pipe/src/drivers/agy/agy-sign-in.service.ts
 ```
 
 If something fails, fix it and run the command again. A test file that passed

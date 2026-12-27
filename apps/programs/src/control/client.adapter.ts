@@ -72,11 +72,17 @@ function fieldsOf(fields: object): ProgramJsonObject {
   return JSON.parse(JSON.stringify(fields));
 }
 
-async function announceRun(id: string): Promise<void> {
+async function announceRun(id: string, path: string | undefined): Promise<void> {
   if (!IDENTIFIER.test(id)) {
     throw new Error("invalid run id");
   }
-  await Bun.stderr.write(`Run ID: ${id}\nStatus: seatd inspect ${id}\nRecovery: seatd reconcile ${id}\n`);
+  let root = "";
+  if (path !== undefined) {
+    root = ` --root ${Bun.$.escape(path)}`;
+  }
+  await Bun.stderr.write(
+    `Run ID: ${id}\nStatus: seatd inspect ${id}${root}\nRecovery: seatd reconcile ${id}${root}\n`,
+  );
 }
 
 async function sendProgram(path: string | undefined, command: Command): Promise<unknown> {
@@ -98,7 +104,7 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
     return programs.reconcile(answer);
   }
   if (action === "run") {
-    await announceRun(id);
+    await announceRun(id, path);
   }
   const reply = await programs.call(action, fieldsOf({ id, ...fields, objective: command.plan?.objective }));
   if (action === "run" && typeof reply === "object" && reply !== null && !Array.isArray(reply)) {
@@ -145,7 +151,7 @@ async function sendCommand(
   }
   const programs = await programsAt(path);
   const runId = id ?? crypto.randomUUID();
-  await announceRun(runId);
+  await announceRun(runId, path);
   return programs.run({ id: runId, argv: command, cwd: process.cwd() });
 }
 

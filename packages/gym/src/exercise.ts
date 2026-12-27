@@ -22,7 +22,13 @@ import {
 import { capture } from "./dialect.ts";
 import { interactive } from "./episode-controls.ts";
 import { budget, type Common, type Limits } from "./exercise-budget.ts";
-import { type Inherited, inherited } from "./exercise-contract.ts";
+import {
+  bindings,
+  type Grants,
+  type Inherited,
+  inherited,
+  participantRefusals,
+} from "./exercise-contract.ts";
 import { type Assessment, grading, project } from "./grading.ts";
 import type { CaptureSpec } from "./gym.types.ts";
 import { isPresent } from "./roles.ts";
@@ -33,11 +39,7 @@ interface ExerciseConfig<T = unknown> extends Common {
   readonly result: Port;
   readonly replaces: Handle | readonly Handle[];
   readonly limits?: Limits;
-}
-
-interface Grants {
-  allowed: Map<string, string>;
-  caps: Binding[];
+  readonly mode?: "interactive";
 }
 
 interface Trial<T = unknown> extends Pick<Assessment, "graded" | "incomplete"> {
@@ -56,32 +58,6 @@ interface Expansion<T> extends Trial<T>, Grants {
 interface Exercise<T = unknown> extends Trial<T>, Inherited {
   initial: Fields;
   rules: (Rule | Reducer)[];
-}
-
-function bindings(config: Common, production: readonly Handle[]): Grants {
-  const { world, builder, services = [], labels } = config;
-  const grants = [world];
-  if (builder) {
-    grants.push(builder);
-  }
-  grants.push(...services);
-  const allowed = new Map<string, string>();
-  const reserved = new Set(production.map((binding) => binding.id));
-  const caps: Binding[] = [];
-  for (const grant of [...grants, labels.examiner]) {
-    const { id, declaration, operations } = grant;
-    if (reserved.has(id) || declaration.id !== id) {
-      throw new Error(`Conflicting exercise binding: ${id}`);
-    }
-    reserved.add(id);
-    if (grant !== labels.examiner) {
-      for (const key of Object.keys(operations)) {
-        allowed.set(`${id}.${key}`, id);
-      }
-    }
-    caps.push({ id, declaration, operations, actions: {} });
-  }
-  return { allowed, caps };
 }
 
 function cleanup(world: Handle, input: Port): readonly CleanupIntent[] {
@@ -203,6 +179,9 @@ function participantControls(
   ports: { allowed: Map<string, string>; incomplete: Port; target: Port },
 ): Pick<Exercise, "rules" | "initial"> {
   const { world, limits } = config;
+  if (config.mode !== "interactive") {
+    return { rules: bound, initial: {} };
+  }
   const operations = new Map(Object.entries(world.operations));
   const apply = operations.get("apply");
   const actions = new Set<string>();
@@ -217,7 +196,7 @@ function participantControls(
     }
   }
   if (limits === undefined || apply === undefined || !actions.has(`${world.id}.apply`)) {
-    return { rules: bound, initial: {} };
+    throw new Error("Interactive participants require limits and a world apply action");
   }
   const reset = operations.get("reset");
   if (reset === undefined) {
@@ -269,7 +248,8 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const options = { input, result: target, production };
   const { gradingRules, allowed, sealed, routes, ...trial } = expansion(name, config, options);
   const launch = launchRule(name, config.world, input, trial.open);
-  const scope = { locals, allowed, sealed, routes, participantRoutes: participant.routes ?? [] };
+  const refusals = participantRefusals(participant, production, result.name);
+  const scope = { locals, allowed, sealed, routes, refusals, participantRoutes: participant.routes ?? [] };
   const bound = scopedRules(scoped, scope);
   const controls = participantControls(name, config, bound, {
     allowed,
@@ -279,7 +259,7 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const rules = [launch, ...controls.rules, ...gradingRules];
   const caps = activeBindings(trial.caps, rules);
   const metadata = inherited(name, scoped, { scope, caps, production, world: config.world });
-  const bounds = config.limits && budget(config.limits, config, bound);
+  const bounds = config.limits && budget(config.limits, config, bound, config.mode === "interactive");
   return {
     ...trial,
     ...metadata,

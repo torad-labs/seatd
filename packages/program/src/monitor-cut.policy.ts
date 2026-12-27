@@ -1,5 +1,6 @@
 import { paths, possible, unsafeSuccess } from "./monitor-path.policy.ts";
 import type { Controller, Exit, Shape, SpecMonitor } from "./program.types.ts";
+import { isSuccessfulStop } from "./proof-events.policy.ts";
 
 type Order = -1 | 0 | 1;
 
@@ -205,7 +206,13 @@ function expand(
   if (!rule) {
     return;
   }
-  for (const { exit, facts } of paths(rule.intent, graph.events.get(node.event) ?? {})) {
+  // A bounded failure expiry ends the wait without claiming a cold success.
+  // The awakeable's producer and every ordinary outcome are still checked.
+  const branches = paths(rule.intent, graph.events.get(node.event) ?? {}).filter(
+    ({ exit, hasExpired }) =>
+      !(hasExpired === true && exit.kind === "stop" && exit.disposition === "failure"),
+  );
+  for (const { exit, facts } of branches) {
     const events = [...nextEventsFromExit(exit, graph.outcomesByAction)];
     if (node.event === "program.started" && exit.kind !== "stop") {
       events.push(...graph.roots.slice(1));
@@ -216,7 +223,7 @@ function expand(
       facts,
       reach,
     );
-    if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
+    if (isSuccessfulStop(exit)) {
       const issue = unsafeSuccess(monitor, after.states);
       if (issue !== undefined) {
         failure ??= `UNSEALED_CUT: ${node.path.join(" → ")} → stop(${exit.disposition}) while monitor ${monitor.name} is ${issue}`;

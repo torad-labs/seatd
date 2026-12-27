@@ -193,3 +193,73 @@ test("oversize stdout keeps a complete UTF-8 prefix and hashes every byte, witho
   expect(exact.stdout).toContain('"truncated":false');
   expect(exact.stdout).toContain('"claimed":true');
 });
+
+test("complete JSON keeps the application's truncation flag and cannot spoof process status", async () => {
+  const output = await invokeMapping({}, { truncated: true, exitCode: 17, pid: "claimed" });
+  const line = output.stdout.trim().split("\n").at(-1);
+  expect(JSON.parse(line ?? "null")).toMatchObject({
+    exitCode: 0,
+    fields: { truncated: true, exitCode: 0, pid: expect.any(Number) },
+  });
+});
+
+test("cancellation targets one owned process or queued invocation, not subsequent work", async () => {
+  const { driver } = programAdapter("stdio", ["run"]);
+  await driver.initialize(1);
+  const command =
+    "const args=await Bun.stdin.json(); if(args.block) await Bun.sleep(30000); console.log(JSON.stringify(args))";
+  const child = Bun.spawn([process.execPath, ENTRY, "--program-stdio", process.execPath, "-e", command], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const reader = child.stdout.getReader();
+  const base = { generation: 1, actor: "owner" };
+  const cancel = async (target: string): Promise<void> => {
+    const action = await driver.act({ ...base, id: "control", name: "program.cancel", payload: { target } });
+    child.stdin.write(action.input.join(""));
+  };
+  try {
+    for (const id of ["active", "queued", "next"]) {
+      const request = { payload: JSON.stringify({ arguments: { block: id !== "next", cancel: "next" } }) };
+      const action = await driver.act({ ...base, id, name: "run", payload: { id, request } });
+      child.stdin.write(action.input.join(""));
+    }
+    await child.stdin.flush();
+    const first = await reader.read();
+    const start = await driver.receive({ generation: 1, chunk: new TextDecoder().decode(first.value) });
+    expect(start.facts[0]).toMatchObject({ name: "process.started", payload: { id: "active" } });
+    await cancel("unknown");
+    await cancel("queued");
+    await cancel("active");
+    await cancel("active");
+    await child.stdin.end();
+    const chunks: Uint8Array[] = [];
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      chunks.push(part.value);
+    }
+    const result = await driver.receive({
+      generation: 1,
+      chunk: new TextDecoder().decode(Bun.concatArrayBuffers(chunks)),
+    });
+    expect(await child.exited).toBe(0);
+    expect(result.facts.filter((f) => f.name === "process.started").map((f) => f.payload.id)).toEqual([
+      "next",
+    ]);
+    expect(result.facts.filter((f) => f.name === "application").map((f) => f.payload)).toMatchObject([
+      { id: "active", receipt: { outcome: "process.failed" } },
+      { id: "queued", receipt: { outcome: "process.failed" } },
+      { id: "next", receipt: { outcome: "process.ok", fields: { cancel: "next" } } },
+    ]);
+    const late = await driver.act({
+      ...base,
+      id: "late",
+      name: "program.cancel",
+      payload: { target: "active" },
+    });
+    expect(late.input).toEqual([]);
+  } finally {
+    child.kill();
+    await driver.close();
+  }
+});

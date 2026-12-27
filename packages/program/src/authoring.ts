@@ -10,7 +10,7 @@ interface Signature<T> {
   readonly id?: string;
   readonly when: string | Port<T>;
   readonly reads?: readonly string[];
-  readonly requests?: readonly Action[];
+  readonly requests?: readonly Action<never, string | undefined>[];
   readonly emits?: readonly EventRef[];
   readonly chooses?: readonly (string | (Port & { readonly accepted?: Port }))[];
   readonly wakes?: readonly EventRef[];

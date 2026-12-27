@@ -66,7 +66,7 @@ seatd run examples/programs/dispatch.ts ab-123 --id shipment7
 seatd inspect shipment7
 ```
 
-Import from `@seatd/program`. Build a plan only when you need a portable artifact. A caller with its own evidence requirements can supply `--objective FILE`. [Write rules](wiki/Language.md) · [Run a service or ask a person](wiki/Managed-Lab.md) · [Program SDK](docs/program-sdk.md) · [Recovery](wiki/Operations.md)
+Import from `@seatd/program`. Use `cap.program` for an executable or `callerAction` for work the caller handles without a seat. Build a plan only when you need a portable artifact. A caller with its own evidence requirements can supply `--objective FILE`. [Write rules](wiki/Language.md) · [Run a service or ask a person](wiki/Managed-Lab.md) · [Program SDK](docs/program-sdk.md) · [Recovery](wiki/Operations.md)
 
 ## Status and platforms
 

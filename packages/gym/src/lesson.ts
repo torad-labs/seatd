@@ -3,7 +3,9 @@ import {
   type CheckObjective,
   type CleanupIntent,
   type Controller,
+  callerAction,
   type Effect,
+  type Exit,
   type Fields,
   type MonitorStateSpec,
   on,
@@ -25,12 +27,12 @@ const closedShape: Shape = { evidence: "string", observationVersion: "string", e
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
 function startWithCleanup(action: string, cleanup?: CleanupIntent): Controller {
-  return on({ id: "begin", when: "program.started" }, ({ request }) => {
-    if (cleanup !== undefined) {
-      return request(action, { subject: "subject" }, { onExit: [cleanup] });
-    }
-    return request(action, { subject: "subject" });
-  });
+  const begin = callerAction(action, { subject: "string" }).from({ subject: "subject" });
+  return {
+    id: "begin",
+    when: "program.started",
+    intent: { ...begin, ...(cleanup !== undefined && { onExit: [cleanup] }) },
+  };
 }
 
 function failOn(when: string): Controller {
@@ -43,23 +45,26 @@ const finish = on({ id: "complete", when: "closed" }, ({ stop }) => stop("succes
 const refused = "lesson.observationRejected";
 
 function stepController(when: "ready" | "advanced" | "closed"): Controller {
-  const guard = expr.state("validObservation");
-  return on({ id: `act.${when}`, when, emits: [refused] }, ({ emit, match, request, stop }) => {
-    if (when === "closed") {
-      return match([{ guard, intent: stop("success") }, { intent: emit(refused) }]);
-    }
-    return match([
-      {
-        guard,
-        intent: request("step", {
-          subject: "subject",
-          epoch: "epoch",
-          observationVersion: "observationVersion",
-        }),
-      },
-      { intent: emit(refused) },
-    ]);
-  });
+  let intent: Exit = { kind: "stop", disposition: "success" };
+  if (when !== "closed") {
+    intent = {
+      kind: "request",
+      action: "step",
+      reads: { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" },
+    };
+  }
+  return {
+    id: `act.${when}`,
+    when,
+    emits: [refused],
+    intent: {
+      kind: "match",
+      branches: [
+        { guard: expr.state("validObservation"), intent },
+        { intent: { kind: "emit", port: refused } },
+      ],
+    },
+  };
 }
 
 // The examiner may already have seen "closed" when the revision fence rejects it.
@@ -128,18 +133,16 @@ function activeRoutesFor(effects: Record<string, Effect>, routes: readonly Route
   return active;
 }
 
-function buildLessonBody(
-  config: LessonConfig,
-  resetAction: string,
-  cleanup?: CleanupIntent,
-): {
+interface LessonBody {
   readonly action: string;
   readonly limit: number;
   readonly initial: Fields;
   readonly reducers: readonly ReturnType<typeof reduce>[];
   readonly baseRules: readonly Controller[];
   readonly effects: Record<string, Effect>;
-} {
+}
+
+function buildLessonBody(config: LessonConfig, resetAction: string, cleanup?: CleanupIntent): LessonBody {
   const { environment: env, trials: trialPlan, mode } = config;
   if (mode === "native") {
     return {
@@ -157,9 +160,18 @@ function buildLessonBody(
       },
     };
   }
+  return interactiveBody(trialPlan.maxSteps, resetAction, env.world.id, cleanup);
+}
+
+function interactiveBody(
+  maxSteps: number,
+  resetAction: string,
+  cap?: string,
+  cleanup?: CleanupIntent,
+): LessonBody {
   return {
     action: resetAction,
-    limit: trialPlan.maxSteps + 1,
+    limit: maxSteps + 1,
     initial: {
       subject: "",
       epoch: "",
@@ -180,12 +192,12 @@ function buildLessonBody(
     ],
     effects: {
       [resetAction]: {
-        cap: env.world.id,
+        ...(cap !== undefined && { cap }),
         input: { subject: "string" },
         outcomes: { ready: { ...observationShape, goalAlreadyMet: "boolean" }, unclean: {} },
       },
       step: {
-        cap: env.world.id,
+        ...(cap !== undefined && { cap }),
         input: { subject: "string", ...observationShape },
         outcomes: {
           advanced: observationShape,
@@ -235,7 +247,7 @@ function lessonSource(name: string, config: LessonConfig, body: ReturnType<typeo
   });
 }
 
-/** Compose a multi-role Gym lesson lowering directly to a unified ProgramPlan v2 Source + CheckObjective. */
+/** Compose a multi-role Gym lesson lowering directly to a unified ProgramPlan Source + CheckObjective. */
 function lesson(name: string, config: LessonConfig): LessonPlan {
   if (!isPresent(name)) {
     throw new Error("Lesson requires a non-empty name");
@@ -282,4 +294,4 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   };
 }
 
-export { lesson };
+export { interactiveBody, lesson, refused, startWithCleanup };

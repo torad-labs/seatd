@@ -1,14 +1,13 @@
 import { type Fields, type Port, port, type Reducer } from "@seatd/program/program";
-import { activeBindings, bindRule, type Rule } from "./binding.ts";
+import { activeBindings, bindRule, outcome, type Rule } from "./binding.ts";
 import { interactive } from "./episode-controls.ts";
-import { type Operation, onFailure, outcome, request, type WorldEpisode } from "./episode-rules.ts";
+import { type Operation, onFailure, request, type WorldEpisode } from "./episode-rules.ts";
 import { cleanup, type Exercise, type ExerciseConfig, exercise, expansion } from "./exercise.ts";
 import { type Budget, budget, type Limits } from "./exercise-budget.ts";
 import { project } from "./grading.ts";
 
 interface ParticipantEpisode extends ExerciseConfig {
   readonly limits: Limits;
-  readonly mode?: never;
   readonly rules?: never;
 }
 
@@ -54,9 +53,10 @@ function controlsFor(
 }
 
 function episode(name: string, config: EpisodeConfig): Exercise & Budget {
+  const isNative = config.mode === "native";
   if ("participant" in config) {
-    if (config.rules !== undefined || config.mode !== undefined) {
-      throw new Error("An episode has one participant, not a second native or interactive controller");
+    if (config.rules !== undefined || isNative) {
+      throw new Error("An episode has one participant and cannot supply a second controller or native mode");
     }
     return { ...budget(config.limits), ...exercise(name, config) };
   }
@@ -106,7 +106,7 @@ function episode(name: string, config: EpisodeConfig): Exercise & Budget {
   return {
     ...trial,
     caps: activeBindings(trial.caps, combined),
-    ...budget(config.limits, config, combined),
+    ...budget(config.limits, config, combined, mode === "interactive"),
     initial: { ...config.initial, ...initial },
     rules: combined,
   };

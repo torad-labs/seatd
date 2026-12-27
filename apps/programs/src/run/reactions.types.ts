@@ -141,6 +141,7 @@ type Input =
   | { readonly kind: "observe"; readonly fact: Observation }
   | {
       readonly kind: "invalidate";
+      readonly gap?: string;
       readonly reason: "withdrawn" | "superseded" | "corrected" | "cancelled";
       readonly fact?: Observation;
       readonly version: number;

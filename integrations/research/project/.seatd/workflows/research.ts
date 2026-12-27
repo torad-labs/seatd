@@ -1,16 +1,18 @@
-import { on, port, program, reduce, type RequestIntent, stop, type StopIntent } from "@seatd/program";
-import { expr } from "@seatd/program/expr";
+import { on, port, program, reduce, callerAction, stop } from "@seatd/program";
+
 
 const turn = port<{ done: boolean; channel: string }>("turn.done", { done: "boolean", channel: "string" });
 const finalReceipt = port<{ ok: boolean }>("final-receipt.done", { ok: "boolean" });
 
 // The caller supplies the action contracts and answers these requests.
-const snapshot: RequestIntent = { kind: "request", action: "snapshot", reads: { protocol: "protocol" } };
-const failed: StopIntent = { kind: "stop", disposition: "failure" };
-
-export default program({
-  name: "research",
-  initial: {
+const protocol = {protocol:"string"} as const;
+const snapshot=callerAction("snapshot",protocol);
+const framing=callerAction("framing",protocol);
+const confirm=callerAction("confirm",protocol);
+const pause=callerAction("pause",protocol);
+const runTurn=callerAction("turn",{brief:"string"});
+const verify=callerAction("final-receipt",{channel:"string"});
+const initial={
     protocol: "",
     brief: "",
     channel: "",
@@ -19,7 +21,9 @@ export default program({
     valid: false,
     done: false,
     ok: false,
-  },
+  };
+export default program({
+  name:"research",initial,
   reducers: [
     reduce("program.started", (_, event) => ({ protocol: event.subject })),
     reduce("snapshot.done", (_, event) => ({ outcome: event.outcome, brief: event.brief })),
@@ -28,87 +32,23 @@ export default program({
     reduce(turn, (_, event) => ({ done: event.done, channel: event.channel })),
     reduce(finalReceipt, (_, event) => ({ ok: event.ok })),
   ],
-  rules: [
-    {
-      id: "inspect",
-      when: "program.started",
-      reads: ["protocol"],
-      requests: ["snapshot"],
-      intent: snapshot,
-    },
-    {
-      id: "route-snapshot",
-      when: "snapshot.done",
-      reads: ["protocol", "brief"],
-      requests: ["framing", "turn", "pause"],
-      stops: ["failure"],
-      intent: {
-        kind: "match",
-        branches: [
-          { guard: expr.eq(expr.event("outcome"), expr.lit("refused")), intent: failed },
-          {
-            guard: expr.eq(expr.event("outcome"), expr.lit("framing")),
-            intent: { kind: "request", action: "framing", reads: { protocol: "protocol" } },
-          },
-          {
-            guard: expr.eq(expr.event("outcome"), expr.lit("wake")),
-            intent: { kind: "request", action: "turn", reads: { brief: "brief" } },
-          },
-          { intent: { kind: "request", action: "pause", reads: { protocol: "protocol" } } },
-        ],
-      },
-    },
-    {
-      id: "after-framing",
-      when: "framing.done",
-      reads: ["approved", "protocol"],
-      requests: ["confirm"],
-      stops: ["failure"],
-      intent: {
-        kind: "choose",
-        field: "approved",
-        yes: { kind: "request", action: "confirm", reads: { protocol: "protocol" } },
-        no: failed,
-      },
-    },
-    {
-      id: "after-confirm",
-      when: "confirm.done",
-      reads: ["valid", "protocol"],
-      requests: ["snapshot"],
-      stops: ["failure"],
-      intent: { kind: "choose", field: "valid", yes: snapshot, no: failed },
-    },
-    {
-      id: "after-pause",
-      when: "pause.done",
-      reads: ["protocol"],
-      requests: ["snapshot"],
-      stops: ["failure"],
-      intent: {
-        kind: "match",
-        branches: [
-          { guard: expr.eq(expr.event("resume"), expr.lit(true)), intent: snapshot },
-          { intent: failed },
-        ],
-      },
-    },
-    {
-      id: "after-turn",
-      when: turn.name,
-      reads: ["channel", "protocol"],
-      requests: ["final-receipt", "snapshot"],
-      intent: {
-        kind: "match",
-        branches: [
-          {
-            guard: expr.eq(expr.event("done"), expr.lit(true)),
-            intent: { kind: "request", action: "final-receipt", reads: { channel: "channel" } },
-          },
-          { intent: snapshot },
-        ],
-      },
-    },
+  rules:[
+    on<unknown,typeof initial>({id:"inspect",when:"program.started",reads:["protocol"],requests:[snapshot]},(_,ctx)=>snapshot({protocol:ctx.state.protocol})),
+    on<{outcome:string},typeof initial>({id:"route-snapshot",when:"snapshot.done",reads:["protocol","brief"],requests:[framing,runTurn,pause],stops:["failure"]},
+      (event,ctx)=>{
+        if(event.outcome==="refused")return stop("failure");
+        if(event.outcome==="framing")return framing({protocol:ctx.state.protocol});
+        if(event.outcome==="wake")return runTurn({brief:ctx.state.brief});
+        return pause({protocol:ctx.state.protocol});
+      }),
+    on<unknown,typeof initial>({id:"after-framing",when:"framing.done",reads:["approved","protocol"],requests:[confirm],stops:["failure"]},
+      (_,ctx)=>ctx.state.approved?confirm({protocol:ctx.state.protocol}):stop("failure")),
+    on<unknown,typeof initial>({id:"after-confirm",when:"confirm.done",reads:["valid","protocol"],requests:[snapshot],stops:["failure"]},
+      (_,ctx)=>ctx.state.valid?snapshot({protocol:ctx.state.protocol}):stop("failure")),
+    on<{resume:boolean},typeof initial>({id:"after-pause",when:"pause.done",reads:["protocol"],requests:[snapshot],stops:["failure"]},
+      (event,ctx)=>event.resume?snapshot({protocol:ctx.state.protocol}):stop("failure")),
+    on<{done:boolean;channel:string},typeof initial>({id:"after-turn",when:turn,reads:["channel","protocol"],requests:[verify,snapshot]},
+      (event,ctx)=>event.done?verify({channel:ctx.state.channel}):snapshot({protocol:ctx.state.protocol})),
     on({ when: finalReceipt, stops: ["success", "failure"] }, event =>
       event.ok ? stop("success") : stop("failure"),
     ),

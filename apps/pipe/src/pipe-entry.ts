@@ -9,7 +9,7 @@ import { runCheckRecorder } from "./check/check-recorder.adapter.ts";
 import { startCheckOnAgentChange } from "./check/check-trigger.adapter.ts";
 import { pipeBindings } from "./composition/pipe-bindings.ts";
 import { pipeEscape, pipeHost } from "./composition/platform.ts";
-import { runStdio } from "./drivers/program-stdio.adapter.ts";
+import { runStdio, runStdioOwner } from "./drivers/program-stdio.adapter.ts";
 import {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
@@ -107,6 +107,9 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
   sayStarterMismatch(args);
   if (args[0] === "--subscribe") {
     return await subscribe(args);
+  }
+  if (args[0] === "--program-stdio-owner") {
+    return await runStdioOwner(args.slice(1));
   }
   if (args[0] === "--program-stdio") {
     return await runStdio(args.slice(1));

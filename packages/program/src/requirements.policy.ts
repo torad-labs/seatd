@@ -1,6 +1,11 @@
+import { isControlKind } from "@seatd/protocol/pipe-actions";
 import type { CheckObjective, Criterion, Duty, EvidencePort } from "./program.types.ts";
 
 const identifier = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
+
+function reservedAction(name: string): boolean {
+  return name === "program.cancel" || isControlKind(name);
+}
 
 function named(value: unknown): value is string {
   return typeof value === "string" && identifier.test(value);
@@ -34,10 +39,8 @@ function dependencies(values: readonly string[], known: Set<string>): string[] {
 }
 
 function eligible(port: EvidencePort, done: ReadonlySet<string>): boolean {
-  return (
-    port.after.every((key) => done.has(key)) &&
-    (port.anyOf === undefined || port.anyOf.some((key) => done.has(key)))
-  );
+  // The port has its own producer. anyOf can cover it instead, never gate it.
+  return port.after.every((key) => done.has(key));
 }
 
 function evidence(ports: readonly EvidencePort[]): EvidencePort[] {
@@ -156,4 +159,4 @@ function choose(duties: readonly Duty[], done: ReadonlySet<string>): Duty | unde
   return selected;
 }
 
-export { certify, choose, eligible, evidence, named, ordered };
+export { certify, choose, eligible, evidence, named, ordered, reservedAction };

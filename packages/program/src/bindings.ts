@@ -44,10 +44,10 @@ type Input<S extends Shape> = {
         ? boolean
         : unknown;
 };
-interface Action<T = never> {
+interface Action<T = never, Owner extends string | undefined = string> {
   (input: T, options?: RequestOptions): RequestIntent;
   readonly key: string;
-  readonly owner: string;
+  readonly owner: Owner;
   readonly input: Shape;
 }
 type Actions<A extends Operations> = {
@@ -279,5 +279,5 @@ const cap: {
   stream: typeof stream;
 } = { program: executable, endpoint, service, stream };
 
-export type { Action, Binding, EventRef, Operations, Port };
+export type { Action, Binding, EventRef, Input, Operations, Port };
 export { cap, eventName, port };

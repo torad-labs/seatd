@@ -13,7 +13,7 @@ const CLEANUP_MS = 5000;
 
 function makeCampaign(): LessonPlan {
   const worldEndpoint = {
-    template: { id: "bench", cwd: "/", workspace: "shared" as const, argv: ["bun", "world.ts", "--lesson"], io: "jsonl" as const, adapter: "jsonl" },
+    template: { id: "bench", cwd: "/", workspace: "shared" as const, argv: ["bun", "world.ts"], io: "jsonl" as const, adapter: "jsonl" },
     catalog: { adapter: "seatd:jsonl", revision: "1" },
     actions: ["reset", "step"],
     cleanupMs: CLEANUP_MS,

@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { cap, type EndpointCapability, type StreamCapability } from "@seatd/program/capabilities";
-import { on, program } from "@seatd/program/program";
-import { compileProgram, type EvidencePort } from "@seatd/program/reactions";
+import { cap } from "@seatd/program/capabilities";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { WAIT_FOR_CAPABILITY } from "@seatd/protocol/verb-channels";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
@@ -9,89 +7,8 @@ import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "./_daemon-stand-in.ts";
-import { launch } from "./program.service.ts";
+import { admit, combined, first, run, second, timeoutMs } from "./_stream-fixture.ts";
 import { pollDaemonStreamBatch, type StreamPollBatch } from "./stream-observer.adapter.ts";
-
-const readOutcome = "Read";
-const run = "inspection";
-const timeoutMs = 10_000;
-const first = cap.stream("primary", { source: "channels", events: ["ready"] });
-const second = cap.stream("secondary", { source: "channels", events: ["finished"] });
-
-const combined = cap.stream("combined", { source: "channels", events: ["ready", "finished"] });
-
-function streamInputs(
-  tool: EndpointCapability,
-  isMixed: boolean,
-): {
-  caps: (EndpointCapability | StreamCapability)[];
-  requires: EvidencePort[];
-} {
-  if (isMixed) {
-    return {
-      caps: [tool, combined],
-      requires: [
-        { id: "last", event: "finished", producer: combined.source, generation: 1, after: [] },
-        { id: "first", event: "ready", producer: combined.id, generation: 1, after: [] },
-      ],
-    };
-  }
-  return {
-    caps: [tool, first, second],
-    requires: [first.id, second.id].map((producer, index) => ({
-      id: `slot${index}`,
-      producer,
-      generation: 1,
-      after: [],
-    })),
-  };
-}
-
-function admit(store: WorkflowStore, isMixed = false): void {
-  const tool = cap.endpoint("checker", {
-    kind: "pipe-tool",
-    mode: "exclusive",
-    endpoint: {
-      template: {
-        id: "checker",
-        cwd: "/tmp",
-        workspace: "isolated",
-        argv: ["check"],
-        adapter: "jsonl",
-        io: "jsonl",
-      },
-      actions: ["read"],
-      cleanupMs: timeoutMs,
-      catalog: { adapter: "seatd:jsonl", revision: "1" },
-    },
-  });
-  const { caps, requires } = streamInputs(tool, isMixed);
-  const plan = compileProgram(
-    program({
-      name: run,
-      caps,
-      initial: {},
-      reducers: [],
-      rules: [
-        on({ id: "check", when: "program.started" }, ({ request }) => request("checker.read", {})),
-        on({ id: "done", when: readOutcome }, ({ stop }) => stop("success")),
-      ],
-    }),
-    {
-      caps,
-      requires,
-      timeoutMs,
-      action: "checker.read",
-      contract: {
-        scope: "observations",
-        proof: "Read",
-        limit: 1,
-        effects: { "checker.read": { input: {}, outcomes: { [readOutcome]: {} } } },
-      },
-    },
-  );
-  reactions(store).admit({ ...launch({ plan, run, input: "sample" }, "reader"), version: 2 }, Date.now());
-}
 
 test(
   "stream names select their own channels; a shared transport cannot consume another port",
@@ -199,15 +116,15 @@ test(
     }
     using db = new WorkflowStore(path);
     const store = new Endpoints(db);
-    expect(reactions(db).read(run).cut.frontier?.mailbox).toMatchObject([
-      {
-        fact: {
-          producer: second.id,
-          isPositive: false,
-          reference: expect.stringContaining("delivery uncertain"),
-        },
-      },
-    ]);
+    expect(reactions(db).read(run).cut).toMatchObject({
+      phase: "closed",
+      invalidated: "withdrawn",
+      frontier: { mailbox: [], consumed: [] },
+    });
+    expect(reactions(db).history(run).entries.at(-1)?.input).toMatchObject({
+      kind: "invalidate",
+      gap: expect.stringContaining("delivery uncertain"),
+    });
     expect(store.readStreamCursor(run, second.id)?.cursor).toBe(1);
     const next = await pollDaemonStreamBatch(root.path, { ...options, store });
     expect(next.observations).toMatchObject([{ kind: "event", eventKind: "finished", cursor: 2 }]);
@@ -253,4 +170,53 @@ test("two channels on one binding fill only matching ports and repeated kinds do
     ["first", combined.id, 1],
     ["last", combined.source, 1],
   ]);
+});
+
+test("a ready alternate in the accepted prefix survives a gap on the other channel", async () => {
+  using root = replayDirectory();
+  using _edge = standIn(root.path, [WAIT_FOR_CAPABILITY], {
+    undefined: ({ channel }: JsonObject) => {
+      if (typeof channel !== "string") {
+        throw new Error("Expected a channel");
+      }
+      return { ok: true, result: { channel, signaled: channel === "ready" } };
+    },
+  });
+  using db = new WorkflowStore(":memory:");
+  admit(db, true, true);
+  const store = new Endpoints(db);
+  const journal = reactions(db);
+  const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
+  const batch = await pollDaemonStreamBatch(root.path, {
+    run,
+    capability: combined,
+    store,
+    limit,
+    shouldAutoSaveCursor: false,
+  });
+  expect(batch.observations).toMatchObject([{ kind: "event", eventKind: "ready" }]);
+  const gap = {
+    kind: "gap",
+    reason: "lost",
+    capId: combined.id,
+    source: combined.source,
+    eventKind: "finished",
+    fromCursor: 1,
+    toCursor: 2,
+  } as const;
+  expect(
+    store.commitStreamBatch(run, {
+      journal,
+      observations: [...batch.observations, gap],
+      subject: "sample",
+      at: Date.now(),
+    }),
+  ).toBe(1);
+  const { cut, revision } = journal.read(run);
+  expect(cut.invalidated).toBeUndefined();
+  expect(cut.frontier?.consumed).toEqual([]);
+  expect(journal.commit(run, revision, { at: Date.now(), input: { kind: "reduce" } })).toMatchObject({
+    phase: "pending",
+    frontier: { consumed: [{ fact: { id: "first" } }] },
+  });
 });

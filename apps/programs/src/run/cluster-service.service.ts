@@ -64,8 +64,8 @@ async function openServiceCap(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
   client: ServiceCapability,
-  deadline: number,
-): Promise<{ readonly live: CapabilityLive }> {
+  { deadline, resume }: { deadline: number; resume?: string },
+): Promise<{ readonly live: Extract<CapabilityLive, { kind: "service" }> }> {
   const cap = provider(client);
   if (cap.endpoint === undefined) {
     throw new Error(`Shared service ${cap.id} requires a bound endpoint`);
@@ -76,6 +76,7 @@ async function openServiceCap(
   await withServiceGate(gate, () => availableProvider(ctx, cap, { deadline, digest: expectedDigest }));
   const ticketLive = await ctx.servicePool.acquire(keyForClient, cap, {
     signal: ctx.signal,
+    ...(resume !== undefined && { resume }),
     deadline,
   });
   const saved = await withServiceGate(gate, async () => {
@@ -150,6 +151,7 @@ async function serviceCheckerFor(
   const current = (): Binding | undefined => {
     if (
       !ctx.signal.aborted &&
+      ctx.rows.readServiceEndpoint(cap.id)?.key === saved.key &&
       ctx.servicePool.isTicketActive(cap.id, clientKey(row, client), capLive.ticketId)
     ) {
       return endpointLive.binding;

@@ -66,3 +66,23 @@ test("unknown events, proof events, false receipt claims and unbound payloads ca
     "Denied: missing resolution",
   );
 });
+
+test("a forbidden primary success may be replaced by a reachable archive success", () => {
+  const fallback: Source = {
+    ...source,
+    effects: { ...source.effects, archive: { input: {}, outcomes: { [recorded]: {} } } },
+    rules: [
+      ...source.rules.filter((rule) => rule.when !== denied),
+      { id: "archive", when: denied, intent: { kind: "request", action: "archive", reads: {} } },
+      { id: "recorded", when: recorded, intent: { kind: "stop", disposition: "success" } },
+    ],
+  };
+  const plan = compile("program", fallback);
+  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+  expect(plan.bank[published]?.intent).toMatchObject({ disposition: "success" });
+  expect(plan.bank[recorded]?.intent).toMatchObject({ disposition: "success" });
+  expect(() => compile("program", source)).toThrow("UNREACHABLE_PROOF");
+  expect(() =>
+    compile("program", { ...fallback, requiredReceipts: [{ action: "publish", outcome: published }] }),
+  ).toThrow("MISSING_RECEIPT");
+});

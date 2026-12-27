@@ -1,16 +1,18 @@
 import { routeAction } from "@seatd/program/authority";
-import type {
-  Binding,
-  Choice,
-  CleanupIntent,
-  Controller,
-  ControllerIntent,
-  Effect,
-  Exit,
-  Expr,
-  Reducer,
-  Route,
-  Shape,
+import {
+  type Binding,
+  type Choice,
+  type CleanupIntent,
+  type Controller,
+  type ControllerIntent,
+  type Effect,
+  type Exit,
+  type Expr,
+  type Port,
+  port,
+  type Reducer,
+  type Route,
+  type Shape,
 } from "@seatd/program/program";
 import { sameShape } from "@seatd/program/schema-match";
 
@@ -20,14 +22,23 @@ interface Rule extends Controller {
   readonly ports?: Readonly<Record<string, Shape>>;
 }
 
+function outcome(operation: NonNullable<Handle["operations"][string]>): Port {
+  const outcomes = new Map<string, Shape>(Object.entries(operation.outcomes));
+  const key = operation.success ?? outcomes.keys().next().value;
+  if (key === undefined || key.length === 0 || !outcomes.has(key)) {
+    throw new Error("World operation requires a declared success outcome");
+  }
+  return port(key, outcomes.get(key));
+}
+
 function compatible(source: Effect, target: Effect): boolean {
   const entries = Object.entries(source.outcomes);
   return (
     sameShape(source.input, target.input) &&
     entries.length === Object.keys(target.outcomes).length &&
     entries.every(([key, shape]) => {
-      const outcome = target.outcomes[key];
-      return outcome !== undefined && sameShape(shape, outcome);
+      const targetShape = target.outcomes[key];
+      return targetShape !== undefined && sameShape(shape, targetShape);
     })
   );
 }
@@ -52,6 +63,7 @@ function substitution(production: readonly Handle[], world: Handle): Route[] {
 interface Scope {
   readonly routes: readonly Route[];
   readonly participantRoutes?: readonly Route[];
+  readonly refusals?: ReadonlyMap<string, string>;
   readonly allowed: ReadonlyMap<string, string>;
   readonly locals: ReadonlyMap<string, string>;
   readonly sealed: ReadonlySet<string>;
@@ -65,10 +77,10 @@ interface Scope {
 
 function resolve(action: string, scope: Scope): { action: string; cap: string } {
   const proposed = routeAction({ action, routes: scope.participantRoutes ?? [], timeoutMs: 1 }, action);
-  if (proposed === undefined) {
+  if (proposed === undefined && scope.refusals?.has(action) !== true) {
     throw new Error(`Forbidden participant action: ${action}`);
   }
-  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed);
+  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed ?? action);
   if (target !== undefined && target.length > 0) {
     const cap = scope.allowed.get(target);
     if (cap !== undefined && cap.length > 0) {
@@ -118,11 +130,11 @@ function bindExit(exit: Exit, scope: Scope): Exit {
   if (scope.sealed.has(exit.port) || exit.port === scope.fence?.advanced) {
     throw new Error(`Participant cannot produce sealed port: ${exit.port}`);
   }
-  const port = scope.locals.get(exit.port) ?? exit.port;
+  const localPort = scope.locals.get(exit.port) ?? exit.port;
   if (exit.kind === "awakeable") {
-    return { ...exit, ...cleanup, port, onExpire: bindExit(exit.onExpire, scope) };
+    return { ...exit, ...cleanup, port: localPort, onExpire: bindExit(exit.onExpire, scope) };
   }
-  return { ...exit, ...cleanup, port };
+  return { ...exit, ...cleanup, port: localPort };
 }
 
 function bindBranch(intent: Choice | Exit, scope: Scope): Choice | Exit {
@@ -203,4 +215,4 @@ function activeBindings(caps: readonly Binding[], rules: readonly (Rule | Reduce
 }
 
 export type { Handle, Rule, Scope };
-export { activeBindings, bindRule, compatible, requested, resolve, substitution };
+export { activeBindings, bindRule, compatible, outcome, requested, resolve, substitution };

@@ -1,4 +1,4 @@
-import { type Controller, program, reduce, type RequestIntent, type StopIntent } from "@seatd/program";
+import { callerAction, on, program, reduce } from "@seatd/program";
 import { compileProgram } from "@seatd/program/reactions";
 
 // The host owns Git and the checked tree. Only requests and receipts cross this boundary.
@@ -38,9 +38,13 @@ export function campaignPlan(mode: "branch" | "pr") {
 
   // The installer embeds these declarations as JSON and regenerates them on rollback.
   // Keep the caller's unqualified stage names and the serialized field order.
-  const check: RequestIntent = { kind: "request", action: "check", reads: checkedReads };
-  const failed: StopIntent = { kind: "stop", disposition: "failure" };
-  const afterPublish: Controller[] = pr ? [{ id: "start-check", when: "stage.publish", intent: check }] : [];
+  const build = callerAction("build",effects.build.input);
+  const review = callerAction("review",effects.review.input);
+  const check = callerAction("check",effects.check.input).from(checkedReads);
+  const land = callerAction("land",effects.land.input);
+  const next = effects.publish
+    ? callerAction("publish",effects.publish.input).from({commitSha:"commitSha",treeSha:"treeSha",reviewer:"reviewer"})
+    : check;
 
   const source = program({
     name: "campaign-" + mode,
@@ -59,44 +63,12 @@ export function campaignPlan(mode: "branch" | "pr") {
       reduce({ id: "save-land", when: "stage.land" }, { ...checkedReads, delivery: "delivery" }),
     ],
     rules: [
-      {
-        id: "start-build",
-        when: "program.started",
-        intent: { kind: "request", action: "build", reads: { subject: "subject" } },
-      },
-      {
-        id: "start-review",
-        when: "stage.build",
-        intent: { kind: "request", action: "review", reads: { ...checkedReads, builder: "builder", card: "card" } },
-      },
-      {
-        id: "after-review",
-        when: "stage.review",
-        intent: {
-          kind: "choose",
-          field: "approved",
-          yes: pr
-            ? {
-                kind: "request",
-                action: "publish",
-                reads: { commitSha: "commitSha", treeSha: "treeSha", reviewer: "reviewer" },
-              }
-            : check,
-          no: failed,
-        },
-      },
-      ...afterPublish,
-      {
-        id: "after-check",
-        when: "stage.check",
-        intent: {
-          kind: "choose",
-          field: "passed",
-          yes: { kind: "request", action: "land", reads: checkedReads },
-          no: failed,
-        },
-      },
-      { id: "finish", when: "stage.land", intent: { kind: "stop", disposition: "success" } },
+      on({id:"start-build",when:"program.started"},()=>build.from({subject:"subject"})),
+      on({id:"start-review",when:"stage.build"},()=>review.from({...checkedReads,builder:"builder",card:"card"})),
+      on({id:"after-review",when:"stage.review"},({choose,stop})=>choose("approved",{yes:next,no:stop("failure")})),
+      ...(pr?[on({id:"start-check",when:"stage.publish"},()=>check)]:[]),
+      on({id:"after-check",when:"stage.check"},({choose,stop})=>choose("passed",{yes:land.from(checkedReads),no:stop("failure")})),
+      on({id:"finish",when:"stage.land"},({stop})=>stop("success")),
     ],
   });
   return compileProgram(source, {

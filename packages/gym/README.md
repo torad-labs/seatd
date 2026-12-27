@@ -80,12 +80,19 @@ Every interactive reset must declare `goalAlreadyMet: "boolean"` on its success
 outcome and report the state **after** injection. Each successful apply must
 advance the observation version within that same epoch.
 The episode requires false before handing the observation to the participant.
-The same checks apply to bounded participants that use the world's `apply`.
-Interactive lessons require the reset flag and return the epoch and a new
-observation version on both `advanced` and `closed`. A service call consumes
-a request, not an interaction turn. The generated request limit includes
-service call sites per turn; explicit participant limits still apply.
-Participant redirects and vetoes are resolved before local substitution;
-a forbidden operation is never dispatched to its local equivalent.
+For a wrapped participant, set `mode: "interactive"` alongside `limits` to
+use these checks. Limits alone leave an ordinary action named `apply` alone.
+A service may return only the move: the world request uses the pinned epoch
+and version. If a reply echoes either field, both must match. Interactive
+lessons and `interactive(recipe)` require the reset flag and return the epoch
+and a new observation version on both `advanced` and `closed`.
+
+Builder, service and auxiliary world calls consume requests, not turns.
+The generated allowance includes those call sites and treats the first and
+subsequent turn handlers as alternatives. A program still has at most 64
+requests, including reset and grade; smaller participant limits still apply.
+A contracted veto is carried onto the replacement action: the runtime
+returns the declared refusal event without dispatching it. A veto without
+a refusal or an incompatible fixture remains an expansion error.
 For a native or wrapped task, the independent grade can also declare this
 field on its verified port. A solved baseline cannot certify a positive grade.

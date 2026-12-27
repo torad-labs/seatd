@@ -83,7 +83,7 @@ const CLOSEOUT_OBJECTIVE: CheckObjective = {
 };
 
 test(
-  "the research example compiles to unified v2, revises after findings and rejection, and replays cleanly",
+  "the research example compiles, revises after findings and rejection, and replays cleanly",
   async () => {
     const plan = await buildProgram(`${EXAMPLES}/research.ts`, RESEARCH_OBJECTIVE);
     expect(plan).toMatchObject({ version: 2, name: "research" });
@@ -115,7 +115,7 @@ test(
 );
 
 test(
-  "the closeout example compiles to unified v2 and handles open questions, no questions, and failed receipts",
+  "the closeout example compiles and handles open questions, no questions, and failed receipts",
   async () => {
     const plan = await buildProgram(`${EXAMPLES}/closeout.ts`, CLOSEOUT_OBJECTIVE);
     expect(plan).toMatchObject({ version: 2, name: "closeout" });

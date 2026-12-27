@@ -14,8 +14,6 @@ interface Result {
   readonly fields: Readonly<Record<string, string | boolean>>;
 }
 
-const isLesson=Bun.argv.includes("--lesson");
-
 class Lamp {
   private lit = false;
   private revision = 0;
@@ -30,7 +28,7 @@ class Lamp {
     this.lit = trial.seed === "on";
     this.epoch = crypto.randomUUID();
     this.revision = 0;
-    return { outcome: "ready", fields: { ...(isLesson && {goalAlreadyMet:false}),epoch: this.epoch, observationVersion: String(this.revision) } };
+    return { outcome: "ready", fields: { goalAlreadyMet:false,epoch: this.epoch, observationVersion: String(this.revision) } };
   }
 
   private toggle(): Result {
@@ -38,12 +36,12 @@ class Lamp {
     this.revision += 1;
     const observationVersion = String(this.revision);
     if (this.revision < this.limit) {
-      return { outcome: "advanced", fields: { ...(isLesson && {epoch:this.epoch}),observationVersion } };
+      return { outcome: "advanced", fields: { epoch:this.epoch,observationVersion } };
     }
     const evidence = JSON.stringify({ subject: this.subject, lit: this.lit });
     const {epoch}=this;
     this.epoch = "";
-    return { outcome: "closed", fields: { ...(isLesson && {epoch}), observationVersion, evidence, end: "terminated" } };
+    return { outcome: "closed", fields: { epoch, observationVersion, evidence, end: "terminated" } };
   }
 
   apply(action: string, { subject, arguments: args }: Payload): Result {
@@ -62,7 +60,8 @@ class Lamp {
       while (result.outcome === "advanced") {
         result = this.toggle();
       }
-      return result;
+      const {epoch: _epoch, ...fields}=result.fields;
+      return {outcome:result.outcome,fields};
     }
     if (
       action !== "step" ||

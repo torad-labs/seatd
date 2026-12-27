@@ -26,7 +26,7 @@ import {
   record,
   validatePatch,
 } from "./program-checks.policy.ts";
-import { acknowledgement, destinations } from "./proof-events.policy.ts";
+import { acknowledgement, enqueueDestinations, isSuccessfulStop } from "./proof-events.policy.ts";
 import {
   checkEmitAcyclicity,
   collectActions,
@@ -65,23 +65,36 @@ interface Indexes {
   readonly specs: readonly SpecMonitor[];
 }
 
-function enqueueDestinations(
-  exits: readonly Exit[],
-  spec: Contract,
-  options: { readonly depth: number; readonly queue: { event: string; depth: number }[] },
-): void {
-  for (const next of destinations(exits, spec)) {
-    const isMicrostep = exits.some((exit) => exit.kind === "emit" && exit.port === next);
-    if (isMicrostep || options.depth < spec.limit) {
-      let nextDepth = options.depth + 1;
-      if (isMicrostep) {
-        nextDepth = options.depth;
-      }
-      options.queue.push({ event: next, depth: nextDepth });
+interface Position {
+  event: string;
+  depth: number;
+}
+
+// Delivery and expiry do not issue work. Charge the action on the expiry route, if any.
+function followExit(exit: Exit, spec: Contract, position: Position, queue: Position[]): void {
+  let next = position;
+  if (exit.kind === "request" || exit.kind === "attach") {
+    if (position.depth >= spec.limit) {
+      return;
     }
+    next = { ...position, depth: position.depth + 1 };
+  }
+  const continuation = enqueueDestinations(queue, next, exit, spec);
+  if (continuation) {
+    followExit(continuation, spec, next, queue);
   }
 }
 
+function resolvedExits(
+  index: Omit<Indexes, "actions" | "specs">,
+  event: string,
+): ReturnType<typeof possibleFromIntent> {
+  const rule = index.controllers[event];
+  if (!rule) {
+    throw new Error(`Missing resolution for ${event}`);
+  }
+  return possibleFromIntent(rule.intent, index.reducers[event], rule.id);
+}
 function progress(
   index: Omit<Indexes, "actions" | "specs">,
   spec: Contract,
@@ -94,21 +107,14 @@ function progress(
   for (const { event, depth } of queue) {
     if (depth < (reached.get(event) ?? Number.POSITIVE_INFINITY)) {
       reached.set(event, depth);
-      const rule = index.controllers[event];
-      if (!rule) {
-        throw new Error(`Missing resolution for ${event}`);
-      }
-      const exits = possibleFromIntent(rule.intent, index.reducers[event], rule.id);
+      const exits = resolvedExits(index, event);
       collectActions(exits, actions);
-      if (
-        exits.some(
-          (exit) =>
-            exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
-        )
-      ) {
+      if (exits.some(isSuccessfulStop)) {
         pendingProofs.delete(event);
       }
-      enqueueDestinations(exits, spec, { depth, queue });
+      for (const exit of exits) {
+        followExit(exit, spec, { event, depth }, queue);
+      }
     }
   }
   if (pendingProofs.size > 0) {
@@ -116,10 +122,9 @@ function progress(
       `${index.source.name} → program.started: proof unreachable within budget: ${[...pendingProofs].join(", ")}`,
     );
   }
-  for (const event of Object.keys(index.controllers)) {
-    if (!reached.has(event)) {
-      throw new Error(`${event}: unreachable subscription`);
-    }
+  const missing = Object.keys(index.controllers).find((event) => !reached.has(event));
+  if (missing !== undefined) {
+    throw new Error(`${missing}: unreachable subscription`);
   }
   return actions;
 }

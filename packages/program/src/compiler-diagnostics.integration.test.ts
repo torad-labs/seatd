@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { withTree } from "./_compiler-tree.ts";
 import { buildProgram, buildSource } from "./compiler.adapter.ts";
 import { evalExpr } from "./expr-eval.policy.ts";
 import { advanceMonitors, initialMonitors } from "./monitor-runtime.policy.ts";
@@ -9,24 +10,8 @@ const sourceLocation = /example\.ts:\d+:\d+:/u;
 const hotTrap = /HOT_TRAP: fresh: .*Busy/u;
 const unsealedCut = /UNSEALED_CUT: program.started → Ready/u;
 const changedOutcome = /Rejected|changed/u;
-async function fixture<T>(source: string, run: (path: string) => Promise<T>): Promise<T> {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/program-proof.XXXXXXXX"]);
-  if (!made.success) {
-    throw new Error(made.stderr.toString());
-  }
-  const directory = made.stdout.toString().trim();
-  const path = `${directory}/example.ts`;
-  await using _fixture = {
-    async [Symbol.asyncDispose](): Promise<void> {
-      await Bun.file(path).delete();
-      const removed = Bun.spawnSync(["rmdir", directory]);
-      if (!removed.success) {
-        throw new Error(removed.stderr.toString());
-      }
-    },
-  };
-  await Bun.write(path, source);
-  return await run(path);
+function fixture<T>(source: string, run: (path: string) => Promise<T>): Promise<T> {
+  return withTree({ "example.ts": source }, (dir) => run(`${dir}/example.ts`));
 }
 const rejectedLabel = "failure";
 const rejectedExit = `stop("${rejectedLabel}")`;
@@ -319,4 +304,32 @@ export default program({name:"fresh",initial:{message:"",total:0,valid:false},ef
     false,
   );
   expect(evalExpr(computed(compute.valid), { ...scope, event: { start, finish: start } })).toBe(true);
+});
+
+test("missing operands cannot pass a numeric guard or silently add zero", async () => {
+  const plan = await build(`import {on,reduce,program,stop} from "@seatd/program";
+export default program({name:"results",initial:{low:false,total:0},effects:{
+  inspect:{input:{},outcomes:{reported:{errors:{kind:"nullable",of:"number"},scores:{kind:"array",element:"number",maxLength:8}}}}
+},rules:[
+  on({id:"open",when:"program.started"},({request})=>request("inspect",{})),
+  reduce("reported",(s,e)=>({low:e.scores[0]<50,total:s.total+e.errors})),
+  on({when:"reported",stops:["success","failure"]},r=>r.errors<=0?stop("success"):stop("failure"))
+]});`);
+  const patch = plan.reducers?.reported?.compute;
+  const intent = plan.bank.reported?.intent;
+  if (typeof intent === "string" || intent?.kind !== "match") {
+    throw new Error("Expected result guard");
+  }
+  const guard = computed(intent.branches[0]?.guard);
+  const state = { total: 7 };
+  for (const event of [{ scores: [] }, { scores: [], errors: null }]) {
+    const scope = { event, state };
+    expect(evalExpr(guard, scope)).toBe(false);
+    expect(evalExpr(computed(patch?.low), scope)).toBe(false);
+    expect(() => evalExpr(computed(patch?.total), scope)).toThrow("present operands");
+  }
+  const zero = { event: { errors: 0, scores: [0] }, state };
+  expect(evalExpr(guard, zero)).toBe(true);
+  expect(evalExpr(computed(patch?.low), zero)).toBe(true);
+  expect(evalExpr(computed(patch?.total), zero)).toBe(state.total);
 });

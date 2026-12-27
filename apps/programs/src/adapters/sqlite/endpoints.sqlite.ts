@@ -6,12 +6,11 @@ import type {
   ChannelRead,
   StreamCursorRecord,
   StreamCursorStore,
-  StreamObservation,
 } from "../../run/stream-observer.adapter.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { SCHEMA } from "./endpoint-schema.sqlite.ts";
 import type { reactions } from "./reactions.sqlite.ts";
-import { captureStreamObservations } from "./stream-capture.sqlite.ts";
+import { commitStreamBatch, pendingChannelReads, type StreamBatch } from "./stream-capture.sqlite.ts";
 import { readCursor, writeCursor } from "./stream-cursor.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 import {
@@ -156,11 +155,7 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
   }
 
   pendingChannelReads(run: string, capId: string): readonly ChannelRead[] {
-    return this.db
-      .query<ChannelRead, [string, string]>(
-        "SELECT id, channel, cursor FROM endpoint_channel_reads WHERE run=? AND cap_id=? ORDER BY cursor",
-      )
-      .all(run, capId);
+    return pendingChannelReads(this.db, { run, capId });
   }
 
   beginChannelRead({ run, capId, read }: { run: string; capId: string; read: ChannelRead }): void {
@@ -212,6 +207,14 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.db.run("DELETE FROM service_tickets WHERE service_id=? AND run=?", [serviceId, run]);
   }
 
+  serviceLaunch(run: string, operation: string): string | undefined {
+    return this.db
+      .query<{ launch: string }, [string, string]>(
+        "SELECT launch FROM service_dispatches WHERE run=? AND operation=?",
+      )
+      .get(run, operation)?.launch;
+  }
+
   readServiceEndpoint(
     serviceId: string,
   ): { readonly key: string; readonly live: Live; readonly endpointDigest?: string } | undefined {
@@ -247,50 +250,8 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     return resetWorkspaceLockRow(this.db, environmentId);
   }
 
-  commitStreamBatch(
-    run: string,
-    options: {
-      readonly observations: readonly StreamObservation[];
-      readonly cursorUpdate?: StreamCursorRecord;
-      readonly journal: Journal;
-      readonly subject: string;
-      readonly at: number;
-    },
-  ): number {
-    const { observations, cursorUpdate, journal, subject, at } = options;
-    if (observations.length === 0 && cursorUpdate === undefined) {
-      return 0;
-    }
-    let stored = 0;
-    this.db
-      .transaction(() => {
-        const firstRead = cursorUpdate?.channelReadIds?.[0];
-        if (
-          cursorUpdate &&
-          firstRead &&
-          this.pendingChannelReads(run, cursorUpdate.capId)[0]?.id !== firstRead
-        ) {
-          // A late batch cannot supersede a gap already committed by recovery.
-          return;
-        }
-        const captured = captureStreamObservations(run, { observations, journal, subject, at });
-        ({ stored } = captured);
-        if (cursorUpdate !== undefined && (observations.length === 0 || captured.acknowledged > 0)) {
-          let nextCursor = cursorUpdate.cursor;
-          if (captured.acknowledged < observations.length && captured.lastStoredCursor !== undefined) {
-            nextCursor = captured.lastStoredCursor;
-          }
-          writeCursor(this.db, {
-            ...cursorUpdate,
-            cursor: nextCursor,
-            ...(cursorUpdate.channelReadIds && {
-              channelReadIds: cursorUpdate.channelReadIds.slice(0, captured.acknowledged),
-            }),
-          });
-        }
-      })
-      .immediate();
-    return stored;
+  commitStreamBatch(run: string, options: StreamBatch): number {
+    return commitStreamBatch(this.db, run, options);
   }
 }
 

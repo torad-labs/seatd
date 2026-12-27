@@ -90,6 +90,12 @@ function bypassRule(
   }
   const event = lastProducer(producers, incoming, trace);
   if (event !== undefined) {
+    const next = trace[trace.lastIndexOf(event) + 1];
+    // The request was made. Its unsuccessful outcome is not the bypass:
+    // attribute accepting that outcome to the handler that chose success.
+    if (next !== undefined && spec.effects[receipt.action]?.outcomes[next] !== undefined) {
+      return bank.controllers[next]?.id;
+    }
     return bank.controllers[event]?.id;
   }
 }

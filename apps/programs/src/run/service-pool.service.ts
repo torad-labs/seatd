@@ -18,6 +18,12 @@ interface ServiceTicketStore {
   deleteServiceTicket(serviceId: string, run: string): void;
 }
 
+interface AdmissionOptions {
+  readonly resume?: string;
+  readonly signal: AbortSignal;
+  readonly deadline: number;
+}
+
 function waiterKey(serviceId: string, run: string): string {
   return JSON.stringify([serviceId, run]);
 }
@@ -50,11 +56,7 @@ class ServicePool {
     this.store = store;
   }
 
-  acquire(
-    run: string,
-    capability: ServiceCapability,
-    options: { readonly signal: AbortSignal; readonly deadline: number },
-  ): Promise<ServiceLive> {
+  acquire(run: string, capability: ServiceCapability, options: AdmissionOptions): Promise<ServiceLive> {
     const existing = this.store.listServiceTickets(capability.id);
     const mine = existing.find((entry) => entry.run === run && entry.state !== "released");
     if (options.signal.aborted || options.deadline <= Date.now()) {
@@ -63,14 +65,37 @@ class ServicePool {
       }
       return Promise.reject(options.signal.reason ?? new Error("Shared service admission deadline elapsed"));
     }
+    if (
+      mine &&
+      options.resume !== undefined &&
+      (mine.ticketId !== options.resume || mine.revision !== capability.revision)
+    ) {
+      return Promise.reject(new Error("Shared service ticket changed during reconnection"));
+    }
     if (mine?.state === "active") {
       return Promise.resolve(toServiceLive(capability, mine));
     }
 
+    return this.admit(run, capability, { existing, mine, options });
+  }
+
+  private admit(
+    run: string,
+    capability: ServiceCapability,
+    {
+      existing,
+      mine,
+      options,
+    }: {
+      existing: readonly ServiceTicketRecord[];
+      mine: ServiceTicketRecord | undefined;
+      options: AdmissionOptions;
+    },
+  ): Promise<ServiceLive> {
     const activeCount = existing.filter((entry) => entry.state === "active").length;
     const queuedCount = existing.filter((entry) => entry.state === "queued").length;
     const nextSeq = existing.reduce((max, entry) => Math.max(max, entry.seq), 0) + 1;
-    const ticketId = mine?.ticketId ?? crypto.randomUUID();
+    const ticketId = mine?.ticketId ?? options.resume ?? crypto.randomUUID();
 
     if (existing.some((ticket) => ticket.capacity !== null && ticket.capacity !== capability.capacity)) {
       return Promise.reject(new Error("Shared service capacity conflicts with existing tickets"));

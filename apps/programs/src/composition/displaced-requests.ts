@@ -1,5 +1,7 @@
+import type { Capability } from "@seatd/program/capabilities";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { interruptInvocation } from "../run/cluster-interrupt.service.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { resolveCapabilityAction } from "../run/cluster-order.policy.ts";
 import { clusterChecker } from "../run/cluster-runtime.service.ts";
@@ -27,20 +29,29 @@ async function reconcileDisplaced(ctx: SettlementContext, row: Lifetime): Promis
   }
   const { entries } = ctx.journal.history(run);
   let settled = Promise.resolve();
-  for (const dispatch of pendingDispatches(entries)) {
+  for (const { dispatch, isReplaced } of displaced(entries).values()) {
     settled = settled.then(() => {
       const request = entries[dispatch - 1]?.cut.request;
       if (!request) {
         throw new Error("Missing original dispatch");
       }
-      return reconcileRequest(ctx, row, { live, request, dispatch });
+      return reconcileRequest(ctx, row, { live, request, dispatch, isReplaced });
     });
   }
   await settled;
 }
 
 function pendingDispatches(entries: readonly Entry[]): Iterable<number> {
-  const pending = new Map<string, number>();
+  return Array.from(displaced(entries).values(), ({ dispatch }) => dispatch);
+}
+
+interface Displacement {
+  readonly dispatch: number;
+  readonly isReplaced: boolean;
+}
+
+function displaced(entries: readonly Entry[]): Map<string, Displacement> {
+  const pending = new Map<string, Displacement>();
   for (const entry of entries) {
     const { input } = entry;
     if (input.kind === "receipt" || input.kind === "lateReceipt") {
@@ -53,21 +64,41 @@ function pendingDispatches(entries: readonly Entry[]): Iterable<number> {
         !prior.request.attachment &&
         (entry.cut.phase !== "sent" || entry.cut.request?.operation !== prior.request.operation)
       ) {
-        pending.set(prior.request.operation, prior.cause);
+        // A turn in a different scope is not authority to interrupt the old
+        // operation. Only an actual replacement of its owning epoch is.
+        const isReplaced =
+          input.kind === "keyed" &&
+          prior.activeScopeId === input.scope &&
+          prior.keyedScopes?.[input.scope]?.activeKey !== input.key &&
+          entry.cut.keyedScopes?.[input.scope]?.activeKey === input.key;
+        pending.set(prior.request.operation, { dispatch: prior.cause, isReplaced });
       }
     }
   }
-  return pending.values();
+  return pending;
 }
 
-async function reconcileRequest(
+function isWithdrawing(row: Lifetime, request: Request, owner: Capability | undefined): boolean {
+  // A ticket is a revocable request, not an owned provider. Read the
+  // existing evidence without waiting for a result whose delivery is held
+  // open by this very connection. Retirement closes only this client.
+  const client = owner?.kind === "service" && row.capLives?.[owner.id];
+  return (
+    (client &&
+      client.kind === "service" &&
+      (request.ticket === undefined || request.ticket.id === client.ticketId)) ||
+    (row.ticket !== undefined && request.ticket?.id === row.ticket.id && row.plan.endpoint !== undefined)
+  );
+}
+
+async function displacedChecker(
   ctx: SettlementContext,
   row: Lifetime,
-  { live, request, dispatch }: { live: NonNullable<Lifetime["live"]>; request: Request; dispatch: number },
-): Promise<void> {
+  live: NonNullable<Lifetime["live"]>,
+  deadline: number,
+): Promise<Checker> {
   const { run, plan, key } = row;
   const { signal } = ctx.host;
-  const deadline = Date.now() + (plan.endpoint?.cleanupMs ?? cleanupBudgetFor(row));
   let checker: Checker;
   if (plan.endpoint) {
     checker = await checkerForSingle(ctx, { run, key, endpoint: plan.endpoint, deadline }, live, signal);
@@ -79,21 +110,42 @@ async function reconcileRequest(
       { deadlineOverride: deadline },
     );
   }
-  // A ticket is a revocable request, not an owned provider. Read the
-  // existing evidence without waiting for a result whose delivery is held
-  // open by this very connection. Retirement closes only this client.
+  return checker;
+}
+
+async function reconcileRequest(
+  ctx: SettlementContext,
+  row: Lifetime,
+  {
+    live,
+    request,
+    dispatch,
+    isReplaced,
+  }: Displacement & { live: NonNullable<Lifetime["live"]>; request: Request },
+): Promise<void> {
+  const { run, plan } = row;
+  const { signal } = ctx.host;
   const owner = resolveCapabilityAction(plan.caps ?? [], request.action)?.capability;
-  const client = owner?.kind === "service" && row.capLives?.[owner.id];
-  const withdrawing =
-    (client &&
-      client.kind === "service" &&
-      (request.ticket === undefined || request.ticket.id === client.ticketId)) ||
-    (row.ticket !== undefined && request.ticket?.id === row.ticket.id && plan.endpoint !== undefined);
+  // No read can prove the effect of an interrupted PTY write. Never synthesize
+  // evidence from a fresh screen; the superseded dispatch remains inspectable.
+  if (isReplaced && owner?.kind === "terminal") {
+    return;
+  }
+  const deadline = Date.now() + (plan.endpoint?.cleanupMs ?? cleanupBudgetFor(row));
+  const checker = await displacedChecker(ctx, row, live, deadline);
+  const withdrawing = isWithdrawing(row, request, owner);
   let mode: "recorded" | undefined;
-  if (withdrawing) {
+  if (withdrawing || isReplaced) {
     mode = "recorded";
   }
-  const receipt = await checker.lookup(request, mode);
+  let receipt = await checker.lookup(request, mode);
+  if (isReplaced && !withdrawing && !receipt) {
+    signal.throwIfAborted();
+    await interruptInvocation(ctx.root, row, request, { deadline, signal });
+    // A transport acknowledgement is not proof that the old process stopped.
+    // Require its own application result before reusing the command binding.
+    receipt = await checker.lookup(request);
+  }
   signal.throwIfAborted();
   if (!receipt && withdrawing) {
     return;

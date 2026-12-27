@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
-import { cap } from "@seatd/program/capabilities";
-import { on, program, spec } from "@seatd/program/program";
-import { compileProgram, type Endpoint } from "@seatd/program/reactions";
 import { publish, replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
-import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { binding, cancelWithCleanup, run, terminal } from "./_claim-fixture.ts";
 import { beginCleanup, finishCleanup, handleDrainFinalizer } from "./finalizer.policy.ts";
 import { drainFinalizerStack, isFinalizerSuccessOutcome } from "./finalizer-drain.service.ts";
 import { replay } from "./reactions.policy.ts";
@@ -94,67 +92,6 @@ test("a failed cleanup retains the missing operation and fences a late drain", (
   expect(() => finishCleanup(failed, "proven")).toThrow();
 });
 
-const run = "cleanup-restart";
-const cleanupMs = 1000;
-const binding: Binding = {
-  launch: "worker",
-  realm: { run, id: "term", revision: 1 },
-  child: "terminal",
-  generation: 1,
-};
-
-function terminal(cwd: string): Endpoint {
-  return {
-    template: { id: "term", cwd, workspace: "shared", argv: ["tool"], adapter: "terminal" },
-    catalog: { adapter: "terminal", revision: "1" },
-    actions: ["readScreen", "close"],
-    cleanupMs,
-  };
-}
-
-function cancelWithCleanup(journal: ReturnType<typeof reactions>, cwd: string): void {
-  const term = cap.endpoint("term", { kind: "terminal", mode: "partitioned", endpoint: terminal(cwd) });
-  const source = program({
-    name: "cleanup",
-    caps: [term],
-    initial: {},
-    reducers: [],
-    rules: [
-      on({ id: "open", when: "program.started" }, ({ request, onExit }) =>
-        request("term.readScreen", {}, { onExit: [onExit("term.close", { cap: "term" })] }),
-      ),
-      on({ id: "done", when: "terminal.ok" }, ({ stop }) => stop("success")),
-    ],
-  });
-  const draft = compileProgram(source, {
-    action: "term.readScreen",
-    timeoutMs: cleanupMs,
-    caps: [term],
-    contract: spec({
-      scope: "cleanup",
-      limit: 2,
-      proof: "terminal.ok",
-      effects: { "term.readScreen": { input: {}, outcomes: { "terminal.ok": {} } } },
-    }),
-  });
-  const plan = verifiedPlan(draft);
-  journal.admit(
-    {
-      run,
-      principal: "host",
-      launchKey: binding.launch,
-      binding,
-      input: "record",
-      version: 1,
-      plan,
-      objective: plan.objective,
-    },
-    0,
-  );
-  journal.commit(run, 0, { at: 1, input: { kind: "reduce" } });
-  journal.commit(run, 1, { at: 1, input: { kind: "invalidate", reason: "cancelled", version: 1 } });
-}
-
 async function drainExpired(journal: ReturnType<typeof reactions>, cwd: string): Promise<void> {
   const checker = terminalChecker(
     cwd,
@@ -196,6 +133,36 @@ test("a terminal close is claimed before send and only reconciled after restart"
   await expect(drainExpired(journal, dir.path)).rejects.toThrow("outcome: none");
   expect(journal.read(run)).toEqual({ revision, cut });
   expect(replay(journal.history(run))).toEqual(cut);
+});
+
+test("a finalizer launch is pinned with the claim and cannot move on restart", () => {
+  using dir = replayDirectory();
+  const path = `${dir.path}/cleanup.sqlite`;
+  const serviceLaunch = { ...binding, launch: "provider" };
+  {
+    using store = new WorkflowStore(path);
+    const journal = reactions(store);
+    const rows = new Endpoints(store);
+    cancelWithCleanup(journal, dir.path);
+    const { revision, cut } = journal.read(run);
+    const top = cut.finalizers?.[0];
+    if (!top) {
+      throw new Error("Missing cleanup");
+    }
+    const input = { kind: "claimFinalizer", id: top.id, binding } as const;
+    journal.commit(run, revision, { at: Date.now(), input, serviceLaunch });
+    const { request } = claimed(journal.read(run).cut);
+    expect(rows.serviceLaunch(run, request.operation)).toBe(JSON.stringify(serviceLaunch));
+  }
+  using store = new WorkflowStore(path);
+  const journal = reactions(store);
+  const { revision, cut } = journal.read(run);
+  const { id, request } = claimed(cut);
+  const input = { kind: "claimFinalizer", id, binding } as const;
+  expect(() => journal.commit(run, revision, { at: Date.now(), input, serviceLaunch: binding })).toThrow(
+    "already claimed",
+  );
+  expect(new Endpoints(store).serviceLaunch(run, request.operation)).toBe(JSON.stringify(serviceLaunch));
 });
 
 test("only a matching application can settle a claimed cleanup and survive replay", async () => {

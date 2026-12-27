@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS service_tickets(
   seq INTEGER NOT NULL,
   PRIMARY KEY(service_id, run)
 );
+CREATE TABLE IF NOT EXISTS service_dispatches(
+  run TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  launch TEXT NOT NULL,
+  PRIMARY KEY(run, operation)
+);
 CREATE TABLE IF NOT EXISTS service_endpoints(
   service_id TEXT PRIMARY KEY,
   record TEXT NOT NULL

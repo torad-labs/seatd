@@ -69,6 +69,25 @@ Import `program`, `on`, `reduce`, `port`, `stop`, `emit`, `cap`, `cluster` and `
 - Use `cluster` to combine owned seats, borrowed clients and typed wires under one action and wall-time budget. The [dispatch program](https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts) passes a printer result to a scanner.
 - An autonomous program needs a bounded way forward. For human input, use an attended program with a named policy and [menu](Observers.md). For a shared provider, see the [service lab](Managed-Lab.md).
 
+Use `callerAction` for work the submitting caller owns. The action name stays `draft`, not `writer.draft`, and no seat starts. In TypeScript, declare the action in `requests` and call it with typed event data:
+
+```ts
+import { callerAction, on } from "@seatd/program";
+
+const draft = callerAction("draft", { topic: "string" });
+const requestDraft = on({ when: "program.started", requests: [draft] }, start => draft({ topic: start.subject }));
+```
+
+When constructing an intent synchronously, use `draft.from({ topic: "topic" })`. The value names a state key to read, not a literal or an event field.
+
+The issuing rule determines the charge. Each committed request counts once against the cluster that defines the rule and each ancestor. A parent rule borrowing a child's action does not spend the child's budget unless the rule also belongs to that child. A binding-only group meters requests to its owned bindings.
+
+Declare `truncated: "boolean"` in the stdio outcome to distinguish complete output from a prefix. When `truncated` is true, the driver does not parse the prefix as JSON. `outputBytes` and `outputDigest` describe the full stream. If a request is displaced, the built-in stdio launcher can interrupt the specific invocation it owns, not the whole seat or a borrowed provider.
+
+A service client can rebind to a replacement provider only before a fresh claim. Delivery and recovery of an outstanding operation stay pinned to the original provider.
+
+A stream gap that could hide a required observation still missing from the current evidence set invalidates that set as `withdrawn`. A later event cannot fill the gap. A gap confined to an unrelated channel does not invalidate the proof.
+
 The following tables describe the data that the compiler produces, not another language to learn.
 
 ## Data types and structured schemas

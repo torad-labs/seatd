@@ -104,13 +104,30 @@ A program-only consumer can import `connectPrograms` from `@seatd/client/program
 
 See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts) and [the attended program](../examples/programs/attended.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
 
+Declare `truncated: "boolean"` in the stdio outcome to distinguish complete output from a prefix. When `truncated` is true, the driver does not parse the prefix as JSON. `outputBytes` and `outputDigest` describe the full stream. If a request is displaced, the built-in stdio launcher can interrupt the specific invocation it owns, not the whole seat or a borrowed provider.
+
+A service client can rebind to a replacement provider only before a fresh claim. Delivery and recovery of an outstanding operation stay pinned to the original provider.
+
+A stream gap that could hide a required observation still missing from the current evidence set invalidates that set as `withdrawn`. A later event cannot fill the gap. A gap confined to an unrelated channel does not invalidate the proof.
+
 ### Budgets, retries and refusals
 
-A committed request counts once against each enclosing cluster. A nested cluster does not enlarge its parent’s budget. The earliest applicable deadline runs from admission, not from a retry. Reopening the journal preserves time and action charges. Pass a stable `eventId` to `programs.keyed` for each source event within a run, scope and key. Distinct IDs permit repeated event names and identical values. Without an ID, the event name identifies the delivery. A duplicate keyed delivery with identical fields does not start a second operation. Reusing that identity with different fields is a conflict.
+The issuing rule determines the charge. Each committed request counts once against the cluster that defines the rule and each ancestor. A parent rule borrowing a child's action does not spend the child's budget unless the rule also belongs to that child. A binding-only group meters requests to its owned bindings. A nested cluster does not enlarge its parent’s budget. The earliest applicable deadline runs from admission, not from a retry. Reopening the journal preserves time and action charges. Pass a stable `eventId` to `programs.keyed` for each source event within a run, scope and key. Distinct IDs permit repeated event names and identical values. Without an ID, the event name identifies the delivery. A duplicate keyed delivery with identical fields does not start a second operation. Reusing that identity with different fields is a conflict.
 
 To handle an explicit policy refusal, declare the named refusal outcome on the action and provide a controller for it. The refusal does not dispatch the action, generate a receipt or satisfy a proof requirement. Cancellation and replacement reconcile outstanding applications by the original operation ID; late evidence does not reopen the old branch.
 
 ## Integrate an existing owner
+
+Use `callerAction` for work the submitting caller owns. The action name stays `draft`, not `writer.draft`, and no seat starts. In TypeScript, declare the action in `requests` and call it with typed event data:
+
+```ts
+import { callerAction, on } from "@seatd/program";
+
+const draft = callerAction("draft", { topic: "string" });
+const requestDraft = on({ when: "program.started", requests: [draft] }, start => draft({ topic: start.subject }));
+```
+
+When constructing an intent synchronously, use `draft.from({ topic: "topic" })`. The value names a state key to read, not a literal or an event field.
 
 If another application already owns a side effect, keep that ownership. The [campaign](../integrations/campaign/) requests checked work on a pinned tree. The [research program](../integrations/research/) waits for independent approval and a final receipt. Neither should infer acceptance from a worker exiting. Return the original request, stable application identity, outcome and matching fields. After a lost reply reconcile by operation identity; replay never dispatches a write.
 
@@ -160,7 +177,7 @@ uncertain disposition and issues no replacement request.
 
 ## Attached programs
 
-A managed Program v2 objective declares an `extension` with `maxProposals`, `maxActions`,
+A managed program objective declares an `extension` with `maxProposals`, `maxActions`,
 `maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, a child objective,
 the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role.
 For an initial wait, declare required evidence with that id, producer and generation 1. For a mid-run attachment, declare the port and its typed outcomes, then issue the attachment from its owning rule. The original parent journals the settled child result. A failed child cannot certify success or cancel unrelated siblings.
@@ -230,7 +247,7 @@ It does not replace the operational verdict. A mandatory result belongs in a che
 
 ## Bounded choices
 
-A Program v2 objective may pin a policy at a named choose rule with verified requests, composing freely with batches, extensions, and confinement.
+A program objective may pin a policy at a named choose rule with verified requests, composing freely with batches, extensions, and confinement.
 Declare `rule`, `role`, `checkpoint`, a list of `visible` state keys, `limit` and `mode`.
 In control mode the host waits at a durable menu until the deadline. In shadow mode the
 ordinary boolean decides and a policy answer is recorded separately for comparison.
@@ -252,7 +269,7 @@ substituted. Rebuild with the independent objective to change the policy.
 
 ## Confined transforms
 
-Use a Program v2 objective with a confined endpoint (`confinedEndpoint` or OS-level confinement).
+Use a program objective with a confined endpoint (`confinedEndpoint` or OS-level confinement).
 Supply `endpoint: confinedEndpoint({id, bytes, cleanupMs})` from
 `@seatd/program/reactions`. The host pins up to 32 KiB of Core WebAssembly in the plan.
 Use the scoped managed service, not a local outbox. A parent can offer this objective at an
@@ -283,6 +300,14 @@ second argument to buildSource. Workspace libraries expose their source
 types to editors. The optional `@seatd/gym` library constructs an ordinary program, objective
 and batch. It supplies no executor. Use `--map PATH` to inspect the plan digest, implementation
 pins, generated identities, reads and assumptions. The map carries no authority.
+
+### Interactive Gym programs
+
+For a wrapped participant, set `mode: "interactive"` alongside `limits: { turns: 6, duration: "2m" }` to use the world's `reset` and `apply` protocol. Limits alone do not give an ordinary action named `apply` interactive semantics. A world-only `episode` defaults to interactive mode; use `mode: "native"` for a single `episode` action.
+
+Declare `goalAlreadyMet: "boolean"` on reset success. After injecting the task, the world must report `goalAlreadyMet: false` and nonempty strings for `epoch` and `observationVersion`. Each `apply` uses the current pair and returns the same epoch, a previously unused nonempty version and a boolean `terminal`. A nonterminal result at the turn limit is incomplete, not a scored loss.
+
+In non-native lessons and `interactive(recipe)`, `ready` must report the same eligible reset baseline. Each `step` uses the latest pair. Both `advanced` and `closed` must return the reset epoch and a new, nonempty `observationVersion`. Reusing an earlier version or changing epochs invalidates the observation.
 
 ## Evidence and allocation pages
 

@@ -1,7 +1,6 @@
-import { isControlKind } from "@seatd/protocol/pipe-actions";
 import type { CheckObjective, Contract, Effect, Fields, Policy, Route, Source } from "./program.types.ts";
 import { isProofEvent } from "./proof-events.policy.ts";
-import { named } from "./requirements.policy.ts";
+import { named, reservedAction } from "./requirements.policy.ts";
 import { isRecord, json, positive } from "./schema.policy.ts";
 import { matchesShape, sameShape } from "./schema-match.policy.ts";
 
@@ -132,7 +131,7 @@ function redirectable(goal: CheckObjective, action: string): Effect {
     contract.requiredReceipts?.some((receipt) => receipt.action === action) ||
     goal.duties?.some((duty) => duty.action === action) ||
     !named(action) ||
-    isControlKind(action)
+    reservedAction(action)
   ) {
     throw new Error("Only declared non-proof requests may be redirected");
   }
@@ -148,7 +147,7 @@ function validateRoute(goal: CheckObjective, route: Route): void {
     goal.duties?.some((duty) => duty.action === action);
   if (
     !(declared && named(action)) ||
-    isControlKind(action) ||
+    reservedAction(action) ||
     !isRecord(route) ||
     Object.keys(route).some(
       (key) => !["action", "redirect", "intercept", "forbid", "refusal"].includes(key),

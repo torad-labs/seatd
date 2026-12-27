@@ -50,3 +50,25 @@ test("retiring a provider fences active work but preserves FIFO and drops only t
   pool.release(service.id, "last");
   expect(rows.listServiceTickets(service.id)).toEqual([]);
 });
+
+test("an idle owner reacquires its admitted ticket behind new work", async () => {
+  using db = new WorkflowStore(":memory:");
+  const rows = new Endpoints(db);
+  const pool = new ServicePool(rows);
+  const options = { deadline: Date.now() + waitMs, signal: new AbortController().signal };
+  const idle = await pool.acquire("idle", service, options);
+  pool.retireGeneration(service.id, capacity);
+  const worker = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], { stdin: "pipe" });
+  const owner = String(worker.pid);
+  const fresh = await pool.acquire(owner, service, options);
+  const resume = pool.acquire("idle", service, { ...options, resume: idle.ticketId });
+  expect(pool.activeRuns(service.id)).toEqual([owner]);
+  expect(fresh.ticketId).not.toBe(idle.ticketId);
+  await worker.stdin.end();
+  expect(await worker.exited).toBe(0);
+  pool.release(service.id, owner);
+  expect((await resume).ticketId).toBe(idle.ticketId);
+  await expect(pool.acquire("idle", service, { ...options, resume: fresh.ticketId })).rejects.toThrow(
+    "ticket changed",
+  );
+});

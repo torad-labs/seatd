@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { expr } from "@seatd/program/expr";
-import { cap, type RequestIntent } from "@seatd/program/program";
-import { authored, input, labels, result, transition } from "./_exercise.ts";
-import type { Rule } from "./binding.ts";
+import { evalExpr } from "@seatd/program/expr-eval";
+import { cap, type Expr } from "@seatd/program/program";
+import { compileProgram, verifyReactions } from "@seatd/program/reactions";
+import { authored, builderTrial, hosted, input, labels, request, result, transition } from "./_exercise.ts";
 import type { episode } from "./gym.ts";
 
 test("interactive transitions reject any prior revision and stop at the final turn", () => {
@@ -97,11 +98,7 @@ test("a custom step cannot reapply after termination or dispatch from an expired
   ).toThrow("sealed port");
 });
 
-function request(id: string, when: string, action: string): Rule & { intent: RequestIntent } {
-  return { id, when, requests: [action], intent: { kind: "request", action, reads: {} } };
-}
-
-function reboundTrial(): ReturnType<typeof episode> {
+function reboundTrial(turns = 2, shouldEcho = true): ReturnType<typeof episode> {
   const observation = { epoch: "string", observationVersion: "string" } as const;
   const actions = {
     reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
@@ -112,10 +109,14 @@ function reboundTrial(): ReturnType<typeof episode> {
   } as const;
   const replaces = cap.program("remote", { io: "jsonl", cmd: ["production"], actions });
   const world = cap.program("local", { io: "jsonl", cmd: ["fixture"], actions });
+  let planned: Record<string, "string"> = { move: "string" };
+  if (shouldEcho) {
+    planned = observation;
+  }
   const service = cap.program("helper", {
     io: "jsonl",
     cmd: ["service"],
-    actions: { plan: { input: {}, outcomes: { planned: observation } } },
+    actions: { plan: { input: {}, outcomes: { planned } } },
   });
   const reset = request("start", input.name, "remote.reset");
   const work = [
@@ -138,15 +139,16 @@ function reboundTrial(): ReturnType<typeof episode> {
       },
     },
   ];
-  return authored<ReturnType<typeof episode>>("episode", "play", {
+  return authored<ReturnType<typeof episode>>("exercise", "play", {
     participant: work,
+    mode: "interactive",
     input,
     result,
     replaces,
     world,
     services: [service],
     labels,
-    limits: { turns: 2, duration: "1m" },
+    limits: { turns, duration: "1m" },
   });
 }
 
@@ -173,4 +175,91 @@ test("a rebound interactive participant keeps its reset and revision fences with
   const resetAndGrade = 2;
   const requestsPerTurn = 2;
   expect(trial.limit).toBeGreaterThanOrEqual(resetAndGrade + requestsPerTurn * 2);
+});
+
+test("a move-only reply uses the pinned world revision, never an empty or partial fence", () => {
+  const trial = reboundTrial(2, false);
+  const move = { move: "advance" };
+  const rejected = { kind: "emit", port: trial.incomplete.name };
+  expect(transition(trial, trial.initial, "planned", move).intent).toMatchObject(rejected);
+  const ready = { epoch: "active", observationVersion: "first", goalAlreadyMet: false };
+  const start = transition(trial, trial.initial, "ready", ready);
+  const next = transition(trial, start.state, "step", {
+    epoch: "active",
+    observationVersion: "second",
+    terminal: false,
+  });
+  for (const [state, revision] of [
+    [start.state, "first"],
+    [next.state, "second"],
+  ] as const) {
+    const { intent } = transition(trial, state, "planned", move);
+    if (intent.kind !== "request") {
+      throw new Error("Expected move request");
+    }
+    const payload: Partial<Record<string, Expr>> = intent.payload ?? {};
+    if (payload.epoch === undefined || payload.observationVersion === undefined) {
+      throw new Error("Missing fenced move");
+    }
+    expect(intent.action).toBe("local.apply");
+    expect(evalExpr(payload.epoch, { state, event: move })).toBe("active");
+    expect(evalExpr(payload.observationVersion, { state, event: move })).toBe(revision);
+    expect(transition(trial, state, "planned", { ...move, epoch: "active" }).intent).toMatchObject(rejected);
+  }
+  const terminal = transition(trial, next.state, "step", {
+    epoch: "active",
+    observationVersion: "last",
+    terminal: true,
+    answer: true,
+  });
+  expect(transition(trial, terminal.state, "planned", move).intent).toMatchObject(rejected);
+});
+
+test("24 turns with separate start and repeat service sites compile as 24 service calls, not 48", () => {
+  const turns = 24;
+  const trial = reboundTrial(turns, false);
+  const plan = compileProgram(hosted(trial));
+  const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective);
+  expect(restored.objective.contract?.limit).toBe(turns * 2 + 2);
+  const ready = { epoch: "run", observationVersion: "0", goalAlreadyMet: false };
+  let cursor = transition(trial, trial.initial, "ready", ready);
+  for (let index = 1; index <= turns; index += 1) {
+    expect(cursor.intent).toMatchObject({ action: "helper.plan" });
+    const move = transition(trial, cursor.state, "planned", { move: "advance" });
+    expect(move.intent).toMatchObject({ action: "local.apply" });
+    cursor = transition(trial, move.state, "step", {
+      epoch: "run",
+      observationVersion: String(index),
+      terminal: index === turns,
+      answer: true,
+    });
+  }
+  expect(cursor.intent).toMatchObject({ kind: "emit", port: "play.Finding" });
+  const ceiling = 64;
+  expect(reboundTrial(ceiling, false).limit).toBe(ceiling);
+});
+
+test("builder and auxiliary world requests fit before each apply without buying a third turn", () => {
+  const { trial, limits } = builderTrial();
+  const plan = compileProgram(hosted(trial));
+  const perTurn = 3;
+  expect(plan.objective.contract?.limit).toBe(2 + limits.turns * perTurn);
+  const first = transition(trial, trial.initial, "ready", {
+    epoch: "run",
+    observationVersion: "a",
+    goalAlreadyMet: false,
+  });
+  expect(first.intent).toMatchObject({ action: "builder.prepare" });
+  const next = transition(trial, first.state, "step", {
+    epoch: "run",
+    observationVersion: "b",
+    terminal: false,
+  });
+  expect(next.intent).toMatchObject({ action: "builder.prepare" });
+  const last = transition(trial, next.state, "step", {
+    epoch: "run",
+    observationVersion: "c",
+    terminal: false,
+  });
+  expect(last.intent).toMatchObject({ kind: "emit", port: trial.incomplete.name });
 });

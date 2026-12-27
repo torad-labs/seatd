@@ -4,6 +4,7 @@ import type { ControllerIntent, Exit, Expr, Shape, SpecMonitor } from "./program
 
 interface Path {
   readonly exit: Exit;
+  readonly hasExpired?: boolean;
   readonly facts: ReadonlyMap<string, boolean>;
 }
 
@@ -84,7 +85,10 @@ function paths(
     return choices.flatMap((choice) => paths(choice, shape, facts));
   }
   if (intent.kind === "awakeable") {
-    return [{ exit: intent, facts }, ...paths(intent.onExpire, shape, facts)];
+    return [
+      { exit: intent, facts },
+      ...paths(intent.onExpire, shape, facts).map((path) => ({ ...path, hasExpired: true })),
+    ];
   }
   return [{ exit: intent, facts }];
 }

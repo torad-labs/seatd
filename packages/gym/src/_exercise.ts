@@ -10,8 +10,11 @@ import {
   type Fields,
   type Port,
   port,
+  program,
   type RequestIntent,
+  type Source,
 } from "@seatd/program/program";
+import type { Rule } from "./binding.ts";
 import type { ExerciseConfig, episode, GradingSuite } from "./gym.ts";
 
 const input: Port = port("Candidate", { subject: "string" });
@@ -72,6 +75,26 @@ const config: ExerciseConfig = {
   world: fixture,
   labels,
 };
+
+function hosted(trial: ReturnType<typeof episode>): Source {
+  const open: Controller & { ports: Record<string, Port["schema"]> } = {
+    id: "host.start",
+    when: "program.started",
+    emits: [trial.open.name],
+    ports: { [trial.open.name]: trial.open.schema },
+    intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
+  };
+  return program({
+    ...trial,
+    name: "host",
+    rules: [
+      open,
+      ...trial.rules,
+      { id: "host.complete", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
+      { id: "host.failed", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
+    ],
+  });
+}
 
 function nextState(
   trial: Pick<ReturnType<typeof episode>, "rules">,
@@ -144,4 +167,74 @@ function authored<T>(
   return JSON.parse(author.stdout.toString());
 }
 
-export { authored, config, input, inspect, labels, production, result, review, transition, verified };
+function request(id: string, when: string, action: string): Rule & { intent: RequestIntent } {
+  return { id, when, requests: [action], intent: { kind: "request", action, reads: {} } };
+}
+
+function builderTrial(): { trial: ReturnType<typeof episode>; limits: { turns: number; duration: string } } {
+  const observation = { epoch: "string", observationVersion: "string" } as const;
+  const world = cap.program("world", {
+    io: "jsonl",
+    cmd: ["fixture"],
+    actions: {
+      reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
+      look: { input: {}, outcomes: { inspected: observation } },
+      apply: {
+        input: observation,
+        outcomes: { step: { ...observation, ...result.schema, terminal: "boolean" } },
+      },
+    },
+  });
+  const builder = cap.program("builder", {
+    io: "jsonl",
+    cmd: ["prepare"],
+    actions: { prepare: { input: {}, outcomes: { built: {} } } },
+  });
+  const build = request("build", "ready", "builder.prepare");
+  const closed = "Closed";
+  const rules = [
+    build,
+    request("look", "built", "world.look"),
+    request("apply", "inspected", "world.apply"),
+    {
+      ...request("repeat", "step", "builder.prepare"),
+      emits: [closed],
+      ports: { [closed]: result.schema },
+      intent: {
+        kind: "match",
+        branches: [
+          {
+            guard: expr.event("terminal"),
+            intent: { kind: "emit", port: closed, payload: { answer: expr.event("answer") } },
+          },
+          { intent: build.intent },
+        ],
+      },
+    },
+  ];
+  const limits = { turns: 2, duration: "1m" };
+  const trial = authored<ReturnType<typeof episode>>("episode", "session", {
+    world,
+    builder,
+    rules,
+    labels,
+    limits,
+  });
+  return { trial, limits };
+}
+
+export {
+  authored,
+  builderTrial,
+  config,
+  hosted,
+  input,
+  inspect,
+  labels,
+  production,
+  request,
+  result,
+  review,
+  transition,
+  verified,
+};

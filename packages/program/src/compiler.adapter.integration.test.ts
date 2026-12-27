@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { withTree } from "./_compiler-tree.ts";
 import { buildProgram, buildSource } from "./compiler.adapter.ts";
 import {
   type CheckObjective,
@@ -7,27 +8,6 @@ import {
   verifyProgramPlan,
   verifyReactions,
 } from "./reactions.policy.ts";
-
-async function withTree<T>(
-  files: Readonly<Record<string, string>>,
-  run: (directory: string) => Promise<T>,
-): Promise<T> {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-workflow.XXXXXXXX"]);
-  if (!made.success) {
-    throw new Error(made.stderr.toString());
-  }
-  const directory = made.stdout.toString().trim();
-  using _fixture = {
-    [Symbol.dispose](): void {
-      const removed = Bun.spawnSync(["rm", "-rf", "--", directory]);
-      if (!removed.success) {
-        throw new Error(removed.stderr.toString());
-      }
-    },
-  };
-  await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(`${directory}/${name}`, text)));
-  return await run(directory);
-}
 
 const PROGRAM = `import { on, program } from "@seatd/program";
 export default program({
@@ -238,6 +218,10 @@ test("supplied modules can construct rules through a re-exported SDK alias", asy
   };
   const entry = 'import { finish } from "@local/tiles"; export default finish("success");';
   const result = await withTree({ "flow.ts": entry }, (tree) => buildSource(`${tree}/flow.ts`, [library]));
+  const impure = entry.replace('finish("success")', "finish(Math.random())");
+  await withTree({ "flow.ts": impure }, async (tree) => {
+    await expect(buildSource(`${tree}/flow.ts`, [library])).rejects.toThrow("impure");
+  });
   expect(result).toEqual({
     id: "finish",
     when: "closed",
@@ -400,4 +384,71 @@ rules:[
   await withTree({ "plan.ts": source }, async (dir) => {
     await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow("plan.ts:8:3: MISSING_RECEIPT:");
   });
+});
+
+test("constructor captures must be pure and expression builders must be SDK imports", async () => {
+  const prefix = 'import {on} from "@seatd/program";';
+  const signature = '{ id: "finish", when: "Ready" }';
+  const finish = `export default on(${signature}, ({ stop }) => stop(choice ? "success" : "failure"));`;
+  for (const definition of [
+    "const lucky=Math.random()>0.5; const choice=lucky;",
+    "const choice=Date.now();",
+    "let choice=true;",
+  ]) {
+    await withTree({ "plan.ts": prefix + definition + finish }, async (dir) => {
+      await expect(buildSource(`${dir}/plan.ts`)).rejects.toThrow("impure");
+    });
+  }
+  const expression = `on(${signature}, ({ stop }) => stop("success", expr.lit(true)))`;
+  for (const code of [
+    `function make(choice){return ${finish.slice("export default ".length)}} export default make(Math.random()>0.5);`,
+    `function make(choice=true){return ${finish.slice("export default ".length)}} export default make(Date.now());`,
+    `const expr={lit:()=>Math.random()}; export default ${expression};`,
+    `import {expr} from "@seatd/program/expr"; function make(expr){return ${expression}} export default make({lit:()=>Date.now()});`,
+  ]) {
+    await withTree({ "plan.ts": prefix + code }, async (dir) => {
+      await expect(buildSource(`${dir}/plan.ts`)).rejects.toThrow("impure");
+    });
+  }
+  const safe = `${prefix}
+    import { expr as data } from "@seatd/program/expr";
+    const chosen = true;
+    const choice = chosen;
+    export default on(${signature}, ({ stop }) => stop("success", data.lit(choice)));`;
+  const result = await withTree({ "plan.ts": safe }, (dir) => buildSource(`${dir}/plan.ts`));
+  expect(result).toMatchObject({ intent: { disposition: "success", evidence: { op: "lit", value: true } } });
+});
+
+test("constructor declarations retain imported and parameter permission lists", async () => {
+  const entry = `import {on} from "@seatd/program";
+import {fields} from "./fields.ts";
+function make(operations){
+  return on({id:"begin",when:"program.started",reads:fields,requests:operations},({request})=>request("read",{key:"key"}));
+}
+export default make(["read"]);`;
+  const files = { "fields.ts": 'export const fields=["key"];', "plan.ts": entry };
+  const rule = await withTree(files, (dir) => buildSource(`${dir}/plan.ts`));
+  expect(rule).toMatchObject({ reads: ["key"], requests: ["read"], intent: { action: "read" } });
+  const invalid = entry.replace(
+    "reads:fields,requests:operations",
+    'stops:["done"],successStops:["failure"]',
+  );
+  await withTree({ ...files, "plan.ts": invalid }, async (dir) => {
+    await expect(buildSource(`${dir}/plan.ts`)).rejects.toThrow("invalid successful terminal");
+  });
+});
+
+test("a failed receipt points at the handler accepting the loss, not the issuing rule", async () => {
+  const entry = (disposition: "failure" | "success"): string => `import {on,program} from "@seatd/program";
+export default program({name:"write",requiredReceipts:[{action:"save",outcome:"Saved"}],
+effects:{save:{input:{},outcomes:{Saved:{},Lost:{}}}},rules:[
+  on({id:"store",when:"program.started"},({request})=>request("save",{})),
+  on({id:"done",when:"Saved"},({stop})=>stop("success")),
+  on({id:"lost",when:"Lost"},({stop})=>stop("${disposition}")),
+]});`;
+  await withTree({ "plan.ts": entry("success") }, async (dir) => {
+    await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow("plan.ts:6:3: MISSING_RECEIPT:");
+  });
+  const plan = await withTree({ "plan.ts": entry("failure") }, (dir) => buildProgram(`${dir}/plan.ts`));
+  expect(plan.objective.contract?.proof).toBe("Saved");
 });
