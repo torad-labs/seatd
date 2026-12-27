@@ -1,0 +1,65 @@
+import { buildProgram } from "@seatd/program/compiler";
+
+const peer = Bun.fileURLToPath(new URL("./_automatic-credit-peer.ts", import.meta.url));
+
+async function repair(home: string) {
+  const path = home + "/repair.ts";
+  const config = JSON.stringify({ cmd: [process.execPath, peer, home], io: "jsonl", workspace: "shared", cwd: home });
+  await Bun.write(path, `
+import { cap, choose, on, port, program, reduce, stop } from "@seatd/program";
+
+const subject = { subject:"string" };
+const pair = { ...subject, contributor:"string" };
+const report = { ...subject, code:"string", suite:"string", split:"string" };
+const Ready = port("candidate.ready", { baseline:"string", patch:"string" });
+const Built = port("build.finished", { ...report, next:"string", complete:"boolean", checked:"boolean" });
+const Regression = port("regression.checked", report);
+const Compared = port("comparison.checked", { ...report, contributor:"string" });
+const Done = port("repair.complete", subject);
+const Proposal = port("proposal");
+const edit = { ...subject, patch:"string" };
+const workspace = cap.program("workspace", { ...${config}, actions:{
+  open:{ input:{}, outcomes:{"candidate.ready":Ready.schema} },
+  propose:{ input:edit, outcomes:{"candidate.ready":Ready.schema} },
+  edit:{ input:edit, outcomes:{"build.finished":Built.schema} },
+  regression:{ input:pair, outcomes:{"regression.checked":Regression.schema} },
+  combine:{ input:pair, outcomes:{"comparison.checked":Compared.schema} },
+  recheck:{ input:subject, outcomes:{"build.finished":Built.schema} },
+  finish:{ input:subject, outcomes:{"repair.complete":Done.schema} },
+}});
+
+export default program({
+  name:"repair", caps:[workspace], timeoutMs:60000, limit:12,
+  policy:{rule:"author",role:"editor",checkpoint:"draft-v1",mode:"rule",visible:["diagnostic"],limit:3},
+  initial:{base:"", rejected:"", accepted:"", finalTree:"", diagnostic:""},
+  rules:[
+    on({when:"program.started",requests:[workspace.actions.open]},()=>workspace.actions.open({})),
+    reduce(Ready,(_,candidate)=>({base:candidate.baseline})),
+    on({id:"author",when:Ready,reads:["diagnostic"],chooses:[Proposal],requests:[workspace.actions.edit]},
+      candidate=>choose(Proposal,{context:["diagnostic"],defaultOption:"apply",options:{
+        apply:workspace.actions.edit({subject:candidate.baseline,patch:candidate.patch}),
+        replace:workspace.actions.edit({subject:candidate.baseline,patch:"zero"}),
+      }})),
+    reduce(Built,(state,result)=>({
+      diagnostic:result.code,
+      rejected:!result.checked && result.code==="TYPE_ERROR" ? result.subject : state.rejected,
+      accepted:!result.complete && result.code==="OK" ? result.subject : state.accepted,
+      finalTree:result.complete && !result.checked ? result.subject : state.finalTree,
+    })),
+    on({when:Built,reads:["base","accepted","finalTree"],
+        requests:[workspace.actions.finish,workspace.actions.regression,workspace.actions.propose]},
+      (result,ctx)=>result.checked ? workspace.actions.finish({subject:ctx.state.finalTree})
+        : result.complete ? workspace.actions.regression({subject:ctx.state.accepted,contributor:ctx.state.base})
+        : workspace.actions.propose({subject:ctx.state.base,patch:result.next})),
+    on({when:Regression,reads:["rejected"],requests:[workspace.actions.combine]},
+      (result,ctx)=>workspace.actions.combine({subject:result.subject,contributor:ctx.state.rejected})),
+    on({when:Compared,requests:[workspace.actions.recheck]},
+      result=>workspace.actions.recheck({subject:result.subject})),
+    on({when:Done,stops:["success"]},result=>stop("success",result)),
+  ],
+});
+`);
+  return await buildProgram(path);
+}
+
+export { repair };
