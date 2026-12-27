@@ -5,7 +5,7 @@ import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
 
 /*
  * The calls a Desktop pipe seat's launcher makes on Claude Desktop's own servers itself, over the program's channel
- * (32-pipe-seats.md section 2.1): `set_session_model` for a seat's model verb, and for a session this one started.
+ * (docs/architecture.md section 2.1): `set_session_model` for a seat's model verb, and for a session this one started.
  * The program never asked them, so it never hears their answers: each goes out under an id of the launcher's own and
  * its answer is taken off the program's input. A call Desktop does not answer in time is given up, so a Desktop that
  * hangs cannot hold the launcher.

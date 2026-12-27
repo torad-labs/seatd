@@ -3,7 +3,7 @@ import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
 import { chooseTokenSource, type TokenSource } from "./fleet-root.policy.ts";
-import { fileErrorCause, isMissingFile, placeRoot } from "./root-finder.ts";
+import { fileErrorCause, isMissingFile, resolveRuntimeRoot } from "./root-finder.ts";
 import { createSeatdClient, HANDSHAKE_TIMEOUT_MS, type SeatdClient } from "./seatd-client.ts";
 
 /** The path of the token file that is not there: the one the source names, or the host token in the root. */
@@ -47,7 +47,7 @@ function socketPathIn(root: string): string {
 /**
  * Finds the daemon the way the daemon finds its own root and connects as the token says: the root, the
  * socket in it, and the seat's token or the host token beside the socket. `seatd` and `seatd-pipe` both connect
- * through it, from `HOME` alone (19-contracts.md 2.1). A failure here says which of those was missing, which two
+ * through it, from `HOME` alone (docs/agent-integration.md 2.1). A failure here says which of those was missing, which two
  * names disagree, or why the token could not be read, and never what the token was.
  */
 async function connectToDaemon(input: {
@@ -58,7 +58,7 @@ async function connectToDaemon(input: {
   /** Optional absolute performance.now() deadline for the command opening this connection. */
   readonly deadlineMs?: number | undefined;
 }): Promise<Result<SeatdClient, ConnectionFailure>> {
-  const placed = await placeRoot({ rootFlag: input.rootFlag, env: input.env });
+  const placed = await resolveRuntimeRoot({ rootFlag: input.rootFlag, env: input.env });
   if (!placed.ok) {
     return err({ kind: "root", refusal: placed.error });
   }

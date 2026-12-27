@@ -1,14 +1,14 @@
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { submitSocketAction } from "../../stream-v2/_stream-v2-input.ts";
+import { submitSocketAction } from "../../stream/_stream-input.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 /* A program run as the daemon runs one for a workflow, and what a test asks of it. */
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
+const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
 const source = "launcher-test";
 const sender = "managed";
 const brief = "  exact\ntext  ";

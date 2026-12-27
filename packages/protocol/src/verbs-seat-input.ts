@@ -50,7 +50,7 @@ export interface SignalArguments {
 export interface KillArguments extends SeatArguments {
   /**
    * When sent, the kill stops the seat only if its current generation was spawned under exactly this
-   * label, and otherwise answers as a seat gone (19-contracts.md section 3.2). Absent is the plain kill.
+   * label, and otherwise answers as a seat gone (docs/agent-integration.md section 3.2). Absent is the plain kill.
    */
   readonly episodeLabel: string | undefined;
 }

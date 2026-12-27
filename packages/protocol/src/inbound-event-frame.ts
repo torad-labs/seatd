@@ -51,7 +51,7 @@ function isStringArray(value: JsonValue | undefined): value is readonly string[]
 /**
  * A detailed subscriber's exit, behind `exit-detail`: `end` a string or null, `pid` a number or
  * null, `labels` an object of strings, and `omittedLabels`, present only when labels too long for
- * the frame were left out, an array of their keys (17-evaluation-layer.md section 4). A frame that
+ * the frame were left out, an array of their keys (docs/architecture.md section 4). A frame that
  * names one of the first three carries all of them, so a wrong type in any is a malformed frame.
  */
 function readDetailedExit(frame: JsonObject, seat: string): ParseResult<SeatEventMessage> {

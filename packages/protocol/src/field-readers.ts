@@ -35,7 +35,7 @@ export function optionalStringField(args: JsonObject, key: string): string | und
 }
 
 /**
- * A fleet verb's optional string (15-fleet-commands.md §3.4). Absent is not given, and so is `null`, as the
+ * A fleet verb's optional string (docs/cli-reference.md §3.4). Absent is not given, and so is `null`, as the
  * frame guard reads a key set to null. Any other value that is not a string is refused: a fleet field the
  * caller got wrong is never read as "keep what is stored". The legacy verbs keep `optionalStringField`.
  */

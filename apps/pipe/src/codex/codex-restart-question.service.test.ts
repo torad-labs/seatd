@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
-import { observe } from "../adapters-v2/pipe-adapter.contract.ts";
+import { claudeStreamAdapter } from "../drivers/claude-stream-adapter.service.ts";
+import { observe } from "../drivers/pipe-adapter.contract.ts";
 import { THREAD_ID } from "./_codex-restart-fake.ts";
 import {
   AGENT_ID,

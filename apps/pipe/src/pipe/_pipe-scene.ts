@@ -4,7 +4,7 @@ import { type Script, type StandIn, standIn } from "./_pipe-stand-in.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
- * One scene of `seatd-pipe`'s integration tests (32-pipe-seats.md section 2): a stand-in daemon of its own
+ * One scene of `seatd-pipe`'s integration tests (docs/architecture.md section 2): a stand-in daemon of its own
  * (`_pipe-stand-in.ts`) and the host's process table (`_pipe-host.ts`), with the seat, the program and the plans the
  * tests share.
  */

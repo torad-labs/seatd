@@ -1,3 +1,10 @@
+/**
+ * Layer-2 post-commit observation and credit rules (`@seatd/signals`).
+ *
+ * Compiles binding-attached signal rules into narrow read-only tap field grants (`bindSignals`).
+ * Signal subscribers derive labels, causal model-decision credit, withdrawals and trainer
+ * export eligibility asynchronously without participating in operational program control.
+ */
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { exportEligibility as assessExport } from "./signal-export.policy.ts";

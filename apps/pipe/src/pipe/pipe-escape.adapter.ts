@@ -23,7 +23,7 @@ import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts"
 import { forwardSignals, guardStops } from "./pipe-signals.adapter.ts";
 
 /*
- * The escape's confined Linux I/O (11-bun-native-policy.md, the `systemd-run` row): this process's own status,
+ * The escape's confined Linux I/O (CONTRIBUTING.md, the `systemd-run` row): this process's own status,
  * the PATH look, the bus sockets and the spawn, with the hand-off folder's files in their own host-files
  * adapter. Nothing here runs off Linux: composition hands it the platform, and the service asks for none of it
  * elsewhere, so the darwin path never reads `/proc`. The launcher names itself only through `self`, which the

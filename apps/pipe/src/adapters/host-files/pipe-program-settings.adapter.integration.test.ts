@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { inFolder, ofKind, pipe } from "./_driven-scene.ts";
 
-const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
+const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
 
 test("a client changes the settings of a program that speaks Claude's stream, and hears it when that refuses", async () => {
   await inFolder(async (root) => {

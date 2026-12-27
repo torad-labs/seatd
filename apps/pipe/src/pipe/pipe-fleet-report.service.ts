@@ -1,15 +1,15 @@
 import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { readPipeReportResult } from "@seatd/protocol/verb-pipe-seat-results";
-import { UNNAMED } from "../adapters-v2/claude-usage.service.ts";
-import { isMetered as isMeterFact } from "../metering-v2/fleet-meter.policy.ts";
-import { SeatMeter } from "../metering-v2/seat-meter.service.ts";
+import { UNNAMED } from "../drivers/claude-usage.service.ts";
+import { isMetered as isMeterFact } from "../metering/fleet-meter.policy.ts";
+import { SeatMeter } from "../metering/seat-meter.service.ts";
 import { isNativeDesktopProgram } from "./pipe-model-launch.policy.ts";
 import type { PipeRunDeps, ProgramFacts, Registration } from "./pipe-run.types.ts";
 
 /*
  * What a Desktop pipe seat's program has used, reported to the daemon for fleet accounting. The amounts are the fleet
- * meter's (`metering-v2`), counted from the facts the program's own lines were read into. Whether a turn is open is
+ * meter's (`metering`), counted from the facts the program's own lines were read into. Whether a turn is open is
  * the turn watch's to say (`pipe-open-turn.service.ts`), which knows of messages held, withdrawn and carried over.
  * The whole seat is one account: the daemon divides it among its tasks.
  */

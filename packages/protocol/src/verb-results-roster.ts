@@ -73,7 +73,7 @@ export interface AliveResult {
 
 /**
  * One row of `list` (`server/Dispatch.kt:1276-1290`), and the fields the port appended after the legacy's
- * (09-wire-protocol.md): where the seat works, its resource group, what it is doing, and the work it is part of.
+ * (docs/agent-integration.md): where the seat works, its resource group, what it is doing, and the work it is part of.
  */
 export interface SeatRow extends SeatClassificationResult, ScopedSeat {
   readonly launch?: SeatLaunchSection | undefined;
@@ -94,18 +94,18 @@ export interface SeatRow extends SeatClassificationResult, ScopedSeat {
   readonly work: string | undefined;
   /**
    * Behind `pipe-seats`: the seat's program keeps its caller's input and output, so it has no screen and takes no
-   * typing (32-pipe-seats.md). The row carries `io: "pipe"`; false for every other seat and from an older daemon.
+   * typing (docs/architecture.md). The row carries `io: "pipe"`; false for every other seat and from an older daemon.
    */
   readonly isPipe: boolean;
   /**
    * The name a seat renamed while its process runs was launched under, which its process carries in `SEATD_SEAT`
-   * and which still reaches it and stays held against every other seat (33-session-names.md section 5). Undefined
+   * and which still reaches it and stays held against every other seat (docs/architecture.md section 5). Undefined
    * for a seat called what it was launched as, and from an older daemon.
    */
   readonly launchedAs: string | undefined;
   /**
    * The absolute path of the seat's turn-inbox socket, under the name this row shows as `seat` (a renamed seat's is its
-   * alias link), appended after every field above (34-seat-inbox.md). Undefined for a seat with none (a pipe seat, one
+   * alias link), appended after every field above (docs/harness-profiles.md). Undefined for a seat with none (a pipe seat, one
    * whose program has no input box, an exited one) and from an older daemon.
    */
   readonly inbox?: string | undefined;
@@ -117,7 +117,7 @@ export interface SeatRow extends SeatClassificationResult, ScopedSeat {
   readonly assessedActivity?: SeatRow["activity"] | undefined;
   /**
    * Behind `pipe-seats`: Claude Desktop's id for the Code session that started a pipe seat, `local_` and a uuid, which
-   * a verb may name in place of the seat (32-pipe-seats.md section 3). Appended last; undefined for every other seat
+   * a verb may name in place of the seat (docs/architecture.md section 3). Appended last; undefined for every other seat
    * and from an older daemon.
    */
   readonly hostSession?: string | undefined;

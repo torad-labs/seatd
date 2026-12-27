@@ -54,7 +54,7 @@ interface AdapterDefinition {
   open(run: ProgramRun): ProgramReader;
 }
 
-/** What the runner answers each request with, as `docs/pipe-adapters-v2.md` has it. */
+/** What the runner answers each request with, as `docs/pipe-drivers.md` has it. */
 interface AdapterReply {
   readonly sequence: number;
   readonly facts: readonly AdapterFact[];

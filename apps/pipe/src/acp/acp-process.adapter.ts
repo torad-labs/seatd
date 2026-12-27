@@ -9,8 +9,8 @@ import {
 } from "../adapters/host-files/first-original-file.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
-import { agyRosterReader } from "../adapters-v2/agy/agy-roster.adapter.ts";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { agyRosterReader } from "../drivers/agy/agy-roster.adapter.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import type { AcpSessionDeps, ClaudeLaunchArgs, JsonRecord, SessionRecordStore } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import { agyEdgesOf } from "./acp-agy-edges.adapter.ts";

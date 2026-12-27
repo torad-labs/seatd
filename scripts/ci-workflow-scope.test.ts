@@ -56,7 +56,7 @@ test("only prose unused by builds and checks can bypass both workflows", () => {
 test("test-only Linux changes may skip packaging but runtime helpers and Desktop checks cannot", () => {
   const entries = [
     textEntry("apps/pipe/src/acp/acp-ownership-rivals-claim.service.integration.test.ts", "000000", "100644"),
-    textEntry("apps/feature-daemon/e2e/turn-inbox-restart.e2e.test.ts"),
+    textEntry("apps/daemon/e2e/turn-inbox-restart.e2e.test.ts"),
     textEntry("packaging/systemd/seatd.service"),
     textEntry("scripts/test-timings.json"),
     textEntry("scripts/check-changed.ts"),
@@ -71,8 +71,8 @@ test("test-only Linux changes may skip packaging but runtime helpers and Desktop
   expect(isNonPackagedPath("fixtures/splice-harness-map/desktop-harnesses.v1.json")).toBe(false);
   expect(isNonPackagedPath("scripts/skipped-tests.ts")).toBe(false);
   expect(isNonPackagedPath("apps/pipe/src/main.ts")).toBe(false);
-  expect(isNonPackagedPath("apps/workflows/src/main.ts")).toBe(false);
-  expect(isNonPackagedPath("packages/workflow/src/plan.ts")).toBe(false);
+  expect(isNonPackagedPath("apps/programs/src/main.ts")).toBe(false);
+  expect(isNonPackagedPath("packages/program/src/program.policy.ts")).toBe(false);
   expect(isNonPackagedPath("packaging/launchd/ai.torad.seatd-workflows.plist")).toBe(false);
   expect(isNonPackagedPath("packages/screen-engine/native/src/lib.rs")).toBe(false);
   expect(isNonPackagedPath("packaging/launchd/ai.torad.seatd.plist")).toBe(false);

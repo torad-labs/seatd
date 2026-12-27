@@ -99,7 +99,7 @@ async function configuredClientRoot(env: Environment): Promise<Result<string | u
 
 /**
  * The daemon's root, found from an environment by the rule the daemon itself follows
- * (18-names.md section 3): `SEATD_ROOT` or `TORAD_FLEET_ROOT`, else `~/.torad` when its host token
+ * (docs/cli-reference.md section 3): `SEATD_ROOT` or `TORAD_FLEET_ROOT`, else `~/.torad` when its host token
  * is there, else `$XDG_STATE_HOME/seatd`, else `~/.local/state/seatd`. A refusal, a conflict between
  * the root's two names among them, is returned for the caller to report.
  */
@@ -127,7 +127,7 @@ async function findDefaultRoot(env: Environment): Promise<Result<string, RootRef
  * installed client's `client.json`, else the root the daemon finds for itself (`findRoot`). The CLI and the web
  * gateway place the root by this one ordering, and report a refusal in the same words.
  */
-async function placeRoot(input: {
+async function resolveRuntimeRoot(input: {
   readonly rootFlag: string | undefined;
   readonly env: Environment;
 }): Promise<Result<string, RootRefusal>> {
@@ -166,4 +166,4 @@ function fileErrorCause(error: unknown): string {
   return `${code}: ${message}`;
 }
 
-export { fileErrorCause, findRoot, isMissingFile, placeRoot, readClientConfig };
+export { fileErrorCause, findRoot, isMissingFile, readClientConfig, resolveRuntimeRoot };

@@ -1,5 +1,5 @@
-import type { PipeFramerTimer, PipeOutputFrameBody, PipeStreamV2Descriptor } from "./pipe-stream-v2.types.ts";
-import { MAX_PIPE_V2_OUTPUT_BYTES } from "./pipe-stream-v2-fields.ts";
+import type { PipeFramerTimer, PipeOutputFrameBody, PipeStreamV2Descriptor } from "./pipe-stream.types.ts";
+import { MAX_PIPE_V2_OUTPUT_BYTES } from "./pipe-stream-fields.ts";
 
 /**
  * Lossless per-descriptor line framer for Pipe Stream v2:

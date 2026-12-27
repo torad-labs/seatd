@@ -1,6 +1,6 @@
 import { closeSync, readSync } from "node:fs";
-import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream-v2";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { openPrivateReadSync } from "./private-record.adapter.ts";
 
 const LINE_FEED = 0x0a;

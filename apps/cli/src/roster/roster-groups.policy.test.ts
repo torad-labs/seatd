@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import type { FolderPlace } from "@seatd/client/folder-place";
+import type { WorkingFolder } from "@seatd/client/working-folder";
 import { seatRow as row } from "./_seat-row.ts";
 import { placedSeatsOf } from "./roster-groups.policy.ts";
 
 const HOME = "/home/u";
 
-const PLACES: ReadonlyMap<string, FolderPlace> = new Map<string, FolderPlace>([
+const PLACES: ReadonlyMap<string, WorkingFolder> = new Map<string, WorkingFolder>([
   ["/src/w", { kind: "repository", folder: "/src/w", origin: "git@github.com:acme/w.git", checkout: "main" }],
   ["/home/u/plain", { kind: "repository", folder: "/home/u/plain", origin: undefined, checkout: "0123abc" }],
   [

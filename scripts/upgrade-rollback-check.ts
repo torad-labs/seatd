@@ -32,8 +32,8 @@ const HERE = Bun.fileURLToPath(new URL("..", import.meta.url)).replace(TRAILING_
 const LOG_TAIL_CHARS = 400;
 /** How many of those a failed run prints of each process's log. */
 const LOG_TAIL_PAGES = 40;
-const HOLDER_ENTRY = "apps/terminal-holder/src/main.ts";
-const DAEMON_ENTRY = "apps/feature-daemon/src/main.ts";
+const HOLDER_ENTRY = "apps/holder/src/main.ts";
+const DAEMON_ENTRY = "apps/daemon/src/main.ts";
 const HOLDER_READY = "the holder is listening";
 /** The release daemon's refusal names the schema the database is at, which this tree's daemon moved it to. */
 const NEWER_DATABASE = /seatd\.db is at schema (?<schema>\d+), newer than this seatd's (?<own>\d+)/u;

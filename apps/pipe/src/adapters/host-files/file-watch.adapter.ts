@@ -1,7 +1,7 @@
 import { statSync, watch } from "node:fs";
 
 /*
- * Confined `node:fs` directory-watcher and file-identity adapter for `seatd-pipe` (`11-bun-native-policy.md`):
+ * Confined `node:fs` directory-watcher and file-identity adapter for `seatd-pipe` (`CONTRIBUTING.md`):
  * Bun exposes no native `inotify`/`FSEvents` directory watcher or inode identity API, so this adapter watches
  * a target file's parent directory (surviving atomic rename/replace) and reads `(size, ino, dev)` for truncation
  * and rotation detection.

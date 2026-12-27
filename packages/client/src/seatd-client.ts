@@ -18,6 +18,8 @@ import { inboxStoreVerbsOf } from "./inbox-store-verbs.service.ts";
 import { unadvertisedFailure } from "./launch-capabilities.service.ts";
 import { nameVerbsOf } from "./name-verbs.service.ts";
 import { pipeControlVerbsOf } from "./pipe-control-verbs.service.ts";
+import { connectPrograms } from "./program-client.service.ts";
+import type { ProgramCallOptions, ProgramJsonValue, ProgramShowRequest } from "./program-client.types.ts";
 import { seatDoneVerbsOf } from "./seat-done-verbs.service.ts";
 import type {
   ClientEvent,
@@ -32,8 +34,6 @@ import { withWaitingConnections } from "./seatd-waits.service.ts";
 import { signalLeaderVerbsOf } from "./signal-leader-verbs.service.ts";
 import { submitDraftVerbsOf } from "./submit-draft-verbs.service.ts";
 import { subscribeEventsVerbsOf } from "./subscribe-events-verbs.service.ts";
-import { connectWorkflows } from "./workflow-client.service.ts";
-import type { WorkflowCallOptions, WorkflowJsonValue, WorkflowShowRequest } from "./workflow-client.types.ts";
 
 /** The client over a connection: the verbs, what the connection knows about itself, and its capabilities. */
 function clientOver(
@@ -41,19 +41,15 @@ function clientOver(
   options: SeatdClientOptions & { readonly lifetime: AbortController },
 ): SeatdClient {
   const { lifetime } = options;
-  const programs = connectWorkflows(
-    options.socketPath,
-    { token: options.token },
-    { signal: lifetime.signal },
-  );
+  const programs = connectPrograms(options.socketPath, { token: options.token }, { signal: lifetime.signal });
   return {
     programs,
     runProgram: programs.run,
     listPrograms: programs.list,
     inspectProgram: (
-      { id }: WorkflowShowRequest,
-      callOptions?: WorkflowCallOptions,
-    ): Promise<WorkflowJsonValue> => programs.call("inspect", { id }, callOptions),
+      { id }: ProgramShowRequest,
+      callOptions?: ProgramCallOptions,
+    ): Promise<ProgramJsonValue> => programs.call("inspect", { id }, callOptions),
     stopProgram: programs.cancel,
     replayProgram: programs.replay,
     programMenu: programs.menu,
@@ -201,7 +197,7 @@ export const WAIT_REPLY_SLACK_MS = 5000;
 
 /**
  * Sends one waiting verb on a connection of its own, and closes the connection once it is answered
- * (09-wire-protocol.md, Waiting verbs). Protocol 1 replies in request order with no request id, so a wait
+ * (docs/agent-integration.md, Waiting verbs). Protocol 1 replies in request order with no request id, so a wait
  * on a shared connection would hold every later reply on it; on its own it holds nothing else. The verb
  * carries `timeoutMs`, and the reply may take that long, the daemon's grace and `WAIT_REPLY_SLACK_MS` more.
  * Aborting `signal` closes the connection, which the daemon reads as a dropped one and stops waiting, and

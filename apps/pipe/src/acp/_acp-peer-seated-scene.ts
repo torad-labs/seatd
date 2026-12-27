@@ -17,7 +17,7 @@ const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 /** The runtime this scene spawns the bridge on, as `_acp-peer-crash-scene.ts` reaches it. */
 const RUNTIME: string = Bun.argv[0] ?? "bun";
 const TOKEN_DIGITS = 64;
-/** What the daemon's plan sets over a pipe seat's program (32-pipe-seats.md section 2, step 4). */
+/** What the daemon's plan sets over a pipe seat's program (docs/architecture.md section 2, step 4). */
 const SEAT_IDENTITY: readonly (readonly [string, string])[] = [
   ["SEATD_SEAT", "seatd-dev-desktop"],
   ["SEATD_SEAT_TOKEN", "a".repeat(TOKEN_DIGITS)],

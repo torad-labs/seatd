@@ -39,7 +39,7 @@ const PIPE_HARNESS_KEYS: readonly string[] = [
   "check",
 ];
 /*
- * `pipeModelSwitch` (32-pipe-seats.md section 2.1): how a pipe seat's launcher swaps the program under the seat when
+ * `pipeModelSwitch` (docs/architecture.md section 2.1): how a pipe seat's launcher swaps the program under the seat when
  * Claude Desktop switches to or from a model another program serves. It is profile data, so a new provider's models
  * need only a profile, never a seatd release: the prefix its model names share, the absolute or `~/` path of the
  * program that serves them, and the flag that program takes the program it stands in for by.
@@ -131,7 +131,7 @@ function readPipeModelSwitches(raw: unknown): Result<readonly PipeModelSwitch[],
 }
 
 /*
- * A profile's `pipeHarnessMap` (16-provider-profiles.md, "Desktop model switches from Splice's harness map"): the
+ * A profile's `pipeHarnessMap` (docs/harness-profiles.md, "Desktop model switches from Splice's harness map"): the
  * path of Splice's map, the families seatd reads from it, and, by Splice's harness id, the prefixes each harness
  * serves and how it is started. `inactiveHarnesses` holds shipped defaults that stay off until an operator explicitly
  * adds or patches that harness id under `harnesses`; a `null` entry under `harnesses` removes a harness.

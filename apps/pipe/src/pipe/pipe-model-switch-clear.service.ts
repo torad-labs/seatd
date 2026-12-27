@@ -17,7 +17,7 @@ import { clearQuestionOf } from "./pipe-switch-consent.policy.ts";
 import { askForWaiting, endConsent, giveWay, heldForWork } from "./pipe-switch-consent.service.ts";
 
 /*
- * A clear typed on a session that runs on a translator (32-pipe-seats.md section 2.1, `pipe-clear.policy.ts`). The
+ * A clear typed on a session that runs on a translator (docs/architecture.md section 2.1, `pipe-clear.policy.ts`). The
  * launcher keeps the typed line from the program and swaps in a fresh translator for the same model on a new
  * conversation id, resuming nothing, as Desktop's own clear does by restarting the program: the fresh translator
  * opens its own new `agy` session or Codex thread, writes its session record and `system:init` under that id, and

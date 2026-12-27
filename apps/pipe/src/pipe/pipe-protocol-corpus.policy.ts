@@ -2,7 +2,7 @@ import type { ProtocolDirection, RecordedProtocolLine } from "@seatd/protocol/pi
 
 /*
  * Pure corpus parser, protocol contract schema parser, CLI version comparator, and structural frame
- * stream differ for Desktop Code <-> CLI protocol conformance tests (32-pipe-seats.md section 7).
+ * stream differ for Desktop Code <-> CLI protocol conformance tests (docs/architecture.md section 7).
  */
 
 interface ProtocolContract {

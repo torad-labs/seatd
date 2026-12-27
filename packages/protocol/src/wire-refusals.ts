@@ -60,7 +60,7 @@ export function launchRefusalOf(failure: LaunchRefusal): WireFailure {
 /*
  * The refusals more than one block answers with, written once so their texts never drift apart. A block
  * maps its own feature's failures to the wire itself and takes these for the cases it shares with others
- * (03-layers-and-boundaries.md, Errors). Reason texts the legacy owns are quoted beside its pointer.
+ * (docs/architecture.md, Errors). Reason texts the legacy owns are quoted beside its pointer.
  */
 
 /** A screen read on a seat with no screen (`server/Dispatch.kt`, screen reads). */

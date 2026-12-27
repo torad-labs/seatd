@@ -12,7 +12,7 @@ import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 import type { ChangeQuestion, RunningNames } from "./pipe-switch-consent.policy.ts";
 
 /*
- * The state of a pipe seat whose program can be replaced (32-pipe-seats.md section 2.1), shared by the model switch
+ * The state of a pipe seat whose program can be replaced (docs/architecture.md section 2.1), shared by the model switch
  * (`pipe-model-switch.service.ts`), its swap (`pipe-model-switch-swap.service.ts`) and a typed clear on a translator
  * (`pipe-model-switch-clear.service.ts`).
  */

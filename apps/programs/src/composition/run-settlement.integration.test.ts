@@ -1,0 +1,215 @@
+import { expect, test } from "bun:test";
+import { cap } from "@seatd/program/capabilities";
+import { on, program, spec } from "@seatd/program/program";
+import { compileProgram, compileReactions } from "@seatd/program/reactions";
+import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
+import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
+import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
+import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { standIn } from "../run/_daemon-stand-in.ts";
+import { replay } from "../run/reactions.policy.ts";
+import { ServicePool } from "../run/service-pool.service.ts";
+import { canonicalEnvironmentId } from "../run/workspace-target.service.ts";
+import { binding, objective, rules, run } from "./_inspection.ts";
+import { causalInspection, outcome, showEndpoint } from "./causal-inspection.ts";
+import { type SettlementContext, settleRun } from "./run-settlement.ts";
+
+const cleanupMs = 1000;
+
+function context(store: WorkflowStore, root: string): SettlementContext {
+  const rows = new Endpoints(store);
+  const journal = reactions(store);
+  return {
+    root,
+    store,
+    rows,
+    journal,
+    servicePool: new ServicePool(rows),
+    host: { signal: new AbortController().signal, changed: () => undefined },
+    timers: new Map(),
+  };
+}
+
+function bind(store: WorkflowStore, root: string): { ctx: SettlementContext; row: Lifetime } {
+  const ctx = context(store, root);
+  const { rows, journal } = ctx;
+  const plan = compileReactions("inspection", rules, {
+    objective: {
+      ...objective,
+      endpoint: {
+        template: { id: "worker", adapter: "test", argv: ["worker"], cwd: root, workspace: "shared" },
+        catalog: { adapter: "test", revision: "v1" },
+        actions: ["inspect"],
+        cleanupMs,
+      },
+    },
+  });
+  const row: Lifetime = { run, key: "worker", subject: "record", started: 1, plan };
+  const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
+  rows.acquireWorkspaceLock(canonicalEnvironmentId(root), root, run, "worker");
+  rows.bind(row, live, journal);
+  return { ctx, row };
+}
+
+function passInspection({ journal }: SettlementContext, result = "check.passed"): void {
+  journal.commit(run, 0, { at: 1, input: { kind: "reduce" } });
+  const request = journal.commit(run, 1, { at: 1, input: { kind: "dispatch", binding } })?.request;
+  if (!request) {
+    throw new Error("Missing inspection request");
+  }
+  const receipt = {
+    request,
+    application: "proof",
+    outcome: result,
+    ...(result !== "check.passed" && { fields: {} }),
+  };
+  journal.commit(run, 2, { at: 1, input: { kind: "receipt", receipt } });
+  journal.commit(run, journal.read(run).revision, { at: 1, input: { kind: "reduce" } });
+}
+
+test("a successful inspection stays provisional until retirement succeeds", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {});
+  using store = new WorkflowStore(":memory:");
+  const { ctx, row } = bind(store, dir.path);
+  passInspection(ctx);
+  expect(causalInspection(store, run)).toMatchObject({ cleanup: "pending", disposition: "settling" });
+  await settleRun(ctx, row, Date.now());
+  expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
+  expect(ctx.rows.resetWorkspaceLock(canonicalEnvironmentId(dir.path))).toBe(false);
+});
+
+test("retirement failure survives reopening, late success and repeated settlement", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {
+    release: () => ({ ok: false, error: "BACKEND_DENIED", reason: "release refused" }),
+  });
+  const path = `${dir.path}/workflows.sqlite`;
+  {
+    using store = new WorkflowStore(path);
+    const { ctx, row } = bind(store, dir.path);
+    passInspection(ctx);
+    await expect(settleRun(ctx, row, Date.now())).rejects.toThrow("release refused");
+    await settleRun(ctx, row, Date.now());
+    const latest = ctx.rows.read(run);
+    if (!latest) {
+      throw new Error("Missing endpoint");
+    }
+    expect(latest).toMatchObject({ settled: true, fault: expect.stringContaining("release refused") });
+    const cut = { cleanup: "failed", disposition: "failure" };
+    expect(outcome(ctx, latest)).toMatchObject({ cut });
+    expect(showEndpoint(ctx, latest)).toMatchObject({ cut });
+    expect(ctx.rows.resetWorkspaceLock(canonicalEnvironmentId(dir.path))).toBe(true);
+  }
+  using store = new WorkflowStore(path);
+  const journal = reactions(store);
+  const { revision } = journal.read(run);
+  expect(() =>
+    journal.commit(run, revision, { at: Date.now(), input: { kind: "settleCleanup", result: "proven" } }),
+  ).toThrow("No pending");
+  const failed = { cleanup: "failed", disposition: "failure" };
+  expect(replay(journal.history(run))).toMatchObject(failed);
+  expect(causalInspection(store, run)).toMatchObject(failed);
+});
+
+test("a lost cluster member cannot turn an unconfirmed onExit into a successful replay", async () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(":memory:");
+  const ctx = context(store, dir.path);
+  const term = cap.endpoint("term", {
+    kind: "terminal",
+    mode: "partitioned",
+    endpoint: {
+      template: { id: "term", cwd: dir.path, workspace: "shared", argv: ["tool"], adapter: "terminal" },
+      catalog: { adapter: "terminal", revision: "1" },
+      actions: ["readScreen", "waitExit"],
+      cleanupMs,
+    },
+  });
+  const source = program({
+    name: "cleanup",
+    caps: [term],
+    initial: {},
+    reducers: [],
+    rules: [
+      on({ id: "open", when: "program.started" }, ({ request, onExit }) =>
+        request("term.readScreen", {}, { onExit: [onExit("term.waitExit", { cap: "term" })] }),
+      ),
+      on({ id: "done", when: "terminal.ok" }, ({ stop }) => stop("success")),
+    ],
+  });
+  const draft = compileProgram(source, {
+    action: "term.readScreen",
+    timeoutMs: cleanupMs,
+    caps: [term],
+    contract: spec({
+      scope: "cleanup",
+      limit: 2,
+      proof: "terminal.ok",
+      effects: { "term.readScreen": { input: {}, outcomes: { "terminal.ok": {} } } },
+    }),
+  });
+  const plan = verifiedPlan(draft);
+  const primary = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
+  const row = ctx.rows.bindCluster(
+    { run, key: "worker", subject: "record", started: 1, plan },
+    { primary, capLives: {}, leaseBindings: {} },
+    ctx.journal,
+  );
+  passInspection(ctx, "terminal.ok");
+  await expect(settleRun(ctx, row, Date.now())).rejects.toThrow("not open");
+  expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "failed", disposition: "failure" });
+  expect(causalInspection(store, run)).toMatchObject({
+    missingEvidence: ["term.waitExit"],
+    cleanup: "failed",
+    disposition: "failure",
+  });
+});
+
+test("a live fault retires even with no draining finalizer and an unbounded deadline", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {});
+  using store = new WorkflowStore(":memory:");
+  const { ctx, row } = bind(store, dir.path);
+  const latest = ctx.rows.read(run);
+  if (!latest) {
+    throw new Error("Missing endpoint");
+  }
+  ctx.rows.save({ ...latest, fault: "lost ownership" });
+  await settleRun(ctx, row, Number.MAX_SAFE_INTEGER);
+  expect(ctx.rows.read(run)).toMatchObject({ settled: true, fault: "lost ownership" });
+  expect(ctx.rows.resetWorkspaceLock(canonicalEnvironmentId(dir.path))).toBe(true);
+  expect(replay(ctx.journal.history(run))).toMatchObject({ phase: "closed", disposition: "invalidated" });
+});
+
+test("an old closed cut replays before and after completing its interrupted retirement", async () => {
+  using dir = replayDirectory();
+  using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {});
+  const path = `${dir.path}/upgrade.sqlite`;
+  {
+    using store = new WorkflowStore(path);
+    const { ctx } = bind(store, dir.path);
+    passInspection(ctx);
+    const { cut, revision } = ctx.journal.read(run);
+    const { pendingDisposition, cleanup: _cleanup, ...snapshot } = cut;
+    const legacy = JSON.stringify({ ...snapshot, disposition: pendingDisposition });
+    store.db.run("UPDATE reaction_runs SET snapshot=? WHERE run=?", [legacy, run]);
+    store.db.run("UPDATE reaction_entries SET entry=json_set(entry,'$.cut',json(?)) WHERE run=? AND seq=?", [
+      legacy,
+      run,
+      revision,
+    ]);
+    store.db.run("DROP TABLE reaction_legacy_prefix");
+  }
+  using reopened = new WorkflowStore(path);
+  const ctx = context(reopened, dir.path);
+  const row = ctx.rows.read(run);
+  if (!row) {
+    throw new Error("Missing interrupted run");
+  }
+  expect(replay(ctx.journal.history(run))).toMatchObject({ phase: "closed", disposition: "success" });
+  await settleRun(ctx, row, Date.now());
+  expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
+});

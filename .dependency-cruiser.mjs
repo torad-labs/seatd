@@ -5,13 +5,13 @@ const TEST = "([.]test|[.]contract)[.]ts$|/_[^/]+[.]ts$";
 const BUN_MODULE = "^bun(:|$)";
 // The web process owns its network boundary; only runtime adapters may reach Bun there.
 const WEB_RUNTIME = "^apps/web/src/(server|control)/.+[.](adapter|integration[.]test)[.]ts$";
-const HARNESS = "^apps/feature-daemon/src/features/harnesses/";
+const HARNESS = "^apps/daemon/src/features/harnesses/";
 const PIPE_PLAN = "^packages/pipe-plan/src/";
 const PIPE_SWITCH_RESULT = "^packages/protocol/src/verb-pipe-seat-results[.]ts$";
 const TERMINAL_STYLE = "^packages/screen-engine/src/terminal-style[.]policy[.]ts$";
 const PASTE_END_MARKER = "^packages/protocol/src/paste-end-marker[.]policy[.]ts$";
 const SEATD_ENVIRONMENT = "^packages/protocol/src/seatd-(variables|environment)[.]ts$";
-const BOUNDED_RECORD = "^apps/feature-daemon/src/adapters/host-files/bounded-record[.]ts$";
+const BOUNDED_RECORD = "^apps/daemon/src/adapters/host-files/bounded-record[.]ts$";
 // The one whole-file private write and replace every app's host-files adapters use (exclusive temporary, synced,
 // renamed, folder synced), shared rather than a copy per app that drifts; an I/O helper, not a contract or an adapter.
 const PRIVATE_FILE = "^packages/host/src/files/private-file[.]ts$";
@@ -26,16 +26,16 @@ export default {
     { name: "not-to-unresolvable", severity: "error", from: {}, to: { couldNotResolve: true } },
 
     { name: "no-cross-app-imports", severity: "error",
-      comment: "An app never imports another app's code: what two apps share is a package under packages/. 02-workspace-layout.md",
+      comment: "An app never imports another app's code: what two apps share is a package under packages/. docs/architecture.md",
       from: { path: "^apps/([^/]+)/", pathNot: TEST },
       to: { path: "^apps/", pathNot: "^apps/$1/" } },
 
     { name: "pipe-app-standalone", severity: "error",
-      comment: "seatd-pipe is one program built from its own app: the launcher and both translators import no other app, no script, and neither the screen engine nor the holder's protocol. 37-splice-bundled-seatd.md 4.3",
+      comment: "seatd-pipe is one program built from its own app: the launcher and both translators import no other app, no script, and neither the screen engine nor the holder's protocol. CONTRIBUTING.md",
       from: { path: "^apps/pipe/" },
-      to: { path: "^apps/(feature-daemon|terminal-holder|cli|web)/|^packages/(screen-engine|holder-protocol)/|^scripts/" } },
+      to: { path: "^apps/(daemon|holder|cli|web|programs)/|^packages/(screen-engine|holder-protocol)/|^scripts/" } },
     { name: "pipe-sqlite-confined", severity: "error",
-      comment: "Only the agy state adapter reads agy's SQLite database; the daemon store is not a pipe dependency. 37-splice-bundled-seatd.md 7.2",
+      comment: "Only the agy state adapter reads agy's SQLite database; the daemon store is not a pipe dependency. CONTRIBUTING.md",
       from: { path: "^apps/pipe/", pathNot: "^apps/pipe/src/adapters/agy-state/" },
       to: { path: "^bun:sqlite$" } },
     { name: "codex-decides-by-its-own-table", severity: "error",
@@ -49,7 +49,7 @@ export default {
 
     // ── features ────────────────────────────────────────────────────────────
     { name: "feature-to-other-feature", severity: "error",
-      comment: "Features meet only in the composition root, through ports. 03-layers-and-boundaries.md",
+      comment: "Features meet only in the composition root, through ports. docs/architecture.md",
       from: { path: `${SRC}features/([^/]+)/` },
       to: { path: `${SRC}features/([^/]+)/`, pathNot: `${SRC}features/$1/` } },
     { name: "inner-to-outer", severity: "error",
@@ -90,7 +90,7 @@ export default {
 
     // ── extensions ──────────────────────────────────────────────────────────
     { name: "core-to-extension", severity: "error",
-      comment: "The core names no extension: kernel, features and server never import one, as types either. The root wires the configured ones. 17-evaluation-layer.md section 6",
+      comment: "The core names no extension: kernel, features and server never import one, as types either. The root wires the configured ones. docs/architecture.md",
       from: { path: `${SRC}(kernel|features|server)/` },
       to: { path: `${SRC}extensions/` } },
     { name: "extension-to-other-extension", severity: "error",
@@ -147,7 +147,7 @@ export default {
       from: { path: `${SRC}adapters/` },
       to: { path: `${SRC}server/`, dependencyTypesNot: ["type-only"] } },
     { name: "adapter-imports-features-as-types", severity: "error",
-      comment: "An adapter takes only types from features and extensions. Its integration test may also run the port's contract suite (07-adapters.md).",
+      comment: "An adapter takes only types from features and extensions. Its integration test may also run the port's contract suite (docs/architecture.md).",
       from: { path: `${SRC}adapters/`, pathNot: "[.]integration[.]test[.]ts$" },
       to: { path: `${SRC}(features|extensions)/`, dependencyTypesNot: ["type-only"] } },
     { name: "adapter-test-imports-features-beyond-contracts", severity: "error",
@@ -156,15 +156,15 @@ export default {
 
     // ── runtime modules ─────────────────────────────────────────────────────
     { name: "node-only-in-host-files", severity: "error",
-      comment: "node:fs is the one exception, confined to the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads (the socket lease left adapters/unix-socket for @seatd/host in the macOS plan's milestone 05; macOS's lease is a lock file opened with O_EXLOCK, milestone 12), and node:os's load average to the native build. The one file beside them is @seatd/host's whole-file private write (PRIVATE_FILE), which every app's host-files adapters share rather than each keep a copy that drifts; it is an I/O helper, not a contract or an adapter, kept out of the pure top level of @seatd/host and reachable only from host-files (private-file-for-host-files-only); its own integration test (PRIVATE_FILE_TEST) reads a real folder as the host-files tests do. 11-bun-native-policy.md",
+      comment: "node:fs is the one exception, confined to the excepted host-files and transcripts adapters and @seatd/host's Linux and macOS reads (the socket lease left adapters/unix-socket for @seatd/host in the macOS plan's milestone 05; macOS's lease is a lock file opened with O_EXLOCK, milestone 12), and node:os's load average to the native build. The one file beside them is @seatd/host's whole-file private write (PRIVATE_FILE), which every app's host-files adapters share rather than each keep a copy that drifts; it is an I/O helper, not a contract or an adapter, kept out of the pure top level of @seatd/host and reachable only from host-files (private-file-for-host-files-only); its own integration test (PRIVATE_FILE_TEST) reads a real folder as the host-files tests do. CONTRIBUTING.md",
       from: { pathNot: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|${PRIVATE_FILE}|${PRIVATE_FILE_TEST}|^scripts/build-native[.]ts$` },
       to: { dependencyTypes: ["core"], pathNot: BUN_MODULE } },
     { name: "node-os-only-for-the-build-load", severity: "error",
-      comment: "The native build reads the host's load through node:os, which Bun implements, on Linux and macOS alike; Bun has no API of its own for it and macOS has no /proc/loadavg. 11-bun-native-policy.md",
+      comment: "The native build reads the host's load through node:os, which Bun implements, on Linux and macOS alike; Bun has no API of its own for it and macOS has no /proc/loadavg. CONTRIBUTING.md",
       from: { path: "^scripts/build-native[.]ts$" },
       to: { dependencyTypes: ["core"], pathNot: `^os$|${BUN_MODULE}` } },
     { name: "node-fs-only-in-fs-adapters", severity: "error",
-      comment: "Inside the excepted host-files and transcripts adapters, @seatd/host's Linux and macOS reads and its whole-file private write, node:fs is still the only Node module, outside their integration tests and the _ helpers those tests share. 11-bun-native-policy.md",
+      comment: "Inside the excepted host-files and transcripts adapters, @seatd/host's Linux and macOS reads and its whole-file private write, node:fs is still the only Node module, outside their integration tests and the _ helpers those tests share. CONTRIBUTING.md",
       from: { path: `${SRC}adapters/(host-files|transcripts)/|^packages/host/src/(linux|darwin)/|${PRIVATE_FILE}`, pathNot: "[.](integration|e2e)[.]test[.]ts$|/_[^/]+[.]ts$" },
       to: { dependencyTypes: ["core"], pathNot: `^fs$|${BUN_MODULE}` } },
     { name: "private-file-for-host-files-only", severity: "error",
@@ -179,8 +179,8 @@ export default {
       from: { pathNot: `${SRC}adapters/sqlite/|^apps/pipe/src/adapters/agy-state/|^packages/signals/src/[^/]+[.]sqlite[.]ts$` },
       to: { path: "^bun:sqlite$" } },
     { name: "bun-ffi-only-in-native-adapters", severity: "error",
-      comment: "Fixed libc OS interfaces only: systemd's notifications, which both apps send through @seatd/host's linux/sd-notify since the macOS plan's milestone 05 (with the watchdog test's ptrace hold beside it), the holder's TIOCGPTPEER identity probe, which is part of Linux's terminal evidence (procfs-terminal) since milestone 06, and macOS's libSystem table in @seatd/host's darwin/ (alarm, sysctlbyname and libproc, milestones 09 and 12), since macOS has no /proc to read with node:fs. 11-bun-native-policy.md",
-      from: { pathNot: "^packages/screen-engine/|^packages/host/src/(linux|darwin)/|^apps/terminal-holder/src/adapters/procfs-terminal/terminal-peer[.]adapter[.]ts$" },
+      comment: "Fixed libc OS interfaces only: systemd's notifications, which both apps send through @seatd/host's linux/sd-notify since the macOS plan's milestone 05 (with the watchdog test's ptrace hold beside it), the holder's TIOCGPTPEER identity probe, which is part of Linux's terminal evidence (procfs-terminal) since milestone 06, and macOS's libSystem table in @seatd/host's darwin/ (alarm, sysctlbyname and libproc, milestones 09 and 12), since macOS has no /proc to read with node:fs. CONTRIBUTING.md",
+      from: { pathNot: "^packages/screen-engine/|^packages/host/src/(linux|darwin)/|^apps/holder/src/adapters/procfs-terminal/terminal-peer[.]adapter[.]ts$" },
       to: { path: "^bun:ffi$" } },
     { name: "protocol-has-no-io", severity: "error",
       comment: "@seatd/protocol is pure data and functions.",
@@ -196,7 +196,7 @@ export default {
       to: { pathNot: PIPE_PLAN } },
     { name: "host-adapters-from-composition-only", severity: "error",
       comment: "Each app picks its platform's adapters once, in its composition root, and hands them on as contracts; a feature or adapter that imports one knows its platform. .dev/plans/macos-support, milestone 02. The holder's Linux terminal evidence is itself Linux's and only composition builds it, so it may share Linux's syscall table (milestone 06). The daemon's systemd adapters are Linux's too, and a Linux adapter using Linux's cgroup parser is not a feature learning its platform (milestone 03). posix/ holds what Linux and macOS share, the socket settle (milestone 05), so it is a platform folder like the other two: an app that imported it would know it runs on one of them.",
-      from: { pathNot: `^apps/[^/]+/src/composition/|^apps/[^/]+/src/${ENTRY}|^packages/host/|^apps/terminal-holder/src/adapters/procfs-terminal/|^apps/feature-daemon/src/adapters/systemd/|${TEST}` },
+      from: { pathNot: `^apps/[^/]+/src/composition/|^apps/[^/]+/src/${ENTRY}|^packages/host/|^apps/holder/src/adapters/procfs-terminal/|^apps/daemon/src/adapters/systemd/|${TEST}` },
       to: { path: "^packages/host/src/(linux|darwin|posix)/" } },
     { name: "host-contracts-have-no-io", severity: "error",
       comment: "@seatd/host's contracts, types and memory implementations sit directly in its src and do no I/O, so the memory implementations stay real ones and every adapter answers to the same suite; the platform reads live in its platform folders. .dev/plans/macos-support, milestone 01.",

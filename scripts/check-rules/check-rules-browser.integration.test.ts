@@ -29,7 +29,7 @@ const LOADERS: readonly SourceLine[] = [
 ];
 
 test("only the exact browser helper accepts literal callbacks, preserving daemon and loader bans", async () => {
-  const daemon = "apps/feature-daemon/src/features/widgets/browser.adapter.ts";
+  const daemon = "apps/daemon/src/features/widgets/browser.adapter.ts";
   const other = "apps/web/e2e/other.adapter.ts";
   const literal = "await page.evaluate(() => document.title);\n";
   const findings = await astGrepFindings({

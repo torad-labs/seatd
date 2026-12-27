@@ -17,13 +17,13 @@ import type { HandoffClaim, HandoffRead } from "../../pipe/pipe-escape-handoff.p
 import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
- * Confined `node:fs` for the no-new-privileges escape's hand-off folder (37-splice-bundled-seatd.md section
+ * Confined `node:fs` for the no-new-privileges escape's hand-off folder (CONTRIBUTING.md section
  * 6.2): the folder holds the launch's whole forwarded environment, the desktop key in it, in a place the
  * launcher does not choose alone (the runtime folder, or a temp folder the environment names, which another
  * user could share). So the folder is made fresh and owner-only under an unpredictable name, its files are
  * created owner-only and only when absent, and a file is only ever read when it is the file this launch could
  * have written: no link is followed, and what is opened must be a regular file of the reader's own uid at mode
- * 0600. Bun's file API can say none of that. `11-bun-native-policy.md` lists the exception.
+ * 0600. Bun's file API can say none of that. `CONTRIBUTING.md` lists the exception.
  *
  * The environment file is also the launch's claim ticket: unlinking it is atomic, so exactly one side can win
  * it. The run inside unlinks it only after a checked read and a published ready file, and launches only if

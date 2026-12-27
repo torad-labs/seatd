@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { PipeEvent } from "@seatd/protocol/pipe-events";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import { openUnrecordedStream } from "../stream-v2/pipe-stream-v2.service.ts";
+import { openUnrecordedStream } from "../stream/pipe-stream.service.ts";
 import { openPipeObservation } from "./pipe-observation.adapter.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";

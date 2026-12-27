@@ -3,7 +3,7 @@ import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 
 /*
- * The environment a pipe seat's program gets (32-pipe-seats.md section 2): the launcher's own, less seatd's
+ * The environment a pipe seat's program gets (docs/architecture.md section 2): the launcher's own, less seatd's
  * variables, plus the plan's. It is the same for the program the caller launched and for a program the launcher swaps
  * in when the model changes, so a replacement can never carry a seat's identity from outside into the seat.
  */

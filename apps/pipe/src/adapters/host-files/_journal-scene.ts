@@ -1,5 +1,5 @@
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 
 /* A journal's folder for one test, and what its frames say. */
 

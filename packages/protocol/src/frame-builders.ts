@@ -111,7 +111,7 @@ export interface DetailedExitFrameInput {
 
 /**
  * A detailed subscriber's exit, behind `exit-detail`: the plain exit's three keys, then how the
- * episode ended, the pid and the labels, in that order (17-evaluation-layer.md section 4).
+ * episode ended, the pid and the labels, in that order (docs/architecture.md section 4).
  *
  * It fits one frame whenever the seat's plain exit does. Protocol 1's `episodeLabel` and
  * `policyLineage` values have no length bound, and neither has the seat's name, so a spawn that fit

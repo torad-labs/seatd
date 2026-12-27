@@ -9,7 +9,7 @@ import type { AgyNews } from "./agy-connection.types.ts";
  * operations from the same examples.
  */
 
-/** Every update the driver draws `agy`'s turn with (`adapters-v2/agy/agy-news.policy.ts`), each with an example. */
+/** Every update the driver draws `agy`'s turn with (`drivers/agy/agy-news.policy.ts`), each with an example. */
 const SESSION_UPDATES: ReadonlyMap<string, JsonRecord> = new Map<string, JsonRecord>([
   ["agent_message_chunk", { content: { type: "text", text: "Working on it." } }],
   ["agent_thought_chunk", { content: { type: "text", text: "Thinking it over." } }],

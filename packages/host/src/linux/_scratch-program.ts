@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
  * programs (systemctl). It is made with the file system alone, never a spawned mktemp, chmod or rm: the check
  * machines' runtime was seen leaving a spawn's end untold of (the daemon's run-control-command.ts), and a helper that
  * spawns would hang a test that never asks anything. node:fs lives here, in @seatd/host's Linux folder, because an
- * adapter's test outside the two file adapters may not reach it (11-bun-native-policy.md).
+ * adapter's test outside the two file adapters may not reach it (CONTRIBUTING.md).
  */
 
 /** What a program the shell may run as itself is chmodded to, the owner's read-write-execute. */

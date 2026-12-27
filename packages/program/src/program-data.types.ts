@@ -1,3 +1,10 @@
+/**
+ * Core data structures for compiled Seatd programs (`ProgramPlan`).
+ *
+ * A `Source` holds the declarations produced by `@seatd/program` at build time.
+ * A `ProgramObjective` (`CheckObjective`) states the independent authority, budget,
+ * capability, monitor and receipt requirements a plan must satisfy before admission.
+ */
 import type {
   Capability,
   ClusterSpec,
@@ -7,8 +14,8 @@ import type {
   SpecMonitor,
 } from "./capability-data.types.ts";
 import type { Fields } from "./expr.policy.ts";
+import type { SchemaRegistry, Shape } from "./field-schema.policy.ts";
 import type { Controller, Reducer } from "./program-intents.types.ts";
-import type { SchemaRegistry, Shape } from "./schema-v2.policy.ts";
 
 interface Effect {
   readonly input: Shape;
@@ -107,7 +114,7 @@ interface Execution {
   }[];
   readonly realmPolicy?: RealmPolicy;
 }
-interface CheckObjective extends Execution {
+interface ProgramObjective extends Execution {
   readonly policy?: Policy;
   readonly routes?: readonly Route[];
   readonly extension?: Extension;
@@ -123,6 +130,9 @@ interface CheckObjective extends Execution {
   readonly action: string;
   readonly timeoutMs: number;
 }
+type CheckObjective = ProgramObjective;
+type ReactionRule = Controller;
+type ProgramMonitor = SpecMonitor;
 
 interface Source extends Execution, Completion {
   readonly effects?: Readonly<Record<string, Effect>>;
@@ -206,6 +216,7 @@ export type {
   StreamCapability,
 } from "./capability-data.types.ts";
 export type { Expr, Fields, Scalar, StateValue } from "./expr.policy.ts";
+export type { FieldSchema, SchemaNode, SchemaRegistry, Shape } from "./field-schema.policy.ts";
 export type { Handles } from "./program-builders.ts";
 export type {
   AttachIntent,
@@ -228,7 +239,6 @@ export type {
   RequestOptions,
   StopIntent,
 } from "./program-intents.types.ts";
-export type { FieldSchema, SchemaNode, SchemaRegistry, Shape } from "./schema-v2.policy.ts";
 export type {
   CheckObjective,
   Contract,
@@ -243,8 +253,11 @@ export type {
   Policy,
   PolicyMode,
   ProgramData,
+  ProgramMonitor,
+  ProgramObjective,
   ProgramPlan,
   ReactionPlan,
+  ReactionRule,
   Route,
   Source,
   Subscription,

@@ -54,7 +54,7 @@ export function expectedLinesOf(lines: readonly SourceLine[]): number[] {
 }
 
 /** A feature folder of the daemon, where the naming and shape rules apply. */
-export const FEATURE = "apps/feature-daemon/src/features/widgets";
+export const FEATURE = "apps/daemon/src/features/widgets";
 
 /** Runs ast-grep with the repository's own rules over a tree, from the repository, as check does. */
 export function astGrepFindings(files: Readonly<Record<string, string>>): Promise<Finding[]> {

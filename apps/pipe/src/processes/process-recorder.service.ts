@@ -1,6 +1,6 @@
 import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts, ProcessUse } from "@seatd/host/process-facts.port";
-import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream.types";
 import { type PipeTimer, within } from "../pipe/pipe-timer.service.ts";
 import { MeasuredUse } from "./measured-use.service.ts";
 

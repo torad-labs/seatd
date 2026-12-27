@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
-import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream.types";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { ProcessRecorder } from "./process-recorder.service.ts";
 

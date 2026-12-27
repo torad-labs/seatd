@@ -28,7 +28,7 @@ import { readSyscallsOf } from "./terminal-syscall.policy.ts";
 
 /*
  * ProcessFacts on Linux, over /proc (proc(5)). Reads are synchronous, as a walk reads a process twice and compares,
- * and node:fs is the one way Bun reads a file synchronously (11-bun-native-policy.md).
+ * and node:fs is the one way Bun reads a file synchronously (CONTRIBUTING.md).
  */
 
 const BYTES_PER_KIB = 1024;

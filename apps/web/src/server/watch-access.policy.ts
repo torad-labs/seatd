@@ -129,7 +129,7 @@ export function webFrameRefusal(payload: JsonValue, mode: WebAccessMode): RealmR
  * table gives a browser: a watch grant sends observation verbs alone, a control grant the verbs a browser may
  * drive too. A verb the table does not name, an extension's included, is never forwarded, and neither is a frame
  * that carries a token of its own. `attach` is a control verb: a raw `watch` already gives the replay stream, and
- * read-only access must never rest on an input verb having no effect (09-wire-protocol.md, Attach streaming;
+ * read-only access must never rest on an input verb having no effect (docs/agent-integration.md, Attach streaming;
  * 22-remote-access.md).
  */
 export function canForwardWebFrame(payload: JsonValue, mode: WebAccessMode): boolean {

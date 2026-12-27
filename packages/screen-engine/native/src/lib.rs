@@ -374,7 +374,7 @@ impl Screen {
     /// Rebuilt per call and never cached, unlike the frame. A paint is not on the chunk path, but
     /// it is not rare either: besides an attach, every viewport stream on a seat paints in each
     /// event-loop turn the seat was written, twice when the turn also moves the hash
-    /// (10-hot-path-and-performance.md).
+    /// (docs/architecture.md).
     fn pen_snapshot(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(19);
         append_style(&mut out, self.term.grid.template_style());

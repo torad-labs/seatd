@@ -17,11 +17,11 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
  */
 
 const RULE = "scene-home-is-its-own";
-const DAEMON_SCENE = "apps/feature-daemon/e2e/_home-cases.ts";
+const DAEMON_SCENE = "apps/daemon/e2e/_home-cases.ts";
 const WEB_SCENE = "apps/web/e2e/_home-cases.ts";
-const TEST_ROOT = "apps/feature-daemon/src/composition/test-root-cases.ts";
-const OTHER_RIG = "apps/feature-daemon/src/composition/_other-rig.ts";
-const INTEGRATION = "apps/feature-daemon/src/adapters/home-cases.integration.test.ts";
+const TEST_ROOT = "apps/daemon/src/composition/test-root-cases.ts";
+const OTHER_RIG = "apps/daemon/src/composition/_other-rig.ts";
+const INTEGRATION = "apps/daemon/src/adapters/home-cases.integration.test.ts";
 
 const CASES: readonly SourceLine[] = [
   { code: 'const double = "/home/tester";', reports: 1 },

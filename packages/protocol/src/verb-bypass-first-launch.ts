@@ -5,11 +5,11 @@ import { objectOf } from "./result-field-readers.ts";
 import type { VerbSpec } from "./verb-spec.ts";
 
 /**
- * `bypassOnFirstLaunch` (32-pipe-seats.md section 3): a session's one-shot fact, set through seatd's own
+ * `bypassOnFirstLaunch` (docs/architecture.md section 3): a session's one-shot fact, set through seatd's own
  * interface, that its first launch matching the session is to run in bypass. The daemon holds it in memory
  * for ten minutes, hands it to the next `pipeSpawn` whose launch matches, and forgets it there. What
  * matching is, and why the flag goes on the program's argv at the first launch only, is in
- * `32-pipe-seats.md`.
+ * `docs/architecture.md`.
  */
 
 declare module "./verb-set.types.ts" {

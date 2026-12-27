@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";

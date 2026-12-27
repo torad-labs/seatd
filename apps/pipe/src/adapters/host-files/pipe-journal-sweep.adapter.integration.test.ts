@@ -5,7 +5,7 @@ import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapte
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { type PipeTimer, SYSTEM_TIMER } from "../../pipe/pipe-timer.service.ts";
-import { openPipeStreamV2 } from "../../stream-v2/pipe-stream-v2.service.ts";
+import { openPipeStreamV2 } from "../../stream/pipe-stream.service.ts";
 import { inFolder, TEXT } from "./_journal-scene.ts";
 import { JournalRetention } from "./pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";

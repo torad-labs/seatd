@@ -1,8 +1,8 @@
 import { lstatSync } from "node:fs";
 import { replacePrivateFile, writePrivateFile } from "@seatd/host/files/private-file";
-import type { Ledger } from "../../actions-v2/action-ledger.machine.ts";
-import type { ActionLedger, Journal, Snapshot } from "../../actions-v2/action-ledger.port.ts";
-import type { LaunchReceipt } from "../../actions-v2/managed-launch.service.ts";
+import type { Ledger } from "../../actions/action-ledger.machine.ts";
+import type { ActionLedger, Journal, Snapshot } from "../../actions/action-ledger.port.ts";
+import type { LaunchReceipt } from "../../actions/managed-launch.service.ts";
 import type { RecordWriting } from "./pipe-journal-dir.adapter.ts";
 import {
   listPrivateFolderSync,

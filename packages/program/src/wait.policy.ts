@@ -1,7 +1,7 @@
+import { compareKey } from "./field-schema.policy.ts";
 import type { CheckObjective, ExtensionPort } from "./program-data.types.ts";
 import { type Pools, poolDemand } from "./provider-contract.policy.ts";
 import { eligible, named } from "./requirements.policy.ts";
-import { compareKey } from "./schema-v2.policy.ts";
 
 type Canonicalize = (absolute: string) => string;
 interface Locks {

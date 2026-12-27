@@ -15,6 +15,8 @@
 - [Concurrency](Concurrency.md)
 - [Delegation](Delegation.md)
 - [Observers and choices](Observers.md)
+- [Gym and evaluation](Gym-and-Evaluation.md)
+- [Signals and credit](Signals-and-Credit.md)
 - [Portable programs](Portability.md)
 
 **Operate and debug**

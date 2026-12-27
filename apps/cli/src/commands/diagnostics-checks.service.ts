@@ -1,7 +1,7 @@
 import type { HelloMismatch } from "@seatd/client/client-failure";
 import { socketPathIn } from "@seatd/client/fleet-connection";
 import { chooseTokenSource, describeTokenSource } from "@seatd/client/fleet-root";
-import { fileErrorCause, isMissingFile, placeRoot } from "@seatd/client/root-finder";
+import { fileErrorCause, isMissingFile, resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE, type RootRefusal } from "@seatd/protocol/root-folder";
@@ -34,7 +34,7 @@ import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.ser
  * each check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
  */
 
-/** The terminal holder's socket in the root (20-terminal-holder.md section 4). */
+/** The terminal holder's socket in the root (docs/architecture.md section 4). */
 const HOLDER_SOCKET = "holder.sock";
 
 function check(name: DoctorCheck["name"], status: DoctorStatus, detail: string): DoctorCheck {
@@ -276,7 +276,7 @@ export async function runChecks(input: {
   readonly rootFlag: string | undefined;
   readonly isReplaced?: boolean | undefined;
 }): Promise<readonly DoctorCheck[]> {
-  const root = rootForChecks(await placeRoot({ rootFlag: input.rootFlag, env: input.env }));
+  const root = rootForChecks(await resolveRuntimeRoot({ rootFlag: input.rootFlag, env: input.env }));
   const socket = await socketCheck(root);
   const reading = await readTokenFor(input.env, root);
   const checks: DoctorCheck[] = [socket, reading.check];

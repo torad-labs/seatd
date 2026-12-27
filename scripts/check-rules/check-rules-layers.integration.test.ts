@@ -16,7 +16,7 @@ import {
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-const SRC = "apps/feature-daemon/src";
+const SRC = "apps/daemon/src";
 const PROBE = `${SRC}/extensions/probe`;
 
 const typeImport = (name: string, from: string): string => `import type { ${name} } from "${from}";\n`;
@@ -97,11 +97,11 @@ describe("the apps' own boundaries", () => {
     const reader = "export const readProfiles = (): number => 1;\n";
     const violations = await dependencyViolations(
       {
-        "apps/feature-daemon/src/composition/profiles-config.ts": reader,
-        "apps/cli/src/cli/doctor.policy.ts": `${valueImport("readProfiles", "../../../feature-daemon/src/composition/profiles-config.ts")}export const doctor = readProfiles;\n`,
+        "apps/daemon/src/composition/profiles-config.ts": reader,
+        "apps/cli/src/cli/doctor.policy.ts": `${valueImport("readProfiles", "../../../daemon/src/composition/profiles-config.ts")}export const doctor = readProfiles;\n`,
         "apps/cli/src/composition/cli-root.ts": reader,
         "apps/cli/src/cli/usage.policy.ts": `${valueImport("readProfiles", "../composition/cli-root.ts")}export const usage = readProfiles;\n`,
-        "apps/cli/src/cli/_doctor-fixture.ts": `${valueImport("readProfiles", "../../../feature-daemon/src/composition/profiles-config.ts")}export const fixture = readProfiles;\n`,
+        "apps/cli/src/cli/_doctor-fixture.ts": `${valueImport("readProfiles", "../../../daemon/src/composition/profiles-config.ts")}export const fixture = readProfiles;\n`,
       },
       "apps",
     );
@@ -118,15 +118,15 @@ describe("the platform seam (macOS plan, milestone 01)", () => {
     const reads = "export const which = (): string => process.platform;\n";
     const findings = await astGrepFindings({
       [`${FEATURE}/widget.service.ts`]: reads,
-      "apps/terminal-holder/src/adapters/bun-terminal/peer.adapter.ts": reads,
+      "apps/holder/src/adapters/bun-terminal/peer.adapter.ts": reads,
       "packages/host/src/host-platform.ts": reads,
-      "apps/terminal-holder/src/composition/platform.ts": reads,
+      "apps/holder/src/composition/platform.ts": reads,
       "packages/host/src/_platform-tests.ts": reads,
     });
 
     expect(filesReportedBy(findings, ["platform-read-in-composition-only"])).toEqual([
       `${FEATURE}/widget.service.ts`,
-      "apps/terminal-holder/src/adapters/bun-terminal/peer.adapter.ts",
+      "apps/holder/src/adapters/bun-terminal/peer.adapter.ts",
       "packages/host/src/host-platform.ts",
     ]);
   });

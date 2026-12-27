@@ -255,7 +255,7 @@ export function createTtyAdapter(options: { readonly sizeFile?: string | undefin
       // Bun has no synchronous write to standard output: `Bun.stdout.write` hands a large segment to
       // the event loop, and a process that ends drops it (probed in a pseudo-terminal: 500 KB written
       // from an exit handler arrived as nothing). `process.stdout.write` to a terminal is written before
-      // it returns, behind the writes before it, as probed too (11-bun-native-policy.md: `process` stays
+      // it returns, behind the writes before it, as probed too (CONTRIBUTING.md: `process` stays
       // for what Bun has no API for).
       process.stdout.write(segment);
     },

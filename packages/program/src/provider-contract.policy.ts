@@ -1,7 +1,7 @@
+import { compareKey } from "./field-schema.policy.ts";
 import type { Capability, CheckObjective, ServiceCapability } from "./program-data.types.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
-import { compareKey } from "./schema-v2.policy.ts";
 
 interface Pool {
   readonly capacity: number;

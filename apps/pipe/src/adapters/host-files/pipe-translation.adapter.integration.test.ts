@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { submitSocketAction } from "../../stream-v2/_stream-v2-input.ts";
-import { TRANSLATOR_PEER_PATH } from "../../translators-v2/_stdio-translator-peer.adapter.ts";
+import { submitSocketAction } from "../../stream/_stream-input.ts";
+import { TRANSLATOR_PEER_PATH } from "../../translators/_stdio-translator-peer.adapter.ts";
 import { until } from "./_wait-for-file.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
+const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
 const sender = "meter";
 const source = "review";
 const env: Record<string, string> = {};

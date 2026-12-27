@@ -68,7 +68,7 @@ interface ModeWatchReads {
   readonly openTurn?: { onAccepted(line: string, answer: ModeAnswer): void } | undefined;
 }
 
-/** The record of a first launch: its one-time bypass arguments (32-pipe-seats.md section 3) are a bypass. */
+/** The record of a first launch: its one-time bypass arguments (docs/architecture.md section 3) are a bypass. */
 function launchModes(plainArgs: readonly string[], firstLaunchSuffix: readonly string[]): ModeRecord {
   if (firstLaunchSuffix.length > 0) {
     return newModeRecord(BYPASS_MODE);

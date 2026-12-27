@@ -1,5 +1,5 @@
-import type { FolderPlace } from "@seatd/client/folder-place";
 import { homeWritten, ownerNameOf } from "@seatd/client/git-files-policy";
+import type { WorkingFolder } from "@seatd/client/working-folder";
 import { activityOfRow, type SeatRow } from "@seatd/protocol/verb-results-roster";
 
 /**
@@ -12,9 +12,9 @@ const NO_REPO = "no repo";
 const UNKNOWN = "unknown";
 const NO_WORK = "none";
 const NO_GROUP = "no group";
-const UNKNOWN_PLACE: FolderPlace = Object.freeze({ kind: "unknown" });
+const UNKNOWN_PLACE: WorkingFolder = Object.freeze({ kind: "unknown" });
 
-function repoOf(place: FolderPlace, home: string | undefined): string {
+function repoOf(place: WorkingFolder, home: string | undefined): string {
   switch (place.kind) {
     case "repository": {
       if (place.origin !== undefined) {
@@ -29,7 +29,7 @@ function repoOf(place: FolderPlace, home: string | undefined): string {
   }
 }
 
-function checkoutOf(place: FolderPlace): string {
+function checkoutOf(place: WorkingFolder): string {
   switch (place.kind) {
     case "repository":
       return place.checkout ?? NO_WORK;
@@ -96,7 +96,7 @@ export interface RosterCounts {
  */
 export function placedSeatsOf(input: {
   readonly rows: readonly SeatRow[];
-  readonly places: ReadonlyMap<string, FolderPlace>;
+  readonly places: ReadonlyMap<string, WorkingFolder>;
   readonly home: string | undefined;
 }): readonly PlacedSeat[] {
   const { places, home } = input;

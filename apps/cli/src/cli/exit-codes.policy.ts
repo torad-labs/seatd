@@ -8,7 +8,7 @@ import { describeVariableConflict, type VariableConflict } from "@seatd/protocol
 const UNKNOWN_MESSAGE_REASON = "unknown message id";
 
 /**
- * The exit codes of `seatd <command>` (15-fleet-commands.md §7). Attach keeps its own: 0 detached,
+ * The exit codes of `seatd <command>` (docs/cli-reference.md §7). Attach keeps its own: 0 detached,
  * 1 the connection was lost, 2 bad invocation.
  */
 export const EXIT_CODE = {
@@ -86,7 +86,7 @@ export function usageFailure(reason: string): CliFailure {
 }
 
 /**
- * Two names of one setting hold different values (18-names.md section 2). The reason names both and
+ * Two names of one setting hold different values (docs/cli-reference.md section 2). The reason names both and
  * neither value, since the setting may be a token.
  */
 export function nameConflictFailure(conflict: VariableConflict): CliFailure {

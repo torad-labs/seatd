@@ -58,7 +58,7 @@ function lostReadOutcome(last: DeliveryStatusResult | undefined, failure: Client
 export const MS_PER_SECOND = 1000;
 
 /**
- * How long `sendMessage --wait` waits for a verdict (15-fleet-commands.md §7), counted from submission.
+ * How long `sendMessage --wait` waits for a verdict (docs/cli-reference.md §7), counted from submission.
  * The daemon accepts a transcript match for 180 s after the paste (§4.2), and its pump runs once a second,
  * backing off to 10 s while its cycles fail. So the wait covers the confirm window, 10 s for the pump and the
  * submit, and 20 s for a seat that is not free at once. A message the daemon still holds then, behind a dialog

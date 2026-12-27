@@ -1,6 +1,6 @@
 import { signalOwnGroup } from "@seatd/host/_own-group";
-import { SHUTDOWN_DEADLINE_MS } from "../../feature-daemon/src/features/daemon/daemon.types.ts";
-import { HOLDER_STOP_BUDGET_MS } from "../../terminal-holder/src/server/holder-stop.service.ts";
+import { SHUTDOWN_DEADLINE_MS } from "../../daemon/src/features/daemon/daemon.types.ts";
+import { HOLDER_STOP_BUDGET_MS } from "../../holder/src/server/holder-stop.service.ts";
 import { builtPrograms } from "./_browser-build.adapter.ts";
 import { forgetBrowserFolder, ownedBrowserFolder } from "./_browser-folders.adapter.ts";
 import { type Invitations, readInvitations } from "./_browser-invitations.adapter.ts";

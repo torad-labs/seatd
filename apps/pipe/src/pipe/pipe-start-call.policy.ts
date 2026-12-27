@@ -2,7 +2,7 @@ import { type JsonObject, parsedObject, recordIn, trimmed } from "./pipe-start-m
 
 /*
  * Reading a program's `ccd_session` calls off its output, and Claude Desktop's answers off its input, as the
- * launcher carries them (32-pipe-seats.md section 2.1): what a `start_session` call asks for, the line that answers
+ * launcher carries them (docs/architecture.md section 2.1): what a `start_session` call asks for, the line that answers
  * a refused call as Desktop answers a failed tool, and what an answer says was started or proposed.
  */
 

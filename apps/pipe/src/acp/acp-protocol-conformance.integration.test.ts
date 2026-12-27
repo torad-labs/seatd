@@ -7,7 +7,7 @@ import {
   parseProtocolContract,
   parseRecordedCorpus,
 } from "../pipe/pipe-protocol-corpus.policy.ts";
-import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import {
   answerCliControl,
   appFramesOf,

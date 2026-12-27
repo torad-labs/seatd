@@ -18,7 +18,7 @@ import {
 import { type EscapeLaunch, type EscapeWatchDeps, runEscaped } from "./pipe-escape-watch.service.ts";
 
 /*
- * The escape itself (37-splice-bundled-seatd.md section 6.2), run first, before the daemon is contacted. On
+ * The escape itself (CONTRIBUTING.md section 6.2), run first, before the daemon is contacted. On
  * Linux, with the no-new-privileges bit set, the marker unset, `systemd-run` on PATH and a user bus that is
  * either seen or of a form there is nothing to see, the launcher writes its forwarded environment into a fresh
  * hand-off folder and runs itself again as a transient user service whose processes do not carry the bit.

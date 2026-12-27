@@ -2,7 +2,7 @@
 
 **Run programs together and decide what happens next from what they actually did.** Seatd is an orchestration runtime for command-line tools, services, interactive agents and other Seatd programs. It keeps track of the work, the evidence each program returned and the decisions that followed.
 
-[Try a program](wiki/Dispatch.md) · [Developer wiki](wiki/Home.md) · [Offline handbook](docs/handbook.html) · [Install](docs/getting-started.md) · [Reference](docs/README.md)
+[Try a program](wiki/Dispatch.md) · [Developer wiki](wiki/Home.md) · [Glossary](docs/glossary.md) · [Offline handbook](docs/handbook.html) · [Install](docs/getting-started.md) · [Reference](docs/README.md)
 
 ## 60-second quickstart
 
@@ -66,7 +66,7 @@ seatd run examples/programs/dispatch.ts ab-123 --id shipment7
 seatd inspect shipment7
 ```
 
-Import from `@seatd/program`. Build a plan only when you need a portable artifact. A caller with its own evidence requirements can supply `--objective FILE`. [Write rules](wiki/Language.md) · [Run a service or ask a person](wiki/Managed-Lab.md) · [Program SDK](docs/workflow-sdk.md) · [Recovery](wiki/Operations.md)
+Import from `@seatd/program`. Build a plan only when you need a portable artifact. A caller with its own evidence requirements can supply `--objective FILE`. [Write rules](wiki/Language.md) · [Run a service or ask a person](wiki/Managed-Lab.md) · [Program SDK](docs/program-sdk.md) · [Recovery](wiki/Operations.md)
 
 ## Status and platforms
 

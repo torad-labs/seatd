@@ -4,7 +4,7 @@ import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "./limits.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 /**
- * A waiting verb is an extension's verb whose reply waits on a seat or a screen (09-wire-protocol.md,
+ * A waiting verb is an extension's verb whose reply waits on a seat or a screen (docs/agent-integration.md,
  * Waiting verbs). Its deadline rides in its arguments under this key. The daemon reads it for every
  * waiting verb, so no extension takes the name for an argument of its own.
  */

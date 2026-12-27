@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, rmSync } from "node:fs";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { submitSocketAction } from "../../stream-v2/_stream-v2-input.ts";
+import { submitSocketAction } from "../../stream/_stream-input.ts";
 import {
   brief,
   ENTRY,

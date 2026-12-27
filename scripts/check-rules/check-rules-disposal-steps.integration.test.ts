@@ -17,9 +17,9 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
  */
 
 const RULE = "disposal-steps-are-named";
-const HELD = "apps/feature-daemon/src/composition/daemon-wiring.ts";
-const MAKER = "apps/feature-daemon/src/composition/disposal-steps.ts";
-const ELSEWHERE = "apps/feature-daemon/src/features/seats/seat.service.ts";
+const HELD = "apps/daemon/src/composition/daemon-wiring.ts";
+const MAKER = "apps/daemon/src/composition/disposal-steps.ts";
+const ELSEWHERE = "apps/daemon/src/features/seats/seat.service.ts";
 
 const DOUBLE = '"';
 const SINGLE = "'";

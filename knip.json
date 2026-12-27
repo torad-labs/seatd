@@ -19,7 +19,7 @@
         "scripts/**/*.ts"
       ]
     },
-    "apps/feature-daemon": {
+    "apps/daemon": {
       "entry": [
         "src/main.ts",
         "src/adapters/transcripts/_session-identity-program.ts",
@@ -36,7 +36,7 @@
         "e2e/**/*.ts"
       ]
     },
-    "apps/terminal-holder": {
+    "apps/holder": {
       "entry": [
         "src/main.ts",
         "e2e/_holder-without-evidence.ts",
@@ -71,7 +71,7 @@
       ],
       "project": ["src/**/*.ts", "e2e/**/*.ts"]
     },
-    "apps/workflows": {
+    "apps/programs": {
       "entry": ["e2e/_prepare-native.ts", "src/**/*.test.ts", "e2e/**/*.test.ts"],
       "project": ["src/**/*.ts!", "e2e/**/*.ts!"]
     },

@@ -1,7 +1,7 @@
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
- * Whether the process `seatd-pipe` started through a wrapper reached the seat's containment (32-pipe-seats.md section
+ * Whether the process `seatd-pipe` started through a wrapper reached the seat's containment (docs/architecture.md section
  * 2). A wrapper, such as `systemd-run --user --scope` on Linux, asks the host for the containment, moves itself into
  * it, and only then execs the program in place, so the pid is in the containment from before the program runs until
  * it ends. One that ends without being seen there is a wrapper that could not make the containment, or a program that

@@ -14,4 +14,4 @@ seatd check examples/workflows/closeout.ts
 seatd test examples/workflows/closeout.ts examples/workflows/refused.json
 ```
 
-In the last case the measurement exists but its receipt is negative. The program must stop with failure before asking for a summary. See the [recorded cases](../../apps/workflows/e2e/recorded-examples.e2e.test.ts) for revision, approval and both closeout paths.
+In the last case the measurement exists but its receipt is negative. The program must stop with failure before asking for a summary. See the [recorded cases](../../apps/programs/e2e/recorded-examples.e2e.test.ts) for revision, approval and both closeout paths.

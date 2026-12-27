@@ -65,7 +65,7 @@ const EACH_HOOK_CASES: readonly SourceLine[] = [
 ];
 
 const VOID_FILE = `${FEATURE}/void-cases.ts`;
-const SQLITE = "apps/feature-daemon/src/adapters/sqlite";
+const SQLITE = "apps/daemon/src/adapters/sqlite";
 const MISSING_NEW = `${SQLITE}/bad-new.adapter.ts`;
 const MISSING_OPEN = `${SQLITE}/bad-open.adapter.ts`;
 const CONFIGURED = `${SQLITE}/good.adapter.ts`;

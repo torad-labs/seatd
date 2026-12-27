@@ -5,7 +5,7 @@ import type { AddedCapability } from "@seatd/protocol/verb-spec";
 /**
  * A core verb's arguments with each opt-in the hello offers set to `true`, under the ones the caller set
  * itself. `added` is what the verb's spec says its capabilities add: a reply field behind one reaches every
- * caller once the daemon has it, and a daemon without it is sent nothing it does not read (19-contracts.md
+ * caller once the daemon has it, and a daemon without it is sent nothing it does not read (docs/agent-integration.md
  * sections 3.1 and 8).
  */
 export function withOptIns(

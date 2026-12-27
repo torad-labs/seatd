@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { placeRoot } from "@seatd/client/root-finder";
+import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
 import { webRoot } from "./web-root.adapter.ts";
 
@@ -30,7 +30,7 @@ test("a placed root yields to the environment and flags; an invalid placement re
   expect(await webRoot("/flag", installed)).toBe("/flag");
   for (const config of ['{"root":"relative"}', '{"root":7}', "{not json"]) {
     const env = await homeWith(config);
-    const placed = await placeRoot({ rootFlag: undefined, env });
+    const placed = await resolveRuntimeRoot({ rootFlag: undefined, env });
     if (placed.ok) {
       throw new Error("the root was placed");
     }

@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { SEAT, SEAT_TOKEN } from "../../pipe/_pipe-scene.ts";
 import { standIn } from "../../pipe/_pipe-stand-in.ts";
-import { validTurns } from "../../stream-v2/pipe-live-check.service.ts";
+import { validTurns } from "../../stream/pipe-live-check.service.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
+const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
 const HOST = "CLAUDE_CODE_HOST_SESSION_ID";
 
 test("Desktop's normal adapter/translator path preserves the wire and proves entry only for its echoed input", async () => {

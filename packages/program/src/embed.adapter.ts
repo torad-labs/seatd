@@ -14,7 +14,7 @@ export async function authorSources(): Promise<Record<string, string>> {
     "capabilities.types.ts",
     "expr.policy.ts",
     "schema.policy.ts",
-    "schema-v2.policy.ts",
+    "field-schema.policy.ts",
     "fragment-scope.policy.ts",
     "fragments.ts",
     "cluster.ts",

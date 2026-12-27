@@ -1,5 +1,5 @@
-import { type FolderPlace, folderPlacesOf } from "@seatd/client/folder-place";
 import { GIT_FILES } from "@seatd/client/git-files";
+import { type WorkingFolder, workingFoldersOf } from "@seatd/client/working-folder";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { ok, type ParseResult } from "@seatd/protocol/protocol-result";
@@ -108,10 +108,10 @@ export async function listCommand(command: CommandOf<"list">, context: CommandCo
   if (outcome.ok) {
     filtered = ok(filterListReply(outcome.value, command));
   }
-  let places: ReadonlyMap<string, FolderPlace> = new Map();
+  let places: ReadonlyMap<string, WorkingFolder> = new Map();
   if (filtered.ok && !context.report.isJson) {
     const folders = filtered.value.list.seats.flatMap((row) => row.workDir ?? []);
-    places = await folderPlacesOf({ files: GIT_FILES, folders });
+    places = await workingFoldersOf({ files: GIT_FILES, folders });
   }
   let programs: string[] = [];
   if (filtered.ok) {

@@ -5,7 +5,7 @@ import { codeOf } from "./proc-root.ts";
  * Holds one process's main thread, and no other, as a debugger holds it: the caller seizes that thread with ptrace
  * and interrupts it, and the process's other threads go on running. Where Yama's ptrace_scope is 1, as on this host,
  * only an ancestor may, so the caller is the test that started the process. A test of the watchdog holds the
- * daemon's main thread this way to see that the beat runs there (19-contracts.md, section 10.1): freezing the whole
+ * daemon's main thread this way to see that the beat runs there (docs/agent-integration.md, section 10.1): freezing the whole
  * process, as SIGSTOP does, would stop a beat sent from any thread.
  */
 

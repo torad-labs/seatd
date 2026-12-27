@@ -26,7 +26,7 @@ import { effortOfArgs, pickerFormOf } from "./pipe-start-model.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * The first thing the launcher of a session Claude Desktop has just started does (32-pipe-seats.md section 2.1):
+ * The first thing the launcher of a session Claude Desktop has just started does (docs/architecture.md section 2.1):
  * it takes what the session that asked for it left (`pipe-start-intent.policy.ts`) and puts the model and effort
  * asked on its own launch, before seatd is asked for a seat and before any program starts. So the session's first
  * program is the one for the model asked, and nothing is stopped, cleared or sent again to get there. It leaves a

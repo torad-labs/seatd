@@ -1,8 +1,6 @@
-# Gym authoring
+# `@seatd/gym` — Multi-role environments, exercises & trial settlement
 
-Gym builds ordinary program declarations. Neither a daemon import nor a scoring
-process is needed to replay the resulting plan. The host chooses how to settle a
-grade; a verified loss is a grade, not an interruption.
+`@seatd/gym` compiles reproducible evaluations and interactive training episodes (`environment`, `lesson`, `exercise`, `episode`, `trials`, `view`) directly into `@seatd/program` plans and batch manifests. Neither a daemon import nor a live scoring process is needed to replay the resulting plan. The host chooses how to settle a grade; a verified loss is a grade, not an interruption.
 
 ## Mount an existing participant
 

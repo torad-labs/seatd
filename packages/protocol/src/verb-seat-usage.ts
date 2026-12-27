@@ -7,7 +7,7 @@ import type { VerbShape as SeatUsageVerbShape } from "./verb-set.types.ts";
 import type { VerbSpec } from "./verb-spec.ts";
 
 /**
- * `seatUsage`, whole: what it takes and answers, its line in the verb set's types and its spec (09-wire-protocol.md,
+ * `seatUsage`, whole: what it takes and answers, its line in the verb set's types and its spec (docs/agent-integration.md,
  * 28-seat-groups.md). It reads what each seat's own scope uses, as `groupStatus` reads a group's, for a seat in a group
  * and a seat in none alike.
  */

@@ -9,7 +9,7 @@ import {
 } from "./pipe-protocol-corpus.policy.ts";
 
 /*
- * Pure contract validator for recorded Desktop Code <-> CLI protocol corpora (32-pipe-seats.md section 7):
+ * Pure contract validator for recorded Desktop Code <-> CLI protocol corpora (docs/architecture.md section 7):
  * checks 1:1 request/response pairing in both directions, flags unmapped frame types or control subtypes,
  * and warns when `claude_code_version` advances past the checked-in contract baseline.
  */

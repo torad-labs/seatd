@@ -1,6 +1,6 @@
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import type { AdapterCatalog, AdapterFact, Fields, InterfaceName } from "./pipe-interfaces.types.ts";
-import type { PipeActionFrameBody, PipeProcessFrameBody } from "./pipe-stream-v2.types.ts";
+import type { PipeActionFrameBody, PipeProcessFrameBody } from "./pipe-stream.types.ts";
 
 interface TranslatorRequirements {
   readonly translator: string;

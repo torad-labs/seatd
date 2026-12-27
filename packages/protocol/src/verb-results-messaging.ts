@@ -153,7 +153,7 @@ export interface SendMessageResult {
 }
 
 /**
- * Why the daemon's last confirmation poll left a row `actuated` (15-fleet-commands.md §4.4): no transcript
+ * Why the daemon's last confirmation poll left a row `actuated` (docs/cli-reference.md §4.4): no transcript
  * file to read yet, a file that could not be read, a file read with no new occurrence of the message, or an
  * occurrence the outbox could not tell was free.
  */

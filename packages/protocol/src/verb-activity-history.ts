@@ -13,7 +13,7 @@ import type { VerbSpec } from "./verb-spec.ts";
 
 /**
  * `activityHistory`, whole: what it takes and answers, its line in the verb set's types and its spec
- * (09-wire-protocol.md). The daemon records each change of the activity state `status` reports, with its time, and
+ * (docs/agent-integration.md). The daemon records each change of the activity state `status` reports, with its time, and
  * this verb reads that record for every seat or the ones named, over the last minutes asked or all it keeps.
  */
 

@@ -12,7 +12,7 @@ type PeerSocketMode = "on" | "off";
  * the sender's verified identity, and it knows that bridge by the record's `bridge` mark. A daemon from before that
  * rule knows only the socket, so it would deliver there, lose the verified identity, and hold the seat's one
  * outstanding message until the confirmation window ends. Its launcher advertises nothing, says nothing here, and
- * the record stays as such a daemon has always read it (37-splice-bundled-seatd.md section 8).
+ * the record stays as such a daemon has always read it (CONTRIBUTING.md section 8).
  */
 function canNamePeerSocket(options: {
   readonly mode: PeerSocketMode | undefined;

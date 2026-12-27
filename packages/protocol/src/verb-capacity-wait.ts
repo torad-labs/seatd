@@ -102,7 +102,7 @@ function readCapacityWaitResult(result: JsonValue): ParseResult<CapacityWaitResu
 export const CAPACITY_WAIT_CAPABILITY = "capacity-wait";
 
 /**
- * A waiting verb's deadline (09-wire-protocol.md, Waiting verbs): 0 to `MAX_WAIT_MS`, that when absent. A caller
+ * A waiting verb's deadline (docs/agent-integration.md, Waiting verbs): 0 to `MAX_WAIT_MS`, that when absent. A caller
  * that must wait longer, as `seatd wait --capacity` does, asks again. A deadline of 0 only looks.
  */
 export interface CapacityWaitArguments {

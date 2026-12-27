@@ -85,7 +85,7 @@ seatd --root "$ROOT" tap annotate lot42 grade.json
 
 Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.
 
-Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching `workflows.sqlite`, use `@seatd/signals` (`SignalSubscriber` over `deltas`/`ack`, handling `sign: -1` contradiction retractions) or `@seatd/gym/views` (`GymViewProjector`). See [Portable programs](Portability.md) and the [observer scenarios](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts) for conflicting reports, independent readers and permission boundaries.
+Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching `workflows.sqlite`, use `@seatd/signals` (`SignalSubscriber` over `deltas`/`ack`, handling `sign: -1` contradiction retractions) or `@seatd/gym/views` (`GymViewProjector`). See [Portable programs](Portability.md) and the [observer scenarios](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/observer.e2e.test.ts) for conflicting reports, independent readers and permission boundaries.
 
 ## Offer a bounded choice
 
@@ -142,7 +142,7 @@ The host reads `decisions`. The selecting role gets an acknowledgement, not a di
 
 Host routes (`forbid`, `redirect`, or `intercept`) can prohibit an action or reroute an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects and intercepts cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.
 
-Simulation uses an ordered fixture array such as `"selections": ["yes"]` for control choices. Replay consumes recorded decisions without contacting a policy. See the [policy example](https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/policy.e2e.test.ts) for selection across restart, stale revisions and prohibited requests.
+Simulation uses an ordered fixture array such as `"selections": ["yes"]` for control choices. Replay consumes recorded decisions without contacting a policy. See the [policy example](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/policy.e2e.test.ts) for selection across restart, stale revisions and prohibited requests.
 
 ---
 

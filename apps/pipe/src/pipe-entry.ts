@@ -3,13 +3,13 @@ import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { buildAdapterCommand } from "./adapters/host-files/adapter-build.adapter.ts";
 import { findSource, listSources } from "./adapters/host-files/pipe-sources.adapter.ts";
-import { runStdio } from "./adapters-v2/program-stdio.adapter.ts";
 import { runCheckCommand } from "./check/check-command.adapter.ts";
 import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
 import { runCheckRecorder } from "./check/check-recorder.adapter.ts";
 import { startCheckOnAgentChange } from "./check/check-trigger.adapter.ts";
 import { pipeBindings } from "./composition/pipe-bindings.ts";
 import { pipeEscape, pipeHost } from "./composition/platform.ts";
+import { runStdio } from "./drivers/program-stdio.adapter.ts";
 import {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
@@ -20,10 +20,10 @@ import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
 import { starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
-import { checkLivePipe } from "./stream-v2/pipe-live-check.service.ts";
-import { testRecording } from "./stream-v2/pipe-recording-test.adapter.ts";
-import { recoverCapture } from "./stream-v2/pipe-recovery.service.ts";
-import { readPipeStreamV2Command } from "./stream-v2/pipe-stream-v2-read.adapter.ts";
+import { checkLivePipe } from "./stream/pipe-live-check.service.ts";
+import { testRecording } from "./stream/pipe-recording-test.adapter.ts";
+import { recoverCapture } from "./stream/pipe-recovery.service.ts";
+import { readPipeStreamV2Command } from "./stream/pipe-stream-read.adapter.ts";
 import { runTerminal } from "./terminal/terminal-command.adapter.ts";
 import { TERMINAL_MODE_FLAG } from "./terminal/terminal-command.policy.ts";
 

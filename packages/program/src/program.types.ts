@@ -1,3 +1,11 @@
+/**
+ * Authoring DSL for Seatd programs (`@seatd/program`).
+ *
+ * Authors declare typed ports (`port`), capabilities (`cap`, `cluster`, `scope`),
+ * state updates (`reduce`), reaction rules (`on`) and runtime safety/liveness
+ * monitors (`monitor` / `spec`). `buildProgram` lowers all inline arrows into
+ * pure data (`ProgramPlan`) at build time; the daemon never evaluates user code.
+ */
 import {
   type AuthoredRule,
   assemble,
@@ -135,6 +143,7 @@ function monitorState(state: MonitorDefinition["states"][string]): MonitorStateS
   }
   return { ...rest, on: rows };
 }
+const monitor: typeof spec = spec;
 
 export type { Action, Binding, Operations, Port } from "./bindings.ts";
 export type {
@@ -186,8 +195,11 @@ export type {
   Policy,
   PolicyMode,
   ProgramData,
+  ProgramMonitor,
+  ProgramObjective,
   ProgramPlan,
   ReactionPlan,
+  ReactionRule,
   RealmPolicy,
   Reducer,
   RequestIntent,
@@ -214,6 +226,7 @@ export {
   cluster,
   emit,
   exits,
+  monitor,
   movePort,
   on,
   port,

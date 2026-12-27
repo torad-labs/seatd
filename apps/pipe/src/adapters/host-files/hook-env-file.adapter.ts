@@ -8,7 +8,7 @@ import { createOwnedSync } from "./append-file.adapter.ts";
  * temporary folder), where no other user can enter it or, in a sticky shared folder, rename it. The file is created
  * 0600 whatever the umask, with `O_EXCL` and `O_NOFOLLOW` (`createOwnedSync`), and read back with `O_NOFOLLOW` as a regular file owned by this user, so a hook
  * that swapped in a symlink or a FIFO exported nothing. The folder goes with it. Bun's file API takes no creation mode
- * and no open flags; `11-bun-native-policy.md` lists the exception.
+ * and no open flags; `CONTRIBUTING.md` lists the exception.
  */
 
 const PRIVATE_FOLDER = 0o700;

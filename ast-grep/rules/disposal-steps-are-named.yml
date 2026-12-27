@@ -13,9 +13,9 @@ note: >-
   What it does not see is a name built at run time (stack[name], Reflect.get(stack, "defer")); the stack's own methods
   are the only way to put a step on it, and neither of those is in the composition.
 files:
-  - apps/feature-daemon/src/composition/**/*.ts
+  - apps/daemon/src/composition/**/*.ts
 ignores:
-  - apps/feature-daemon/src/composition/disposal-steps.ts
+  - apps/daemon/src/composition/disposal-steps.ts
   - "**/*.test.ts"
   - "**/_*.ts"
 rule:

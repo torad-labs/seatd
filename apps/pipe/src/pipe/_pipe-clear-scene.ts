@@ -12,7 +12,7 @@ import type { PipeRunDeps } from "./pipe-run.types.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
 /*
- * A Desktop session on a translator, Gemini or GPT, where the person types a clear (32-pipe-seats.md section 2.1):
+ * A Desktop session on a translator, Gemini or GPT, where the person types a clear (docs/architecture.md section 2.1):
  * the plan with both translators, Desktop's launch and lines as it writes them, and how a test reads what the
  * programs were started with and what Desktop was told.
  */

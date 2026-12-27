@@ -87,7 +87,7 @@ export interface SpawnRequest {
   /**
    * The episode's opaque labels, at most 32, which the daemon stores and hands back on a detailed
    * exit. Protocol 1's `episodeLabel` and `policyLineage` are mapped into the same map, and a key
-   * both name must agree (17-evaluation-layer.md section 1).
+   * both name must agree (docs/architecture.md section 1).
    */
   readonly labels?: Readonly<Record<string, string>>;
   /** Optional classification (`"interactive"` default or `"worker"`), behind `seat-classification`. */
@@ -243,7 +243,7 @@ export interface SendMessageRequest {
  * The fleet verbs sit behind three capabilities: `seat-lifecycle` for declare through recover,
  * `seat-messaging` for sendMessage and deliveryStatus, `seat-status` for status. A daemon from before
  * 10e advertises them as `fleet-lifecycle`, `fleet-messaging` and `fleet-status`, and a seatd name
- * answers for either (18-names.md section 5). A daemon that never advertised one refuses its verbs,
+ * answers for either (docs/cli-reference.md section 5). A daemon that never advertised one refuses its verbs,
  * and `hasCapability` says up front whether it will.
  */
 export interface SeatdClient
@@ -301,7 +301,7 @@ export interface SeatdClient
   quiesce(): Promise<Result<QuiesceResult, ClientFailure>>;
   /**
    * Sends any verb, core or an extension's, and reads its reply with `read`. A daemon that does not
-   * run the extension answers its verb MALFORMED as an unknown verb (17-evaluation-layer.md section 6).
+   * run the extension answers its verb MALFORMED as an unknown verb (docs/architecture.md section 6).
    */
   call<Value>(verb: string, options: CallOptions<Value>): Promise<Result<Value, ClientFailure>>;
 
@@ -319,7 +319,7 @@ export interface SeatdClient
   recover(): Promise<Result<RecoverResult, ClientFailure>>;
   /**
    * Records the one-shot fact that the session's first matching launch runs in bypass
-   * (32-pipe-seats.md section 3). The daemon holds it for ten minutes, hands it once to the matching
+   * (docs/architecture.md section 3). The daemon holds it for ten minutes, hands it once to the matching
    * `pipeSpawn`, and forgets it there.
    */
   bypassOnFirstLaunch(session: string): Promise<Result<BypassFirstLaunchResult, ClientFailure>>;
@@ -373,7 +373,7 @@ export interface CallOptions<Value> extends Pick<ResizeRequest, "localViewportGe
 
 export type WaitingCallConnection = Pick<SeatdClientOptions, "socketPath" | "token" | "handshakeTimeoutMs">;
 
-/** One waiting verb's call, which `callWaiting` sends on a connection of its own (09-wire-protocol.md, Waiting verbs). */
+/** One waiting verb's call, which `callWaiting` sends on a connection of its own (docs/agent-integration.md, Waiting verbs). */
 export interface WaitingCallRequest<Value> {
   readonly verb: string;
   /** The verb's own arguments. Its `timeoutMs` is set from `timeoutMs` below, over any given here. */

@@ -1,4 +1,4 @@
-import { isRead, reachOf } from "../adapters-v2/agy/agy-leave.policy.ts";
+import { isRead, reachOf } from "../drivers/agy/agy-leave.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";

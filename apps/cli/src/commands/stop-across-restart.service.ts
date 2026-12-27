@@ -7,8 +7,8 @@ import { MS_PER_SECOND, raceWithin, timerFor, type WaitTimer } from "../cli/deli
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 
 /*
- * A stop that outlasts a restart of the feature daemon alone (15-fleet-commands.md section 7). The terminal
- * holder keeps every seat running through that restart and hands it to the next daemon (20-terminal-holder.md
+ * A stop that outlasts a restart of the feature daemon alone (docs/cli-reference.md section 7). The terminal
+ * holder keeps every seat running through that restart and hands it to the next daemon (docs/architecture.md
  * section 6.3), so a stop the old daemon never ran leaves its seat running. A stop is idempotent, so one that
  * meets a daemon on its way out, or none at all, is sent again until a daemon answers it.
  */

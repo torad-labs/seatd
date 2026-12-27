@@ -2,7 +2,7 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
  * A start-record store whose every operation throws, for the tests of the services that must answer their fallback
- * and say so when the store fails (32-pipe-seats.md section 2.1). The real store never throws; a port may.
+ * and say so when the store fails (docs/architecture.md section 2.1). The real store never throws; a port may.
  */
 
 const BROKEN = "the folder is gone";
