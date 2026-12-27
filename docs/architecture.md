@@ -494,9 +494,9 @@ turn, while it was taken), or, unless the taken message was itself sent now, any
 hooks did not refuse. Then it is `too_late`: the order cannot be promised at the press, since the taken message yields
 only to one admitted by the time it reaches its yield, and hooks still deciding or a mode change may hold that one
 past it, when the taken message runs first. During a turn `agy` began itself the runner takes no message whose hooks
-still decide, and none waiting behind one sent now goes past it until they have. A message that would still follow another message, that waits on a
-mode change still queued behind the running work and then on its hooks, or that is not waiting is
-answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
+still decide, and none waiting behind one sent now goes past it until they have. When work blocks a prerequisite mode change, Send now stops that work, preserves the
+settings and prompt hooks, and puts the selected message first among messages with those settings.
+Earlier messages keep the settings under which they were sent. A delivered, withdrawn or stopped message cannot be dispatched again. A steer `agy` refused goes back in the
 queue in the order sent; one refused in an earlier turn joins the running turn as any message
 does, so it never holds a message typed after it out of a turn that message can join. No message
 starts a turn while a card is open, as none is steered: `agy` reads nothing until the card is closed.
@@ -1437,3 +1437,12 @@ the dependent membership once. A reader's lag or revocation never triggers a new
 An authoring module exists only in the builder's exact import map. The compiler lowers
 fragment instances to the existing bank, with scoped identities. Plan checking, simulation
 and replay use the same verifier and do not load optional libraries.
+
+### Gemini handoff contents
+
+A switch to agy uses the recorded cursor, including only the intervening turns on a native resume.
+The handoff carries ordered tool inputs, IDs and their results, including error flags. Attachments
+use the same private file store as the current user message. When the inline budget is exceeded,
+the incoming model receives a short view plus a path to the full ordered handoff. The retained
+conversation still belongs to the shared transcript. Only confirmed messages enter the handoff.
+The provider-specific reply tests consume the same sanitized acp-agy-reply-contract.json as Splice.

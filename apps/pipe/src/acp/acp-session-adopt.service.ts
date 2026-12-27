@@ -6,6 +6,7 @@ import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import { refreshMcpServers } from "./acp-mcp-register.service.ts";
 import type { LiveSession, OpenedAcpResult } from "./acp-open.service.ts";
 import { showOwnedSchedules } from "./acp-owned-schedule-mcp.service.ts";
+import { pendingHistoryOf } from "./acp-pinned-servers.policy.ts";
 import { abandonOpenedAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -64,6 +65,7 @@ function publishedCursorEntry(
   return {
     agySessionId: opening?.agySessionId ?? staged.agySessionId,
     lastSyncedUuid: staged.lastSyncedUuid,
+    ...pendingHistoryOf(staged.pendingHistoryAfter),
     ...pinnedServersRecord(opening, staged),
   };
 }

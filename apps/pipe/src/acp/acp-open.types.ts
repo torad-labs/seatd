@@ -20,6 +20,8 @@ import type { AgySettings } from "./agy-connection.types.ts";
  */
 
 interface LiveSession {
+  /** While true the durable cursor must stay before the untold model handoff. */
+  pendingHistoryAfter?: string | null | undefined;
   readonly connection: AgyConnection;
   readonly agySessionId: string;
   readonly sessionId: string;

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { isBackendDrop } from "./acp-agy-recovery.policy.ts";
+import replies from "./acp-agy-reply-contract.json" with { type: "json" };
 
 /*
  * Which of `agy`'s failures is a call its backend dropped, which can be made again: by `agy`'s own word of it, or by
@@ -7,6 +8,10 @@ import { isBackendDrop } from "./acp-agy-recovery.policy.ts";
  */
 
 test("a failure agy says may work later is a dropped call", () => {
+  for (const reply of replies) {
+    expect(isBackendDrop({ message: reply.message, canRetry: false }), reply.message).toBe(reply.continue);
+  }
+
   const message = "There was a network issue connecting to the server, please try again.";
   expect(isBackendDrop({ message, canRetry: true })).toBe(true);
   expect(isBackendDrop({ message, canRetry: false })).toBe(false);

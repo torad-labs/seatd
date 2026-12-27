@@ -7,7 +7,7 @@ import type { PressQueue } from "./acp-send-now.types.ts";
 
 /*
  * The Send now checker on a message behind one a Stop reached: the stopped message's result comes before any message
- * sent now, so nothing passes it, and `too_late` is right only while a message that will run stands ahead of it. One
+ * sent now, so nothing passes it, and a waiting message remains eligible for priority. One
  * Desktop asked to withdraw runs unless Desktop was told it was withdrawn.
  */
 
@@ -41,9 +41,9 @@ function pressed(atPress: Partial<PressQueue>, before: readonly TraceEvent[] = [
   return sendNowViolations(trace).map(({ subject }) => subject);
 }
 
-test("a stopped message blocks Send now only with another message ahead of it that will still run", () => {
+test("an earlier stopped message cannot prevent Send now on a waiting message", () => {
   const queue = ["user-4", "user-3", "user-2"];
-  expect(pressed({ queue, stopped: ["user-3"] })).toEqual([]);
+  expect(pressed({ queue, stopped: ["user-3"] })).toEqual([TOO_LATE]);
   expect(pressed({ queue })).toEqual([TOO_LATE]);
   expect(pressed({ queue, withdrawn: ["user-3"] })).toEqual([TOO_LATE]);
 
@@ -52,7 +52,7 @@ test("a stopped message blocks Send now only with another message ahead of it th
   expect(pressed({ queue, stopped: ["user-3", "user-4"] })).toEqual([TOO_LATE]);
 });
 
-test("too_late is right behind a message whose withdrawal was refused, which still runs, and wrong behind one withdrawn", () => {
+test("a prior withdrawal never takes priority away from another waiting message", () => {
   const atPress = { queue: ["user-4", "user-3", "user-2"], stopped: ["user-3"] };
   const granted = withdrawal("d-0", "user-4");
   const [asked] = granted;
@@ -60,7 +60,7 @@ test("too_late is right behind a message whose withdrawal was refused, which sti
   if (asked === undefined || askedAgain === undefined) {
     throw new Error("a withdrawal begins with its request");
   }
-  expect(pressed(atPress, [asked, answer("d-0", { cancelled: false })])).toEqual([]);
+  expect(pressed(atPress, [asked, answer("d-0", { cancelled: false })])).toEqual([TOO_LATE]);
   expect(pressed(atPress, granted)).toEqual([TOO_LATE]);
   // Asked for again once it is gone, it is refused as nothing is left to withdraw.
   const again = [askedAgain, answer("d-9", { cancelled: false })];

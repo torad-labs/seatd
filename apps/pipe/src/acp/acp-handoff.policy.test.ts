@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import records from "../../../../fixtures/acp-steer-records/records.json" with { type: "json" };
 import { compactionLinesOf } from "./acp-compaction.policy.ts";
 import { handoffPromptOf } from "./acp-handoff.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
+import { handoffAfterReopen, openHandoffOf } from "./acp-open-handoff.policy.ts";
 
 /*
  * What a model switching into a compacted conversation is told: the compaction's summary, then the turns since. The
@@ -86,6 +88,41 @@ test("a long handoff keeps the complete opening brief and latest user instructio
 });
 
 test("a brief that exceeds the whole handoff budget keeps both ends without cutting words", () => {
+  const files: string[] = [];
+  const save = ({ base64 }: { readonly base64: string }): string => {
+    files.push(new TextDecoder().decode(Uint8Array.fromBase64(base64)));
+    return `/private/${files.length}`;
+  };
+  const { transcript, call } = transferFixture();
+  const delta = handoffPromptOf(transcript, { save, afterUuid: "prior", isResumed: true }) ?? "";
+  expect(delta).not.toContain("already synchronized");
+  expect(delta).toContain(JSON.stringify(call));
+  expect(delta).toContain('"tool_use_id":"tool-7"');
+  expect(delta.split("unique-answer")).toHaveLength(2);
+  expect(delta).toContain("/private/1");
+  expect(files).toEqual(["abc"]);
+  const large =
+    handoffPromptOf(`${transcript}\n${turn("long", "assistant", "λ".repeat(HANDOFF_LIMIT))}`, { save }) ?? "";
+  expect(large).toContain("/private/3");
+  expect(files.at(-1)).toContain("unique-answer");
+  expect(files.at(-1)).toContain("/private/2");
+  expect(files.at(-1)).toEndWith("λ".repeat(HANDOFF_LIMIT));
+  const prior = openHandoffOf(transcript, {
+    save,
+    resumeId: "old",
+    isResumed: true,
+    lastSyncedUuid: "prior",
+    agySessionId: "native",
+  });
+  const recovered = handoffAfterReopen(prior.pendingHandoff, {
+    isResumed: true,
+    pendingHandoff: undefined,
+    save,
+  });
+  expect(prior.pendingHandoff?.text).toContain("/private/4");
+  expect(recovered?.text).toContain("/private/5");
+  expect(recovered?.text).not.toContain("/private/4");
+
   const opening = `First verify the checkout. ${"background detail ".repeat(OVERSIZED_BRIEF_PARAGRAPH_COUNT)}Do not publish the release.`;
   const handoff = handoffPromptOf(turn("brief", "user", opening)) ?? "";
 
@@ -152,3 +189,22 @@ test("a handoff replays only confirmed inbox and delivered peer messages, once e
   expect(recovery.indexOf("run the build")).toBeLessThan(recovery.indexOf("the cache is stale"));
   expect(recovery.indexOf("the cache is stale")).toBeLessThan(recovery.indexOf("Build is running."));
 });
+
+function transferFixture(): { readonly transcript: string; readonly call: object } {
+  const call = { type: "tool_use", id: "tool-7", name: "compile", input: { target: "kernel" } };
+  const attachment = { type: "document", source: { type: "base64", data: "YWJj" } };
+  const receipt = {
+    type: "tool_result",
+    ...wireObject([
+      ["tool_use_id", "tool-7"],
+      ["is_error", false],
+    ]),
+    content: [{ type: "text", text: "unique-answer" }, attachment],
+  };
+  const transcript = [
+    turn("prior", "user", "already synchronized"),
+    JSON.stringify({ type: "assistant", message: { content: [call] } }),
+    JSON.stringify({ type: "user", message: { content: [receipt] } }),
+  ].join("\n");
+  return { transcript, call };
+}

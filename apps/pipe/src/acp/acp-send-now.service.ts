@@ -65,7 +65,12 @@ function enqueuePriorityNow(
     queued = { ...entry, stopsFor: { work: taken, isAtStart: true } };
   }
   admitToQueue(state, queued, { at });
-  if (stop === "now" && isTurnInProgress(state)) {
+  if (
+    stop === "now" &&
+    isTurnInProgress(state) &&
+    state.promptStop?.isStopped !== true &&
+    state.steer.cancellingPrompt === undefined
+  ) {
     interruptAgyTurn(state);
   }
 }
@@ -110,7 +115,7 @@ function takenMessageOf(state: AcpSessionState): QueuedUserAction | undefined {
 function takenPositionOf(
   state: AcpSessionState,
   taken: QueuedUserAction,
-): Extract<SendNowPosition, "behind-message" | "taken"> {
+): Extract<SendNowPosition, "not-waiting" | "taken"> {
   const isOwedStop = state.queuedActions.some(
     (action) => action.kind === "user" && action.stopsFor?.work === taken,
   );
@@ -118,7 +123,7 @@ function takenPositionOf(
     isOwedStop ||
     (!isSentNow(taken) && state.queuedActions.some((action) => isMaybeYieldedTo(state, action)))
   ) {
-    return "behind-message";
+    return "not-waiting";
   }
   return "taken";
 }
@@ -145,11 +150,14 @@ function positionOf(
   const sentAt = state.queuedActions.indexOf(waiting);
   const admission = state.hookState.admissions.get(waiting.line);
   const isFree = admission === undefined || admission.verdict?.kind === "allow";
-  if (isMessageAhead(state, priorityNowPlaceOf(state, isBusy, sentAt))) {
-    return "behind-message";
-  }
   if (admission?.verdict?.kind === "block") {
     return "blocked";
+  }
+  if (
+    (isFree || !admission.hasPromptHooks) &&
+    isMessageAhead(state, priorityNowPlaceOf(state, isBusy, sentAt))
+  ) {
+    return "behind-message";
   }
   if (isFree) {
     return "free";

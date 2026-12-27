@@ -22,6 +22,8 @@ interface Pressed {
   readonly uuid: string;
   /** The messages waiting as Desktop was answered, the moved one among them. */
   readonly waiting: Set<string>;
+  /** Only requests bound to earlier settings may keep their position. */
+  readonly beforeSettings: Set<string>;
   /** The turn owed a stop, until it is stopped. */
   owedStop: OpenTurn | undefined;
   /** Whether a stop of that turn leaves no sign but that the turn goes no further (`isReopening`). */
@@ -88,6 +90,7 @@ function onApplied(walk: SendNowWalk, uuid: string): void {
   walk.pressed = {
     uuid,
     waiting,
+    beforeSettings: beforeSettings(walk, uuid),
     owedStop,
     isStopUnseen: owedStop !== undefined && isReopening(walk, owedStop),
     canOneGoFirst: walk.atPress?.taken !== undefined && walk.atPress.taken !== uuid,
@@ -179,11 +182,17 @@ function isReachedAtPress({ atPress }: SendNowWalk, message: string): boolean {
 }
 
 /** A message that will run waits before something the press may not pass. */
-function isBarredAtPress(walk: SendNowWalk, uuid: string): boolean {
+function beforeSettings(walk: SendNowWalk, uuid: string): Set<string> {
   const queue = walk.atPress?.queue ?? [];
   const before = queue.slice(0, Math.max(0, queue.indexOf(uuid)));
   const barrier = before.findLastIndex((entry) => isBarrierAtPress(walk, entry));
-  return before.slice(0, barrier + 1).some((entry) => isRunnableAtPress(walk, entry));
+  const messages = new Set<string>();
+  for (const queued of before.slice(0, Math.max(0, barrier))) {
+    if (typeof queued === "string" && isRunnableAtPress(walk, queued)) {
+      messages.add(queued);
+    }
+  }
+  return messages;
 }
 
 function onTooLate(walk: SendNowWalk, uuid: string): void {
@@ -194,9 +203,7 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
     return;
   }
   if (walk.atPress?.queue.includes(uuid) === true) {
-    if (!isBarredAtPress(walk, uuid)) {
-      report(walk, TOO_LATE, uuid);
-    }
+    report(walk, TOO_LATE, uuid);
     return;
   }
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
