@@ -244,7 +244,7 @@ interface History {
 }
 
 function verifyLateReceipt(admission: Admission, prior: Entry | undefined, receipt: Receipt): void {
-  if (!prior || prior.input.kind !== "dispatch" || !matchesReceipt(prior.cut.request, receipt)) {
+  if (prior?.input.kind !== "dispatch" || !matchesReceipt(prior.cut.request, receipt)) {
     throw new Error("Late receipt has no matching dispatch");
   }
   verifyOutcome(admission, prior.cut, receipt);

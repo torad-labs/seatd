@@ -9,7 +9,7 @@ import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { beginCleanup, finishCleanup, handleDrainFinalizer } from "./finalizer.policy.ts";
 import { drainFinalizerStack, isFinalizerSuccessOutcome } from "./finalizer-drain.service.ts";
 import { replay } from "./reactions.policy.ts";
-import type { Binding, Cut, Request } from "./reactions.types.ts";
+import type { Binding, Cut, Receipt, Request } from "./reactions.types.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
 
 // An endpoint can exit cleanly while reporting that its workspace is still occupied.
@@ -256,40 +256,52 @@ test("a negative application stays inspectable and cannot turn into a second clo
 
 test("a preflight refusal leaves no send claim; invalidation in flight preserves the later cleanup receipt", async () => {
   using dir = replayDirectory();
-  const path = dir.path + "/preflight.sqlite";
+  const path = `${dir.path}/preflight.sqlite`;
   {
     using store = new WorkflowStore(path);
     const journal = reactions(store);
     cancelWithCleanup(journal, dir.path);
     const checker = terminalChecker(
-      dir.path, { run, capId: "term", key: binding.launch, endpoint: terminal(dir.path), deadline: 0 },
-      { live: { kind: "terminal", binding, cwd: dir.path, seat: "term", episode: "seat_1" }, signal: new AbortController().signal },
+      dir.path,
+      { run, capId: "term", key: binding.launch, endpoint: terminal(dir.path), deadline: 0 },
+      {
+        live: { kind: "terminal", binding, cwd: dir.path, seat: "term", episode: "seat_1" },
+        signal: new AbortController().signal,
+      },
     );
-    await expect(drainFinalizerStack({
-      journal, run, bindingFor: () => binding,
-      checker: { ...checker, beforeClaim: () => Promise.reject(new Error("Lease unavailable")) },
-    })).rejects.toThrow("Lease unavailable");
+    await expect(
+      drainFinalizerStack({
+        journal,
+        run,
+        bindingFor: () => binding,
+        checker: { ...checker, beforeClaim: () => Promise.reject(new Error("Lease unavailable")) },
+      }),
+    ).rejects.toThrow("Lease unavailable");
     expect(journal.read(run).cut.finalizers?.[0]?.request).toBeUndefined();
   }
   using store = new WorkflowStore(path);
   const journal = reactions(store);
   using other = new WorkflowStore(path);
   const receiver = reactions(other);
-  const workspace = dir.path + "/occupied";
-  await Bun.write(workspace + "/marker", "pending", { createPath: true });
-  const cleanup = async (request: Request) => {
+  const workspace = `${dir.path}/occupied`;
+  await Bun.write(`${workspace}/marker`, "pending", { createPath: true });
+  const cleanup = async (request: Request): Promise<Receipt> => {
     receiver.capture(run, { input: { kind: "invalidate", reason: "withdrawn", version: 1 }, at: Date.now() });
-    await Bun.file(workspace + "/marker").delete();
+    await Bun.file(`${workspace}/marker`).delete();
     return { request, application: releaseWorkspace(workspace), outcome: "terminal.ok" };
   };
   await drainFinalizerStack({
-    run, journal, bindingFor: () => binding,
+    run,
+    journal,
+    bindingFor: () => binding,
     checker: { current: () => binding, send: cleanup, lookup: () => Promise.resolve(undefined) },
   });
   const { revision } = journal.read(run);
   journal.commit(run, revision, { input: { kind: "settleCleanup", result: "proven" }, at: Date.now() });
   expect(replay(journal.history(run))).toMatchObject({
-    disposition: "invalidated", invalidated: "withdrawn", cleanup: "proven",
+    disposition: "invalidated",
+    invalidated: "withdrawn",
+    cleanup: "proven",
     finalizers: [{ status: "drained", receipt: { application: "Vacant" } }],
   });
 });

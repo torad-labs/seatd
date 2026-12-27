@@ -5,16 +5,25 @@ import { verifyReactions } from "./reactions.policy.ts";
 
 const cli = Bun.fileURLToPath(new URL("../../../apps/cli/src/cli/seatd-entry.ts", import.meta.url));
 const timeout = 30_000;
+function removeDirectory(dir: string): void {
+  const removed = Bun.spawnSync(["rm", "-rf", "--", dir]);
+  if (!removed.success) {
+    throw new Error(removed.stderr.toString());
+  }
+}
+
 async function build(source: string, objective?: CheckObjective): Promise<ProgramPlan> {
   const made = Bun.spawnSync(["mktemp", "-d", "/tmp/composed-compiler.XXXXXXXX"]);
-  if (!made.success) throw new Error(made.stderr.toString());
+  if (!made.success) {
+    throw new Error(made.stderr.toString());
+  }
   const dir = made.stdout.toString().trim();
   try {
-    const entry = dir + "/entry.ts";
-    const output = dir + "/program.json";
-    const args = [process.execPath, cli, "build", entry, "-o", output, "--root", dir + "/private"];
+    const entry = `${dir}/entry.ts`;
+    const output = `${dir}/program.json`;
+    const args = [process.execPath, cli, "build", entry, "-o", output, "--root", `${dir}/private`];
     if (objective) {
-      const spec = dir + "/objective.json";
+      const spec = `${dir}/objective.json`;
       await Bun.write(spec, JSON.stringify(objective));
       args.push("--objective", spec);
     }
@@ -23,7 +32,7 @@ async function build(source: string, objective?: CheckObjective): Promise<Progra
       env: Object.fromEntries([
         ["HOME", dir],
         ["PATH", Bun.env.PATH],
-        ["SEATD_ROOT", dir + "/private"],
+        ["SEATD_ROOT", `${dir}/private`],
       ]),
       stdin: "ignore",
       stderr: "pipe",
@@ -34,14 +43,19 @@ async function build(source: string, objective?: CheckObjective): Promise<Progra
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    if (code !== 0) throw new Error(err + out);
+    if (code !== 0) {
+      throw new Error(err + out);
+    }
     return await Bun.file(output).json();
   } finally {
-    const removed = Bun.spawnSync(["rm", "-rf", "--", dir]);
-    if (!removed.success) throw new Error(removed.stderr.toString());
+    removeDirectory(dir);
   }
 }
 
+const published = "published";
+const successDeclaration = `successStops:[${JSON.stringify(published)}]`;
+const unavailable = "unavailable";
+const unavailableRule = `on({when:"Unavailable",stops:["${unavailable}"]},()=>stop("${unavailable}")),`;
 const start = `
 import {cap,cluster,program,on,port,reduce,stop,emit} from "@seatd/program";
 import {compose,fragment} from "@seatd/program/fragments";
@@ -59,13 +73,13 @@ const unit=cluster("work",{
     on({when:"program.started",requests:[Disk.actions.inspect]},()=>Disk.actions.inspect({})),
     on({when:"Ready",requests:[Disk.actions.save]},row=>Disk.actions.save({ref:row.ref})),
     on({when:"Rejected",stops:["rejected"]},()=>stop("rejected")),
-    on({when:"Unavailable",stops:["unavailable"]},()=>stop("unavailable")),
+    ${unavailableRule}
     on({when:"Saved",emits:[Checked]},row=>emit(Checked,{ref:row.ref})),
     reduce(Checked,({current,history},row)=>{
       if(!current || !row.ref.trim() || history.some(item=>item.ref===row.ref)) return {selected:null};
       return {selected:current && (row.ref || "default"),history:[...history,row]};
     }),
-    on({when:Checked,reads:["selected"],stops:["declined","published"],successStops:["published"]},
+    on({when:Checked,reads:["selected"],stops:["declined","published"],${successDeclaration}},
        (_,ctx)=>ctx.state.selected?stop("published"):stop("declined")),
   ]
 });
@@ -82,7 +96,7 @@ test(
   "CLI composition preserves receipts and membership; bypass and rehashed deletion fail independently",
   async () => {
     const plan = await build(start);
-    const contract = plan.objective.contract;
+    const { contract } = plan.objective;
     expect(contract?.members).toEqual([{ id: "one", subject: "draft" }]);
     expect(contract?.requiredReceipts).toEqual([{ action: "disk.save", outcome: "Saved" }]);
     expect(contract?.emits?.Checked).toEqual({ ref: "string" });
@@ -98,7 +112,7 @@ test(
         "requests:[Disk.actions.save]},row=>Disk.actions.save({ref:row.ref})",
         "emits:[Checked]},row=>emit(Checked,{ref:row.ref})",
       )
-      .replace('on({when:"Unavailable",stops:["unavailable"]},()=>stop("unavailable")),', "")
+      .replace(unavailableRule, "")
       .replace('on({when:"Saved",emits:[Checked]},row=>emit(Checked,{ref:row.ref})),', "");
     const recompiled = await build(removed);
     expect(recompiled.objective.contract?.effects["disk.save"]).toBeUndefined();
@@ -128,11 +142,11 @@ test(
     );
     expect(other.bank.Rejected?.intent).toEqual(plan.bank.Rejected?.intent);
     expect(other.bank.Checked?.intent).toEqual(plan.bank.Checked?.intent);
-    await expect(build(start.replace(',successStops:["published"]', ""))).rejects.toThrow(
+    await expect(build(start.replace(`,${successDeclaration}`, ""))).rejects.toThrow(
       "successful terminal proof",
     );
     await expect(
-      build(start.replace('successStops:["published"]', 'successStops:["absent"]')),
+      build(start.replace(successDeclaration, successDeclaration.replace(published, "absent"))),
     ).rejects.toThrow("invalid successful terminal");
   },
   timeout,
@@ -144,10 +158,13 @@ test(
     const plan = await build(start);
     const patch = plan.reducers?.Checked?.compute?.["worker.selected"];
     const match = plan.bank.Checked?.intent;
-    if (!patch || !match || typeof match === "string" || match.kind !== "match")
+    if (!(patch && match) || typeof match === "string" || match.kind !== "match") {
       throw new Error("Expected conditional reducer and controller");
+    }
     const [accept, decline] = match.branches;
-    if (!accept?.guard) throw new Error("Missing approval guard");
+    if (!accept?.guard) {
+      throw new Error("Missing approval guard");
+    }
     expect(accept.intent).toMatchObject({ disposition: "success" });
     expect(decline?.intent).toMatchObject({ disposition: "failure" });
     const event = { ref: "v2" };

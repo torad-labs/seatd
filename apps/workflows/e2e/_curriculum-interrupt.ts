@@ -46,38 +46,55 @@ class Interruption {
     try {
       const applied = await Promise.race([
         this.applied.promise,
-        pending.then((): never => { throw new Error("Parent closed before child application"); }),
+        pending.then((): never => {
+          throw new Error("Parent closed before child application");
+        }),
       ]);
       const journal = reactions(store);
       const parent = journal.read(id).cut;
-      const original = new Links(store).list(id).find(link => link.state === "running");
+      const original = new Links(store).list(id).find((attachment) => attachment.state === "running");
       if (!original || parent.phase !== "sent" || parent.request?.operation !== original.trigger) {
         throw new Error("No outstanding parent attachment");
       }
       const { child } = original;
-      const cut = journal.read(child).cut;
+      const { cut } = journal.read(child);
       const live = new Endpoints(store).read(child)?.live;
-      if (!live || cut.phase !== "sent" || cut.request?.action !== "apply" ||
-        digest([child, cut.request.operation]) !== applied.id) {
+      if (
+        !live ||
+        cut.phase !== "sent" ||
+        cut.request?.action !== "apply" ||
+        digest([child, cut.request.operation]) !== applied.id
+      ) {
         throw new Error("Missing applied child identity");
       }
-      const lost = pending.then((): never => { throw new Error("Writer accepted a withheld receipt"); },
+      const lost = pending.then(
+        (): never => {
+          throw new Error("Writer accepted a withheld receipt");
+        },
         (reason: unknown) => {
           if (!DISCONNECTED.test(String(reason))) {
             throw reason;
           }
-        });
+        },
+      );
       const daemon = await restart();
       await lost;
       this.release.resolve();
-      await daemon.host.programs.recover({id}, {timeoutMs:RECOVERY_MS});
+      await daemon.host.programs.recover({ id }, { timeoutMs: RECOVERY_MS });
       const after = new Endpoints(store).read(child);
       const link = new Links(store).parent(child);
-      const returns = journal.history(id).entries.filter(({ input }) =>
-        input.kind === "receipt" && input.receipt.application === child);
-      if (link?.state !== "returned" || original.trigger !== link.trigger || link.digest !== original.digest ||
-        !after?.settled || after.live?.source !== live.source || returns.length !== 1 ||
-        this.operations.filter(key => key === applied.id).length !== 1) {
+      const returns = journal
+        .history(id)
+        .entries.filter(({ input }) => input.kind === "receipt" && input.receipt.application === child);
+      if (
+        link?.state !== "returned" ||
+        original.trigger !== link.trigger ||
+        link.digest !== original.digest ||
+        !after?.settled ||
+        after.live?.source !== live.source ||
+        returns.length !== 1 ||
+        this.operations.filter((key) => key === applied.id).length !== 1
+      ) {
         throw new Error("Interrupted child was replaced, repeated or not returned exactly once");
       }
     } finally {

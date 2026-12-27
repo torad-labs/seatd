@@ -7,7 +7,9 @@ import type {
   SignalStore,
   SignalSubscription,
   SubscriptionAddress,
+  TapAckRequest,
   TapDeltaPage,
+  TapDeltaRequest,
   TapDeltaSource,
 } from "./signals.types.ts";
 
@@ -106,6 +108,59 @@ interface ProgramReader {
   call(action: string, fields: Record<string, string | number>): Promise<unknown>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isEndpoint(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      isRecord(value.template) &&
+      typeof value.template.id === "string" &&
+      (value.signals === undefined || Array.isArray(value.signals)))
+  );
+}
+
+// The binding parser validates the signal declarations when the reader follows the plan.
+function isPlan(value: unknown): value is BoundPlan {
+  return (
+    isRecord(value) &&
+    isEndpoint(value.endpoint) &&
+    (value.caps === undefined ||
+      (Array.isArray(value.caps) &&
+        value.caps.every(
+          (cap: unknown) => isRecord(cap) && typeof cap.id === "string" && isEndpoint(cap.endpoint),
+        )))
+  );
+}
+
+function admittedPlan(snapshot: unknown): BoundPlan {
+  if (
+    !(
+      isRecord(snapshot) &&
+      isRecord(snapshot.history) &&
+      isRecord(snapshot.history.admission) &&
+      isPlan(snapshot.history.admission.plan)
+    )
+  ) {
+    throw new Error("Expected an admitted program plan");
+  }
+  return snapshot.history.admission.plan;
+}
+
+function isDeltaPage(value: unknown): value is TapDeltaPage {
+  return (
+    isRecord(value) &&
+    typeof value.acknowledged === "number" &&
+    typeof value.head === "number" &&
+    typeof value.through === "number" &&
+    Array.isArray(value.deltas) &&
+    (value.gap === undefined ||
+      (isRecord(value.gap) && typeof value.gap.from === "number" && typeof value.gap.through === "number"))
+  );
+}
+
 /** Open the already-authorized projection on a SeatdClient program connection.
  * The subscription definitions are taken only from the admitted run. */
 async function observeProgram(
@@ -113,23 +168,35 @@ async function observeProgram(
   id: string,
   store: SignalStore,
   options?: SubscriberOptions,
-): Promise<{ reader: SignalSubscriber; subscriptions: readonly SignalSubscription[]; refresh(): Promise<void> }> {
-  const snapshot = await programs.call("show", { id }) as { history: { admission: { plan: BoundPlan } } };
+): Promise<{
+  reader: SignalSubscriber;
+  subscriptions: readonly SignalSubscription[];
+  refresh(): Promise<void>;
+}> {
+  const plan = admittedPlan(await programs.call("show", { id }));
   const source: TapDeltaSource = {
-    async deltas({ run, subscriber, revision, after, limit }): Promise<TapDeltaPage> {
-      return await programs.call("deltas", { id: run, subscriber, revision, after, limit }) as TapDeltaPage;
+    async deltas({ run, subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
+      const page = await programs.call("deltas", { id: run, subscriber, revision, after, limit });
+      if (!isDeltaPage(page)) {
+        throw new Error("Expected a program delta page");
+      }
+      return page;
     },
-    async ack({ run, subscriber, revision, through }): Promise<{ acknowledged: number }> {
-      return await programs.call("ack", { id: run, subscriber, revision, through }) as { acknowledged: number };
+    async ack({ run, subscriber, revision, through }: TapAckRequest): Promise<{ acknowledged: number }> {
+      const reply = await programs.call("ack", { id: run, subscriber, revision, through });
+      if (!isRecord(reply) || typeof reply.acknowledged !== "number") {
+        throw new Error("Expected a program acknowledgement");
+      }
+      return { acknowledged: reply.acknowledged };
     },
   };
   const reader = new SignalSubscriber(source, store, options);
-  const subscriptions = await reader.follow(id, snapshot.history.admission.plan);
+  const subscriptions = await reader.follow(id, plan);
   return {
     reader,
     subscriptions,
     async refresh(): Promise<void> {
-      await reader.follow(id, snapshot.history.admission.plan);
+      await reader.follow(id, plan);
     },
   };
 }

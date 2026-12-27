@@ -128,26 +128,33 @@ function collect(source: ts.SourceFile, ctx: Context): void {
 function replace(ctx: Context, node: ts.ArrowFunction, value: string): void {
   ctx.edits.push({ start: node.getStart(), end: node.end, value });
 }
+function validateSuccessStops(signature: ReadonlyMap<string, ts.Expression>): void {
+  const successes = signature.get("successStops");
+  if (successes) {
+    const stops = signature.get("stops");
+    if (!(ts.isArrayLiteralExpression(successes) && stops && ts.isArrayLiteralExpression(stops))) {
+      fail(successes, "declare successStops as a subset of stops");
+    }
+    for (const label of successes.elements) {
+      if (
+        !ts.isStringLiteralLike(label) ||
+        ["failure", "exhausted"].includes(label.text) ||
+        !stops.elements.some(
+          (stopLabel) => ts.isStringLiteralLike(stopLabel) && stopLabel.text === label.text,
+        )
+      ) {
+        fail(label, "invalid successful terminal");
+      }
+    }
+  }
+}
 function controller(node: ts.CallExpression, ctx: Context): void {
   const [arg, fn] = node.arguments;
   if (!(arg && fn && ts.isObjectLiteralExpression(arg))) {
     return;
   }
   const signature = properties(arg);
-  const successes = signature.get("successStops");
-  if (successes) {
-    const stops = signature.get("stops");
-    if (!ts.isArrayLiteralExpression(successes) || !stops || !ts.isArrayLiteralExpression(stops))
-      return fail(successes, "declare successStops as a subset of stops");
-    for (const label of successes.elements) {
-      if (
-        !ts.isStringLiteralLike(label) ||
-        ["failure", "exhausted"].includes(label.text) ||
-        !stops.elements.some((item) => ts.isStringLiteralLike(item) && item.text === label.text)
-      )
-        return fail(label, "invalid successful terminal");
-    }
-  }
+  validateSuccessStops(signature);
   if (!ts.isArrowFunction(fn)) {
     fail(fn, "expected inline arrow");
   }

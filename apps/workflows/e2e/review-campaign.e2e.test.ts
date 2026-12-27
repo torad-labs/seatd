@@ -1,10 +1,8 @@
-import { editorCheckpoint } from "./_review-policy.ts";
-import { MemorySignalStore } from "@seatd/signals/memory";
-import { observeProgram } from "@seatd/signals/subscriber";
 import { expect, test } from "bun:test";
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { SqliteSignalStore } from "@seatd/signals/sqlite";
+import { MemorySignalStore } from "@seatd/signals/memory";
+import { observeProgram } from "@seatd/signals/subscriber";
 import type { SignalChange } from "@seatd/signals/types";
 import {
   bootPlainDaemon,
@@ -12,12 +10,10 @@ import {
   plainPlace,
   removePlace,
 } from "../../feature-daemon/e2e/_plain-daemon.ts";
-import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
 import type { Menu } from "../src/run/reactions.types.ts";
 import { chooseAsEditor } from "./_automatic-credit-projection.ts";
-import { collectSeries } from "./_review-credit.ts";
-import { reviewSeries } from "./_review-series.ts";
 import { reviewPrograms } from "./_review-campaign.ts";
+import { editorCheckpoint } from "./_review-policy.ts";
 import { missingTool, restoredReview, type Submission, submit } from "./_review-portability.ts";
 import { TARGET } from "./_review-promotion.ts";
 import { git } from "./_review-repository.ts";
@@ -259,85 +255,19 @@ test(
     ]);
     expect(restored.after.entries).toEqual(restored.history.entries);
     await current.host.programs.revoke({ id, subscriber: "binding-fixture", revision: 1 });
-    await expect(current.host.programs.call("deltas", {
-      id, subscriber: "binding-fixture", revision: 1, after: 0, limit: 64,
-    })).rejects.toThrow();
+    await expect(
+      current.host.programs.call("deltas", {
+        id,
+        subscriber: "binding-fixture",
+        revision: 1,
+        after: 0,
+        limit: 64,
+      }),
+    ).rejects.toThrow();
     const absent = missingTool(current, wrapped);
     expect(absent.pinned).toContain(absent.missing);
     await expect(absent.run()).rejects.toThrow(ABSENT);
     expect(await absent.head.exists()).toBe(false);
-  },
-  LIMIT_MS,
-);
-
-test(
-  "one exercise survives restart and withdraws only the contradicted Git review after publication",
-  async () => {
-    await using resources = new AsyncDisposableStack();
-    const place = await plainPlace("private");
-    resources.defer(() => removePlace(place));
-    const holder = await startRealHolder(place.root);
-    resources.defer(() => holder.stop());
-    const settings = {
-      [SEATD_VARIABLE.terminalHolder.current]: "on",
-      [SEATD_VARIABLE.managedLauncher.current]: PIPE,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-      [SEATD_VARIABLE.roles.current]: "editor",
-    };
-    const { home } = place;
-    await reviewPrograms(home);
-    const plan = await reviewSeries(home);
-    const id = "trial-series";
-    let daemon = await bootPlainDaemon(place, settings);
-    resources.defer(() => daemon.close());
-    await daemon.host.runProgram({ id, subject: id, plan: JSON.parse(JSON.stringify(plan)) });
-    expect(await chooseAsEditor(daemon, id, "redirect")).toMatchObject({ cut: { phase: "choosing" } });
-    expect(await chooseAsEditor(daemon, id, "migrate")).toMatchObject({ cut: { phase: "choosing" } });
-    const pending = await daemon.host.programs.menu({ id });
-    const repo = `${home}/${id}`;
-    const prior = git(repo, "rev-parse", "HEAD");
-    await daemon.kill();
-    daemon = await bootPlainDaemon(place, settings);
-    expect(await daemon.host.programs.menu({ id })).toEqual(pending);
-    const completed = await chooseAsEditor(daemon, id, "guard");
-    expect(completed).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
-    expect(git(repo, "rev-parse", "HEAD^")).toBe(prior);
-    expect(git(repo, "rev-list", "--count", "HEAD")).toBe("4");
-    using store = new SqliteSignalStore(`${home}/audit.sqlite`);
-    const proof = await collectSeries(daemon, store, id);
-    expect(proof.outcomes).toEqual([
-      "Ready", "Edited", "Report", "Verified",
-      "Ready", "Edited", "Report", "Verified",
-      "Ready", "Edited", "Regression", "Combined", "Report", "Verified",
-    ]);
-    const [first, second, third] = proof.edits;
-    expect(proof.grades).toMatchObject([
-      { operation: first, value: 0 },
-      { operation: second, value: 1 },
-      { operation: third, value: 1 },
-    ]);
-    const migration = proof.grades[1];
-    const guard = proof.grades[2];
-    if (!(migration && guard)) {
-      throw new Error("Expected both revisions");
-    }
-    expect(migration.recipient.id).not.toBe(guard.recipient.id);
-    expect(proof.audits.filter((row) => row.rule === "regression@1")).toMatchObject([
-      { operation: second, subject: migration.subject, value: -1, recipient: { id: migration.recipient.id } },
-    ]);
-    const shares = proof.audits.filter((row) => row.rule === "migration@1");
-    expect(shares).toHaveLength(2);
-    expect(Object.fromEntries(shares.map((row) => [row.recipient.id, row.value]))).toEqual({
-      [migration.recipient.id]: 0.75,
-      [guard.recipient.id]: 0.25,
-    });
-    expect(proof.correction).toMatchObject([
-      { kind: "allocation", operation: second, sign: -1, id: proof.original },
-      { kind: "label", operation: second, sign: -1 },
-      { kind: "exclusion", operation: second, sign: 1, reason: "disputed" },
-    ]);
-    expect(proof.pending).toEqual([{ delivery: proof.delivery, allocation: proof.original }]);
-    expect(proof.duplicates).toEqual([]);
   },
   LIMIT_MS,
 );

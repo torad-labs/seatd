@@ -37,22 +37,28 @@ async function demonstrate(
 function select(evidence: Evidence): Strategy {
   const { trials, recordings } = evidence;
   const expected = trials.length * policies.length;
-  if (!trials.length || recordings.length !== expected || new Set(recordings.map(row => row.attempt)).size !== expected) {
+  if (
+    trials.length === 0 ||
+    recordings.length !== expected ||
+    new Set(recordings.map((row) => row.attempt)).size !== expected
+  ) {
     throw new Error("Incomplete practice coverage");
   }
   const passing = policies.filter((rule) =>
-    trials.map((trial) => {
-      const rows = recordings.filter((row) => row.served === rule && row.id === trial.id);
-      const [row] = rows;
-      if (!row || rows.length !== 1) {
-        throw new Error("Missing or duplicate practice decision");
-      }
-      const verdict = assess(trial, row, rule);
-      if (verdict !== "clean" && verdict !== "lost") {
-        throw new Error("Ineligible browser evidence");
-      }
-      return verdict === "clean";
-    }).every(Boolean),
+    trials
+      .map((trial) => {
+        const rows = recordings.filter((recording) => recording.served === rule && recording.id === trial.id);
+        const [row] = rows;
+        if (!row || rows.length !== 1) {
+          throw new Error("Missing or duplicate practice decision");
+        }
+        const verdict = assess(trial, row, rule);
+        if (verdict !== "clean" && verdict !== "lost") {
+          throw new Error("Ineligible browser evidence");
+        }
+        return verdict === "clean";
+      })
+      .every(Boolean),
   );
   const [best] = passing;
   if (!best) {

@@ -1,9 +1,7 @@
-import { editorCheckpoint } from "./_review-policy.ts";
 import { buildProgram } from "@seatd/program/compiler";
-
 import type { ProgramPlan } from "@seatd/program/reactions";
-
 import type { Rule } from "@seatd/signals";
+import { editorCheckpoint } from "./_review-policy.ts";
 
 function patchChecks(): readonly Rule[] {
   const isolated = { via: "operation.decision", role: "editor", policy: "isolated@1" } as const;
@@ -33,7 +31,10 @@ function patchChecks(): readonly Rule[] {
       on: "comparison.checked",
       issuer: "workspace",
       suite: "pair@1",
-      translate: Object.fromEntries([["MATCH", "equivalent"], ["MISMATCH", "different"]]),
+      translate: Object.fromEntries([
+        ["MATCH", "equivalent"],
+        ["MISMATCH", "different"],
+      ]),
       label: "agreement@1",
       values: { equivalent: 1, different: 0 },
       credit: { ...isolated, policy: "weighted@1", weights: { $contributor: 1, $subject: 3 } },

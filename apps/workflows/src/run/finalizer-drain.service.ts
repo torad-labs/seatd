@@ -40,7 +40,7 @@ async function applyFinalizer(
   }
   const current = journal.read(run);
   const pending = current.cut.finalizers?.findLast((entry) => entry.status === "draining");
-  if (!pending || !Bun.deepEquals(pending, top)) {
+  if (!(pending && Bun.deepEquals(pending, top))) {
     throw new Error(`Finalizer ${top.id} changed during preflight`);
   }
   const claimed = journal.commit(run, current.revision, {

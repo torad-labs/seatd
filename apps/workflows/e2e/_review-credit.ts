@@ -1,5 +1,5 @@
-import { observeProgram } from "@seatd/signals/subscriber";
 import type { SqliteSignalStore } from "@seatd/signals/sqlite";
+import { observeProgram } from "@seatd/signals/subscriber";
 import type { SignalChange, SignalSubscription } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import type { History } from "../src/run/reactions.policy.ts";
@@ -49,6 +49,42 @@ interface SeriesEvidence {
   duplicates: readonly SignalChange[];
 }
 
+async function disputeMigration(daemon: PlainDaemon, id: string, history: History): Promise<string[]> {
+  const { host } = daemon;
+  const receipts = history.entries.flatMap(({ input }) => {
+    if (input.kind === "receipt") {
+      return [input.receipt];
+    }
+    return [];
+  });
+  const [, migration] = receipts.filter((receipt) => receipt.outcome === "Report");
+  if (
+    migration?.fields?.code !== "valid" ||
+    typeof migration.fields.subject !== "string" ||
+    typeof migration.fields.suite !== "string"
+  ) {
+    throw new Error("Expected the second revision to pass the developer suite");
+  }
+  // The late review adds an access check to the original suite. Inspect the
+  // exact published tree, not the already repaired tip of the repository.
+  const routes = read(`${daemon.place.home}/${id}`, migration.fields.subject);
+  const destination = routes["/account"];
+  if (destination !== "/settings" || routes[destination] === "/signin") {
+    throw new Error("The independent reviewer did not reproduce the public redirect");
+  }
+  await host.programs.annotate({
+    id,
+    record: {
+      operation: migration.request.operation,
+      version: migration.request.inputVersion,
+      key: migration.fields.subject,
+      kind: migration.outcome,
+      fields: { suite: migration.fields.suite, code: "broken" },
+    },
+  });
+  return receipts.map(({ outcome }) => outcome);
+}
+
 // Only assertions inspect the operation trace. Every allocation, including
 // both shares, is produced by the deployed profiles and their consumer.
 async function collectSeries(
@@ -73,35 +109,13 @@ async function collectSeries(
     throw new Error("Missing migration verdict");
   }
   const delivery = publish(store, review, second);
-  const receipts = history.entries.flatMap(({ input }) => input.kind === "receipt" ? [input.receipt] : []);
-  const [, migration] = receipts.filter((receipt) => receipt.outcome === "Report");
-  if (migration?.fields?.code !== "valid" || typeof migration.fields.subject !== "string" ||
-      typeof migration.fields.suite !== "string") {
-    throw new Error("Expected the second revision to pass the developer suite");
-  }
-  // The late review adds an access check to the original suite. Inspect the
-  // exact published tree, not the already repaired tip of the repository.
-  const routes = read(`${daemon.place.home}/${id}`, migration.fields.subject);
-  const destination = routes["/account"];
-  if (destination !== "/settings" || routes[destination] === "/signin") {
-    throw new Error("The independent reviewer did not reproduce the public redirect");
-  }
-  await host.programs.annotate({
-    id,
-    record: {
-      operation: migration.request.operation,
-      version: migration.request.inputVersion,
-      key: migration.fields.subject,
-      kind: migration.outcome,
-      fields: { suite: migration.fields.suite, code: "broken" },
-    },
-  });
+  const outcomes = await disputeMigration(daemon, id, history);
   await refresh();
   const amended = reader.allocations({ ...review, after: page.through, limit: 32 });
   await refresh();
   return {
     edits: appliedReviews(history),
-    outcomes: receipts.map(({ outcome }) => outcome),
+    outcomes,
     grades,
     audits,
     correction: amended.changes,

@@ -25,14 +25,17 @@ function exercisePlan(): ProgramPlan {
 
 function execute(db: WorkflowStore, plan: ProgramPlan, run: string, reward: number): Cut {
   const journal = reactions(db);
-  journal.admit({
-    ...admission,
-    run,
-    principal: "host",
-    launchKey: run,
-    objective: plan.objective,
-    plan,
-  }, 0);
+  journal.admit(
+    {
+      ...admission,
+      run,
+      principal: "host",
+      launchKey: run,
+      objective: plan.objective,
+      plan,
+    },
+    0,
+  );
   function step(input: Input): Cut {
     const { revision } = journal.read(run);
     const cut = journal.commit(run, revision, { input, at: revision + 1 });
@@ -57,7 +60,10 @@ function execute(db: WorkflowStore, plan: ProgramPlan, run: string, reward: numb
   return step({ kind: "settleCleanup", result: "proven" });
 }
 
-for (const [reward, status, wins, losses] of [[0, "insufficient", 0, 2], [1, "complete", 2, 0]] as const) {
+for (const [reward, status, wins, losses] of [
+  [0, "insufficient", 0, 2],
+  [1, "complete", 2, 0],
+] as const) {
   test(`two examiner grades of ${reward} leave the success minimum ${status}`, () => {
     using dir = storeDirectory();
     using db = new WorkflowStore(`${dir.path}/workflows.sqlite`);

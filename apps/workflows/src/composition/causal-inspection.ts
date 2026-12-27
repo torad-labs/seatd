@@ -95,7 +95,13 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
     return {
       id,
       revision,
-      ...(proofRevision && { proofRevision: { ordinal: proofRevision.ordinal, state: proofRevision.state, reason: proofRevision.input.reason } }),
+      ...(proofRevision && {
+        proofRevision: {
+          ordinal: proofRevision.ordinal,
+          state: proofRevision.state,
+          reason: proofRevision.input.reason,
+        },
+      }),
       phase: cut.phase,
       ...(store.db
         .query(`SELECT 1 FROM endpoints WHERE run = ?

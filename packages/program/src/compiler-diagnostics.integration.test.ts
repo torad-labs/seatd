@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { evalExpr } from "./expr-eval.policy.ts";
 import { buildProgram, buildSource } from "./compiler.adapter.ts";
+import { evalExpr } from "./expr-eval.policy.ts";
 import { advanceMonitors, initialMonitors } from "./monitor-runtime.policy.ts";
 import type { CheckObjective, ProgramPlan, Source } from "./program.types.ts";
 import { compileProgram, verifyLink, verifyReactions } from "./reactions.policy.ts";
@@ -272,7 +272,9 @@ test("non-Boolean predicates coerce at guard boundaries while logical expression
     );
   const plan = await build(source);
   const patch = plan.reducers?.Ready?.compute;
-  if (!patch?.answer || !patch.active || !patch.full) throw new Error("Missing computed values");
+  if (patch === undefined) {
+    throw new Error("Missing computed values");
+  }
   for (const answer of [null, false, true, 0, 2, "", "value", [], { value: "present" }]) {
     const scope = { event: {}, state: { answer } };
     expect(evalExpr(patch.answer, scope)).toEqual(answer || "empty");

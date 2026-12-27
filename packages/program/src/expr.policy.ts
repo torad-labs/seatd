@@ -81,6 +81,18 @@ function validateCompoundObject(fields: unknown, next: number): void {
   }
 }
 
+function validateOperands(expression: Record<string, unknown>, next: number): void {
+  if (expression.operands !== undefined && expression.operands !== true) {
+    throw new Error("Invalid logical operand mode");
+  }
+  if (!Array.isArray(expression.args) || expression.args.length > MAX_KEYS) {
+    throw new Error("Invalid boolean expression");
+  }
+  for (const arg of expression.args) {
+    validateExpr(arg, next);
+  }
+}
+
 function validateCompound(expression: Record<string, unknown>, next: number): void {
   switch (expression.op) {
     case "get":
@@ -96,18 +108,12 @@ function validateCompound(expression: Record<string, unknown>, next: number): vo
       return;
     case "and":
     case "or":
-      if (expression.operands !== undefined && expression.operands !== true)
-        throw new Error("Invalid logical operand mode");
-      if (!Array.isArray(expression.args) || expression.args.length > MAX_KEYS) {
-        throw new Error("Invalid boolean expression");
-      }
-      for (const arg of expression.args) {
-        validateExpr(arg, next);
-      }
+      validateOperands(expression, next);
       return;
     case "not":
-      if (expression.truthy !== undefined && expression.truthy !== true)
+      if (expression.truthy !== undefined && expression.truthy !== true) {
         throw new Error("Invalid truthiness mode");
+      }
       validateExpr(expression.arg, next);
       return;
     case "if":

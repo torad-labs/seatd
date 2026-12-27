@@ -11,8 +11,18 @@ import { compatible, type Handle, resolve, type Scope } from "./binding.ts";
 
 type Inherited = Pick<
   Source,
-  "requiredReceipts" | "members" | "scopes" | "schemas" | "emits" | "awakeables" |
-  "effects" | "clusters" | "mode" | "policy" | "limit" | "timeoutMs"
+  | "requiredReceipts"
+  | "members"
+  | "scopes"
+  | "schemas"
+  | "emits"
+  | "awakeables"
+  | "effects"
+  | "clusters"
+  | "mode"
+  | "policy"
+  | "limit"
+  | "timeoutMs"
 >;
 
 interface Context {
@@ -37,10 +47,10 @@ function monitorFor(monitor: SpecMonitor, name: string, local: (port: string) =>
 
 function clusterFor(cluster: ClusterSpec, ctx: Context, local: (port: string) => string): ClusterSpec {
   const member = (id: string): string => {
-    if (ctx.production.some((item) => item.id === id)) {
+    if (ctx.production.some((capability) => capability.id === id)) {
       return ctx.world.id;
     }
-    if (!ctx.caps.some((cap) => cap.id === id) || ![...ctx.scope.allowed.values()].includes(id)) {
+    if (!(ctx.caps.some((cap) => cap.id === id) && [...ctx.scope.allowed.values()].includes(id))) {
       throw new Error(`Unknown participant member: ${id}`);
     }
     return id;
@@ -72,7 +82,7 @@ function reboundEffects(source: Source, ctx: Context): Record<string, Effect> {
   for (const [original, declared] of Object.entries(source.effects ?? {})) {
     const { action } = resolve(original, ctx.scope);
     const target = active.get(action);
-    if (!target || !compatible(declared, target)) {
+    if (!(target && compatible(declared, target))) {
       throw new Error(`Participant effect does not match an active replacement: ${original}`);
     }
     effects[action] = target;
@@ -80,17 +90,17 @@ function reboundEffects(source: Source, ctx: Context): Record<string, Effect> {
   return effects;
 }
 
-function inherited(
-  name: string,
-  source: Source,
-  ctx: Context,
-): Inherited & { specs: SpecMonitor[] } {
+function requireHostGrants(source: Source): void {
   if (source.extension || source.realmPolicy || source.requires?.length || source.resources?.length) {
     throw new Error("Declare delegation, resource and evidence grants on the exercise host");
   }
   if (source.endpoint) {
     throw new Error("Use an explicit replaceable binding for the participant endpoint");
   }
+}
+
+function inherited(name: string, source: Source, ctx: Context): Inherited & { specs: SpecMonitor[] } {
+  requireHostGrants(source);
   const local = (port: string): string => {
     if (ctx.scope.sealed.has(port)) {
       throw new Error(`Participant cannot bind sealed port: ${port}`);
@@ -104,7 +114,7 @@ function inherited(
     const target = resolve(action, ctx.scope);
     const binding = ctx.caps.find((cap) => cap.id === target.cap);
     const operation = binding?.operations[target.action.slice(target.cap.length + 1)];
-    if (!operation || !Object.hasOwn(operation.outcomes, outcome)) {
+    if (!(operation && Object.hasOwn(operation.outcomes, outcome))) {
       throw new Error(`Missing required replacement receipt: ${action} → ${outcome}`);
     }
     return { action: target.action, outcome };

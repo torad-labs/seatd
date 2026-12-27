@@ -1,6 +1,6 @@
-import { declarations, union, dictionary, agreement } from "./declarations.policy.ts";
 import { type Action, type Binding, type EventRef, eventName, type Port } from "./bindings.ts";
 import type { Capability, ClusterSpec, MonitorStateSpec, SpecMonitor } from "./capabilities.types.ts";
+import { agreement, declarations, dictionary, union } from "./declarations.policy.ts";
 import type { Expr, Fields } from "./expr.policy.ts";
 import type { Effect, Source } from "./program-data.types.ts";
 import type { Controller, ControllerIntent, Exit, Reducer } from "./program-intents.types.ts";
@@ -239,8 +239,10 @@ function assemble(def: Definition): Source {
   );
   const allClusters = union("cluster", clusters.flatMap(clusterSpecs), (entry) => entry.name);
   const endpoint = agreement("endpoint", [def.endpoint, ...units.map((unit) => unit.endpoint)]);
-  const [only] = units;
-  const inherited = units.length === 1 ? only : undefined;
+  let inherited: Unit | undefined;
+  if (units.length === 1) {
+    [inherited] = units;
+  }
   const limit = def.limit ?? inherited?.limit;
   const timeoutMs = def.timeoutMs ?? inherited?.timeoutMs;
   const { state, controls, patches, emits, awakeables } = collectRules({
@@ -258,7 +260,7 @@ function assemble(def: Definition): Source {
     initial: state,
     rules: controls,
     reducers: patches,
-    ...(endpoint && { endpoint }),
+    ...(endpoint !== undefined && { endpoint }),
     ...(allCaps.length > 0 && { caps: allCaps }),
     ...(allClusters.length > 0 && { clusters: allClusters }),
     ...(Object.keys(emits).length > 0 && { emits }),

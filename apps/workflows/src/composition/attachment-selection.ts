@@ -1,5 +1,23 @@
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Link, LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
+
+const OPERATIONS = new Set(["attach", "prepare", "ready", "barrier", "activate", "trigger", "links"]);
+
+function linkCommand(payload: JsonObject): LinkCommand | undefined {
+  const { action, id } = payload;
+  if (
+    typeof action !== "string" ||
+    !(OPERATIONS.has(action) || (action === "cancel" && payload.port !== undefined))
+  ) {
+    return;
+  }
+  if (typeof id !== "string") {
+    throw new Error("Missing parent identity");
+  }
+  const { port, trigger, revision, epoch, child } = payload;
+  return JSON.parse(JSON.stringify({ id, action, port, trigger, revision, epoch, child }));
+}
 
 function summary(
   link: Link,
@@ -27,4 +45,4 @@ function cancellationTarget(links: Links, command: LinkCommand, actor: string): 
   return selected;
 }
 
-export { cancellationTarget, listAttachments, summary };
+export { cancellationTarget, linkCommand, listAttachments, summary };

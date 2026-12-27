@@ -1,7 +1,7 @@
-import { MemorySignalStore } from "@seatd/signals/memory";
-import { observeProgram } from "@seatd/signals/subscriber";
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { verifyReactions } from "@seatd/program/reactions";
+import { MemorySignalStore } from "@seatd/signals/memory";
+import { observeProgram } from "@seatd/signals/subscriber";
 import type { SignalChange } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import type { Cut, History, Receipt } from "../src/run/reactions.policy.ts";

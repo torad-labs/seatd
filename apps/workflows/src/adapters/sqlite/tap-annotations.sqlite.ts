@@ -145,7 +145,7 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
     next,
     inserted.lastInsertRowid,
   ]);
-  if (conflicts) {
+  if (conflicts === true) {
     const slot = Number(inserted.lastInsertRowid);
     dispute(db, { run, slot, cursor: cursor + 1, next: next + 1 });
     correct(db, address, slot, revision);

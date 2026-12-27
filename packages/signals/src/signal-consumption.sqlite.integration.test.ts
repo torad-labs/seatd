@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { bindSignals } from "./signal-rules.policy.ts";
 import { signalConsumer } from "./_signal-consumer.ts";
+import { bindSignals } from "./signal-rules.policy.ts";
 import {
   type NativeSample,
   type SampleDelivery,
@@ -22,20 +22,36 @@ const sample = {
 const address = { run: "native", subscriber: "approved", revision: 1 };
 const native = bindSignals({ ...address, retention: 32, signals: [] });
 
-function authorize(store: SqliteSignalStore, item: NativeSample = sample): UseSchedule {
+function authorize(store: SqliteSignalStore, nativeSample: NativeSample = sample): UseSchedule {
   store.register(native);
   const consumer = "trainer";
   const publication = store.exports.publishNative(address, {
-    consumer, sample: item, split: "train", purpose: "train", reference: "manifest",
+    consumer,
+    sample: nativeSample,
+    split: "train",
+    purpose: "train",
+    reference: "manifest",
     revoked: false,
   });
   return {
-    publication, sample: item, learner: "line-7", recipe: "sort-v2", consumer, uses: ["initial", "planned-reuse"],
+    publication,
+    sample: nativeSample,
+    learner: "line-7",
+    recipe: "sort-v2",
+    consumer,
+    uses: ["initial", "planned-reuse"],
   };
 }
 
-function input({ sample: item, publication, consumer }: UseSchedule): SampleDelivery {
-  return { sample: item, publication, consumer, split: "train", purpose: "train", snapshot: "interrupted" };
+function input({ sample: nativeSample, publication, consumer }: UseSchedule): SampleDelivery {
+  return {
+    sample: nativeSample,
+    publication,
+    consumer,
+    split: "train",
+    purpose: "train",
+    snapshot: "interrupted",
+  };
 }
 
 function planned(store: SqliteSignalStore, schedule: UseSchedule): [ScheduledUse, ScheduledUse] {
@@ -161,7 +177,12 @@ test("a different native view cannot retarget an existing schedule; revocation f
   const alternate = { ...native, revision: 2 };
   store.register(alternate);
   const publication = store.exports.publishNative(alternate, {
-    sample, reference: "manifest", consumer: schedule.consumer, revoked: false, split: "train", purpose: "train",
+    sample,
+    reference: "manifest",
+    consumer: schedule.consumer,
+    revoked: false,
+    split: "train",
+    purpose: "train",
   });
   store.exports.acknowledge(schedule.consumer, publication, "approved");
   expect(() => store.consumption.plan({ ...schedule, publication })).toThrow();
@@ -202,10 +223,14 @@ test("a silent pending update does not hold the provider; cancellation cannot re
       expect(independent.consumption.claim(other.operation, input(next)).status).toBe("dispatch");
       const committed = { operation: other.operation, receipt: "second-committed" };
       expect(independent.consumption.confirm(other.operation, committed).status).toBe("confirmed");
-      cancelled.signal.addEventListener("abort", () => {
-        session.exports.revoke(first.consumer, first.publication);
-        response.resolve(undefined);
-      }, { once: true });
+      cancelled.signal.addEventListener(
+        "abort",
+        () => {
+          session.exports.revoke(first.consumer, first.publication);
+          response.resolve(undefined);
+        },
+        { once: true },
+      );
       cancelled.abort();
       expect(await waiting).toEqual({ status: "reconcile", operation: active.operation });
     }
@@ -217,9 +242,12 @@ test("a silent pending update does not hold the provider; cancellation cannot re
     expect(() => consumption.claim(active.operation, input(first))).toThrow();
     expect(consumption.claim(other.operation, input(next))).toEqual({ status: "confirmed", ...proof });
     await expect(consumption.reconcile(active.operation, () => Promise.resolve(proof))).rejects.toThrow();
-    const lookup = (operation: string) => Promise.resolve({ operation, receipt: `original-at-${now}` });
+    const lookup = (operation: string): Promise<TrainerReceipt> =>
+      Promise.resolve({ operation, receipt: `original-at-${now}` });
     expect(await consumption.reconcile(active.operation, lookup)).toEqual({
-      status: "confirmed", operation: active.operation, receipt: `original-at-${silence}`,
+      status: "confirmed",
+      operation: active.operation,
+      receipt: `original-at-${silence}`,
     });
   });
 });

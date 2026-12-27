@@ -40,7 +40,10 @@ for await (const line of console) {
   } else if (protocol === "lines") {
     serial += 1;
     const prior = await Bun.file(ledger).text();
-    await Bun.write(ledger, `${prior}${frame({ name, serial, pid: process.pid, namespace: client?.namespace })}`);
+    await Bun.write(
+      ledger,
+      `${prior}${frame({ name, serial, pid: process.pid, namespace: client?.namespace })}`,
+    );
     let outcome = "Built";
     if (name === "hold") {
       outcome = "Resumed";
@@ -69,8 +72,12 @@ for await (const line of console) {
         const socket = await Bun.connect<undefined>({
           unix: ledger,
           socket: {
-            open(link: Bun.Socket<undefined>): void { link.write("prompt"); },
-            data(): void { resume.resolve(); },
+            open(link: Bun.Socket<undefined>): void {
+              link.write("prompt");
+            },
+            data(): void {
+              resume.resolve();
+            },
           },
         });
         await resume.promise;

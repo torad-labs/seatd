@@ -99,7 +99,8 @@ test(
     }
     using _writer = writer(root);
     expect(await send(daemon, { action: "links" })).toMatchObject({
-      ok: true, reply: [{ state: "activated", epoch: 2 }],
+      ok: true,
+      reply: [{ state: "activated", epoch: 2 }],
     });
     expect(await send(daemon, { action: "show" })).toMatchObject({ reply: { cut: { phase: "waiting" } } });
     expect(await send(daemon, { ...START, epoch: 2 })).toMatchObject({ ok: false });

@@ -107,7 +107,8 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
   const passed = checks.every(Boolean);
   const applied = git(repo, "rev-parse", `${tree}:${FILENAME}`);
   const proposed = await Bun.file(`${repo}/.git/proposal`).text();
-  const completeContributors = git(repo, "rev-list", "--count", "HEAD^..HEAD") === "1" && git(repo, "status", "--porcelain") === "";
+  const completeContributors =
+    git(repo, "rev-list", "--count", "HEAD^..HEAD") === "1" && git(repo, "status", "--porcelain") === "";
   const unassisted = git(repo, "diff", "--name-only", base, tree) === FILENAME && proposed === applied;
   let split = "excluded";
   if (tree === current && complete && suite === "routes@1") {
@@ -159,4 +160,4 @@ function initialTree(repo: string): string {
   return git(repo, "rev-parse", `${first}^{tree}`);
 }
 
-export { git, head, independentlyValid, initialTree, inspect, prepare, read, type Report, update };
+export { git, head, independentlyValid, initialTree, inspect, prepare, type Report, read, update };

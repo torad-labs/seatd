@@ -101,7 +101,15 @@ async function send(
     checker,
     now,
     evidence,
-  }: { at: number; binding: Binding; request: Request; revision: number; checker: Checker; now(): number; evidence: Journal },
+  }: {
+    at: number;
+    binding: Binding;
+    request: Request;
+    revision: number;
+    checker: Checker;
+    now(): number;
+    evidence: Journal;
+  },
 ): Promise<void> {
   let claimTime = at;
   if (checker.beforeClaim) {

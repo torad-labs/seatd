@@ -166,17 +166,7 @@ async function runCourse(options: Run): Promise<Result> {
     sealed,
   });
   await using transport = new AsyncDisposableStack();
-  const interruption = options.interrupt && new Interruption(options.interrupt);
-  const server = Bun.serve({
-    unix: socket,
-    fetch(request: Request, connection: Bun.Server<undefined>): Promise<Response> {
-      connection.timeout(request, REQUEST_SECONDS);
-      return interruption ? interruption.intercept(request, providers.fetch) : providers.fetch(request);
-    },
-  });
-  transport.defer(async () => {
-    await server.stop(true);
-  });
+  const interruption = serveCourse(transport, socket, providers, options.interrupt);
   const plan = await campaign(home, { socket, shouldReverse: options.reverse });
   const pending = wire(daemon, { action: "run", id, plan, objective: plan.objective, subject: "initial" });
   if (interruption) {
@@ -189,6 +179,32 @@ async function runCourse(options: Run): Promise<Result> {
     await pending;
   }
   return await replayResult(store, { home, id, providers });
+}
+
+function serveCourse(
+  transport: AsyncDisposableStack,
+  socket: string,
+  providers: ReturnType<typeof bindings>,
+  interrupt: number | undefined,
+): Interruption | undefined {
+  let interruption: Interruption | undefined;
+  if (interrupt !== undefined && interrupt !== 0) {
+    interruption = new Interruption(interrupt);
+  }
+  const server = Bun.serve({
+    unix: socket,
+    fetch(request: Request, connection: Bun.Server<undefined>): Promise<Response> {
+      connection.timeout(request, REQUEST_SECONDS);
+      if (interruption) {
+        return interruption.intercept(request, providers.fetch);
+      }
+      return providers.fetch(request);
+    },
+  });
+  transport.defer(async () => {
+    await server.stop(true);
+  });
+  return interruption;
 }
 
 export { runCourse };

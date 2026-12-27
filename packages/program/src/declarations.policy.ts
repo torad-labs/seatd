@@ -2,14 +2,22 @@ import type { Source } from "./program-data.types.ts";
 
 type Metadata = Omit<Source, "name" | "rules" | "initial" | "reducers" | "caps" | "clusters">;
 
+function compare(left: string, right: string): -1 | 0 | 1 {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
 function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key: string, item: unknown) => {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return item;
-    return Object.fromEntries(
-      Object.keys(item)
-        .toSorted()
-        .map((key) => [key, Reflect.get(item, key)]),
-    );
+  return JSON.stringify(value, (_key: string, field: unknown) => {
+    if (field === null || typeof field !== "object" || Array.isArray(field)) {
+      return field;
+    }
+    return Object.fromEntries(Object.entries(field).toSorted(([left], [right]) => compare(left, right)));
   });
 }
 
@@ -18,33 +26,40 @@ function register<T>(map: Map<string, T>, kind: string, key: string, value: T): 
   if (existing === undefined) {
     map.set(key, value);
   } else if (canonical(existing) !== canonical(value)) {
-    throw new Error("Conflicting " + kind + ": " + key);
+    throw new Error(`Conflicting ${kind}: ${key}`);
   }
 }
 
-function union<T>(kind: string, items: readonly T[], key: (entry: T) => string): T[] {
+function union<T>(kind: string, sources: readonly T[], key: (entry: T) => string): T[] {
   const result = new Map<string, T>();
-  for (const entry of items) register(result, kind, key(entry), entry);
+  for (const entry of sources) {
+    register(result, kind, key(entry), entry);
+  }
   return [...result.values()];
 }
 
 function dictionary<T>(
   kind: string,
-  items: readonly (Readonly<Record<string, T>> | undefined)[],
+  sources: readonly (Readonly<Record<string, T>> | undefined)[],
 ): Record<string, T> {
   const result = new Map<string, T>();
-  for (const record of items)
-    for (const [key, value] of Object.entries(record ?? {})) register(result, kind, key, value);
+  for (const record of sources) {
+    for (const [key, value] of Object.entries(record ?? {})) {
+      register(result, kind, key, value);
+    }
+  }
   return Object.fromEntries(result);
 }
 
 function agreement<T>(name: string, values: readonly (T | undefined)[]): T | undefined {
   let selected: T | undefined;
   for (const value of values) {
-    if (value === undefined) continue;
-    if (selected !== undefined && canonical(selected) !== canonical(value))
-      throw new Error("Conflicting " + name + " declarations");
-    selected = value;
+    if (value !== undefined) {
+      if (selected !== undefined && canonical(selected) !== canonical(value)) {
+        throw new Error(`Conflicting ${name} declarations`);
+      }
+      selected = value;
+    }
   }
   return selected;
 }
@@ -58,13 +73,17 @@ function completion(
     parts.map((part) => part.members),
   );
   for (const part of parts) {
-    if (part.requiredReceipts === undefined) continue;
-    if (!Array.isArray(part.requiredReceipts) || part.requiredReceipts.length === 0)
-      throw new Error("Expected nonempty receipt obligations");
-    const ids = new Set(
-      part.requiredReceipts.map((receipt) => JSON.stringify([receipt.action, receipt.outcome])),
-    );
-    if (ids.size !== part.requiredReceipts.length) throw new Error("Duplicate mandatory receipt");
+    if (part.requiredReceipts !== undefined) {
+      if (!Array.isArray(part.requiredReceipts) || part.requiredReceipts.length === 0) {
+        throw new Error("Expected nonempty receipt obligations");
+      }
+      const ids = new Set(
+        part.requiredReceipts.map((receipt) => JSON.stringify([receipt.action, receipt.outcome])),
+      );
+      if (ids.size !== part.requiredReceipts.length) {
+        throw new Error("Duplicate mandatory receipt");
+      }
+    }
   }
   const receipts = parts.flatMap((part) => part.requiredReceipts ?? []);
   const requiredReceipts = union("receipt", receipts, (receipt) =>
@@ -105,9 +124,9 @@ function constraints(parts: readonly Metadata[]): Metadata {
   );
   return {
     ...(mode !== undefined && { mode }),
-    ...(realmPolicy && { realmPolicy }),
-    ...(policy && { policy }),
-    ...(extension && { extension }),
+    ...(realmPolicy !== undefined && { realmPolicy }),
+    ...(policy !== undefined && { policy }),
+    ...(extension !== undefined && { extension }),
     ...(resources.length > 0 && { resources }),
     ...(requires.length > 0 && { requires }),
   };
@@ -152,4 +171,4 @@ function declarations(parts: readonly Metadata[]): Metadata {
   };
 }
 
-export { agreement, canonical, completion, declarations, dictionary, union };
+export { agreement, canonical, compare, completion, declarations, dictionary, union };

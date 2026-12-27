@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { nativeKey, type NativeSample } from "./signal-consumption.sqlite.ts";
+import { type NativeSample, nativeKey } from "./signal-consumption.sqlite.ts";
 import type { SubscriptionAddress } from "./signals.types.ts";
 
 /** A trusted native reader may publish a complete sample without any reward.
@@ -52,10 +52,17 @@ function linkSample(db: Database, link: SampleLink): void {
   const { delivery, sample, consumer, view, reference, isNative } = link;
   const { key, manifest } = nativeKey(sample);
   const pins = [delivery, key, manifest, view, consumer, reference, Number(isNative)] as const;
-  db.run(`INSERT OR IGNORE INTO training_publications
-    (delivery,sample,manifest,view,consumer,reference,native) VALUES (?,?,?,?,?,?,?)`, [...pins]);
-  if (!db.query(`SELECT 1 FROM training_publications WHERE delivery=? AND sample=? AND manifest=?
-      AND view=? AND consumer=? AND reference=? AND native=? AND revoked=0`).get(...pins)) {
+  db.run(
+    `INSERT OR IGNORE INTO training_publications
+    (delivery,sample,manifest,view,consumer,reference,native) VALUES (?,?,?,?,?,?,?)`,
+    [...pins],
+  );
+  if (
+    !db
+      .query(`SELECT 1 FROM training_publications WHERE delivery=? AND sample=? AND manifest=?
+      AND view=? AND consumer=? AND reference=? AND native=? AND revoked=0`)
+      .get(...pins)
+  ) {
     throw new Error("Revoked or changed training publication");
   }
 }
@@ -64,28 +71,39 @@ function publishNative(db: Database, address: SubscriptionAddress, grant: Native
   const { run, subscriber, revision } = address;
   const { consumer, reference, sample } = grant;
   const { key } = nativeKey(sample);
-  const delivery = Bun.CryptoHasher.hash("sha256", JSON.stringify([
-    "native", run, subscriber, revision, key, consumer, grant.purpose,
-  ]), "hex");
+  const delivery = Bun.CryptoHasher.hash(
+    "sha256",
+    JSON.stringify(["native", run, subscriber, revision, key, consumer, grant.purpose]),
+    "hex",
+  );
   if (grant.revoked && db.query("SELECT 1 FROM training_publications WHERE delivery=?").get(delivery)) {
     revoke(db, consumer, delivery);
   }
-  if (grant.revoked !== false || grant.split !== "train" || grant.purpose !== "train" ||
-      consumer.trim() === "" || reference.trim() === "") {
+  if (
+    grant.revoked !== false ||
+    grant.split !== "train" ||
+    grant.purpose !== "train" ||
+    consumer.trim() === "" ||
+    reference.trim() === ""
+  ) {
     throw new Error("Unauthorized native delivery");
   }
-  return db.transaction(() => {
-    const row = db.query<{ view: number }, [string, string, number]>(
-      `SELECT view FROM signal_subscriptions s WHERE run=? AND subscriber=? AND revision=?
+  return db
+    .transaction(() => {
+      const row = db
+        .query<{ view: number }, [string, string, number]>(
+          `SELECT view FROM signal_subscriptions s WHERE run=? AND subscriber=? AND revision=?
        AND json_array_length(config,'$.signals')=0
        AND NOT EXISTS (SELECT 1 FROM signal_feed_gaps g WHERE g.view=s.view)`,
-    ).get(run, subscriber, revision);
-    if (!row) {
-      throw new Error("A native delivery needs its own complete, reward-free subscription");
-    }
-    linkSample(db, { delivery, sample, consumer, view: row.view, reference, isNative: true });
-    return delivery;
-  }).immediate();
+        )
+        .get(run, subscriber, revision);
+      if (!row) {
+        throw new Error("A native delivery needs its own complete, reward-free subscription");
+      }
+      linkSample(db, { delivery, sample, consumer, view: row.view, reference, isNative: true });
+      return delivery;
+    })
+    .immediate();
 }
 
 function acknowledgeNative(db: Database, consumer: string, delivery: string, receipt: string): boolean {
@@ -100,14 +118,14 @@ function acknowledgeNative(db: Database, consumer: string, delivery: string, rec
 
 function revoke(db: Database, consumer: string, delivery: string): void {
   db.transaction(() => {
-    const native = db.run(
-      "UPDATE training_publications SET revoked=1 WHERE consumer=? AND delivery=?",
-      [consumer, delivery],
-    );
-    const award = db.run(
-      "UPDATE export_deliveries SET withdrawn=1 WHERE consumer=? AND delivery=?",
-      [consumer, delivery],
-    );
+    const native = db.run("UPDATE training_publications SET revoked=1 WHERE consumer=? AND delivery=?", [
+      consumer,
+      delivery,
+    ]);
+    const award = db.run("UPDATE export_deliveries SET withdrawn=1 WHERE consumer=? AND delivery=?", [
+      consumer,
+      delivery,
+    ]);
     if (native.changes + award.changes === 0) {
       throw new Error("Unknown or foreign publication");
     }

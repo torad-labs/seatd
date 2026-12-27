@@ -36,6 +36,12 @@ export default program({
 });
 ```
 
+`stops` lists the labels a handler can return. Custom labels fail unless the handler
+explicitly includes them in `successStops`, for example
+`stops: ["declined", "published"], successStops: ["published"]`. Order does not matter.
+A success label cannot replace a required receipt or a sealed grade. In a batch,
+a completed exercise with a zero reward counts as a loss, not a success.
+
 The first two process outcomes designate success and failure unless the action
 names them with `success` and `failure`. The default is stdio, with JSON input.
 Use `io: "jsonl"` for a persistent peer, `"pty"` for a terminal, or `"agent"`

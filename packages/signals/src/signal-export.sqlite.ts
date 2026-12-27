@@ -5,7 +5,15 @@ import {
   type NativeSpan,
   type OutcomeGrant,
 } from "./signal-export.policy.ts";
-import { acknowledgeNative, linkSample, matchesSample, type NativeGrant, publishNative, revoke, sampleSchema } from "./signal-export-samples.sqlite.ts";
+import {
+  acknowledgeNative,
+  linkSample,
+  matchesSample,
+  type NativeGrant,
+  publishNative,
+  revoke,
+  sampleSchema,
+} from "./signal-export-samples.sqlite.ts";
 import type { SubscriptionAddress } from "./signals.types.ts";
 
 const activeDelivery = `EXISTS (
@@ -78,6 +86,53 @@ function requireName(input: string): void {
   }
 }
 
+interface Allocation {
+  view: number;
+  label: string;
+  value: number;
+}
+
+function activeAllocation(
+  db: Database,
+  address: SubscriptionAddress,
+  grant: ExportGrant | OutcomeGrant,
+): Allocation | null {
+  const { run, subscriber, revision } = address;
+  const { allocation, decision, checkpoint } = grant;
+  return db
+    .query<Allocation, [string, string, number, string, string, string, string, string, number]>(
+      `SELECT view, json_extract(record,'$.label') AS label, json_extract(record,'$.value') AS value
+   FROM signal_subscriptions JOIN active_signal_allocations USING(view)
+   WHERE run=? AND subscriber=? AND revision=? AND allocation=?
+     AND json_extract(record,'$.recipient.mode')='model'
+     AND json_extract(record,'$.recipient.id')=? AND json_extract(record,'$.recipient.checkpoint')=?
+     AND json_extract(record,'$.operation')=? AND json_extract(record,'$.subject')=?
+     AND json_extract(record,'$.version')=?
+     AND NOT EXISTS (SELECT 1 FROM signal_feed_gaps g WHERE g.view=signal_subscriptions.view)`,
+    )
+    .get(
+      run,
+      subscriber,
+      revision,
+      allocation,
+      decision,
+      checkpoint,
+      grant.operation,
+      grant.subject,
+      grant.version,
+    );
+}
+
+function currentDelivery(db: Database, delivery: string, reference: string): Delivery | null {
+  const prior = db
+    .query<Delivery, [string]>("SELECT reference,withdrawn,receipt FROM export_deliveries WHERE delivery=?")
+    .get(delivery);
+  if (!prior || prior.reference !== reference || prior.withdrawn !== 0) {
+    return null;
+  }
+  return prior;
+}
+
 /** The external outbox owns delivery, never optimizer use. A receiver deduplicates
  * by delivery, not by a local cursor or a transport attempt number. */
 class SignalExports {
@@ -101,7 +156,7 @@ class SignalExports {
     if (run !== grant.run) {
       return excluded("foreign-run");
     }
-    const { allocation, consumer, purpose, decision, checkpoint } = grant;
+    const { allocation, consumer, purpose } = grant;
     requireName(consumer);
     const delivery = digest([run, subscriber, revision, allocation, consumer, purpose]);
     if (grant.revoked && this.db.query("SELECT 1 FROM export_deliveries WHERE delivery=?").get(delivery)) {
@@ -117,31 +172,7 @@ class SignalExports {
     const { db } = this;
     return db
       .transaction((): Publication => {
-        const member = db
-          .query<
-            { view: number; label: string; value: number },
-            [string, string, number, string, string, string, string, string, number]
-          >(
-            `SELECT view, json_extract(record,'$.label') AS label, json_extract(record,'$.value') AS value
-         FROM signal_subscriptions JOIN active_signal_allocations USING(view)
-         WHERE run=? AND subscriber=? AND revision=? AND allocation=?
-           AND json_extract(record,'$.recipient.mode')='model'
-           AND json_extract(record,'$.recipient.id')=? AND json_extract(record,'$.recipient.checkpoint')=?
-           AND json_extract(record,'$.operation')=? AND json_extract(record,'$.subject')=?
-           AND json_extract(record,'$.version')=?
-           AND NOT EXISTS (SELECT 1 FROM signal_feed_gaps g WHERE g.view=signal_subscriptions.view)`,
-          )
-          .get(
-            run,
-            subscriber,
-            revision,
-            allocation,
-            decision,
-            checkpoint,
-            grant.operation,
-            grant.subject,
-            grant.version,
-          );
+        const member = activeAllocation(db, address, grant);
         if (!member) {
           return excluded("inactive-allocation");
         }
@@ -153,26 +184,27 @@ class SignalExports {
         (delivery,view,allocation,consumer,purpose,reference,label) VALUES (?,?,?,?,?,?,?)`,
           [delivery, member.view, allocation, consumer, purpose, eligibility.reference, member.label],
         );
-        const prior = db
-          .query<Delivery, [string]>(
-            "SELECT reference,withdrawn,receipt FROM export_deliveries WHERE delivery=?",
-          )
-          .get(delivery);
-        if (!prior || prior.reference !== eligibility.reference || prior.withdrawn !== 0) {
+        const prior = currentDelivery(db, delivery, eligibility.reference);
+        if (!prior) {
           return excluded("superseded-delivery");
         }
         if (grant.purpose !== "outcome" && grant.sample) {
-          if (inserted.changes === 0 && !db.query("SELECT 1 FROM training_publications WHERE delivery=?").get(delivery)) {
+          if (
+            inserted.changes === 0 &&
+            !db.query("SELECT 1 FROM training_publications WHERE delivery=?").get(delivery)
+          ) {
             return excluded("unbound-native-sample");
           }
           linkSample(db, {
-            delivery, sample: grant.sample, consumer, view: member.view, reference: prior.reference, isNative: false,
+            delivery,
+            sample: grant.sample,
+            consumer,
+            view: member.view,
+            reference: prior.reference,
+            isNative: false,
           });
         }
-        if (prior.receipt !== null) {
-          return { status: "acknowledged", delivery, receipt: prior.receipt };
-        }
-        return { status: "pending", delivery, reference: prior.reference };
+        return publicationStatus(delivery, prior);
       })
       .immediate();
   }
@@ -239,6 +271,13 @@ class SignalExports {
       .map((key) => [key, values[key]]);
     return { purpose: "offline", id: digest(["offline", source, rule, mapping]), source, rule, value };
   }
+}
+
+function publicationStatus(delivery: string, prior: Delivery): Publication {
+  if (prior.receipt !== null) {
+    return { status: "acknowledged", delivery, receipt: prior.receipt };
+  }
+  return { status: "pending", delivery, reference: prior.reference };
 }
 
 export type { OfflineView, Publication, Withdrawal };

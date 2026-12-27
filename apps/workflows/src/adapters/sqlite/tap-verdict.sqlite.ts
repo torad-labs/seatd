@@ -13,7 +13,7 @@ function declarations(admission: Admission, owner: string): readonly BindingRule
   if (endpoint?.template.id === owner) {
     return endpoint.signals ?? [];
   }
-  const cap = caps?.find((item) => item.id === owner);
+  const cap = caps?.find((candidate) => candidate.id === owner);
   if (!cap || cap.kind === "daemon-stream") {
     return [];
   }
@@ -24,11 +24,13 @@ function declarations(admission: Admission, owner: string): readonly BindingRule
 // different subject, suite, version or event never enters this projection.
 function contradiction(db: WorkflowStore["db"], address: Address, wire: string): boolean | undefined {
   const [run, key, version, operation, kind] = address;
-  const row = db.query<{ entry: string; admission: string }, [string, string]>(
-    `SELECT entry,admission FROM reaction_entries JOIN reaction_runs USING(run)
+  const row = db
+    .query<{ entry: string; admission: string }, [string, string]>(
+      `SELECT entry,admission FROM reaction_entries JOIN reaction_runs USING(run)
      WHERE run=? AND json_extract(entry,'$.input.receipt.request.operation')=?
      AND json_extract(entry,'$.input.kind')='receipt'`,
-  ).get(run, operation);
+    )
+    .get(run, operation);
   if (!row) {
     return;
   }
@@ -37,26 +39,35 @@ function contradiction(db: WorkflowStore["db"], address: Address, wire: string):
     return;
   }
   const { request, outcome, fields } = entry.input.receipt;
-  if (!fields || !training(fields) || fields.subject !== key || request.inputVersion !== version ||
-    entry.cut.event !== outcome || outcome !== kind) {
+  if (
+    !(fields && training(fields)) ||
+    fields.subject !== key ||
+    request.inputVersion !== version ||
+    entry.cut.event !== outcome ||
+    outcome !== kind
+  ) {
     return;
   }
   const admission: Admission = JSON.parse(row.admission);
   const owner = issuer(admission, request.action);
-  if (!owner) {
+  if (owner === undefined) {
     return;
   }
-  const profiles = declarations(admission, owner).filter((rule) => rule.on === kind && rule.suite === fields.suite);
+  const profiles = declarations(admission, owner).filter(
+    (rule) => rule.on === kind && rule.suite === fields.suite,
+  );
   if (profiles.length === 0) {
     return;
   }
   const note: JsonObject = JSON.parse(wire);
   const { code } = note;
   const original = fields.code;
-  if (typeof original !== "string" ||
+  if (
+    typeof original !== "string" ||
     (note.suite !== undefined && note.suite !== fields.suite) ||
     (note.issuer !== undefined && note.issuer !== owner) ||
-    (note.split !== undefined && note.split !== fields.split)) {
+    (note.split !== undefined && note.split !== fields.split)
+  ) {
     return false;
   }
   if (code === undefined && note.consistent === false) {
@@ -65,8 +76,11 @@ function contradiction(db: WorkflowStore["db"], address: Address, wire: string):
   if (typeof code !== "string") {
     return false;
   }
-  return profiles.some(({ translate }) =>
-    Object.hasOwn(translate, code) && Object.hasOwn(translate, original) && translate[code] !== translate[original]
+  return profiles.some(
+    ({ translate }) =>
+      Object.hasOwn(translate, code) &&
+      Object.hasOwn(translate, original) &&
+      translate[code] !== translate[original],
   );
 }
 

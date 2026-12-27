@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { PEER } from "./_native-binding-cli.ts";
 import { preview } from "./_program-entry.ts";
 import { cli, isolated, snapshot } from "./_program-session.ts";
@@ -9,7 +9,7 @@ interface Peers {
 }
 
 function declaration(home: string, namespace: string, peers: Peers): string {
-  const ledger = home + "/builds";
+  const ledger = `${home}/builds`;
   const peer = (kind: string): string => JSON.stringify([process.execPath, PEER, kind, ledger]);
   const base = preview(home, namespace)
     .replace(peer("chat"), JSON.stringify(peers.agent))
@@ -33,21 +33,126 @@ export default cluster("neighbor", {
   ]
 });`;
   }
-  return base.replace('const server =', `
+  return base
+    .replace(
+      "const server =",
+      `
 const upper=cap.program("upper",{cwd:${JSON.stringify(home)},cmd:["tr","a-z","A-Z"],actions:{
   convert:{input:{text:"string"},stdio:{stdin:{field:"text"}},outcomes:{Converted:{stdout:"string"},Error:{}}}
 }});
 const match=cap.program("match",{cwd:${JSON.stringify(home)},cmd:["grep","-Fx","ORCHARD"],actions:{
   find:{input:{line:"string"},stdio:{stdin:{field:"line"}},outcomes:{Found:{stdout:"string"},Error:{}}}
 }});
-const server =`).replace("seats:{server,checker}", "seats:{server,checker,upper,match}")
-    .replace('when:"program.started",requests:[server.actions.readScreen', `when:"program.started",requests:[upper.actions.convert]},data=>upper.actions.convert({text:data.subject})),
+const server =`,
+    )
+    .replace("seats:{server,checker}", "seats:{server,checker,upper,match}")
+    .replace(
+      'when:"program.started",requests:[server.actions.readScreen',
+      `when:"program.started",requests:[upper.actions.convert]},data=>upper.actions.convert({text:data.subject})),
     on({when:"Converted",requests:[match.actions.find]},data=>match.actions.find({line:data.stdout})),
-    on({when:"Found",requests:[server.actions.readScreen`)
+    on({when:"Found",requests:[server.actions.readScreen`,
+    )
     .replace('brief:"inspect"', 'brief:"Inspect: what is 16 plus 12?"')
     .replace('brief:"close"', 'brief:"Close: double your last answer."')
     .replace('"turn.completed":{}', '"turn.completed":{summary:"string"}')
     .replace('io:"agent",', 'io:"agent",cleanupMs:30000,');
+}
+
+const DISCONNECTED = /disconnect|ECONNRESET|connection reset|closed|ended/iu;
+
+function verify(actual: unknown, expected: unknown, field: string): void {
+  if (!Bun.deepEquals(actual, expected)) {
+    throw new Error(`${field}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+function change(daemon: PlainDaemon, id: string, key: string, event = "revision"): Promise<unknown> {
+  return daemon.host.programs.keyed({ id, scope: "changes", key, event, payload: { head: key } });
+}
+
+async function recoverySummary(
+  daemon: PlainDaemon,
+  before: Awaited<ReturnType<typeof snapshot>>,
+): Promise<unknown> {
+  const recovered = await snapshot(daemon, "preview");
+  verify(recovered.cut.phase, "waiting", "recovered phase");
+  for (const capability of ["server", "checker", "upper", "match"]) {
+    const old = before.endpoint.leaseBindings?.[capability];
+    const active = recovered.endpoint.leaseBindings?.[capability];
+    if (!(old && active) || active.fence <= old.fence) {
+      throw new Error(`Missing a fresh fence for ${capability}`);
+    }
+  }
+  const terminal = before.endpoint.capLives?.server;
+  if (terminal?.kind !== "terminal") {
+    throw new Error("No holder seat");
+  }
+  verify(recovered.endpoint.capLives?.server, terminal, "holder binding");
+  const read = await daemon.host.readScreen(terminal.seat);
+  verify(read.ok, true, "screen read");
+  const receipts = recovered.history.entries.flatMap(({ input }) => {
+    if (input.kind === "receipt") {
+      return [input.receipt];
+    }
+    return [];
+  });
+  verify(
+    receipts.map((r) => r.request.action),
+    ["upper.convert", "match.find", "server.readScreen", "checker.prompt"],
+    "receipt actions",
+  );
+  verify(receipts[0]?.fields?.stdout, "ORCHARD", "converted text");
+  verify(receipts.at(-1)?.request.operation, before.cut.request?.operation, "prompt operation");
+  const summary = receipts.at(-1)?.fields?.summary;
+  if (typeof summary !== "string") {
+    throw new Error("Missing checker summary");
+  }
+  return summary;
+}
+
+async function settle(daemon: PlainDaemon, ledger: string): Promise<{ drains: string[]; calls: string[] }> {
+  await change(daemon, "preview", "one");
+  await change(daemon, "preview", "two");
+  await change(daemon, "preview", "one", "done");
+  const replaced = await snapshot(daemon, "preview");
+  verify(replaced.cut.keyedScopes?.changes?.activeKey, "two", "active key");
+  verify(replaced.cut.archivedReplies?.at(-1)?.key, "one", "archived reply");
+  await change(daemon, "preview", "two", "done");
+  const settled = await snapshot(daemon, "preview");
+  verify(settled.cut.disposition, "success", "settled disposition");
+  const drains = settled.history.entries.flatMap(({ input }) => {
+    if (input.kind !== "drainFinalizer") {
+      return [];
+    }
+    const entry = settled.cut.finalizers?.find((f) => f.id === input.id);
+    if (entry) {
+      return [entry.action];
+    }
+    return [];
+  });
+  verify(drains, ["checker.prompt", "server.kill"], "drained actions");
+  await change(daemon, "neighbor", "two");
+  await change(daemon, "neighbor", "two", "done");
+  const original = await Bun.file(ledger).text();
+  const rows = original
+    .trim()
+    .split("\n")
+    .map((line): { pid: number; namespace: string } => JSON.parse(line));
+  const calls = rows.map((row) => row.namespace);
+  verify(calls, ["neighbor", "preview", "preview", "neighbor"], "provider clients");
+  verify(new Set(rows.map((row) => row.pid)).size, 1, "provider process count");
+  const replay = await cli(daemon.place, "replay", "preview");
+  if (
+    typeof replay !== "object" ||
+    replay === null ||
+    !("disposition" in replay) ||
+    replay.disposition !== "success"
+  ) {
+    throw new Error("Preview replay did not succeed");
+  }
+  verify((await snapshot(daemon, "preview")).history, settled.history, "replay history");
+  verify(await Bun.file(ledger).text(), original, "replay ledger");
+  return { drains, calls };
 }
 
 async function combined(peers: Peers): Promise<{ summary: unknown; drains: string[]; calls: string[] }> {
@@ -56,29 +161,49 @@ async function combined(peers: Peers): Promise<{ summary: unknown; drains: strin
   let { daemon } = session;
   const { place } = daemon;
   const { home } = place;
-  const ledger = home + "/builds";
+  const ledger = `${home}/builds`;
   await Bun.write(ledger, "");
   const gate = Promise.withResolvers<Bun.Socket<undefined>>();
   const listener = Bun.listen<undefined>({
-    unix: home + "/prompt.sock",
-    socket: { data(socket: Bun.Socket<undefined>): void { gate.resolve(socket); } },
+    unix: `${home}/prompt.sock`,
+    socket: {
+      data(socket: Bun.Socket<undefined>): void {
+        gate.resolve(socket);
+      },
+    },
   });
   resources.defer(() => listener.stop(true));
   async function start(id: string): Promise<unknown> {
-    const text = declaration(home, id, { ...peers, agent: [...peers.agent, home + "/prompt.sock"] });
-    await Bun.write(home + "/" + id + ".ts", text);
-    return cli(place, "run", id + ".ts", "orchard", "--id", id);
+    const text = declaration(home, id, { ...peers, agent: [...peers.agent, `${home}/prompt.sock`] });
+    await Bun.write(`${home}/${id}.ts`, text);
+    return cli(place, "run", `${id}.ts`, "orchard", "--id", id);
   }
-  const change = (id: string, key: string, event = "revision") =>
-    daemon.host.programs.keyed({ id, scope:"changes", key, event, payload:{head:key} });
   await start("neighbor");
-  await change("neighbor","one");
+  await change(daemon, "neighbor", "one");
   const pending = start("preview");
-  const agent = await Promise.race([gate.promise, pending.then((): never => {
-    throw new Error("Expected the agent to hold a live prompt");
-  })]);
-  const before = await snapshot(daemon,"preview");
-  expect(before.cut).toMatchObject({phase:"sent", request:{action:"checker.prompt"}});
+  const agent = await Promise.race([
+    gate.promise,
+    pending.then((): never => {
+      throw new Error("Expected the agent to hold a live prompt");
+    }),
+  ]);
+  const before = await snapshot(daemon, "preview");
+  daemon = await restartPrompt(session, before, pending, agent);
+  const summary = await recoverySummary(daemon, before);
+  const { drains, calls } = await settle(daemon, ledger);
+  return { summary, drains, calls };
+}
+
+async function restartPrompt(
+  session: Awaited<ReturnType<typeof isolated>>,
+  before: Awaited<ReturnType<typeof snapshot>>,
+  pending: Promise<unknown>,
+  agent: Bun.Socket<undefined>,
+): Promise<PlainDaemon> {
+  let { daemon } = session;
+  if (before.cut.phase !== "sent" || before.cut.request?.action !== "checker.prompt") {
+    throw new Error("No outstanding checker prompt");
+  }
   const terminal = before.endpoint.capLives?.server;
   if (terminal?.kind !== "terminal") {
     throw new Error("No holder seat");
@@ -86,57 +211,23 @@ async function combined(peers: Peers): Promise<{ summary: unknown; drains: strin
   const prior = daemon.pid;
   const lost = pending.catch((error: unknown) => String(error));
   daemon = await session.restart();
-  expect(await lost).toMatch(/disconnect|ECONNRESET|connection reset|closed|ended/iu);
-  expect(daemon.pid).not.toBe(prior);
-  const during = await snapshot(daemon, "preview");
-  expect(during.cut.request).toEqual(before.cut.request);
-  expect(during.endpoint.capLives?.checker?.binding).toEqual(before.endpoint.capLives?.checker?.binding);
-  agent.write("release");
-  await daemon.host.programs.recover({id:"preview"},{timeoutMs:90000});
-  const recovered = await snapshot(daemon, "preview");
-  expect(recovered.cut.phase).toBe("waiting");
-  for (const capability of ["server", "checker", "upper", "match"]) {
-    const old = before.endpoint.leaseBindings?.[capability];
-    const active = recovered.endpoint.leaseBindings?.[capability];
-    if (!old || !active || active.fence <= old.fence) {
-      throw new Error("Missing a fresh fence for " + capability);
-    }
+  const failure = await lost;
+  if (typeof failure !== "string" || !DISCONNECTED.test(failure)) {
+    throw new Error(`Expected CLI disconnection, got ${String(failure)}`);
   }
-  expect(recovered.endpoint.capLives?.server).toEqual(terminal);
-  const read = await daemon.host.readScreen(terminal.seat);
-  expect(read.ok).toBe(true);
-  const receipts = recovered.history.entries.flatMap(({input}) => input.kind === "receipt" ? [input.receipt] : []);
-  expect(receipts.map(r => r.request.action)).toEqual(["upper.convert","match.find","server.readScreen","checker.prompt"]);
-  expect(receipts[0]?.fields?.stdout).toBe("ORCHARD");
-  expect(receipts.at(-1)?.request.operation).toBe(before.cut.request?.operation);
-  const summary = receipts.at(-1)?.fields?.summary;
-  expect(summary).toBeTruthy();
-  await change("preview","one");
-  await change("preview","two");
-  await change("preview","one","done");
-  const replaced = await snapshot(daemon,"preview");
-  expect(replaced.cut.keyedScopes?.changes?.activeKey).toBe("two");
-  expect(replaced.cut.archivedReplies?.at(-1)?.key).toBe("one");
-  await change("preview","two","done");
-  const settled = await snapshot(daemon,"preview");
-  expect(settled.cut.disposition).toBe("success");
-  const drains = settled.history.entries.flatMap(({ input }) => {
-    if (input.kind !== "drainFinalizer") return [];
-    const entry=settled.cut.finalizers?.find(f=>f.id===input.id);
-    return entry ? [entry.action] : [];
-  });
-  expect(drains).toEqual(["checker.prompt","server.kill"]);
-  await change("neighbor","two");
-  await change("neighbor","two","done");
-  const original = await Bun.file(ledger).text();
-  const rows = original.trim().split("\n").map((line): {pid:number;namespace:string}=>JSON.parse(line));
-  const calls = rows.map(row=>row.namespace);
-  expect(calls).toEqual(["neighbor","preview","preview","neighbor"]);
-  expect(new Set(rows.map(row=>row.pid)).size).toBe(1);
-  expect(await cli(place,"replay","preview")).toMatchObject({disposition:"success"});
-  expect((await snapshot(daemon,"preview")).history).toEqual(settled.history);
-  expect(await Bun.file(ledger).text()).toBe(original);
-  return {summary,drains,calls};
+  if (daemon.pid === prior) {
+    throw new Error("Daemon did not restart");
+  }
+  const during = await snapshot(daemon, "preview");
+  verify(during.cut.request, before.cut.request, "pending request");
+  verify(
+    during.endpoint.capLives?.checker?.binding,
+    before.endpoint.capLives?.checker?.binding,
+    "checker binding",
+  );
+  agent.write("release");
+  await daemon.host.programs.recover({ id: "preview" }, { timeoutMs: 90_000 });
+  return daemon;
 }
 
 export { combined };

@@ -40,9 +40,8 @@ function completed(cut: Cut, plan: BatchRecord["plan"], disposition: string): st
   if (!receipt || receipt.application.length === 0) {
     return "missing-proof";
   }
-  const predicates = plan.objective.specs?.filter(
-    (spec) => spec.isSealed && Object.hasOwn(spec.state, "batchSuccess"),
-  ) ?? [];
+  const predicates =
+    plan.objective.specs?.filter((spec) => spec.isSealed && Object.hasOwn(spec.state, "batchSuccess")) ?? [];
   if (predicates.length === 0) {
     if (cut.terminalLabel === "graded") {
       return "missing-grade";
@@ -53,9 +52,7 @@ function completed(cut: Cut, plan: BatchRecord["plan"], disposition: string): st
   for (const spec of predicates) {
     const monitor = cut.monitors?.[spec.name];
     if (
-      !monitor ||
-      !isCertified(spec, monitor.state) ||
-      !spec.observes.includes(receipt.outcome) ||
+      !(monitor && isCertified(spec, monitor.state) && spec.observes.includes(receipt.outcome)) ||
       typeof monitor.values.batchSuccess !== "boolean"
     ) {
       return "missing-grade";

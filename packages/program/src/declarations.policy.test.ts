@@ -1,18 +1,33 @@
 import { expect, test } from "bun:test";
+import type { Unit } from "./authoring.ts";
 import { evalExpr } from "./expr-eval.policy.ts";
 import { compose, fragment } from "./fragments.ts";
 import { cluster, program, type Source } from "./program.types.ts";
 
+const idleName = "Idle";
+const readyName = "Ready";
+const keyName = "Key";
+const replyName = "Reply";
+const savedName = "Saved";
+const skippedName = "Skipped";
+const indexedName = "Indexed";
+
 const declarations = {
   specs: [
-    { name: "policy", observes: ["Ready"], initial: "Idle", state: {}, states: { Idle: { kind: "cold" } } },
+    {
+      name: "policy",
+      observes: [readyName],
+      initial: idleName,
+      state: {},
+      states: { [idleName]: { kind: "cold" } },
+    },
   ],
-  scopes: [{ kind: "keyed", id: "build", keyField: "key", events: ["Ready"], policy: "replace-by-key" }],
-  schemas: { Key: "string" },
-  emits: { Ready: { key: "string" } },
-  awakeables: { Reply: { ok: "boolean" } },
-  effects: { save: { input: {}, outcomes: { Saved: {} } } },
-  requiredReceipts: [{ action: "save", outcome: "Saved" }],
+  scopes: [{ kind: "keyed", id: "build", keyField: "key", events: [readyName], policy: "replace-by-key" }],
+  schemas: { [keyName]: "string" },
+  emits: { [readyName]: { key: "string" } },
+  awakeables: { [replyName]: { ok: "boolean" } },
+  effects: { save: { input: {}, outcomes: { [savedName]: {} } } },
+  requiredReceipts: [{ action: "save", outcome: savedName }],
   members: [
     { id: "left", subject: "a" },
     { id: "right", subject: "b" },
@@ -25,7 +40,7 @@ const declarations = {
 function part(name: string, overrides: Partial<Source> = {}): Source {
   return { name, initial: {}, rules: [], reducers: [], ...declarations, ...overrides };
 }
-function nested() {
+function nested(): Unit {
   return cluster("unit", {
     seats: {},
     rules: [],
@@ -50,9 +65,9 @@ test("declarations with a shared identity cannot silently overwrite the first ow
   const unit = nested();
   const conflicts = [
     { members: declarations.members.toReversed() },
-    { effects: { save: { input: {}, outcomes: { Skipped: {} } } } },
-    { emits: { Ready: { key: "number" } } },
-    { schemas: { Key: "number" } },
+    { effects: { save: { input: {}, outcomes: { [skippedName]: {} } } } },
+    { emits: { [readyName]: { key: "number" } } },
+    { schemas: { [keyName]: "number" } },
     { scopes: [{ ...declarations.scopes[0], keyField: "revision" }] },
     { specs: [{ ...declarations.specs[0], state: { active: true } }] },
     { resources: [{ id: "checkout", capacity: 2 }] },
@@ -68,7 +83,7 @@ test("declarations with a shared identity cannot silently overwrite the first ow
 });
 
 test("nested completion obligations are additive and policy references follow the fragment instance", () => {
-  const next = { action: "index", outcome: "Indexed" };
+  const next = { action: "index", outcome: indexedName };
   const policy = {
     rule: "route",
     visible: ["ready"],
@@ -83,7 +98,7 @@ test("nested completion obligations are additive and policy references follow th
       "b",
       part("extra", {
         requiredReceipts: [next],
-        effects: { index: { input: {}, outcomes: { Indexed: {} } } },
+        effects: { index: { input: {}, outcomes: { [indexedName]: {} } } },
       }),
     ),
   ]);

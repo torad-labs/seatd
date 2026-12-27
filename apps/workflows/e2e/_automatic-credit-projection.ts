@@ -1,18 +1,14 @@
-import { serveEditor } from "./_review-policy.ts";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { connectWorkflows } from "@seatd/client/workflow-client";
 import { observeProgram, type SignalSubscriber } from "@seatd/signals/subscriber";
-import type {
-  AllocationPage,
-  SignalStore,
-  SignalSubscription,
-} from "@seatd/signals/types";
+import type { AllocationPage, SignalStore, SignalSubscription } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../src/adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import type { Menu } from "../src/run/reactions.types.ts";
+import { serveEditor } from "./_review-policy.ts";
 
 const OPTIONAL = /(?:@seatd|packages)\/(?:gym|signals)(?:\/|$)/u;
 const PAGE = 64;
@@ -43,7 +39,7 @@ async function chooseAsEditor(daemon: PlainDaemon, id: string, task: string): Pr
     throw new Error("Unexpected editor assignment");
   }
   const { run, decision, revision, checkpoint } = menu;
-  await editor.call("select", { id, selection: { run, decision, revision, checkpoint, option }, servedCheckpoint });
+  await editor.select({ id, selection: { run, decision, revision, checkpoint, option }, servedCheckpoint });
   return await daemon.host.programs.recover({ id }, { timeoutMs: 60_000 });
 }
 
@@ -57,7 +53,10 @@ async function project(
   subscription: SignalSubscription;
 }> {
   const { run: id } = address;
-  const { reader, subscriptions: [subscription] } = await observeProgram(host.programs, id, store, { pageLimit: 2 });
+  const {
+    reader,
+    subscriptions: [subscription],
+  } = await observeProgram(host.programs, id, store, { pageLimit: 2 });
   if (!subscription) {
     throw new Error("Missing binding subscription");
   }

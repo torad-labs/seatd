@@ -14,19 +14,21 @@ const participant = program({
   rules: review,
   requiredReceipts: [{ action: production.actions.inspect.key, outcome: "report" }],
   members,
-  specs: [{
-    name: "coverage",
-    isSealed: true,
-    observes: [input.name, result.name],
-    initial: "empty",
-    successStates: ["covered"],
-    state: {},
-    states: {
-      empty: { kind: "cold", on: { Candidate: "checking" } },
-      checking: { kind: "hot", on: { Finding: "covered" } },
-      covered: { kind: "cold" },
+  specs: [
+    {
+      name: "coverage",
+      isSealed: true,
+      observes: [input.name, result.name],
+      initial: "empty",
+      successStates: ["covered"],
+      state: {},
+      states: {
+        empty: { kind: "cold", on: { [input.name]: "checking" } },
+        checking: { kind: "hot", on: { [result.name]: "covered" } },
+        covered: { kind: "cold" },
+      },
     },
-  }],
+  ],
 });
 
 function campaign(source: Source): Source {
@@ -53,7 +55,9 @@ function campaign(source: Source): Source {
 test("an exercise remaps mandatory receipts and monitors without weakening the parent manifest", () => {
   const source = campaign(participant);
   const plan = compileProgram(source);
-  expect(plan.objective.contract?.requiredReceipts).toEqual([{ action: "fixture.inspect", outcome: "report" }]);
+  expect(plan.objective.contract?.requiredReceipts).toEqual([
+    { action: "fixture.inspect", outcome: "report" },
+  ]);
   expect(plan.objective.contract?.members).toEqual(members);
   expect(plan.objective.contract?.emits?.["document.Finding"]).toEqual(result.schema);
   expect(plan.specs?.find((monitor) => monitor.name === "document.coverage")).toMatchObject({
@@ -61,9 +65,14 @@ test("an exercise remaps mandatory receipts and monitors without weakening the p
   });
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
   expect(JSON.stringify(plan)).not.toContain("real-command");
-  expect(() => verifyBatch(plan, {
-    version: 1, slots: [{ id: "foreign", subject: "sample" }], capacity: 1, maxActions: 64,
-  })).toThrow("membership");
+  expect(() =>
+    verifyBatch(plan, {
+      version: 1,
+      slots: [{ id: "foreign", subject: "sample" }],
+      capacity: 1,
+      maxActions: 64,
+    }),
+  ).toThrow("membership");
   const bypass = source.rules.map((rule) => {
     if (rule.when !== "document.Candidate" || rule.intent.kind !== "request") {
       return rule;
@@ -88,34 +97,42 @@ test("an exercise remaps mandatory receipts and monitors without weakening the p
 
 test("unsupported delegation, unbound receipts and a forged effect shape cannot enter an exercise", () => {
   expect(() => campaign({ ...participant, realmPolicy: { grants: [] } })).toThrow("host");
-  expect(() => campaign({
-    ...participant,
-    requiredReceipts: [{ action: production.actions.inspect.key, outcome: "not-produced" }],
-  })).toThrow("Missing required replacement receipt");
-  expect(() => campaign({
-    ...participant,
-    effects: { [production.actions.inspect.key]: { input: {}, outcomes: { report: {} } } },
-  })).toThrow("does not match");
+  expect(() =>
+    campaign({
+      ...participant,
+      requiredReceipts: [{ action: production.actions.inspect.key, outcome: "not-produced" }],
+    }),
+  ).toThrow("Missing required replacement receipt");
+  expect(() =>
+    campaign({
+      ...participant,
+      effects: { [production.actions.inspect.key]: { input: {}, outcomes: { report: {} } } },
+    }),
+  ).toThrow("does not match");
 });
 
 test("keyed scopes and wake schemas retain their local identities after substitution", () => {
+  const noteSchema = "Note";
+  const acknowledged = "Acknowledged";
   const wake: Rule = {
     ...review[0],
-    wakes: ["Acknowledged"],
-    intent: { kind: "awakeable", port: "Acknowledged", deadlineMs: 100, onExpire: review[0].intent },
+    wakes: [acknowledged],
+    intent: { kind: "awakeable", port: acknowledged, deadlineMs: 100, onExpire: review[0].intent },
   };
   const scoped = exercise("nested", {
     ...config,
     participant: {
       ...participant,
-      rules: [wake, { ...review[0], id: "retry", when: "Acknowledged" }, review[1]],
-      schemas: { Note: "string" },
-      awakeables: { Acknowledged: { id: "string" } },
-      scopes: [{ id: "docs", kind: "keyed", policy: "replace-by-key", events: ["Acknowledged"], keyField: "id" }],
+      rules: [wake, { ...review[0], id: "retry", when: acknowledged }, review[1]],
+      schemas: { [noteSchema]: "string" },
+      awakeables: { [acknowledged]: { id: "string" } },
+      scopes: [
+        { id: "docs", kind: "keyed", policy: "replace-by-key", events: [acknowledged], keyField: "id" },
+      ],
     },
   });
   expect(scoped.scopes).toMatchObject([{ id: "nested.docs", events: ["nested.Acknowledged"] }]);
-  expect(scoped.schemas).toEqual({ Note: "string" });
+  expect(scoped.schemas).toEqual({ [noteSchema]: "string" });
   expect(scoped.awakeables).toEqual({ "nested.Acknowledged": { id: "string" } });
   expect(scoped.rules.find((rule) => rule.when === "nested.Acknowledged")).toMatchObject({
     intent: { action: "fixture.inspect" },

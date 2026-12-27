@@ -122,8 +122,9 @@ function dispositionFor(label: string, call: Call): string {
     list &&
     ts.isArrayLiteralExpression(list) &&
     list.elements.some((entry) => literal(entry, call.node) === label)
-  )
+  ) {
     return "success";
+  }
   return "failure";
 }
 function terminal(call: Call): string {

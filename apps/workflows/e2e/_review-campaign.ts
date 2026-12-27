@@ -1,7 +1,7 @@
-import { editorCheckpoint } from "./_review-policy.ts";
 import { type AuthorModule, buildProgram } from "@seatd/program/compiler";
 import type { ProgramPlan } from "@seatd/program/reactions";
 import type { Rule } from "@seatd/signals";
+import { editorCheckpoint } from "./_review-policy.ts";
 
 const PEER = Bun.fileURLToPath(new URL("./_review-campaign-peer.ts", import.meta.url));
 

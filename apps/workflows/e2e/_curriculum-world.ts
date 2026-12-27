@@ -129,7 +129,12 @@ class World {
         error("Incomplete practice");
       }
     }
-    const practice = await demonstrate(this.home, operation, unit, records.map((record) => record.id));
+    const practice = await demonstrate(
+      this.home,
+      operation,
+      unit,
+      records.map((record) => record.id),
+    );
     select(practice);
     this.sample = digest(practice);
     for (const record of records) {
@@ -154,7 +159,7 @@ class World {
     if (!(appliedBy.length > 0 && Bun.deepEquals(required, applied))) {
       return error("Incomplete applied set");
     }
-    if (!this.sample) {
+    if (this.sample.length === 0) {
       return error("Missing practice browser capture");
     }
     this.verified = this.sample;

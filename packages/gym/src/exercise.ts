@@ -207,6 +207,23 @@ function scopedRules(source: Source, scope: Scope): (Rule | Reducer)[] {
   return [...rules, ...reducers];
 }
 
+function launchRule(name: string, world: Handle, input: Port, open: Port): Rule {
+  const entry = `${name}.${input.name}`;
+  const onExit = cleanup(world, input);
+  return {
+    id: `${name}.enter`,
+    when: open.name,
+    emits: [entry],
+    ports: { [entry]: input.schema },
+    intent: {
+      kind: "emit",
+      port: entry,
+      payload: project(input.schema),
+      ...(onExit.length > 0 && { onExit }),
+    },
+  };
+}
+
 function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const { result, input, replaces } = config;
   let production: readonly Handle[];
@@ -238,20 +255,7 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
     result: target,
     production,
   });
-  const entry = `${name}.${input.name}`;
-  const onExit = cleanup(config.world, input);
-  const launch: Rule = {
-    id: `${name}.enter`,
-    when: trial.open.name,
-    emits: [entry],
-    ports: { [entry]: input.schema },
-    intent: {
-      kind: "emit",
-      port: entry,
-      payload: project(input.schema),
-      ...(onExit.length > 0 && { onExit }),
-    },
-  };
+  const launch = launchRule(name, config.world, input, trial.open);
   const scope = { locals, allowed, sealed, routes };
   const bound = scopedRules(scoped, scope);
   const rules = [launch, ...bound, ...gradingRules];

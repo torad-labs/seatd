@@ -160,7 +160,9 @@ async function advanceSingle(
   }
   const checker = await checkerForSingle(ctx, spec, live, signal);
   await progress(guardedJournal(ctx.journal, signal), run, {
-    checker, now: Date.now, evidence: guardedJournal(ctx.journal, ctx.host.signal ?? signal),
+    checker,
+    now: Date.now,
+    evidence: guardedJournal(ctx.journal, ctx.host.signal ?? signal),
   });
   return advanceSingle(ctx, spec, live, signal);
 }

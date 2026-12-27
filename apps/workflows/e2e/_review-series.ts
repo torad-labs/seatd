@@ -37,7 +37,9 @@ async function reviewSeries(home: string): Promise<ProgramPlan> {
     workspace: "isolated",
     signals,
   };
-  await Bun.write(path, `
+  await Bun.write(
+    path,
+    `
 import { cap, emit, on, port, program, reduce, stop } from "@seatd/program";
 import { trial } from "./campaign.ts";
 import { author, writer, Edited, policy } from "./review.ts";
@@ -73,7 +75,8 @@ export default program({
     on({when:trial.incomplete,stops:["incomplete"]},reason=>stop("incomplete",reason)),
   ],
 });
-`);
+`,
+  );
   return await buildProgram(path, undefined, { modules: [await gymModule()] });
 }
 

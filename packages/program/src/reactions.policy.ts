@@ -1,8 +1,8 @@
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
-import { completion } from "./declarations.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
+import { completion } from "./declarations.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
 import {

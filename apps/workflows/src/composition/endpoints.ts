@@ -1,7 +1,6 @@
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
@@ -16,12 +15,12 @@ import {
   captureObservation,
   currentRow,
   isMultiCap,
+  recoverDrainingLeases,
   type SettlementContext,
-  scheduleDeadline,
   settleRun,
-  startLeaseRenewals,
 } from "./endpoint-settlement.ts";
 import { driveSingle } from "./endpoint-single.ts";
+import { scheduleDeadline, startRenewal } from "./endpoint-timers.ts";
 import type { Command } from "./programs.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
@@ -83,22 +82,6 @@ function recordFailure(
   }
 }
 
-function startRenewal(ctx: Context, id: string): void {
-  if (!ctx.renewals.has(id)) {
-    ctx.renewals.set(
-      id,
-      startLeaseRenewals(ctx, id, ctx.host.signal, () => {
-        const active = ctx.active.get(id);
-        if (active) {
-          active.stop.abort();
-        } else {
-          wake(ctx, id);
-        }
-      }),
-    );
-  }
-}
-
 async function resumeCluster(
   ctx: Context,
   row: Lifetime,
@@ -139,13 +122,7 @@ async function processLifetime(
     const restoring = ctx.recovering.delete(id);
     const cut = row.live && ctx.journal.read(id).cut;
     if (row.fault !== undefined || cut?.phase === "closed") {
-      if (restoring && row.leaseBindings && !row.cancelled && row.fault === undefined &&
-          cut?.cleanup === "pending" && cut.finalizers?.some((entry) => entry.status === "draining")) {
-        const limit = { signal, deadline: Date.now() + cleanupBudgetFor(row) };
-        const recovered = await recoverLeases(row, { root: ctx.root, limit });
-        signal.throwIfAborted();
-        ctx.rows.save({ ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} });
-      }
+      await recoverDrainingLeases(ctx, row, { isRestoring: restoring, cut, signal });
     } else if (isMultiCap(row)) {
       await resumeCluster(ctx, row, { isBackground: isBackground || restoring, signal, deadline });
     } else if (plan.endpoint) {

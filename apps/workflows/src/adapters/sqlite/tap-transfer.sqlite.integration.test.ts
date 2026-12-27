@@ -13,7 +13,11 @@ const outcome = {
   split: "string",
   suite: "string",
   comparison: "string",
-  applied: "string", proposed: "string", unassisted: "boolean", baselineClean: "boolean", completeContributors: "boolean",
+  applied: "string",
+  proposed: "string",
+  unassisted: "boolean",
+  baselineClean: "boolean",
+  completeContributors: "boolean",
 } as const;
 const provider = {
   cmd: ["checker"],
@@ -90,7 +94,11 @@ function observation(suite: string, split: string): { manual: string; bound: str
     suite,
     split,
     comparison: "paired-panel",
-    applied: "patch", proposed: "patch", unassisted: true, baselineClean: true, completeContributors: true,
+    applied: "patch",
+    proposed: "patch",
+    unassisted: true,
+    baselineClean: true,
+    completeContributors: true,
   };
   const receipt = { request, application: "applied", outcome: "inspected", fields };
   journal.commit(id, 2, { input: { kind: "receipt", receipt }, at: 3 });

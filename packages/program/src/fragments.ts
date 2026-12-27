@@ -1,6 +1,7 @@
 import {
   agreement,
   canonical as canonicalJson,
+  compare,
   declarations as metadata,
   union,
 } from "./declarations.policy.ts";
@@ -97,19 +98,7 @@ function writer(part: Fragment, reducer: Reducer): Reducer {
   });
 }
 
-type Order = -1 | 0 | 1;
-
-function compare(left: string, right: string): Order {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
-
-function byKey([left]: readonly [string, unknown], [right]: readonly [string, unknown]): Order {
+function byKey([left]: readonly [string, unknown], [right]: readonly [string, unknown]): -1 | 0 | 1 {
   return compare(left, right);
 }
 
@@ -225,10 +214,12 @@ function terminates(intent: ControllerIntent): boolean {
   }
 }
 
-function fragmentMetadata(parts: readonly Fragment[]) {
+function fragmentMetadata(parts: readonly Fragment[]): ReturnType<typeof metadata> {
   const sources = parts.map((part) => {
     const { policy } = part.source;
-    if (!policy) return part.source;
+    if (!policy) {
+      return part.source;
+    }
     return {
       ...part.source,
       policy: {

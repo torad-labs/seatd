@@ -130,8 +130,11 @@ class ConsumptionLedger {
         const publication = identifier(input.publication);
         // A planner can run before the exporter. An ID alone never authorizes dispatch.
         db.run("INSERT OR IGNORE INTO scheduled_publications VALUES (?,?)", [schedule, publication]);
-        if (!db.query("SELECT 1 FROM scheduled_publications WHERE schedule=? AND delivery=?")
-          .get(schedule, publication)) {
+        if (
+          !db
+            .query("SELECT 1 FROM scheduled_publications WHERE schedule=? AND delivery=?")
+            .get(schedule, publication)
+        ) {
           throw new Error("Schedule does not match the approved publication");
         }
         return uses.map((use) => {

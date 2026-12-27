@@ -1,4 +1,3 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
@@ -12,23 +11,7 @@ import { cancellationTarget, listAttachments, summary } from "./attachment-selec
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
-const OPERATIONS = new Set(["attach", "prepare", "ready", "barrier", "activate", "trigger", "links"]);
 const MAX_DELAY = 2_147_483_647;
-
-function linkCommand(payload: JsonObject): LinkCommand | undefined {
-  const { action, id } = payload;
-  if (
-    typeof action !== "string" ||
-    !(OPERATIONS.has(action) || (action === "cancel" && payload.port !== undefined))
-  ) {
-    return;
-  }
-  if (typeof id !== "string") {
-    throw new Error("Missing parent identity");
-  }
-  const { port, trigger, revision, epoch, child } = payload;
-  return JSON.parse(JSON.stringify({ id, action, port, trigger, revision, epoch, child }));
-}
 
 class Attachments {
   private readonly store: WorkflowStore;
@@ -149,8 +132,11 @@ class Attachments {
       return;
     }
     const fact = command.observation;
-    if (fact && row.plan.objective.extension.ports.some((port) => port.id === fact.id) &&
-        !this.journal.read(id).cut.frontier?.mailbox.some((entry) => entry.fact.id === fact.id)) {
+    if (
+      fact &&
+      row.plan.objective.extension.ports.some((port) => port.id === fact.id) &&
+      !this.journal.read(id).cut.frontier?.mailbox.some((entry) => entry.fact.id === fact.id)
+    ) {
       throw new Error("Only a settled attachment may return to an extension port");
     }
     if (action === "cancel") {
@@ -304,4 +290,4 @@ class Attachments {
   }
 }
 
-export { Attachments, linkCommand };
+export { Attachments };

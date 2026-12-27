@@ -1,7 +1,7 @@
 import ts from "typescript";
-import { condition } from "./lower-condition.adapter.ts";
 import type { Expr } from "./expr.policy.ts";
 import type { Environment } from "./helper-scope.adapter.ts";
+import { condition } from "./lower-condition.adapter.ts";
 import { collection, localCall } from "./lower-helper.adapter.ts";
 
 const binary = new Map<string, "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte">([

@@ -1,8 +1,4 @@
-import {
-  type Artifact,
-  grade,
-  type Report,
-} from "../../../examples/programs/curriculum-examiner.ts";
+import { type Artifact, grade, type Report } from "../../../examples/programs/curriculum-examiner.ts";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
@@ -12,11 +8,9 @@ import type { History } from "../src/run/reactions.policy.ts";
 import { buildProposal } from "./_curriculum-attachment.ts";
 import { exam } from "./_curriculum-browser.ts";
 import { type Course, digest } from "./_curriculum-evidence.ts";
-
-import { error, type Frame, type Reply, reply, World } from "./_curriculum-world.ts";
-
 import { Lineage } from "./_curriculum-lineage.ts";
 import { practiced } from "./_curriculum-practice.ts";
+import { error, type Frame, type Reply, reply, World } from "./_curriculum-world.ts";
 
 interface Session {
   daemon: PlainDaemon;
@@ -78,12 +72,16 @@ class Providers {
     const { candidate, reports } = this;
     const { store, id, sealed } = this.session;
     const update = candidate ?? error("No candidate");
-    const entries = reactions(store).history(id).entries;
-    const practice = entries.findLast(({input}) => input.kind === "receipt" &&
-      input.receipt.request.action === "world.practice" && input.receipt.outcome === "practice.completed")?.input;
+    const { entries } = reactions(store).history(id);
+    const practice = entries.findLast(
+      ({ input }) =>
+        input.kind === "receipt" &&
+        input.receipt.request.action === "world.practice" &&
+        input.receipt.outcome === "practice.completed",
+    )?.input;
     const publication = entries.findLast(
-        ({ input }) => input.kind === "receipt" && input.receipt.outcome === "checkpoint.published",
-      )?.input;
+      ({ input }) => input.kind === "receipt" && input.receipt.outcome === "checkpoint.published",
+    )?.input;
     if (
       publication?.kind !== "receipt" ||
       publication.receipt.request.action !== "trainer.learn" ||
@@ -101,17 +99,19 @@ class Providers {
       return reply("exam.incomplete", { reason: "unverified lineage" });
     }
     const admitted = new Lineage(sealed, id).read(update.artifact.generation);
-    const policy: {strategy: string} = JSON.parse(admitted.bytes);
+    const policy: { strategy: string } = JSON.parse(admitted.bytes);
     const sample = policy.strategy;
-    if (admitted.artifact.checkpoint !== update.artifact.checkpoint ||
+    if (
+      admitted.artifact.checkpoint !== update.artifact.checkpoint ||
       digest(admitted.bytes) !== frame.arguments.candidate ||
-      (sample !== "identity" && sample !== "locator" && sample !== "label")) {
+      (sample !== "identity" && sample !== "locator" && sample !== "label")
+    ) {
       return reply("exam.incomplete", { reason: "unmatched serving artifact" });
     }
-    const specification: {run: string; coverage: number} = await Bun.file(`${sealed}/exam.json`).json();
+    const specification: { run: string; coverage: number } = await Bun.file(`${sealed}/exam.json`).json();
     const report = await exam(sealed, admitted.artifact.checkpoint, sample);
     if (id !== specification.run || report.evaluated !== specification.coverage) {
-      return reply("exam.incomplete", {reason: "wrong assessment population"});
+      return reply("exam.incomplete", { reason: "wrong assessment population" });
     }
     reports.push(report);
     const result = grade(report, update.artifact.checkpoint);
@@ -156,7 +156,9 @@ class Providers {
     if (!Bun.deepEquals(actions, ["reset", "apply", "recheck"])) {
       return error("Incomplete drill");
     }
-    const mutation = history.entries.find(({input}) => input.kind === "receipt" && input.receipt.request.action === "apply")?.input;
+    const mutation = history.entries.find(
+      ({ input }) => input.kind === "receipt" && input.receipt.request.action === "apply",
+    )?.input;
     if (mutation?.kind !== "receipt" || !mutation.receipt.application.startsWith("jsonl:")) {
       return error("Missing native practice operation");
     }

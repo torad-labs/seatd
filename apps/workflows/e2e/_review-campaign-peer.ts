@@ -14,7 +14,13 @@ interface Message {
   readonly id: string;
   readonly name: string;
   readonly subject: string;
-  readonly arguments: { subject?: string; kind?: string; base?: string; destination?: string; contributor?: string };
+  readonly arguments: {
+    subject?: string;
+    kind?: string;
+    base?: string;
+    destination?: string;
+    contributor?: string;
+  };
 }
 
 interface Reply {
@@ -83,7 +89,7 @@ async function respond(home: string, message: Message): Promise<Reply> {
   }
   const repo = `${home}/${scenario}`;
   if (role === "writer" && name === "prepare") {
-    if (scenario === "trial-series" && await Bun.file(`${repo}/.git/HEAD`).exists()) {
+    if (scenario === "trial-series" && (await Bun.file(`${repo}/.git/HEAD`).exists())) {
       return { outcome: "Ready", fields: { base: head(repo) } };
     }
     const base = await prepare(home, repo);

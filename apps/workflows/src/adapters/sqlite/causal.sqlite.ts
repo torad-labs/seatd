@@ -45,7 +45,7 @@ function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): voi
   // Pin only the serving assertion received on the authenticated decision channel.
   let { checkpoint } = menu;
   if (menu.policyMode === "model") {
-    const served = input.kind === "select" ? input.servedCheckpoint : undefined;
+    const served = input.kind === "select" && input.servedCheckpoint;
     if (actor !== menu.role || actor === "host" || actor === "rule" || served !== menu.checkpoint) {
       checkpoint = "";
     }

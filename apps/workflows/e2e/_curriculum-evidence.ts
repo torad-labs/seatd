@@ -9,7 +9,12 @@ interface Course {
     starter?: number;
   }): Promise<readonly boolean[]>;
   prefix: string;
-  units: readonly { name: string; size: number; recipe?: unknown; layout: "ordered" | "shuffled" | "nested" }[];
+  units: readonly {
+    name: string;
+    size: number;
+    recipe?: unknown;
+    layout: "ordered" | "shuffled" | "nested";
+  }[];
 }
 
 type Strategy = "label" | "locator" | "identity";

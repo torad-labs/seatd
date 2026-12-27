@@ -50,7 +50,9 @@ async function advanceCluster(
   }
   const checker = clusterChecker(clusterCtx, activeRow, primary, { deadlineOverride: cut.deadline });
   await progress(guardedJournal(ctx.journal, signal), run, {
-    checker, now: Date.now, evidence: guardedJournal(ctx.journal, ctx.host.signal),
+    checker,
+    now: Date.now,
+    evidence: guardedJournal(ctx.journal, ctx.host.signal),
   });
   return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
 }

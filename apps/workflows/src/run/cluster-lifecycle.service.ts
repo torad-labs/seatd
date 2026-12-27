@@ -125,6 +125,12 @@ async function retireManagedEndpoint(
   await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
 }
 
+function requireCleanRelease(id: string, status: string, isClean: boolean): void {
+  if (isClean && status === "quarantined") {
+    throw new Error(`Lease for ${id} remains quarantined`);
+  }
+}
+
 async function retireLeasedEndpoint(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
@@ -136,10 +142,12 @@ async function retireLeasedEndpoint(
   let retireFailure: unknown;
   if (lease !== undefined) {
     try {
-      const status = await releaseExclusiveLease(ctx.root, lease, { shouldReset: false, isClean, limit: leaseLimit });
-      if (isClean && status === "quarantined") {
-        throw new Error(`Lease for ${cap.id} remains quarantined`);
-      }
+      const status = await releaseExclusiveLease(ctx.root, lease, {
+        shouldReset: false,
+        isClean,
+        limit: leaseLimit,
+      });
+      requireCleanRelease(cap.id, status, isClean);
     } catch (error) {
       retireFailure = error;
     }
@@ -151,10 +159,12 @@ async function retireLeasedEndpoint(
   }
   if (lease !== undefined && isClean && retireFailure === undefined) {
     try {
-      const status = await releaseExclusiveLease(ctx.root, lease, { shouldReset: true, isClean: true, limit: leaseLimit });
-      if (isClean && status === "quarantined") {
-        throw new Error(`Lease for ${cap.id} remains quarantined`);
-      }
+      const status = await releaseExclusiveLease(ctx.root, lease, {
+        shouldReset: true,
+        isClean: true,
+        limit: leaseLimit,
+      });
+      requireCleanRelease(cap.id, status, isClean);
     } catch (error) {
       retireFailure = error;
     }
@@ -272,4 +282,10 @@ function fenceSupersededEpoch(
   return { epoch: nextEpoch, capLives: updatedLives };
 }
 
-export { cleanupBudgetFor, drainClusterFinalizers, fenceSupersededEpoch, pollClusterStreams, retireClusterCapabilities };
+export {
+  cleanupBudgetFor,
+  drainClusterFinalizers,
+  fenceSupersededEpoch,
+  pollClusterStreams,
+  retireClusterCapabilities,
+};

@@ -1,7 +1,7 @@
 import ts from "typescript";
-import { condition } from "./lower-condition.adapter.ts";
 import type { Expr } from "./expr.policy.ts";
 import type { Environment, Helper } from "./helper-scope.adapter.ts";
+import { condition } from "./lower-condition.adapter.ts";
 
 interface Reader {
   read(node: ts.Expression, env: Environment): Expr;

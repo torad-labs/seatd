@@ -14,7 +14,8 @@ import {
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { recordOrigin } from "./causal.sqlite.ts";
-import { type Capture, captureProof, proofPositions } from "./proof-revisions.sqlite.ts";
+import { type Cursors, positions, project } from "./projections.sqlite.ts";
+import { type Capture, captureProof } from "./proof-revisions.sqlite.ts";
 import {
   findAwakeableRun,
   readAwakeables,
@@ -24,14 +25,6 @@ import {
 } from "./reactions-side.sqlite.ts";
 import { initializeJournal } from "./schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
-
-type Cursors = ReturnType<typeof proofPositions> & {
-  revision: number;
-  projections: { consumer: string; through: number; lag: number }[];
-};
-
-const maxConsumers = 64;
-const consumerName = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
 
 interface Row {
   admission: string;
@@ -123,20 +116,28 @@ class ReactionStore {
     }
     const admission: Admission = JSON.parse(row.admission);
     if (before.phase === "closed" && input.kind === "receipt") {
-      const sent = this.db.query<{ seq: number }, [string, string]>(
-        `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='dispatch'
+      const sent = this.db
+        .query<{ seq: number }, [string, string]>(
+          `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='dispatch'
          AND json_extract(entry,'$.cut.request.operation')=?`,
-      ).get(run, input.receipt.request.operation);
+        )
+        .get(run, input.receipt.request.operation);
       if (!sent) {
         throw new Error("Late receipt has no matching dispatch");
       }
       input = { kind: "lateReceipt", receipt: input.receipt, dispatch: sent.seq };
     }
     if (input.kind === "lateReceipt") {
-      const dispatch = this.db.query<{ entry: string }, [string, number]>(
-        "SELECT entry FROM reaction_entries WHERE run=? AND seq=?",
-      ).get(run, input.dispatch);
-      verifyLateReceipt(admission, dispatch ? JSON.parse(dispatch.entry) : undefined, input.receipt);
+      const dispatch = this.db
+        .query<{ entry: string }, [string, number]>(
+          "SELECT entry FROM reaction_entries WHERE run=? AND seq=?",
+        )
+        .get(run, input.dispatch);
+      let prior: Entry | undefined;
+      if (dispatch) {
+        prior = JSON.parse(dispatch.entry);
+      }
+      verifyLateReceipt(admission, prior, input.receipt);
     }
     if ((input.kind === "receipt" || input.kind === "lateReceipt") && this.accepted(run, input.receipt)) {
       return before;
@@ -229,44 +230,12 @@ class ReactionStore {
       .immediate();
   }
 
-  private positions(run: string): Cursors {
-    const { revision, cut } = this.read(run);
-    const projections = this.db
-      .query<{ consumer: string; through: number }, [string]>(
-        "SELECT consumer,through FROM reaction_projections WHERE run=? ORDER BY consumer",
-      )
-      .all(run)
-      .map((row) => ({ ...row, lag: revision - row.through }));
-    return { revision, projections, ...proofPositions(this.db, run, cut) };
-  }
-
   cursors(run: string): Cursors {
-    return this.db.transaction(() => this.positions(run))();
+    return this.db.transaction(() => positions(this.db, run, this.read(run)))();
   }
 
-  /** A projection follows committed journal revisions, never the reducer's delivery cursor. */
   project(run: string, consumer: string, through: number): Cursors {
-    if (typeof consumer !== "string" || !consumerName.test(consumer) || !Number.isSafeInteger(through)) {
-      throw new Error("Invalid projection cursor");
-    }
-    return this.db
-      .transaction(() => {
-        const { revision, projections } = this.positions(run);
-        const prior = projections.find((row) => row.consumer === consumer);
-        if (through < (prior?.through ?? 0) || through > revision) {
-          throw new Error("Projection must advance within committed history");
-        }
-        if (!prior && projections.length >= maxConsumers) {
-          throw new Error("Projection limit reached");
-        }
-        this.db.run(
-          `INSERT INTO reaction_projections VALUES (?,?,?)
-           ON CONFLICT(run,consumer) DO UPDATE SET through=excluded.through`,
-          [run, consumer, through],
-        );
-        return this.positions(run);
-      })
-      .immediate();
+    return project(this.db, run, () => this.read(run), { consumer, through });
   }
 
   history(run: string): History {

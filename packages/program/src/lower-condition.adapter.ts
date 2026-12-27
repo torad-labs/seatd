@@ -22,4 +22,5 @@ function condition(value: Expr): Expr {
       return { op: "not", arg: { op: "not", truthy: true, arg: value } };
   }
 }
+
 export { condition };
