@@ -255,6 +255,16 @@ function evaluateProfile(
   if (delta.source === "annotation") {
     return { address, records: [exclusion("disputed")] };
   }
+  if (
+    delta.affectedLabels?.includes(profile.label) &&
+    delta.fields.issuer === profile.issuer &&
+    delta.fields.suite === profile.suite
+  ) {
+    return { address, records: [exclusion("disputed")] };
+  }
+  if (delta.affectedLabels && !Object.hasOwn(delta.fields, "code")) {
+    return undefined;
+  }
   const records = trainingRecords(profile, delta, prior);
   if (records) {
     return { address, records };

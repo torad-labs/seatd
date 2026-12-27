@@ -193,10 +193,34 @@ function resolvePath(db: Database, run: string, entry: Entry): Path | Blocked | 
   if (entry.input.kind !== "receipt") {
     return;
   }
-  const { request, fields } = entry.input.receipt;
+  const { fields } = entry.input.receipt;
   if (entry.input.receipt.assisted || !fields || !training(fields)) {
     return { restriction: "restricted-report" };
   }
+  return appliedPath(db, run, entry);
+}
+
+// Only the operation may be compared for a non-teaching practice verdict.
+// Never release its fields or decisions, or relax effect/decision permissions.
+function verdictOrigin(db: Database, run: string, entry: Entry): string | undefined {
+  if (entry.input.kind !== "receipt") {
+    return;
+  }
+  const split = entry.input.receipt.fields?.split;
+  if (split !== "training" && split !== "train") {
+    return;
+  }
+  const path = appliedPath(db, run, entry);
+  if (path && !("restriction" in path)) {
+    return path.operation;
+  }
+}
+
+function appliedPath(db: Database, run: string, entry: Entry): Path | Blocked | undefined {
+  if (entry.input.kind !== "receipt" || !entry.input.receipt.fields) {
+    return;
+  }
+  const { request, fields } = entry.input.receipt;
   const { operation, inputVersion } = request;
   const direct = originFor(db, run, operation);
   if (direct && direct.learning !== 1) {
@@ -220,4 +244,4 @@ function resolvePath(db: Database, run: string, entry: Entry): Path | Blocked | 
   }
 }
 
-export { causalSchema, type Decision, issuer, recordOrigin, resolvePath };
+export { causalSchema, type Decision, issuer, recordOrigin, resolvePath, verdictOrigin };

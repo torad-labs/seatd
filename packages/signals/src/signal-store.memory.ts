@@ -1,10 +1,10 @@
 import { extractReceiptFact, projectPageOperations, type ReceiptFact } from "./signal-evaluator.policy.ts";
 import {
-  type AwardEntry,
   applyProfiles,
   applyReceipt,
   collectGaps,
   collectUnsupported,
+  type Ledger,
   recordAnnotation,
   requiredKey,
   type ViewState,
@@ -47,7 +47,7 @@ function storeDirect(
 }
 
 function storeDeltas(
-  awards: Map<string, AwardEntry>,
+  ledger: Ledger,
   view: ViewState,
   page: TapDeltaPage,
 ): { dirtyReceipts: ReceiptFact[]; dirtyNotes: AnnotationTapDelta[] } {
@@ -59,7 +59,7 @@ function storeDeltas(
   const hasDirect = view.subscription.signals.some((rule) => !rule.profile);
   for (const delta of page.deltas) {
     if (delta.cursor > view.tapCursor) {
-      applyProfiles(awards, view, delta);
+      applyProfiles(ledger, view, delta);
       view.tapCursor = delta.cursor;
       if (hasDirect) {
         storeDirect(view, delta, dirtyReceipts, dirtyNotes);
@@ -74,13 +74,12 @@ function storeDeltas(
 
 class MemorySignalStore implements SignalStore {
   private readonly contracts = new Map<string, string>();
-  private readonly awards = new Map<string, AwardEntry>();
-  private readonly views = new Map<string, ViewState>();
+  private readonly ledger: Ledger = { awards: new Map(), views: new Map() };
 
   register(subscription: SignalSubscription): void {
     const key = viewKey(subscription);
     const wire = JSON.stringify(subscription);
-    const existing = this.views.get(key);
+    const existing = this.ledger.views.get(key);
     if (existing) {
       if (existing.wire !== wire) {
         throw new Error("Signal subscription revision already pinned");
@@ -102,7 +101,7 @@ class MemorySignalStore implements SignalStore {
         required.add(requiredKey(rule.id, ""));
       }
     }
-    this.views.set(key, {
+    this.ledger.views.set(key, {
       subscription,
       wire,
       tapCursor: 0,
@@ -133,14 +132,14 @@ class MemorySignalStore implements SignalStore {
 
   ingestPage(address: SubscriptionAddress, page: TapDeltaPage): void {
     const view = this.requireView(address);
-    const { dirtyReceipts, dirtyNotes } = storeDeltas(this.awards, view, page);
+    const { dirtyReceipts, dirtyNotes } = storeDeltas(this.ledger, view, page);
     for (const receipt of dirtyReceipts) {
-      applyReceipt(this.awards, view, { receipt });
+      applyReceipt(this.ledger, view, { receipt });
     }
     for (const note of dirtyNotes) {
       const receipt = view.receipts.get(note.operation);
       if (receipt) {
-        applyReceipt(this.awards, view, { receipt, note });
+        applyReceipt(this.ledger, view, { receipt, note });
       }
     }
   }
@@ -180,7 +179,7 @@ class MemorySignalStore implements SignalStore {
   }
 
   private requireView(address: SubscriptionAddress): ViewState {
-    const view = this.views.get(viewKey(address));
+    const view = this.ledger.views.get(viewKey(address));
     if (!view) {
       throw new Error("Signal subscription not registered");
     }

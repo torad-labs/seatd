@@ -54,7 +54,12 @@ interface Scope {
   readonly allowed: ReadonlyMap<string, string>;
   readonly locals: ReadonlyMap<string, string>;
   readonly sealed: ReadonlySet<string>;
-  readonly fence?: { readonly action: string; readonly epoch: Expr; readonly observationVersion: Expr };
+  readonly fence?: {
+    readonly advanced: string;
+    readonly action: string;
+    readonly epoch: Expr;
+    readonly observationVersion: Expr;
+  };
 }
 
 function resolve(action: string, scope: Scope): { action: string; cap: string } {
@@ -105,7 +110,7 @@ function bindExit(exit: Exit, scope: Scope): Exit {
     }
     return { ...bound, ...target, ...cleanup };
   }
-  if (scope.sealed.has(exit.port)) {
+  if (scope.sealed.has(exit.port) || exit.port === scope.fence?.advanced) {
     throw new Error(`Participant cannot produce sealed port: ${exit.port}`);
   }
   const port = scope.locals.get(exit.port) ?? exit.port;

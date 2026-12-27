@@ -106,8 +106,13 @@ function claimAward(
   return { kind: "exclusion", reason: "conflicting-award" };
 }
 
+interface Ledger {
+  readonly awards: Map<string, AwardEntry>;
+  readonly views: Map<string, ViewState>;
+}
+
 function updateLedger(
-  awards: Map<string, AwardEntry>,
+  ledger: Ledger,
   view: ViewState,
   context: { readonly rule: SignalRule; readonly evaluated: EvaluatedEvidence },
 ): void {
@@ -118,12 +123,29 @@ function updateLedger(
   const next = new Map<string, SignalRecordValue>();
   const award = claimValue(records, rule.units);
   for (const entry of records) {
-    const claimed = claimAward(awards, { run, id, rule, award }, entry);
+    const claimed = claimAward(ledger.awards, { run, id, rule, award }, entry);
     next.set(JSON.stringify({ id: recordId(id, claimed, rule), ...address, ...claimed }), claimed);
     if (claimed.kind === "allocation") {
       view.required.delete(requiredKey(rule.id, address.operation));
     }
   }
+  if (records.some(invalidatesAward) && ledger.awards.get(id)?.isActive === false) {
+    for (const peer of ledger.views.values()) {
+      const members = peer.members.get(id);
+      if (peer !== view && members && [...members.keys()].some((key) => key.startsWith("allocation"))) {
+        reconcileMembers(peer, id, rule, new Map(next));
+      }
+    }
+  }
+  reconcileMembers(view, id, rule, next);
+}
+
+function reconcileMembers(
+  view: ViewState,
+  id: string,
+  rule: SignalRule,
+  next: Map<string, SignalRecordValue>,
+): void {
   let current = view.members.get(id);
   if (!current) {
     current = new Map();
@@ -148,7 +170,7 @@ function updateLedger(
   }
 }
 
-function applyProfiles(awards: Map<string, AwardEntry>, view: ViewState, delta: TapDelta): void {
+function applyProfiles(ledger: Ledger, view: ViewState, delta: TapDelta): void {
   const { run, signals } = view.subscription;
   for (const rule of signals) {
     const evaluated = evaluateProfile(rule, delta, {
@@ -157,13 +179,13 @@ function applyProfiles(awards: Map<string, AwardEntry>, view: ViewState, delta: 
         [...(view.members.get(id)?.values() ?? [])].map(({ record }) => JSON.parse(record)),
     });
     if (evaluated) {
-      updateLedger(awards, view, { rule, evaluated });
+      updateLedger(ledger, view, { rule, evaluated });
     }
   }
 }
 
 function applyReceipt(
-  awards: Map<string, AwardEntry>,
+  ledger: Ledger,
   view: ViewState,
   context: { readonly receipt: ReceiptFact; readonly note?: AnnotationTapDelta },
 ): void {
@@ -181,7 +203,7 @@ function applyReceipt(
           view.annotations.get(slotKey(receipt.operation, receipt.version, key, kind)),
       });
       if (evaluated) {
-        updateLedger(awards, view, { rule, evaluated });
+        updateLedger(ledger, view, { rule, evaluated });
       }
     }
   }
@@ -247,5 +269,5 @@ function collectUnsupported(view: ViewState, limit: number): SignalGap[] {
   return unsupported;
 }
 
-export type { AwardEntry, ViewState };
+export type { Ledger, ViewState };
 export { applyProfiles, applyReceipt, collectGaps, collectUnsupported, recordAnnotation, requiredKey };
