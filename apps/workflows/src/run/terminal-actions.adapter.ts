@@ -2,7 +2,6 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
 import { readLogOutputResult } from "@seatd/protocol/verb-output-log";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { canonicalConfinedPath } from "../adapters/host-files/confined-path.adapter.ts";
@@ -10,6 +9,7 @@ import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { TerminalLive } from "./lifetime.types.ts";
 import type { Receipt, Request } from "./reactions.policy.ts";
+import { stopTerminal } from "./terminal-stop.adapter.ts";
 import { digest } from "./values.policy.ts";
 
 const SCREEN_WAIT_POLL_MS = 50;
@@ -219,14 +219,7 @@ async function runLifecycleVerb(
     return recordExit(fields, seatResult.value.end?.exitCode);
   }
   if (bare === "kill" || bare === "stop" || bare === "close") {
-    const killed = await client.call("killEpisode", {
-      args: { episodeId: live.episode },
-      read: KILL_EPISODE_VERB.readResult,
-    });
-    if (!killed.ok) {
-      throw new Error(`Terminal kill failed for ${live.seat}`);
-    }
-    fields.isKilled = killed.value.isKilled;
+    fields.isKilled = await stopTerminal(client, live);
     return "terminal.ok";
   }
   return undefined;

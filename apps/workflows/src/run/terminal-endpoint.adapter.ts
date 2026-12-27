@@ -1,6 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Endpoint } from "@seatd/program/reactions";
-import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { declaredReceipt } from "./endpoint-driver.policy.ts";
@@ -10,6 +9,7 @@ import type { TerminalLive } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
 import { executeTerminalAction, waitForTerminalExit } from "./terminal-actions.adapter.ts";
+import { stopTerminal } from "./terminal-stop.adapter.ts";
 import { digest } from "./values.policy.ts";
 
 interface TerminalSpec {
@@ -109,6 +109,7 @@ async function openTerminalEndpoint(
         workDir: template.cwd,
         kind: "worker",
         isEphemeral: false,
+        episodeLabel: digest([spec.key, spec.capId]),
         tags: { launch: spec.key },
         labels: { workflowRun: spec.run, capability: spec.capId },
       });
@@ -194,15 +195,7 @@ async function retireTerminalEndpoint(
   await withRetryDaemon(
     root,
     async (client) => {
-      const alive = await client.alive(live.seat);
-      if (alive.ok && alive.value.isAlive) {
-        const killed = await client.call("killEpisode", {
-          args: { episodeId: live.episode },
-          read: KILL_EPISODE_VERB.readResult,
-        });
-        if (!killed.ok) {
-          throw new Error(`Terminal kill failed for ${live.seat}: ${killed.error.kind}`);
-        }
+      if (await stopTerminal(client, live)) {
         await waitForTerminalExit(client, live, limit);
       }
     },

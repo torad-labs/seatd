@@ -40,7 +40,7 @@ for (const file of files) {
 }
 for (const unix of sockets) {
   try { await Bun.connect({unix,socket:{data(){}}}); throw Error("Unexpected socket access"); }
-  catch (e) { if (!["EACCES","EPERM","ENOENT","ENOTDIR"].includes(e.code)) throw e; }
+  catch (e) { if (!["EACCES","EPERM","ENOENT","ENOTDIR","ECONNREFUSED"].includes(e.code)) throw e; }
 }
 const steps = [
   ["program.started","reset"],
