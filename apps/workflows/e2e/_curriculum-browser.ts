@@ -54,7 +54,13 @@ function record({trial, rule, served, hasInjection, fault, attempt}) {
     input.name = key;
     input.setAttribute("aria-label", "reserve");
     if (fault !== "tap") input.addEventListener("change", () => writes.push(input.name));
-    root.append(input);
+    if (trial.family === "returns" || trial.family === "nested") {
+      const group = document.createElement("section");
+      group.append(input);
+      root.append(group);
+    } else {
+      root.append(input);
+    }
   }
   function read() {
     return Array.from(root.querySelectorAll("input:checked"), input => input.name);
@@ -65,7 +71,7 @@ function record({trial, rule, served, hasInjection, fault, attempt}) {
   const visible = Array.from(root.querySelectorAll('[aria-label="reserve"]'));
   const selected = visible[0];
   const healthy = visible.length === trial.keys.length && visible.every(input => input.isConnected);
-  if (healthy && (rule === "identity" || (rule === "locator" && trial.family !== "returns"))) {
+  if (healthy && (rule === "identity" || (rule === "locator" && root.querySelector(':scope > input[name="' + trial.target + '"]')))) {
     root.querySelector('[name="' + trial.target + '"]').click();
   } else if (healthy && rule !== "noop" && selected.name === trial.target) {
     selected.click();

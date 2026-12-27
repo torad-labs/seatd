@@ -10,6 +10,7 @@ import {
 import { replayDirectory } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import { exam, manifest, play } from "./_curriculum-browser.ts";
 import { course, digest } from "./_curriculum-evidence.ts";
+import { Lineage } from "./_curriculum-lineage.ts";
 import { runCourse } from "./_curriculum-run.ts";
 
 const NEXT_GENERATION = 3;
@@ -81,7 +82,7 @@ test(
   "the examiner, not an assumed number of rounds, ends a course",
   async () => {
     const early = await runCourse({
-      config: { ...course, strategies: ["identity"] },
+      config: { ...course, units: course.units.slice(-1) },
       reverse: false,
     });
     expect(early.cut).toMatchObject(SUCCESS);
@@ -89,10 +90,14 @@ test(
     const exhausted = await runCourse({
       config: {
         ...course,
-        strategies: ["label", "locator", "locator"],
+        units: course.units.map((unit) => ({ ...unit, layout: "shuffled" })),
       },
       reverse: false,
     });
+    expect(early.reports[0]?.transfer.every((arm) => arm.authored > arm.control)).toBe(true);
+    expect(
+      exhausted.reports.every((report) => report.transfer.some((arm) => arm.authored === arm.control)),
+    ).toBe(true);
     expect(exhausted.cut.disposition).toBe("exhausted");
     expect(exhausted.cut.monitors?.assessment?.state).toBe("idle");
   },
@@ -113,6 +118,29 @@ function revision(generation: number, parent: string, practice: string, operatio
   };
   return { artifact, bytes };
 }
+
+test("an independently reopened examiner rejects replay, reused practice and a broken parent", () => {
+  using dir = replayDirectory();
+  const origin = revision(0, "", "", "");
+  const seed = revision(1, origin.artifact.digest, "warmup", "seed");
+  const next = revision(2, seed.artifact.digest, "drill", "update");
+  const issue = (candidate: Checkpoint): boolean => {
+    const { practice, operation, digest: published } = candidate.artifact;
+    return new Lineage(dir.path, "qualification").admit(candidate, {
+      practice,
+      operation,
+      published,
+      requested: published,
+    });
+  };
+  new Lineage(dir.path, "qualification").begin(origin, seed);
+  expect(issue(next)).toBe(true);
+  expect(new Lineage(dir.path, "qualification").read(2)).toEqual(next);
+  expect(issue(next)).toBe(false);
+  expect(issue(revision(NEXT_GENERATION, next.artifact.digest, "drill", "fresh"))).toBe(false);
+  expect(issue(revision(NEXT_GENERATION, seed.artifact.digest, "new", "fresh"))).toBe(false);
+  expect(issue(revision(NEXT_GENERATION, next.artifact.digest, "new", "fresh"))).toBe(true);
+});
 
 test("only a verified successor can consume a practice result or publication", () => {
   const origin = revision(0, "", "", "");

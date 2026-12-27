@@ -12,7 +12,7 @@ import {
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
-import type { Binding, Cut, Journal } from "../run/reactions.policy.ts";
+import type { Admission, Binding, Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
 import type { ContinueRun } from "./endpoint-host.types.ts";
@@ -24,12 +24,16 @@ interface SingleDriveContext {
   readonly root: string;
   readonly rows: Endpoints;
   readonly journal: ReturnType<typeof reactions>;
-  readonly host: { changed(run: string): void };
+  readonly host: { readonly signal?: AbortSignal; changed(run: string): void };
   scheduleWake?(run: string, deadline: number): void;
 }
 
 function guardedJournal(journal: Journal, signal: AbortSignal): Journal {
   return {
+    admission(run: string): Admission {
+      signal.throwIfAborted();
+      return journal.admission(run);
+    },
     read(run: string): { revision: number; cut: Cut } {
       signal.throwIfAborted();
       return journal.read(run);
@@ -155,7 +159,11 @@ async function advanceSingle(
     }
   }
   const checker = await checkerForSingle(ctx, spec, live, signal);
-  await progress(guardedJournal(ctx.journal, signal), run, { checker, now: Date.now });
+  await progress(guardedJournal(ctx.journal, signal), run, {
+    checker,
+    now: Date.now,
+    evidence: guardedJournal(ctx.journal, ctx.host.signal ?? signal),
+  });
   return advanceSingle(ctx, spec, live, signal);
 }
 
@@ -283,4 +291,4 @@ function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boo
   return Date.now() >= deadline;
 }
 
-export { driveSingle, guardedJournal, isReadyToRetire, settleSingle };
+export { checkerForSingle, driveSingle, guardedJournal, isReadyToRetire, settleSingle };

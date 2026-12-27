@@ -1,6 +1,7 @@
 import { type AuthorModule, buildProgram } from "@seatd/program/compiler";
 import type { ProgramPlan } from "@seatd/program/reactions";
 import type { Rule } from "@seatd/signals";
+import { editorCheckpoint } from "./_review-policy.ts";
 
 const PEER = Bun.fileURLToPath(new URL("./_review-campaign-peer.ts", import.meta.url));
 
@@ -52,17 +53,18 @@ import { cap, choose, emit, on, port, program, stop } from "@seatd/program";
 
 const Ready = port("Ready",{base:"string"});
 const Edit = port("Edit");
-export const Edited = port("Edited",{subject:"string",split:"string",suite:"string",code:"string",servedCheckpoint:"string"});
-export const writer = cap.program("writer", { ...${launch("writer")}, signals:${JSON.stringify(checks("writer").map((rule) => ({ ...rule, on: "Edited", label: "edit@1" })))}, actions:{
+export const Edited = port("Edited",{subject:"string",split:"string"});
+export const writer = cap.program("writer", { ...${launch("writer")}, actions:{
   prepare:{input:{},outcomes:{Ready:Ready.schema}},
   update:{input:{base:"string",destination:"string"},outcomes:{Edited:Edited.schema}},
 }});
-export const policy = {rule:"author",role:"editor",checkpoint:"draft-v1",mode:"model",visible:[],limit:1};
+export const policy = {rule:"author",role:"editor",checkpoint:${JSON.stringify(editorCheckpoint)},mode:"model",visible:[],limit:1};
 export const author = [
   on({when:"program.started",requests:[writer.actions.prepare]},()=>writer.actions.prepare({})),
   on({id:"author",when:Ready,chooses:[Edit],requests:[writer.actions.update]},input=>
     choose(Edit,{context:[],options:{
       migrate:writer.actions.update({base:input.base,destination:"/settings"}),
+      guard:writer.actions.update({base:input.base,destination:"/signin"}),
       redirect:writer.actions.update({base:input.base,destination:"/archive"}),
     }})),
 ];
@@ -72,7 +74,7 @@ export const Finding = port<{subject:string,kind:string}>("Finding", {subject:"s
 const Report = port("Report", {
   subject:"string",current:"string",tree:"string",suite:"string",complete:"boolean",passed:"boolean",
   split:"string",code:"string",applied:"string",proposed:"string",baselineClean:"boolean",
-  unassisted:"boolean",completeContributors:"boolean",servedCheckpoint:"string",
+  unassisted:"boolean",completeContributors:"boolean",
 });
 export const actions = { inspect: { input: Candidate.schema, outcomes: { Report: Report.schema } } };
 export const CI = cap.program("ci", { ...${launch("production")}, actions, signals:${JSON.stringify(checks("ci"))} });
@@ -92,7 +94,7 @@ export default program({
     ...author,
     on({when:Edited,emits:[Candidate]},input=>emit(Candidate,{subject:input.subject})),
     ...review,
-    on({ when: Finding, stops: ["reviewable", "not-ready"] }, finding =>
+    on({ when: Finding, stops: ["reviewable", "not-ready"], successStops: ["reviewable"] }, finding =>
       finding.kind === "green" ? stop("reviewable", finding) : stop("not-ready", finding)),
   ],
 });
@@ -114,18 +116,18 @@ const examiner = cap.program("examiner", {
   actions: { grade: { input: Finding.schema, outcomes: { Verified: verified.schema, Missing: missing.schema } } },
 });
 const independentSuite = { examiner, verified, missing };
-const trial = exercise("review-trial", {
+export const trial = exercise("review-trial", {
   participant: review, input: Candidate, result: Finding, replaces: CI, world: fixture, labels: independentSuite,
 });
 
 export default program({
-  name: "review-campaign", caps: [writer,...trial.caps], specs: trial.specs, policy,
+  ...trial, name: "review-campaign", caps: [writer,...trial.caps], specs: trial.specs, policy,
   initial: trial.initial, timeoutMs:60000, limit:4,
   rules: [
     ...author,
     on({when:Edited,emits:[trial.open]},input=>emit(trial.open,{subject:input.subject})),
     ...trial.rules,
-    on({ when: trial.graded, stops: ["graded"] }, result => stop("graded", result)),
+    on({ when: trial.graded, stops: ["graded"], successStops: ["graded"] }, result => stop("graded", result)),
     on({ when: trial.incomplete, stops: ["incomplete"] }, reason => stop("incomplete", reason)),
   ],
 });
@@ -165,4 +167,4 @@ export default program({
   return { production, wrapped, parent };
 }
 
-export { reviewPrograms };
+export { gymModule, reviewPrograms };

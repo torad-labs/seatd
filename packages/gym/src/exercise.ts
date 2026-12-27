@@ -12,6 +12,7 @@ import {
 } from "@seatd/program/program";
 import { activeBindings, bindRule, type Handle, type Rule, type Scope, substitution } from "./binding.ts";
 import { capture } from "./dialect.ts";
+import { type Inherited, inherited } from "./exercise-contract.ts";
 import { type Assessment, type GradingSuite, grading, project } from "./grading.ts";
 import type { CaptureClass, CaptureSpec } from "./gym.types.ts";
 import { isPositive, isPresent } from "./roles.ts";
@@ -60,7 +61,7 @@ interface Expansion<T> extends Trial<T>, Grants {
   sealed: Set<string>;
 }
 
-interface Exercise<T = unknown> extends Trial<T>, Partial<Budget> {
+interface Exercise<T = unknown> extends Trial<T>, Inherited {
   initial: Fields;
   rules: (Rule | Reducer)[];
 }
@@ -189,8 +190,8 @@ function participantSource(name: string, participant: ExerciseConfig["participan
 function scopedRules(source: Source, scope: Scope): (Rule | Reducer)[] {
   const rules = source.rules.map((rule: Rule) => {
     const ports: Record<string, Shape> = { ...rule.ports };
-    for (const key of rule.emits ?? []) {
-      const shape = source.emits?.[key];
+    for (const key of [...(rule.emits ?? []), ...(rule.wakes ?? [])]) {
+      const shape = source.emits?.[key] ?? source.awakeables?.[key];
       if (shape) {
         ports[key] = shape;
       }
@@ -204,6 +205,23 @@ function scopedRules(source: Source, scope: Scope): (Rule | Reducer)[] {
     return { ...reducer, when: scope.locals.get(reducer.when) ?? reducer.when };
   });
   return [...rules, ...reducers];
+}
+
+function launchRule(name: string, world: Handle, input: Port, open: Port): Rule {
+  const entry = `${name}.${input.name}`;
+  const onExit = cleanup(world, input);
+  return {
+    id: `${name}.enter`,
+    when: open.name,
+    emits: [entry],
+    ports: { [entry]: input.schema },
+    intent: {
+      kind: "emit",
+      port: entry,
+      payload: project(input.schema),
+      ...(onExit.length > 0 && { onExit }),
+    },
+  };
 }
 
 function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
@@ -237,30 +255,23 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
     result: target,
     production,
   });
-  const entry = `${name}.${input.name}`;
-  const onExit = cleanup(config.world, input);
-  const launch: Rule = {
-    id: `${name}.enter`,
-    when: trial.open.name,
-    emits: [entry],
-    ports: { [entry]: input.schema },
-    intent: {
-      kind: "emit",
-      port: entry,
-      payload: project(input.schema),
-      ...(onExit.length > 0 && { onExit }),
-    },
-  };
-  const bound = scopedRules(
-    { ...scoped, ...(participant.emits && { emits: participant.emits }) },
-    { locals, allowed, sealed, routes },
-  );
+  const launch = launchRule(name, config.world, input, trial.open);
+  const scope = { locals, allowed, sealed, routes };
+  const bound = scopedRules(scoped, scope);
   const rules = [launch, ...bound, ...gradingRules];
+  const caps = activeBindings(trial.caps, rules);
+  const metadata = inherited(name, scoped, { scope, caps, production, world: config.world });
+  const bounds = config.limits && budget(config.limits);
   return {
     ...trial,
-    caps: activeBindings(trial.caps, rules),
+    ...metadata,
+    specs: [...trial.specs, ...metadata.specs],
+    caps,
     initial: scoped.initial,
-    ...(config.limits && budget(config.limits)),
+    ...(bounds && {
+      limit: Math.min(metadata.limit ?? bounds.limit, bounds.limit),
+      timeoutMs: Math.min(metadata.timeoutMs ?? bounds.timeoutMs, bounds.timeoutMs),
+    }),
     rules,
   };
 }

@@ -12,20 +12,20 @@ import { admit } from "./endpoint-admission.ts";
 import type { ContinueRun, Controller, Host } from "./endpoint-host.types.ts";
 import {
   applyRunInput,
-  captureObservation,
   currentRow,
   isMultiCap,
+  recoverDrainingLeases,
   type SettlementContext,
-  scheduleDeadline,
   settleRun,
-  startLeaseRenewals,
 } from "./endpoint-settlement.ts";
 import { driveSingle } from "./endpoint-single.ts";
+import { scheduleDeadline, startRenewal } from "./endpoint-timers.ts";
 import type { Command } from "./programs.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
 interface Context extends SettlementContext {
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
+  recovering: Set<string>;
   wake(id: string): void;
   continuation: Promise<ContinueRun>;
   openings: Map<string, PromiseWithResolvers<void>>;
@@ -81,22 +81,6 @@ function recordFailure(
   }
 }
 
-function startRenewal(ctx: Context, id: string): void {
-  if (!ctx.renewals.has(id)) {
-    ctx.renewals.set(
-      id,
-      startLeaseRenewals(ctx, id, ctx.host.signal, () => {
-        const active = ctx.active.get(id);
-        if (active) {
-          active.stop.abort();
-        } else {
-          wake(ctx, id);
-        }
-      }),
-    );
-  }
-}
-
 async function resumeCluster(
   ctx: Context,
   row: Lifetime,
@@ -134,10 +118,12 @@ async function processLifetime(
     },
   };
   try {
-    if (row.fault !== undefined || (row.live && ctx.journal.read(id).cut.phase === "closed")) {
-      // The finally block owns retirement even after a restart.
+    const restoring = ctx.recovering.delete(id);
+    const cut = row.live && ctx.journal.read(id).cut;
+    if (row.fault !== undefined || cut?.phase === "closed") {
+      await recoverDrainingLeases(ctx, row, { isRestoring: restoring, cut, signal });
     } else if (isMultiCap(row)) {
-      await resumeCluster(ctx, row, { isBackground, signal, deadline });
+      await resumeCluster(ctx, row, { isBackground: isBackground || restoring, signal, deadline });
     } else if (plan.endpoint) {
       await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
@@ -204,6 +190,15 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
   return result;
 }
 
+// A replacement must win the journal fence before interrupting its own outstanding delivery.
+// The batch client owns the run, not its provider or any other ticket.
+function captureObservation(ctx: Context, id: string, fact: Observation): void {
+  ctx.journal.capture(id, { input: { kind: "observe", fact }, at: Date.now() });
+  if (ctx.journal.read(id).cut.invalidated !== undefined) {
+    ctx.active.get(id)?.stop.abort();
+  }
+}
+
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   ctx.host.signal.throwIfAborted();
   const { id, action } = command;
@@ -246,7 +241,9 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
   const binding = Promise.withResolvers<ContinueRun>();
+  const pending = rows.pending();
   const ctx: Context = {
+    recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     continuation: binding.promise,
     openings: new Map(),
@@ -271,7 +268,7 @@ function endpoints(store: WorkflowStore, root: string, host: Host): Controller {
     ctx.renewals.clear();
   });
   const restoring = new Map<string, Promise<unknown>>();
-  for (const row of ctx.rows.pending()) {
+  for (const row of pending) {
     wake(ctx, row.run);
     const starting = ctx.active.get(row.run);
     if (starting && row.leaseBindings && row.live && isRecoverablePause(ctx, row.run)) {

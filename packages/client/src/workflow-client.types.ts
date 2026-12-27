@@ -96,6 +96,7 @@ interface WorkflowMenuRequest {
 interface WorkflowSelectRequest {
   readonly id: string;
   readonly selection: WorkflowJsonObject;
+  readonly servedCheckpoint?: string;
 }
 
 interface WorkflowDecisionsRequest {

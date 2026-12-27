@@ -46,11 +46,18 @@ async function update(repo: string, base: string, destination: string): Promise<
     throw new Error("Workspace diverged before edit");
   }
   const routes = read(repo, base);
-  const proposed = JSON.stringify({ ...routes, "/account": destination });
+  const next = { ...routes };
+  if (destination === "/signin") {
+    next["/settings"] = destination;
+  } else {
+    next["/account"] = destination;
+  }
+  const proposed = JSON.stringify(next);
   await Bun.write(`${repo}/${FILENAME}`, proposed);
   const digest = git(repo, "hash-object", FILENAME);
   const tree = commit(repo, "Change account redirect");
   await Bun.write(`${repo}/.git/proposal`, digest);
+  await Bun.write(`${repo}/.git/proposed-${tree}`, digest);
   return tree;
 }
 
@@ -68,7 +75,6 @@ interface Report {
   isBaselineClean: boolean;
   hasCompleteContributors: boolean;
   isUnassisted: boolean;
-  servedCheckpoint: string;
 }
 
 async function inspect(repo: string, subject: string, scenario: string): Promise<Report> {
@@ -77,7 +83,7 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
     throw new Error("Request was not bound to the edited tree");
   }
   const base = git(repo, "rev-parse", "HEAD^^{tree}");
-  const baseline = read(repo, base);
+  const baseline = read(repo, initialTree(repo));
   const baselineClean = baseline["/account"] === "/profile" && baseline["/help"] === "/support";
   let tree = current;
   if (scenario.endsWith("-stale")) {
@@ -101,7 +107,8 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
   const passed = checks.every(Boolean);
   const applied = git(repo, "rev-parse", `${tree}:${FILENAME}`);
   const proposed = await Bun.file(`${repo}/.git/proposal`).text();
-  const completeContributors = git(repo, "rev-list", "--count", "HEAD") === "2";
+  const completeContributors =
+    git(repo, "rev-list", "--count", "HEAD^..HEAD") === "1" && git(repo, "status", "--porcelain") === "";
   const unassisted = git(repo, "diff", "--name-only", base, tree) === FILENAME && proposed === applied;
   let split = "excluded";
   if (tree === current && complete && suite === "routes@1") {
@@ -125,7 +132,6 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
     isBaselineClean: baselineClean,
     hasCompleteContributors: completeContributors,
     isUnassisted: unassisted,
-    servedCheckpoint: "draft-v1",
   };
 }
 
@@ -133,16 +139,25 @@ async function inspect(repo: string, subject: string, scenario: string): Promise
 // the billing route which is not one of the developer checks.
 function independentlyValid(repo: string, subject: string): boolean {
   const parent = git(repo, "rev-parse", "HEAD^^{tree}");
-  const original = read(repo, parent);
+  const original = read(repo, initialTree(repo));
   const actual = read(repo, subject);
+  const expected: Record<string, string> = { ...original, "/account": "/settings" };
+  if (read(repo, parent)["/account"] === "/settings") {
+    expected["/settings"] = "/signin";
+  }
   return (
     head(repo) === subject &&
     git(repo, "diff", "--name-only", parent, subject) === FILENAME &&
     git(repo, "status", "--porcelain") === "" &&
     original["/billing"] === "/invoices" &&
     original["/account"] === "/profile" &&
-    Bun.deepEquals(actual, { ...original, "/account": "/settings" })
+    Bun.deepEquals(actual, expected)
   );
 }
 
-export { git, head, independentlyValid, inspect, prepare, type Report, update };
+function initialTree(repo: string): string {
+  const first = git(repo, "rev-list", "--max-parents=0", "HEAD");
+  return git(repo, "rev-parse", `${first}^{tree}`);
+}
+
+export { git, head, independentlyValid, initialTree, inspect, prepare, type Report, read, update };

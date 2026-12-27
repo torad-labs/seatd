@@ -1,4 +1,3 @@
-import type { Fields } from "@seatd/program/reactions";
 import { resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
 import type { Admission, Cut, Entry } from "../../run/reactions.types.ts";
 import { training } from "./tap-fields.sqlite.ts";
@@ -43,10 +42,13 @@ function recordOrigin(db: Database, run: string, before: Cut, entry: Entry): voi
   if (!menu || (input.kind !== "select" && (menu.revision !== seq || !cut.selection))) {
     return;
   }
-  // A selection identifies the requested policy, never the serving model.
+  // Pin only the serving assertion received on the authenticated decision channel.
   let { checkpoint } = menu;
   if (menu.policyMode === "model") {
-    checkpoint = "";
+    const served = input.kind === "select" && input.servedCheckpoint;
+    if (actor !== menu.role || actor === "host" || actor === "rule" || served !== menu.checkpoint) {
+      checkpoint = "";
+    }
   }
   db.run("INSERT INTO reaction_origins VALUES (?,?,?,?,?,?,?)", [
     run,
@@ -84,23 +86,16 @@ interface Origin extends Decision {
   learning: number | null;
 }
 
-type Attest = (action: string, event: string, fields: Fields) => string | undefined;
-
-function decision({ id, actor, role, checkpoint, mode }: Origin, served: string | undefined): Decision {
-  if (mode !== "model") {
-    return { id, actor, role, checkpoint, mode };
+function decision({ id, actor, role, checkpoint, mode }: Origin): Decision {
+  if (mode === "model" && (actor !== role || actor === "host" || actor === "rule" || checkpoint === "")) {
+    return { id, actor, role, checkpoint: "", mode: "unverified" };
   }
-  // Reconstruct even old origins from their own applied receipt, not a later verdict.
-  if (actor === role && actor !== "host" && actor !== "rule" && served?.trim()) {
-    return { id, actor, role, checkpoint: served, mode };
-  }
-  return { id, actor, role, checkpoint: "", mode: "unverified" };
+  return { id, actor, role, checkpoint, mode };
 }
 
 interface Search {
   refs: Set<string>;
   direct: Decision | null;
-  attest: Attest | undefined;
   operation: string;
   inputVersion: number;
   subject: string;
@@ -134,16 +129,12 @@ function references(
 interface Applied extends Origin {
   fields: string;
   assisted: number | null;
-  action: string;
-  event: string;
 }
 
 function applications(db: Database, run: string, search: Search): (ref: string) => Applied[] {
   const lookup = db.query<Applied, [string, string, number, number]>(
     `SELECT o.*,p.mode,p.learning,json_extract(e.entry,'$.input.receipt.fields') AS fields,
-      json_extract(e.entry,'$.input.receipt.assisted') AS assisted,
-      json_extract(e.entry,'$.input.receipt.request.action') AS action,
-      json_extract(e.entry,'$.input.receipt.outcome') AS event
+      json_extract(e.entry,'$.input.receipt.assisted') AS assisted
       FROM reaction_entries e
       JOIN reaction_origins o ON o.run=e.run AND o.operation=json_extract(e.entry,'$.input.receipt.request.operation')
       LEFT JOIN reaction_origin_policies p ON p.run=o.run AND p.operation=o.operation
@@ -156,7 +147,7 @@ function applications(db: Database, run: string, search: Search): (ref: string) 
 }
 
 function collect(db: Database, run: string, search: Search): Path | Blocked | undefined {
-  const { refs, direct, operation, subject, attest } = search;
+  const { refs, direct, operation, subject } = search;
   // Inspect all matches before treating a missing or ambiguous link as unresolved.
   // A denied second contributor must not disappear behind a permitted first one.
   const lookup = applications(db, run, search);
@@ -178,7 +169,7 @@ function collect(db: Database, run: string, search: Search): Path | Blocked | un
       if (ref === subject) {
         origin = row.operation;
       }
-      decisions.push(decision(row, attest?.(row.action, row.event, JSON.parse(row.fields))));
+      decisions.push(decision(row));
     }
   }
   if (decisions.length === refs.size + Number(direct !== null)) {
@@ -198,11 +189,11 @@ function originFor(db: Database, run: string, operation: string): Origin | null 
 
 // A checker can attest an earlier subject only when the dispatched request named
 // that same immutable subject. Never join by event proximity or current state.
-function resolvePath(db: Database, run: string, entry: Entry, attest?: Attest): Path | Blocked | undefined {
+function resolvePath(db: Database, run: string, entry: Entry): Path | Blocked | undefined {
   if (entry.input.kind !== "receipt") {
     return;
   }
-  const { request, fields, outcome } = entry.input.receipt;
+  const { request, fields } = entry.input.receipt;
   if (entry.input.receipt.assisted || !fields || !training(fields)) {
     return { restriction: "restricted-report" };
   }
@@ -213,7 +204,7 @@ function resolvePath(db: Database, run: string, entry: Entry, attest?: Attest): 
   }
   let applied: Decision | null = null;
   if (direct) {
-    applied = decision(direct, attest?.(request.action, outcome, fields));
+    applied = decision(direct);
     if (fields.contributor === undefined) {
       return { operation, decisions: [applied] };
     }
@@ -224,7 +215,7 @@ function resolvePath(db: Database, run: string, entry: Entry, attest?: Attest): 
   }
   const refs = references(request.payload, { subject, contributor, direct });
   if (refs) {
-    const search = { refs, direct: applied, operation, inputVersion, subject, seq: entry.seq, attest };
+    const search = { refs, direct: applied, operation, inputVersion, subject, seq: entry.seq };
     return collect(db, run, search);
   }
 }

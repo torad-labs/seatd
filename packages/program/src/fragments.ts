@@ -1,3 +1,10 @@
+import {
+  agreement,
+  canonical as canonicalJson,
+  compare,
+  declarations as metadata,
+  union,
+} from "./declarations.policy.ts";
 import { scopedController, scopedReducer } from "./fragment-scope.policy.ts";
 import type {
   Capability,
@@ -91,19 +98,7 @@ function writer(part: Fragment, reducer: Reducer): Reducer {
   });
 }
 
-type Order = -1 | 0 | 1;
-
-function compare(left: string, right: string): Order {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
-
-function byKey([left]: readonly [string, unknown], [right]: readonly [string, unknown]): Order {
+function byKey([left]: readonly [string, unknown], [right]: readonly [string, unknown]): -1 | 0 | 1 {
   return compare(left, right);
 }
 
@@ -138,15 +133,6 @@ function declarations<T extends Controller | Reducer>(rows: T[], ids: Set<string
     unique(events, row.when, { kind: "event owner" });
   }
   return rows.toSorted((left, right) => compare(left.id, right.id));
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key: string, entry: unknown) => {
-    if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
-      return Object.fromEntries(Object.entries(entry).toSorted(byKey));
-    }
-    return entry;
-  });
 }
 
 function registerDistinctEndpoints(
@@ -228,6 +214,42 @@ function terminates(intent: ControllerIntent): boolean {
   }
 }
 
+function fragmentMetadata(parts: readonly Fragment[]): ReturnType<typeof metadata> {
+  const sources = parts.map((part) => {
+    const { policy } = part.source;
+    if (!policy) {
+      return part.source;
+    }
+    return {
+      ...part.source,
+      policy: {
+        ...policy,
+        rule: qualify(part.instance, policy.rule),
+        visible: policy.visible.map((key) => local(part, key)),
+      },
+    };
+  });
+  const clusters = union(
+    "cluster",
+    sources.flatMap((source) => source.clusters ?? []),
+    (entry) => entry.name,
+  );
+  const limit = agreement(
+    "request limit",
+    sources.map((source) => source.limit),
+  );
+  const timeoutMs = agreement(
+    "timeout",
+    sources.map((source) => source.timeoutMs),
+  );
+  return {
+    ...metadata(sources),
+    ...(clusters.length > 0 && { clusters }),
+    ...(limit !== undefined && { limit }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
+  };
+}
+
 /** A library returns evidence. Only an explicitly selected host fragment can end the enclosing run. */
 function compose(
   name: string,
@@ -262,6 +284,7 @@ function compose(
     rules: declarations(rules, ids),
     reducers: declarations(reducers, ids),
     ...mergedCapabilities(scopes),
+    ...fragmentMetadata(scopes),
   };
 }
 

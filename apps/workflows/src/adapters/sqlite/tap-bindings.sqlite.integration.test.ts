@@ -85,7 +85,17 @@ test("a disputed sealed application does not advance a lineage cursor", () => {
 });
 
 function inspectionPlan(): ReactionPlan {
-  const outcome = { subject: "string", code: "string", split: "string", suite: "string" } as const;
+  const outcome = {
+    subject: "string",
+    code: "string",
+    split: "string",
+    suite: "string",
+    applied: "string",
+    proposed: "string",
+    unassisted: "boolean",
+    baselineClean: "boolean",
+    completeContributors: "boolean",
+  } as const;
   const tool = cap.program("checker", {
     cmd: ["checker"],
     io: "jsonl",
@@ -96,8 +106,8 @@ function inspectionPlan(): ReactionPlan {
         issuer: "checker",
         suite: "document@1",
         label: "document@1",
-        translate: { good: "pass" },
-        values: { pass: 1 },
+        translate: { good: "pass", equivalent: "pass", broken: "fail" },
+        values: { pass: 1, fail: 0 },
         credit: { via: "operation.decision", policy: "isolated@1", role: "author" },
       },
     ],
@@ -151,7 +161,17 @@ test("an admitted profile creates a host-only grant that cannot be widened or re
     request,
     application: "applied",
     outcome: "inspected",
-    fields: { subject: "sensitive", code: "good", split: "train", suite: "unapproved@1" },
+    fields: {
+      subject: "sensitive",
+      code: "good",
+      split: "train",
+      suite: "unapproved@1",
+      applied: "patch",
+      proposed: "patch",
+      unassisted: true,
+      baselineClean: true,
+      completeContributors: true,
+    },
   };
   journal.commit(id, 2, { input: { kind: "receipt", receipt }, at: ANSWERED });
   expect(JSON.stringify(taps.submit(query, "host"))).not.toContain("sensitive");
@@ -159,3 +179,81 @@ test("an admitted profile creates a host-only grant that cannot be widened or re
   taps.activate(id);
   expect(() => taps.submit(query, "host")).toThrow();
 });
+
+function recordInspection(path: string, query: JsonObject): { operation: string; reply: unknown } {
+  const plan = verifiedPlan(inspectionPlan());
+  const binding = { launch: id, realm: { run: id, id, revision: 1 }, child: id, generation: 1 };
+  using db = new WorkflowStore(path);
+  const journal = reactions(db);
+  journal.admit(
+    {
+      principal: "host",
+      launchKey: id,
+      binding,
+      input: "sample",
+      version: 1,
+      plan,
+      objective: plan.objective,
+    },
+    0,
+  );
+  const taps = new Taps(db);
+  taps.activate(id);
+  const request = journal.commit(id, 0, { input: { kind: "reduce" }, at: 1 })?.request;
+  if (!request) {
+    throw new Error("Missing inspection");
+  }
+  journal.commit(id, 1, { input: { kind: "dispatch", binding }, at: 2 });
+  const fields = {
+    subject: "candidate",
+    code: "good",
+    split: "train",
+    suite: "document@1",
+    applied: "patch",
+    proposed: "patch",
+    unassisted: true,
+    baselineClean: true,
+    completeContributors: true,
+  };
+  journal.commit(id, 2, {
+    input: {
+      kind: "receipt",
+      receipt: { request, application: "applied", outcome: "inspected", fields },
+    },
+    at: ANSWERED,
+  });
+  journal.commit(id, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
+  return { operation: request.operation, reply: taps.submit(query, "host") };
+}
+
+for (const correction of [{ code: "broken" }, { consistent: false }]) {
+  test(`one host contradiction withdraws the matching receipt once: ${JSON.stringify(correction)}`, () => {
+    using dir = storeDirectory();
+    const path = `${dir.path}/workflows.sqlite`;
+    const query = { ...read, subscriber: "binding-checker" };
+    const { operation, reply } = recordInspection(path, query);
+    expect(reply).toMatchObject({ head: CLOSED });
+    using reopened = new WorkflowStore(path);
+    const reader = new Taps(reopened);
+    const record = {
+      key: "candidate",
+      version: 1,
+      operation,
+      kind: "inspected",
+      fields: { suite: "document@1", ...correction },
+    };
+    const change = { action: "annotate", id, record };
+    expect(() => reader.submit(change, "auditor")).toThrow("Host authority");
+    reader.submit(change, "host");
+    const after = { ...query, after: CLOSED };
+    expect(reader.submit(after, "host")).toMatchObject({
+      head: CLOSED + 2,
+      deltas: [
+        { sign: -1, status: "accepted", operation },
+        { sign: 1, status: "disputed", operation },
+      ],
+    });
+    reader.submit(change, "host");
+    expect(reader.submit({ ...query, after: CLOSED + 2 }, "host")).toMatchObject({ deltas: [] });
+  });
+}

@@ -174,7 +174,6 @@ function changeOf(
     fact.producer !== prior.producer ||
     fact.generation !== prior.generation ||
     fact.result !== undefined ||
-    prior.result !== undefined ||
     typeof fact.isPositive !== "boolean" ||
     typeof fact.reference !== "string" ||
     !fact.reference ||

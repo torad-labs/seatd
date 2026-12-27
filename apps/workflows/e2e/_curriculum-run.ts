@@ -1,6 +1,11 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { Report } from "../../../examples/programs/curriculum-examiner.ts";
-import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import {
+  bootPlainDaemon,
+  type PlainDaemon,
+  plainPlace,
+  removePlace,
+} from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
@@ -9,6 +14,7 @@ import type { Cut, History } from "../src/run/reactions.policy.ts";
 import { wire } from "./_curriculum-attachment.ts";
 import { bindings } from "./_curriculum-bindings.ts";
 import type { Course } from "./_curriculum-evidence.ts";
+import { Interruption } from "./_curriculum-interrupt.ts";
 import { campaign } from "./_curriculum-program.ts";
 
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
@@ -69,6 +75,7 @@ interface Run
   extends Record<"reverse", boolean>,
     Partial<Record<"duplicate" | "recycle" | "wrongParent", boolean>> {
   config: Course;
+  interrupt?: number;
 }
 
 interface Result {
@@ -139,16 +146,17 @@ async function runCourse(options: Run): Promise<Result> {
   const { home, root } = place;
   const holder = await startRealHolder(root);
   resources.defer(() => holder.stop());
-  const daemon = await bootPlainDaemon(place, {
+  const settings = {
     [SEATD_VARIABLE.terminalHolder.current]: "on",
     [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
     [SEATD_VARIABLE.allowUncapped.current]: "1",
-  });
+  };
+  let daemon = await bootPlainDaemon(place, settings);
   resources.defer(() => daemon.close());
   const id = "qualification";
   const socket = `${place.dir}/training.sock`;
   const sealed = `${place.dir}/sealed`;
-  await Bun.write(`${sealed}/exam.json`, JSON.stringify(options.config.strategies), { createPath: true });
+  await Bun.write(`${sealed}/exam.json`, JSON.stringify({ run: id, coverage: 100 }), { createPath: true });
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const providers = bindings({
     config: options.config,
@@ -158,24 +166,52 @@ async function runCourse(options: Run): Promise<Result> {
     hasWrongParent: options.wrongParent,
     id,
     store,
-    daemon,
+    get daemon(): PlainDaemon {
+      return daemon;
+    },
     socket,
     sealed,
   });
   await using transport = new AsyncDisposableStack();
+  const interruption = serveCourse(transport, socket, providers, options.interrupt);
+  const plan = await campaign(home, { socket, shouldReverse: options.reverse });
+  const pending = wire(daemon, { action: "run", id, plan, objective: plan.objective, subject: "initial" });
+  if (interruption) {
+    await interruption.interrupt(store, id, pending, async () => {
+      await daemon.kill();
+      daemon = await bootPlainDaemon(place, settings);
+      return daemon;
+    });
+  } else {
+    await pending;
+  }
+  return await replayResult(store, { home, id, providers });
+}
+
+function serveCourse(
+  transport: AsyncDisposableStack,
+  socket: string,
+  providers: ReturnType<typeof bindings>,
+  interrupt: number | undefined,
+): Interruption | undefined {
+  let interruption: Interruption | undefined;
+  if (interrupt !== undefined && interrupt !== 0) {
+    interruption = new Interruption(interrupt);
+  }
   const server = Bun.serve({
     unix: socket,
     fetch(request: Request, connection: Bun.Server<undefined>): Promise<Response> {
       connection.timeout(request, REQUEST_SECONDS);
+      if (interruption) {
+        return interruption.intercept(request, providers.fetch);
+      }
       return providers.fetch(request);
     },
   });
   transport.defer(async () => {
     await server.stop(true);
   });
-  const plan = await campaign(home, { socket, shouldReverse: options.reverse });
-  await wire(daemon, { action: "run", id, plan, objective: plan.objective, subject: "initial" });
-  return await replayResult(store, { home, id, providers });
+  return interruption;
 }
 
 export { runCourse };

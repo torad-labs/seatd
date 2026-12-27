@@ -114,18 +114,16 @@ function request({ node, env, arg, second, callee }: Call): string {
   return `{kind:'request',action:${callee}.key,cap:${callee}.owner,reads:{},${body}${suffix}}`;
 }
 function dispositionFor(label: string, call: Call): string {
-  if (["incomplete", "failed", "not-ready"].includes(label)) {
-    return "failure";
-  }
   if (["success", "failure", "graduated", "exhausted"].includes(label)) {
     return label;
   }
-  const list = call.env.signature.get("stops");
-  if (list && ts.isArrayLiteralExpression(list)) {
-    const [first] = list.elements;
-    if (first && literal(first, call.node) === label) {
-      return "success";
-    }
+  const list = call.env.signature.get("successStops");
+  if (
+    list &&
+    ts.isArrayLiteralExpression(list) &&
+    list.elements.some((entry) => literal(entry, call.node) === label)
+  ) {
+    return "success";
   }
   return "failure";
 }

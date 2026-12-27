@@ -1,4 +1,3 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
@@ -12,23 +11,7 @@ import { cancellationTarget, listAttachments, summary } from "./attachment-selec
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
-const OPERATIONS = new Set(["attach", "prepare", "ready", "barrier", "activate", "trigger", "links"]);
 const MAX_DELAY = 2_147_483_647;
-
-function linkCommand(payload: JsonObject): LinkCommand | undefined {
-  const { action, id } = payload;
-  if (
-    typeof action !== "string" ||
-    !(OPERATIONS.has(action) || (action === "cancel" && payload.port !== undefined))
-  ) {
-    return;
-  }
-  if (typeof id !== "string") {
-    throw new Error("Missing parent identity");
-  }
-  const { port, trigger, revision, epoch, child } = payload;
-  return JSON.parse(JSON.stringify({ id, action, port, trigger, revision, epoch, child }));
-}
 
 class Attachments {
   private readonly store: WorkflowStore;
@@ -39,7 +22,6 @@ class Attachments {
   private readonly signal: AbortSignal;
   private readonly pending = new Map<string, Promise<void>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly failed: (error: unknown) => void;
 
   constructor(
     store: WorkflowStore,
@@ -52,7 +34,6 @@ class Attachments {
     this.journal = reactions(store);
     this.rows = new Endpoints(store);
     this.signal = options.signal;
-    this.failed = options.failed;
     managed.bindAttachments((request) => this.continueRun(request));
     this.signal.addEventListener("abort", () => {
       for (const timer of this.timers.values()) {
@@ -73,9 +54,13 @@ class Attachments {
     }
   }
 
-  private report(error: unknown): void {
-    if (!this.signal.aborted) {
-      this.failed(error);
+  private report(run: string, error: unknown): void {
+    if (this.signal.aborted) {
+      return;
+    }
+    const row = this.rows.read(run);
+    if (row && !row.settled) {
+      this.rows.save({ ...row, fault: String(error) });
     }
   }
 
@@ -84,13 +69,13 @@ class Attachments {
       if (row.run.startsWith("child:") && row.cancelled) {
         void this.managed
           .submit({ id: row.run, action: "cancel" })
-          ?.catch((error: unknown) => this.report(error));
+          ?.catch((error: unknown) => this.report(row.run, error));
       }
     }
     for (const link of this.links.pending()) {
       this.schedule(link);
       if (link.state === "running" && !link.continuation) {
-        void this.drive(link).catch((error: unknown) => this.report(error));
+        void this.drive(link).catch((error: unknown) => this.report(link.id, error));
       }
     }
   }
@@ -111,7 +96,7 @@ class Attachments {
           this.schedule(current);
           return;
         }
-        void this.fail(current).catch((error: unknown) => this.report(error));
+        void this.fail(current).catch((error: unknown) => this.report(current.id, error));
       },
       Math.min(MAX_DELAY, Math.max(0, deadline - Date.now())),
     );
@@ -146,7 +131,12 @@ class Attachments {
     if (!row?.plan.objective.extension) {
       return;
     }
-    if (command.observation) {
+    const fact = command.observation;
+    if (
+      fact &&
+      row.plan.objective.extension.ports.some((port) => port.id === fact.id) &&
+      !this.journal.read(id).cut.frontier?.mailbox.some((entry) => entry.fact.id === fact.id)
+    ) {
       throw new Error("Only a settled attachment may return to an extension port");
     }
     if (action === "cancel") {
@@ -292,8 +282,12 @@ class Attachments {
     }
     // Only a direct parent cancellation freezes siblings. This branch owns its subtree.
     await this.cancel(link.child);
+    const stopped = this.rows.read(link.child);
+    if (stopped?.fault !== undefined) {
+      return this.finish(link, { status: "incomplete" });
+    }
     await this.finish(link, { status });
   }
 }
 
-export { Attachments, linkCommand };
+export { Attachments };

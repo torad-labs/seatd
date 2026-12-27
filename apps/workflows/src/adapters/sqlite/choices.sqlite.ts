@@ -11,9 +11,14 @@ interface Decision {
   actor: string;
   answer: string;
 }
-function encode(actor: string, selection: Selection): Decision {
+function encode(actor: string, selection: Selection, servedCheckpoint?: string): Decision {
   const { run, decision, revision, checkpoint, option } = selection;
-  return { run, revision, actor, answer: JSON.stringify({ run, decision, revision, checkpoint, option }) };
+  return {
+    run,
+    revision,
+    actor,
+    answer: JSON.stringify({ run, decision, revision, checkpoint, option, servedCheckpoint }),
+  };
 }
 function offer({ choice, phase, deadline }: Cut, actor: string): Omit<Menu, "role"> {
   const available = phase !== "closed" && Date.now() < deadline;
@@ -22,6 +27,22 @@ function offer({ choice, phase, deadline }: Cut, actor: string): Omit<Menu, "rol
   }
   const { role: _role, policyMode: _mode, isLearningAllowed: _learning, ...menu } = choice;
   return menu;
+}
+
+function servingCheckpoint(payload: JsonObject, prior: Menu, actor: string): string | undefined {
+  // Only the authenticated policy provider may bind a serving identity.
+  // A host override is a valid control input, never an inference receipt.
+  const { servedCheckpoint } = payload;
+  if (
+    servedCheckpoint !== undefined &&
+    (prior.policyMode !== "model" ||
+      actor !== prior.role ||
+      actor === "host" ||
+      servedCheckpoint !== prior.checkpoint)
+  ) {
+    throw new Error("Serving checkpoint does not match the admitted provider and menu");
+  }
+  return servedCheckpoint;
 }
 
 /** Acknowledgement is separate from dispatch. Only the current owner may collect an outbox. */
@@ -69,7 +90,8 @@ class Choices {
     if (!(prior && (actor === "host" || actor === prior.role) && matches(prior, selection))) {
       throw new Error("Invalid policy selection");
     }
-    const answer = encode(actor, selection);
+    const servedCheckpoint = servingCheckpoint(payload, prior, actor);
+    const answer = encode(actor, selection, servedCheckpoint);
     const reply = { accepted: true, revision: selection.revision };
     if (this.accepted(answer)) {
       return { reply };
@@ -78,7 +100,7 @@ class Choices {
     if (at >= cut.deadline || cut.phase === "closed" || cut.choice?.revision !== selection.revision) {
       throw new Error("Stale policy selection");
     }
-    this.save(answer, selection, { cut, at, revision });
+    this.save(answer, selection, { cut, at, revision, servedCheckpoint });
     if (cut.phase === "choosing" && (admission.plan.endpoint || admission.plan.caps?.length)) {
       return { reply, resume: id };
     }
@@ -88,15 +110,20 @@ class Choices {
   private save(
     answer: Decision,
     selection: Selection,
-    snapshot: { cut: Cut; at: number; revision: number },
+    snapshot: { cut: Cut; at: number; revision: number; servedCheckpoint: string | undefined },
   ): void {
     const { run: id, actor } = answer;
-    const { cut, at, revision } = snapshot;
+    const { cut, at, revision, servedCheckpoint } = snapshot;
     this.db
       .transaction(() => {
         if (cut.phase === "choosing") {
           const accepted = this.journal.commit(id, revision, {
-            input: { kind: "select", selection, actor },
+            input: {
+              kind: "select",
+              selection,
+              actor,
+              ...(servedCheckpoint !== undefined && { servedCheckpoint }),
+            },
             at,
           });
           if (!accepted) {

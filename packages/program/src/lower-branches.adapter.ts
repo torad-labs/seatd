@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { Expr } from "./expr.policy.ts";
 import type { Environment, HelperScope, Role } from "./helper-scope.adapter.ts";
+import { condition } from "./lower-condition.adapter.ts";
 import { expression, fail, fields, literal, properties, unwrap } from "./lower-expression.adapter.ts";
 import { bind } from "./lower-helper.adapter.ts";
 import { intent, replyExpression } from "./lower-intent.adapter.ts";
@@ -46,7 +47,7 @@ function cases(node: ts.Expression, env: Environment): Branch[] {
 function guarded(cond: Expr, { yes, no }: { yes: Branch[]; no: Branch[] }): Branch[] {
   const branches = yes.map(
     (row): Branch => ({
-      guard: combine(cond, row.guard),
+      guard: combine(condition(cond), row.guard),
       value: row.value,
     }),
   );

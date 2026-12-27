@@ -4,6 +4,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
 import { issuer, resolvePath } from "./causal.sqlite.ts";
 import { identifier, MAX_FIELDS, numberIn, select, type TapProfile } from "./tap-fields.sqlite.ts";
+import { contradiction } from "./tap-verdict.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Database = WorkflowStore["db"];
@@ -26,7 +27,10 @@ const annotations = `
     run TEXT NOT NULL, cursor INTEGER NOT NULL, ordinal INTEGER NOT NULL,
     slot INTEGER NOT NULL REFERENCES tap_slots(slot) ON DELETE CASCADE,
     sign INTEGER NOT NULL, status TEXT NOT NULL, origin TEXT NOT NULL, issuer TEXT, suite TEXT,
-    PRIMARY KEY(run,cursor));`;
+    PRIMARY KEY(run,cursor));
+  CREATE TABLE IF NOT EXISTS tap_correction_labels(
+    slot INTEGER NOT NULL REFERENCES tap_slots(slot) ON DELETE CASCADE,
+    label TEXT NOT NULL, cursor INTEGER NOT NULL, PRIMARY KEY(slot,label));`;
 
 interface Slot {
   slot: number;
@@ -35,6 +39,7 @@ interface Slot {
 }
 
 interface Change {
+  labels?: string | null;
   issuer?: string | null;
   suite?: string | null;
   cursor: number;
@@ -116,11 +121,15 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
     .get(...address);
   const next = ordinal(db, run) + 1;
   const cursor = revision + next;
+  const conflicts = contradiction(db, address, fields);
   if (prior) {
-    if (prior.disputed === 0 && prior.fields !== fields) {
-      dispute(db, { run, slot: prior.slot, cursor, next });
-      correct(db, address, prior.slot, revision);
+    if (conflicts?.length === 0 || (!conflicts && (prior.disputed !== 0 || prior.fields === fields))) {
+      return;
     }
+    if (prior.disputed === 0) {
+      dispute(db, { run, slot: prior.slot, cursor, next });
+    }
+    correct(db, address, { slot: prior.slot, revision }, conflicts);
     return;
   }
   // Reserve both correction positions for every admitted slot, even at capacity.
@@ -143,6 +152,11 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
     next,
     inserted.lastInsertRowid,
   ]);
+  if (conflicts && conflicts.length > 0) {
+    const slot = Number(inserted.lastInsertRowid);
+    dispute(db, { run, slot, cursor: cursor + 1, next: next + 1 });
+    correct(db, address, { slot, revision }, conflicts);
+  }
 }
 
 function dispute(
@@ -168,8 +182,8 @@ function dispute(
 function correct(
   db: Database,
   [run, key, version, operation, kind]: [string, string, number, string, string],
-  slot: number,
-  revision: number,
+  { slot, revision }: { slot: number; revision: number },
+  labels: readonly string[] | undefined,
 ): void {
   const row = db
     .query<{ entry: string; admission: string }, [string, string]>(
@@ -210,6 +224,18 @@ function correct(
   }
   const next = ordinal(db, run, Number.MAX_SAFE_INTEGER, true) + 1;
   const cursor = revision + next;
+  // The plain observation is disputed once, but later notes can contradict
+  // other labels on the same channel. Keep each pair's membership immutable.
+  if (labels) {
+    const inserted = db.run(
+      `INSERT OR IGNORE INTO tap_correction_labels(slot,label,cursor)
+       SELECT ?,value,? FROM json_each(?)`,
+      [slot, cursor, JSON.stringify(labels)],
+    );
+    if (inserted.changes === 0) {
+      return;
+    }
+  }
   db.run(
     `INSERT INTO tap_corrections VALUES (?,?,?,?,-1,'accepted',?,?,?),
       (?,?,?,?,1,'disputed',?,?,?)`,
@@ -240,7 +266,11 @@ function changes(
   if (linked) {
     return db
       .query<Change, [string, number, number]>(
-        `SELECT cursor,sign,status,key,version,origin AS operation,kind,'{}' AS fields,issuer,suite
+        `SELECT cursor,sign,status,key,version,origin AS operation,kind,'{}' AS fields,issuer,suite,
+          (SELECT json_group_array(label) FROM tap_correction_labels AS targets
+           WHERE targets.slot=tap_corrections.slot
+             AND targets.cursor=tap_corrections.cursor-(tap_corrections.sign=1)
+           HAVING count(*)>0) AS labels
         FROM tap_corrections JOIN tap_slots USING(slot)
         WHERE tap_corrections.run=? AND cursor>? AND cursor<=? ORDER BY cursor`,
       )
@@ -254,11 +284,15 @@ function changes(
     .all(run, after, through);
 }
 
-function observation(grant: TapProfile, change: Change): Omit<Change, "fields"> & { fields: Fields } {
-  const { fields, issuer: _issuer, suite: _suite, ...address } = change;
+function observation(
+  grant: TapProfile,
+  change: Change,
+): Omit<Change, "fields" | "labels"> & { fields: Fields; affectedLabels?: readonly string[] } {
+  const { fields, labels, issuer: _issuer, suite: _suite, ...address } = change;
   if (grant.fields.includes("operation.decision")) {
     return {
       ...address,
+      ...(grant.channels && typeof labels === "string" && { affectedLabels: JSON.parse(labels) }),
       fields: select(grant, { issuer: change.issuer ?? undefined, suite: change.suite ?? undefined }),
     };
   }

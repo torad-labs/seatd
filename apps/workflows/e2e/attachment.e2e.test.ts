@@ -91,10 +91,18 @@ test(
       fenced: { ok: true },
       applications: [],
     });
+    {
+      using _beforeTrigger = writer(root);
+      expect(await send(daemon, START)).toMatchObject({ ok: false });
+      expect(await send(daemon, RESUME)).toMatchObject({ ok: false });
+      expect(await send(daemon, { action: "activate", ...NEXT })).toMatchObject({ ok: true });
+    }
     using _writer = writer(root);
-    expect(await send(daemon, START)).toMatchObject({ ok: false });
-    expect(await send(daemon, RESUME)).toMatchObject({ ok: false });
-    expect(await send(daemon, { action: "activate", ...NEXT })).toMatchObject({ ok: true });
+    expect(await send(daemon, { action: "links" })).toMatchObject({
+      ok: true,
+      reply: [{ state: "activated", epoch: 2 }],
+    });
+    expect(await send(daemon, { action: "show" })).toMatchObject({ reply: { cut: { phase: "waiting" } } });
     expect(await send(daemon, { ...START, epoch: 2 })).toMatchObject({ ok: false });
     expect(await send(daemon, { ...START, role: ROLE })).toMatchObject({ ok: false });
     expect(await ledger(home)).toEqual([]);

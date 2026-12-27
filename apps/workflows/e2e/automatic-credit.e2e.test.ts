@@ -16,7 +16,6 @@ import {
   address,
   chooseAsEditor,
   decisions,
-  follow,
   project,
   reproduce,
   stripped,
@@ -88,7 +87,11 @@ async function hostDispute(
   history: History,
   reader: SignalSubscriber,
   after: number,
-): Promise<{ changes: readonly SignalChange[]; repeated: readonly SignalChange[] }> {
+): Promise<{
+  changes: readonly SignalChange[];
+  repeated: readonly SignalChange[];
+  later: readonly SignalChange[];
+}> {
   const response = history.entries.find(
     ({ input }) => input.kind === "receipt" && input.receipt.outcome === "comparison.checked",
   )?.input;
@@ -102,17 +105,24 @@ async function hostDispute(
     kind: outcome,
     version: request.inputVersion,
   };
-  for (const consistent of [true, false, false]) {
-    await host.programs.annotate({ id: address.run, record: { ...record, fields: { consistent } } });
-  }
+  const mismatch = {
+    id: address.run,
+    record: { ...record, fields: { suite: "pair@1", code: "MISMATCH" } },
+  };
+  await host.programs.annotate(mismatch);
   await reader.catchUp(address);
   const correction = reader.allocations({ ...address, after, limit: 32 });
 
-  await follow(reader, address.run, history.admission.plan);
-  return {
-    changes: correction.changes,
-    repeated: reader.allocations({ ...address, after: correction.through, limit: 32 }).changes,
-  };
+  await host.programs.annotate(mismatch);
+  await reader.catchUp(address);
+  const repeated = reader.allocations({ ...address, after: correction.through, limit: 32 });
+  await host.programs.annotate({
+    id: address.run,
+    record: { ...record, fields: { suite: "pair@1", consistent: false } },
+  });
+  await reader.catchUp(address);
+  const later = reader.allocations({ ...address, after: repeated.through, limit: 32 });
+  return { changes: correction.changes, repeated: repeated.changes, later: later.changes };
 }
 
 async function launchRepair(
@@ -249,19 +259,26 @@ test(
     await stripped(place.home, history);
     const bytes = JSON.stringify(history.entries);
     using store = new SqliteSignalStore(`${place.home}/consumer.sqlite`);
-    const { page, repeated, reader, subscription } = await project(host, history, store);
+    const { page, repeated, reader, subscription } = await project(host, store);
     expect(page.gaps).toEqual([{ reason: "disputed" }]);
     expect(repeated.changes).toEqual([]);
     const share = appliedCredit(history, page);
     const { delivery, consumer } = publishShare(store, share);
     const dispute = await hostDispute(host, history, reader, page.through);
-    expect(dispute.changes).toMatchObject([
+    // MISMATCH changes agreement but still records a completed comparison.
+    matchCredits(dispute.changes, [
       { kind: "allocation", rule: "agreement@1", sign: -1 },
       { kind: "allocation", rule: "agreement@1", sign: -1 },
       { kind: "label", rule: "agreement@1", sign: -1 },
       { kind: "exclusion", rule: "agreement@1", sign: 1, reason: "disputed" },
     ]);
     expect(dispute.repeated).toEqual([]);
+    matchCredits(dispute.later, [
+      { kind: "allocation", rule: "coverage@1", sign: -1 },
+      { kind: "allocation", rule: "coverage@1", sign: -1 },
+      { kind: "label", rule: "coverage@1", sign: -1 },
+      { kind: "exclusion", rule: "coverage@1", sign: 1, reason: "disputed" },
+    ]);
     expect(store.exports.withdrawals(consumer)).toEqual([{ delivery, allocation: share.id }]);
     expect(layer2SchemaMatches(daemon)).toEqual([]);
     expect(reproduce(history)).toEqual({ failures: 0, bytes });

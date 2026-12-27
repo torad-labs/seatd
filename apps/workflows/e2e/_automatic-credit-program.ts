@@ -1,8 +1,7 @@
 import { buildProgram } from "@seatd/program/compiler";
-
 import type { ProgramPlan } from "@seatd/program/reactions";
-
 import type { Rule } from "@seatd/signals";
+import { editorCheckpoint } from "./_review-policy.ts";
 
 function patchChecks(): readonly Rule[] {
   const isolated = { via: "operation.decision", role: "editor", policy: "isolated@1" } as const;
@@ -32,9 +31,24 @@ function patchChecks(): readonly Rule[] {
       on: "comparison.checked",
       issuer: "workspace",
       suite: "pair@1",
-      translate: Object.fromEntries([["MATCH", "equivalent"]]),
+      translate: Object.fromEntries([
+        ["MATCH", "equivalent"],
+        ["MISMATCH", "different"],
+      ]),
       label: "agreement@1",
-      values: { equivalent: 1 },
+      values: { equivalent: 1, different: 0 },
+      credit: { ...isolated, policy: "weighted@1", weights: { $contributor: 1, $subject: 3 } },
+    },
+    {
+      on: "comparison.checked",
+      issuer: "workspace",
+      suite: "pair@1",
+      translate: Object.fromEntries([
+        ["MATCH", "checked"],
+        ["MISMATCH", "checked"],
+      ]),
+      label: "coverage@1",
+      values: { checked: 1 },
       credit: { ...isolated, policy: "weighted@1", weights: { $contributor: 1, $subject: 3 } },
     },
   ];
@@ -60,7 +74,7 @@ const subject = { subject:"string" };
 const pair = { ...subject, contributor:"string" };
 const report = { ...subject, code:"string", suite:"string", split:"string",
   proposed:"string",applied:"string",baselineClean:"boolean",completeContributors:"boolean",
-  unassisted:"boolean",servedCheckpoint:"string" };
+  unassisted:"boolean" };
 const Ready = port("candidate.ready", { baseline:"string", patch:"string" });
 const Built = port("build.finished", { ...report, next:"string", complete:"boolean", checked:"boolean" });
 const Regression = port("regression.checked", report);
@@ -80,7 +94,7 @@ const workspace = cap.program("workspace", { ...${config}, actions:{
 
 export default program({
   name:"repair", caps:[workspace], timeoutMs:60000, limit:12,
-  policy:{rule:"author",role:"editor",checkpoint:"draft-v1",mode:"model",visible:["diagnostic"],limit:3},
+  policy:{rule:"author",role:"editor",checkpoint:${JSON.stringify(editorCheckpoint)},mode:"model",visible:["diagnostic"],limit:3},
   initial:{base:"", rejected:"", accepted:"", finalTree:"", diagnostic:""},
   rules:[
     on({when:"program.started",requests:[workspace.actions.open]},()=>workspace.actions.open({})),

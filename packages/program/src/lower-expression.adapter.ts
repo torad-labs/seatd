@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { Expr } from "./expr.policy.ts";
 import type { Environment } from "./helper-scope.adapter.ts";
+import { condition } from "./lower-condition.adapter.ts";
 import { collection, localCall } from "./lower-helper.adapter.ts";
 
 const binary = new Map<string, "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte">([
@@ -165,10 +166,10 @@ function operation(node: ts.BinaryExpression, env: Environment): Expr {
   const left = expression(node.left, env);
   const right = expression(node.right, env);
   if (operator === "&&") {
-    return { op: "and", args: [left, right] };
+    return { op: "and", operands: true, args: [left, right] };
   }
   if (operator === "||") {
-    return { op: "or", args: [left, right] };
+    return { op: "or", operands: true, args: [left, right] };
   }
   const op = binary.get(operator);
   if (op) {
@@ -244,12 +245,12 @@ function composite(node: ts.Expression, env: Environment): Expr {
     return { op: "array", elements: node.elements.map((e) => expression(e, env)) };
   }
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-    return { op: "not", arg: expression(node.operand, env) };
+    return { op: "not", truthy: true, arg: expression(node.operand, env) };
   }
   if (ts.isConditionalExpression(node)) {
     return {
       op: "if",
-      cond: expression(node.condition, env),
+      cond: condition(expression(node.condition, env)),
       whenTrue: expression(node.whenTrue, env),
       whenFalse: expression(node.whenFalse, env),
     };

@@ -1,3 +1,4 @@
+import { isCertified } from "@seatd/program/monitor";
 import type { BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Cut } from "../run/reactions.types.ts";
 
@@ -18,10 +19,7 @@ function measured(cut: Cut, plan: BatchRecord["plan"]): string {
     return terminalLabel;
   }
   if (disposition === "success" || disposition === "graduated") {
-    if (cut.proofs?.[0]?.receipt.application !== undefined) {
-      return disposition;
-    }
-    return "missing-proof";
+    return completed(cut, plan, disposition);
   }
   if (
     disposition === undefined ||
@@ -32,6 +30,41 @@ function measured(cut: Cut, plan: BatchRecord["plan"]): string {
     return "uncertain";
   }
   return negative(cut, plan);
+}
+
+// A program can complete successfully after a negative observation. Its
+// independently admitted sealed monitor, not the caller's stop payload,
+// determines whether this application counts toward a completion target.
+function completed(cut: Cut, plan: BatchRecord["plan"], disposition: string): string {
+  const receipt = cut.proofs?.[0]?.receipt;
+  if (!receipt || receipt.application.length === 0) {
+    return "missing-proof";
+  }
+  const predicates =
+    plan.objective.specs?.filter((spec) => spec.isSealed && Object.hasOwn(spec.state, "batchSuccess")) ?? [];
+  if (predicates.length === 0) {
+    if (cut.terminalLabel === "graded") {
+      return "missing-grade";
+    }
+    return disposition;
+  }
+  let positive = true;
+  for (const spec of predicates) {
+    const monitor = cut.monitors?.[spec.name];
+    if (
+      !(monitor && isCertified(spec, monitor.state) && spec.observes.includes(receipt.outcome)) ||
+      typeof monitor.values.batchSuccess !== "boolean"
+    ) {
+      return "missing-grade";
+    }
+    if (!monitor.values.batchSuccess) {
+      positive = false;
+    }
+  }
+  if (!positive) {
+    return "loss";
+  }
+  return disposition;
 }
 
 function negative(cut: Cut, plan: BatchRecord["plan"]): string {

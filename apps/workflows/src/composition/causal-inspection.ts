@@ -82,6 +82,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
     const journal = reactions(store);
     const { cut, revision } = journal.read(id);
     const { entries, admission } = journal.history(id);
+    const { proofRevision } = journal.cursors(id);
     const edges = journalEdges(entries);
     const origins = store.db
       .query<{ id: string; operation: string }, [string]>(
@@ -94,6 +95,13 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
     return {
       id,
       revision,
+      ...(proofRevision && {
+        proofRevision: {
+          ordinal: proofRevision.ordinal,
+          state: proofRevision.state,
+          reason: proofRevision.input.reason,
+        },
+      }),
       phase: cut.phase,
       ...(store.db
         .query(`SELECT 1 FROM endpoints WHERE run = ?
@@ -133,10 +141,12 @@ function showEndpoint(ctx: SettlementContext, row: Lifetime): unknown {
   }
   const artifact = ctx.rows.broker.artifact(id) ?? ctx.rows.broker.boundArtifact(id);
   const snapshot = ctx.journal.read(id);
+  const { proofRevision } = ctx.journal.cursors(id);
   return {
     endpoint: row,
     history: ctx.journal.history(id),
     ...snapshot,
+    ...(proofRevision && { proofRevision }),
     ...(row.plan.objective.mode && programStatus(snapshot.cut)),
     ...(artifact && { artifact }),
   };

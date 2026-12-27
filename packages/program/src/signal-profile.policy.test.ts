@@ -3,6 +3,8 @@ import { CompilerError, compile } from "./_compiler.ts";
 import { cap } from "./bindings.ts";
 import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
 
+const missingEvidence =
+  /grader\.verified.*unassisted.*completeContributors.*applied.*proposed.*baselineClean/u;
 const observation: BindingRule = {
   issuer: "grader",
   on: "verified",
@@ -17,7 +19,19 @@ const launch = {
   actions: {
     inspect: {
       input: {},
-      outcomes: { verified: { subject: "string", code: "string", split: "string", suite: "string" } },
+      outcomes: {
+        verified: {
+          subject: "string",
+          code: "string",
+          split: "string",
+          suite: "string",
+          applied: "string",
+          proposed: "string",
+          unassisted: "boolean",
+          baselineClean: "boolean",
+          completeContributors: "boolean",
+        },
+      },
     },
   },
 } as const;
@@ -80,4 +94,25 @@ test("a JSON objective cannot bind a profile to a port absent from the approved 
     effects: { "grader.inspect": { input: {}, outcomes: { verified: {} } } },
   };
   expect(() => compile("observations", { ...objective, contract: missing })).toThrow(CompilerError);
+});
+
+test("each binding outcome declares all evidence required by its allocation policy", () => {
+  const partial = { subject: "string", code: "string", suite: "string", split: "string" } as const;
+  const effects = { inspect: { input: {}, outcomes: { verified: partial } } };
+  expect(() => compile("binding", "grader", { ...launch, actions: effects, signals: [observation] })).toThrow(
+    missingEvidence,
+  );
+  const transfer = { ...observation, credit: { ...observation.credit, policy: "transfer@1" } } as const;
+  expect(() => compile("binding", "grader", { ...launch, signals: [transfer] })).toThrow("comparison:string");
+  const weighted = {
+    ...observation,
+    credit: { ...observation.credit, policy: "weighted@1", weights: { $subject: 3, $contributor: 1 } },
+  } as const;
+  expect(() => compile("binding", "grader", { ...launch, signals: [weighted] })).toThrow(
+    "contributor:string",
+  );
+  const wrong = { ...launch.actions.inspect.outcomes.verified, baselineClean: "string" } as const;
+  expect(() =>
+    compile("signals", "grader", [observation], { check: { outcomes: { verified: wrong } } }),
+  ).toThrow("baselineClean:boolean");
 });

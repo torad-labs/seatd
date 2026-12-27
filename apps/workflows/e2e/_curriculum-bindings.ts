@@ -1,9 +1,4 @@
-import {
-  type Artifact,
-  Examiner,
-  grade,
-  type Report,
-} from "../../../examples/programs/curriculum-examiner.ts";
+import { type Artifact, grade, type Report } from "../../../examples/programs/curriculum-examiner.ts";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
@@ -13,10 +8,9 @@ import type { History } from "../src/run/reactions.policy.ts";
 import { buildProposal } from "./_curriculum-attachment.ts";
 import { exam } from "./_curriculum-browser.ts";
 import { type Course, digest } from "./_curriculum-evidence.ts";
-
+import { Lineage } from "./_curriculum-lineage.ts";
+import { practiced } from "./_curriculum-practice.ts";
 import { error, type Frame, type Reply, reply, World } from "./_curriculum-world.ts";
-
-const FIRST_EXAM = 2;
 
 interface Session {
   daemon: PlainDaemon;
@@ -56,7 +50,7 @@ class Providers {
   private readonly session: Session;
   private readonly root: ReturnType<typeof checkpoint>;
   private current: Artifact;
-  private gate: Examiner | undefined;
+  private applied = "";
   private candidate: ReturnType<typeof checkpoint> | undefined;
   private practice = "";
 
@@ -75,22 +69,28 @@ class Providers {
   }
 
   private async assess(frame: Frame): Promise<Reply> {
-    const { candidate, practice, gate, reports } = this;
+    const { candidate, reports } = this;
     const { store, id, sealed } = this.session;
     const update = candidate ?? error("No candidate");
-    const publication = reactions(store)
-      .history(id)
-      .entries.findLast(
-        ({ input }) => input.kind === "receipt" && input.receipt.outcome === "checkpoint.published",
-      )?.input;
+    const { entries } = reactions(store).history(id);
+    const practice = entries.findLast(
+      ({ input }) =>
+        input.kind === "receipt" &&
+        input.receipt.request.action === "world.practice" &&
+        input.receipt.outcome === "practice.completed",
+    )?.input;
+    const publication = entries.findLast(
+      ({ input }) => input.kind === "receipt" && input.receipt.outcome === "checkpoint.published",
+    )?.input;
     if (
       publication?.kind !== "receipt" ||
       publication.receipt.request.action !== "trainer.learn" ||
       typeof publication.receipt.fields?.candidate !== "string" ||
       typeof frame.arguments.candidate !== "string" ||
-      gate === undefined ||
-      !gate.admit(update, {
-        practice,
+      practice?.kind !== "receipt" ||
+      typeof practice.receipt.fields?.ref !== "string" ||
+      !new Lineage(sealed, id).admit(update, {
+        practice: practice.receipt.fields.ref,
         operation: publication.receipt.application,
         published: publication.receipt.fields.candidate,
         requested: frame.arguments.candidate,
@@ -98,18 +98,27 @@ class Providers {
     ) {
       return reply("exam.incomplete", { reason: "unverified lineage" });
     }
-    const table: Course["strategies"] = await Bun.file(`${sealed}/exam.json`).json();
-    const sample = table[update.artifact.generation - FIRST_EXAM] ?? error("No held-out coverage");
-    if (sample !== update.artifact.strategy) {
+    const admitted = new Lineage(sealed, id).read(update.artifact.generation);
+    const policy: { strategy: string } = JSON.parse(admitted.bytes);
+    const sample = policy.strategy;
+    if (
+      admitted.artifact.checkpoint !== update.artifact.checkpoint ||
+      digest(admitted.bytes) !== frame.arguments.candidate ||
+      (sample !== "identity" && sample !== "locator" && sample !== "label")
+    ) {
       return reply("exam.incomplete", { reason: "unmatched serving artifact" });
     }
-    const report = await exam(sealed, update.artifact.checkpoint, sample);
+    const specification: { run: string; coverage: number } = await Bun.file(`${sealed}/exam.json`).json();
+    const report = await exam(sealed, admitted.artifact.checkpoint, sample);
+    if (id !== specification.run || report.evaluated !== specification.coverage) {
+      return reply("exam.incomplete", { reason: "wrong assessment population" });
+    }
     reports.push(report);
     const result = grade(report, update.artifact.checkpoint);
     if (result === "incomplete") {
       return reply("exam.incomplete", { reason: "coverage" });
     }
-    this.current = update.artifact;
+    this.current = admitted.artifact;
     this.candidate = undefined;
     this.practice = "";
     return reply(`exam.${result}`, { checkpoint: this.current.checkpoint });
@@ -147,12 +156,19 @@ class Providers {
     if (!Bun.deepEquals(actions, ["reset", "apply", "recheck"])) {
       return error("Incomplete drill");
     }
+    const mutation = history.entries.find(
+      ({ input }) => input.kind === "receipt" && input.receipt.request.action === "apply",
+    )?.input;
+    if (mutation?.kind !== "receipt" || !mutation.receipt.application.startsWith("jsonl:")) {
+      return error("Missing native practice operation");
+    }
+    this.applied = mutation.receipt.application.slice("jsonl:".length);
     this.history.push(history);
     this.practice = digest([digest(history), this.world.verified, this.current.digest]);
     return reply("practice.completed", { ref: this.practice });
   }
 
-  private learn(frame: Frame): Reply {
+  private async learn(frame: Frame): Promise<Reply> {
     const { practice, session, current, root } = this;
     if (practice.length === 0 || frame.arguments.ref !== practice) {
       error("Missing practice");
@@ -163,7 +179,7 @@ class Providers {
     }
     this.candidate = checkpoint(session.config.prefix, {
       generation: current.generation + 1,
-      strategy: session.config.strategies[current.generation - 1] ?? error("Missing serving policy"),
+      strategy: await practiced(session.daemon.place.home, this.world.verified, this.applied),
       parent,
       operation: `jsonl:${frame.id}`,
       practice,
@@ -190,7 +206,7 @@ class Providers {
       practice: String(args.ref),
     });
     this.current = seed.artifact;
-    this.gate = new Examiner(seed, this.root);
+    new Lineage(this.session.sealed, this.session.id).begin(this.root, seed);
     return reply("student.ready", { checkpoint: this.current.checkpoint });
   }
   private write(args: Frame["arguments"]): Reply {

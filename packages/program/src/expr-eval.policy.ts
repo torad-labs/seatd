@@ -148,6 +148,26 @@ function evalCollection(
   }
 }
 
+function evalOperands(
+  expression: Extract<Expr, { op: "and" | "or" }>,
+  scope: EvalScope,
+  next: number,
+): StateValue {
+  const conjunction = expression.op === "and";
+  let result: StateValue = conjunction;
+  for (const arg of expression.args) {
+    const value = evalExpr(arg, scope, next);
+    result = value;
+    if (expression.operands !== true) {
+      result = value === true;
+    }
+    if (Boolean(result) !== conjunction) {
+      break;
+    }
+  }
+  return result;
+}
+
 function evalLogic(
   expression: Extract<Expr, { op: "and" | "or" | "not" | "if" | "concat" }>,
   scope: EvalScope,
@@ -155,11 +175,16 @@ function evalLogic(
 ): StateValue {
   switch (expression.op) {
     case "and":
-      return expression.args.every((arg) => evalExpr(arg, scope, next) === true);
-    case "or":
-      return expression.args.some((arg) => evalExpr(arg, scope, next) === true);
-    case "not":
-      return evalExpr(expression.arg, scope, next) !== true;
+    case "or": {
+      return evalOperands(expression, scope, next);
+    }
+    case "not": {
+      const value = evalExpr(expression.arg, scope, next);
+      if (expression.truthy === true) {
+        return Boolean(value) === false;
+      }
+      return value !== true;
+    }
     case "if":
       if (evalExpr(expression.cond, scope, next) === true) {
         return evalExpr(expression.whenTrue, scope, next);

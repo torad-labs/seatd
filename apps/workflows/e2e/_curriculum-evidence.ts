@@ -9,8 +9,12 @@ interface Course {
     starter?: number;
   }): Promise<readonly boolean[]>;
   prefix: string;
-  units: readonly { name: string; size: number; recipe?: unknown }[];
-  strategies: readonly Strategy[];
+  units: readonly {
+    name: string;
+    size: number;
+    recipe?: unknown;
+    layout: "ordered" | "shuffled" | "nested";
+  }[];
 }
 
 type Strategy = "label" | "locator" | "identity";
@@ -19,11 +23,10 @@ const course: Course = {
   starters: ["locate-bin", "move-one-crate", "recount"],
   prefix: "revision-",
   units: [
-    { name: "adjacent bins", size: 4 },
-    { name: "rotated aisles", size: 6 },
-    { name: "mixed inventory", size: 8 },
+    { name: "adjacent bins", size: 4, layout: "ordered" },
+    { name: "rotated aisles", size: 6, layout: "shuffled" },
+    { name: "mixed inventory", size: 8, layout: "nested" },
   ],
-  strategies: ["label", "locator", "identity"],
 };
 
 const VALID_LOSS = 1;

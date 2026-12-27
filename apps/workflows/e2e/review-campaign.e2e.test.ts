@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { MemorySignalStore } from "@seatd/signals/memory";
+import { observeProgram } from "@seatd/signals/subscriber";
 import type { SignalChange } from "@seatd/signals/types";
 import {
   bootPlainDaemon,
@@ -9,8 +11,9 @@ import {
   removePlace,
 } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import type { Menu } from "../src/run/reactions.types.ts";
-import { chooseAsEditor, follow, readerFor } from "./_automatic-credit-projection.ts";
+import { chooseAsEditor } from "./_automatic-credit-projection.ts";
 import { reviewPrograms } from "./_review-campaign.ts";
+import { editorCheckpoint } from "./_review-policy.ts";
 import { missingTool, restoredReview, type Submission, submit } from "./_review-portability.ts";
 import { TARGET } from "./_review-promotion.ts";
 import { git } from "./_review-repository.ts";
@@ -26,8 +29,9 @@ async function hostOverride(daemon: PlainDaemon, plan: ProgramPlan): Promise<rea
   const { run, decision, checkpoint, revision } = menu;
   await host.programs.select({ id, selection: { run, decision, checkpoint, revision, option: "migrate" } });
   await host.programs.recover({ id }, { timeoutMs: plan.objective.timeoutMs });
-  const reader = readerFor(host);
-  const subscription = (await follow(reader, id, plan)).find(
+  const observed = await observeProgram(host.programs, id, new MemorySignalStore());
+  const { reader } = observed;
+  const subscription = observed.subscriptions.find(
     (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
   );
   if (!subscription) {
@@ -87,7 +91,7 @@ function expectedCredit(sample: Scenario, run: Submission): object[] {
       operation,
       subject,
       rule: "review@1",
-      recipient: { actor: "editor", role: "editor", checkpoint: "draft-v1" },
+      recipient: { actor: "editor", role: "editor", checkpoint: editorCheckpoint },
     },
   ];
 }
@@ -247,24 +251,19 @@ test(
     expect(restored.replay).toEqual(restored.cut);
     expect(restored.changes).toMatchObject([
       { kind: "label", label: "pass" },
-      { kind: "allocation", value: 1, recipient: { actor: "editor", checkpoint: "draft-v1" } },
+      { kind: "allocation", value: 1, recipient: { actor: "editor", checkpoint: editorCheckpoint } },
     ]);
     expect(restored.after.entries).toEqual(restored.history.entries);
-    await current.host.programs.revoke({ id, subscriber: "binding-writer", revision: 1 });
-    const page = await current.host.programs.call("deltas", {
-      id,
-      subscriber: "binding-fixture",
-      revision: 1,
-      after: 0,
-      limit: 64,
-    });
-    expect(page).toMatchObject({
-      deltas: expect.arrayContaining([
-        expect.objectContaining({
-          causality: [expect.objectContaining({ mode: "unverified", checkpoint: "" })],
-        }),
-      ]),
-    });
+    await current.host.programs.revoke({ id, subscriber: "binding-fixture", revision: 1 });
+    await expect(
+      current.host.programs.call("deltas", {
+        id,
+        subscriber: "binding-fixture",
+        revision: 1,
+        after: 0,
+        limit: 64,
+      }),
+    ).rejects.toThrow();
     const absent = missingTool(current, wrapped);
     expect(absent.pinned).toContain(absent.missing);
     await expect(absent.run()).rejects.toThrow(ABSENT);

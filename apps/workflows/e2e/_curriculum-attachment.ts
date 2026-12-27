@@ -132,7 +132,12 @@ async function buildProposal(context: Context, id: string): Promise<string> {
   const script = `${workspace}/author.ts`;
   await Bun.write(script, BUILDER, { createPath: true });
   const controls = JSON.stringify({
-    files: [`${root}/host.token`, `${root}/workflows.sqlite`, `${sealed}/exam.json`],
+    files: [
+      `${root}/host.token`,
+      `${root}/workflows.sqlite`,
+      `${sealed}/exam.json`,
+      `${sealed}/lineage.sqlite`,
+    ],
     sockets: [daemon.socketPath, socket],
     unit,
     reverse: shouldReverse,

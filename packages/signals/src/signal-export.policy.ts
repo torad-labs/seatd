@@ -1,5 +1,8 @@
+import type { NativeSample } from "./signal-consumption.sqlite.ts";
+
 /** Supplied by the native capture reader, not parsed from terminal text. */
 interface NativeSpan extends Readonly<Record<"terminal", boolean>> {
+  readonly sample?: NativeSample;
   readonly run: string;
   readonly operation: string;
   readonly subject: string;
@@ -36,6 +39,7 @@ interface OutcomeGrant extends Readonly<Record<"revoked", boolean>> {
 }
 
 interface ExportGrant extends Readonly<Record<"revoked" | "allowTokens" | "allowBehavior", boolean>> {
+  readonly sample?: NativeSample;
   readonly consumer: string;
   readonly allocation: string;
   readonly purpose: "demonstration" | "on-policy";

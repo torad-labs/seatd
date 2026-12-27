@@ -7,6 +7,7 @@ import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.
 import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
+import { terminatingChecker } from "./finalizer-terminal.service.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
@@ -56,7 +57,11 @@ async function drainClusterFinalizers(
   await drainFinalizerStack({
     run: row.run,
     journal,
-    checker,
+    checker: terminatingChecker(checker, row, {
+      root: ctx.root,
+      signal: ctx.signal,
+      deadline: cleanupDeadline,
+    }),
     bindingFor(entry: FinalizerRecord): Binding {
       const actionName = finalizerAction(entry);
       const routed = resolveCapabilityAction(row.plan.caps ?? [], actionName);
@@ -125,18 +130,33 @@ async function retireManagedEndpoint(
   await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
 }
 
+type RetirementContext = ClusterRuntimeContext & { exited: ReadonlySet<string> };
+
+function requireCleanRelease(id: string, status: string, isClean: boolean): void {
+  if (isClean && status === "quarantined") {
+    throw new Error(`Lease for ${id} remains quarantined`);
+  }
+}
+
 async function retireLeasedEndpoint(
-  ctx: ClusterRuntimeContext,
+  ctx: RetirementContext,
   row: Lifetime,
   options: { readonly cap: EndpointCapability; readonly isClean: boolean },
 ): Promise<void> {
   const { cap, isClean } = options;
   const lease = row.leaseBindings?.[cap.id];
+  const hasExitProof = cap.kind === "terminal" && ctx.exited.has(cap.id);
   const leaseLimit = { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal };
   let retireFailure: unknown;
   if (lease !== undefined) {
     try {
-      await releaseExclusiveLease(ctx.root, lease, { shouldReset: false, isClean, limit: leaseLimit });
+      const status = await releaseExclusiveLease(ctx.root, lease, {
+        shouldReset: false,
+        isClean,
+        hasExitProof,
+        limit: leaseLimit,
+      });
+      requireCleanRelease(cap.id, status, isClean);
     } catch (error) {
       retireFailure = error;
     }
@@ -148,7 +168,13 @@ async function retireLeasedEndpoint(
   }
   if (lease !== undefined && isClean && retireFailure === undefined) {
     try {
-      await releaseExclusiveLease(ctx.root, lease, { shouldReset: true, isClean: true, limit: leaseLimit });
+      const status = await releaseExclusiveLease(ctx.root, lease, {
+        shouldReset: true,
+        isClean: true,
+        hasExitProof,
+        limit: leaseLimit,
+      });
+      requireCleanRelease(cap.id, status, isClean);
     } catch (error) {
       retireFailure = error;
     }
@@ -163,7 +189,7 @@ async function retireLeasedEndpoint(
 }
 
 async function retireOneCapability(
-  ctx: ClusterRuntimeContext,
+  ctx: RetirementContext,
   row: Lifetime,
   options: { readonly cap: Capability; readonly isClean: boolean },
 ): Promise<void> {
@@ -193,7 +219,7 @@ async function retireOneCapability(
 
 /** Retires all capabilities in reverse-dependency `drainOrder` (dependents before providers). */
 async function retireClusterCapabilities(
-  ctx: ClusterRuntimeContext,
+  ctx: RetirementContext,
   row: Lifetime,
   options: { readonly isClean: boolean },
 ): Promise<readonly string[]> {
@@ -266,4 +292,10 @@ function fenceSupersededEpoch(
   return { epoch: nextEpoch, capLives: updatedLives };
 }
 
-export { drainClusterFinalizers, fenceSupersededEpoch, pollClusterStreams, retireClusterCapabilities };
+export {
+  cleanupBudgetFor,
+  drainClusterFinalizers,
+  fenceSupersededEpoch,
+  pollClusterStreams,
+  retireClusterCapabilities,
+};

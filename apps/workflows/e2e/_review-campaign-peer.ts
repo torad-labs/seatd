@@ -1,3 +1,4 @@
+import { audit } from "./_review-audit.ts";
 import { authorize, deliver, initializeTarget } from "./_review-promotion.ts";
 import {
   git,
@@ -13,7 +14,13 @@ interface Message {
   readonly id: string;
   readonly name: string;
   readonly subject: string;
-  readonly arguments: { subject?: string; kind?: string; base?: string; destination?: string };
+  readonly arguments: {
+    subject?: string;
+    kind?: string;
+    base?: string;
+    destination?: string;
+    contributor?: string;
+  };
 }
 
 interface Reply {
@@ -82,6 +89,9 @@ async function respond(home: string, message: Message): Promise<Reply> {
   }
   const repo = `${home}/${scenario}`;
   if (role === "writer" && name === "prepare") {
+    if (scenario === "trial-series" && (await Bun.file(`${repo}/.git/HEAD`).exists())) {
+      return { outcome: "Ready", fields: { base: head(repo) } };
+    }
     const base = await prepare(home, repo);
     if (scenario.startsWith("parent-")) {
       initializeTarget(repo);
@@ -99,10 +109,13 @@ async function respond(home: string, message: Message): Promise<Reply> {
     const subject = await update(repo, input.base, input.destination);
     return {
       outcome: "Edited",
-      fields: { subject, split: "train", suite: "routes@1", code: "applied", servedCheckpoint: "draft-v1" },
+      fields: { subject, split: "train" },
     };
   }
   const { subject } = input;
+  if (role === "audit" && subject !== undefined) {
+    return await audit(repo, name, subject, input.contributor);
+  }
   if (subject === undefined || subject === "" || head(repo) !== subject) {
     throw new Error("Foreign candidate");
   }

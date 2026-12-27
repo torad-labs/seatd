@@ -1,117 +1,15 @@
 import { expect, test } from "bun:test";
-import { on, program, reduce } from "@seatd/program/program";
-import { compileProgram, type Fields } from "@seatd/program/reactions";
+import type { Fields } from "@seatd/program/reactions";
 import { replay } from "../../run/reactions.policy.ts";
-import type { Binding, Cut, Input } from "../../run/reactions.types.ts";
+import type { Cut, Input } from "../../run/reactions.types.ts";
+import { admitPair, binding, type Permissions, run } from "./_causal.ts";
 import { withTapStore } from "./_tap.ts";
-import { verifiedPlan } from "./_verified-plan.ts";
+import { Choices } from "./choices.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
-const run = "paired";
 const reportAndClose = 2;
-const binding: Binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
-const effect = {
-  subject: "string",
-  split: "string",
-  learning: "boolean",
-  suite: "string",
-  code: "string",
-  servedCheckpoint: "string",
-} as const;
-const endpoint = {
-  template: { id: "writer", argv: ["writer"], cwd: "/tmp", workspace: "shared", adapter: "test" },
-  actions: ["prepare", "finish", "inspect"],
-  catalog: { adapter: "test", revision: "1" },
-  cleanupMs: 1,
-  signals: ["ready", "finished", "verified"].map((onEvent: string) => ({
-    on: onEvent,
-    issuer: "writer",
-    suite: "pair",
-    label: onEvent,
-    translate: { ok: "pass" },
-    values: { pass: 1 },
-    credit: { via: "operation.decision", policy: "isolated@1", role: "author" } as const,
-  })),
-} as const;
-const pair = { subject: "string", contributor: "string" } as const;
-const contract = {
-  scope: "pair",
-  limit: 5,
-  proof: "verified",
-  effects: {
-    prepare: { input: {}, outcomes: { ready: { ...effect, done: "boolean" } } },
-    finish: { input: {}, outcomes: { finished: effect } },
-    inspect: { input: pair, outcomes: { verified: { ...effect, ...pair } } },
-  },
-} as const;
-const source = program({
-  name: "paired",
-  mode: "attended",
-  initial: { first: "primary", second: "secondary", done: false },
-  reducers: [reduce({ id: "progress", when: "ready" }, { done: "done" })],
-  rules: [
-    on({ id: "begin", when: "program.started" }, ({ request }) => request("prepare", {})),
-    on({ id: "edit", when: "ready" }, ({ request, choose }) =>
-      choose("done", { yes: request("finish", {}), no: request("prepare", {}) }),
-    ),
-    on({ id: "compare", when: "finished" }, ({ request }) =>
-      request("inspect", { subject: "first", contributor: "second" }),
-    ),
-    on({ id: "close", when: "verified" }, ({ stop }) => stop("success")),
-  ],
-});
-
-interface Permissions {
-  canDecision?: boolean;
-  canEffect?: boolean;
-  split?: string;
-  canReport?: boolean;
-  actor?: string;
-  suite?: string;
-  served?: string;
-}
-
-function admitPair(store: WorkflowStore, permissions: Permissions): void {
-  const draft = compileProgram(source, {
-    action: "prepare",
-    mode: "attended",
-    timeoutMs: 100,
-    contract,
-    endpoint,
-    policy: {
-      rule: "edit",
-      role: "author",
-      visible: [],
-      checkpoint: "original",
-      mode: "model",
-      limit: 2,
-      overrides: [
-        {
-          fromChoice: 2,
-          checkpoint: "replacement",
-          mode: "human",
-          learning: permissions.canDecision ?? true,
-        },
-      ],
-    },
-  });
-  const plan = verifiedPlan(draft);
-  const journal = reactions(store);
-  journal.admit(
-    {
-      principal: "host",
-      launchKey: run,
-      binding,
-      input: "document",
-      version: 1,
-      plan,
-      objective: plan.objective,
-    },
-    0,
-  );
-}
 
 function advancePair(store: WorkflowStore): (input: Input) => Cut {
   const journal = reactions(store);
@@ -131,7 +29,17 @@ function reporter(step: (input: Input) => Cut): (outcome: string, fields: Fields
     if (!request) {
       throw new Error("Missing paired request");
     }
-    const evidence = { code: "ok", suite: "pair", servedCheckpoint: "later", ...fields };
+    const evidence = {
+      code: "ok",
+      suite: "pair",
+      servedCheckpoint: "later",
+      applied: "patch",
+      proposed: "patch",
+      unassisted: true,
+      baselineClean: true,
+      completeContributors: true,
+      ...fields,
+    };
     const receipt = { request, application: request.operation, outcome, fields: evidence };
     step({ kind: "receipt", receipt });
   };
@@ -152,7 +60,7 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
       kind: "select",
       actor,
       selection: { run, decision: "edit", revision: choice.revision, checkpoint, option },
-      servedCheckpoint: "forged",
+      ...(permissions.served !== "" && { servedCheckpoint: permissions.served ?? checkpoint }),
     });
   }
   step({ kind: "reduce" });
@@ -164,7 +72,7 @@ function commitPair(store: WorkflowStore, permissions: Permissions): string[] {
     split: "training",
     learning: true,
     suite: permissions.suite ?? "pair",
-    servedCheckpoint: permissions.served ?? "served",
+    servedCheckpoint: "forged",
   });
   answer("replacement", "yes", "author");
   report("finished", {
@@ -218,7 +126,7 @@ test("a late report after a policy change and restart retains both original choi
     expect(earlier).toMatchObject({
       deltas: expect.arrayContaining([
         expect.objectContaining({
-          causality: [expect.objectContaining({ actor: "author", mode: "model", checkpoint: "served" })],
+          causality: [expect.objectContaining({ actor: "author", mode: "model", checkpoint: "original" })],
         }),
       ]),
     });
@@ -227,7 +135,7 @@ test("a late report after a policy change and restart retains both original choi
         {
           fields: { subject: "primary", code: "ok" },
           causality: [
-            { path: "subject", mode: "model", actor: "author", role: "author", checkpoint: "served" },
+            { path: "subject", mode: "model", actor: "author", role: "author", checkpoint: "original" },
             {
               path: "contributor",
               mode: "human",
@@ -255,7 +163,7 @@ test("an override by the host is not promoted to the serving role", () => {
   });
 });
 
-for (const permissions of [{ suite: "unbound" }, { served: "" }]) {
+for (const permissions of [{ served: "mismatched" }, { served: "" }]) {
   test(`a later verdict cannot certify an applied choice with ${JSON.stringify(permissions)}`, () => {
     using store = new WorkflowStore(":memory:");
     expect(commitPair(store, permissions)).toEqual(["original", "replacement"]);
@@ -264,7 +172,7 @@ for (const permissions of [{ suite: "unbound" }, { served: "" }]) {
     expect(page).toMatchObject({
       deltas: [
         {
-          fields: { "receipt.fields.servedCheckpoint": "later" },
+          fields: { code: "ok" },
           causality: [{ mode: "unverified", checkpoint: "" }, { mode: "human" }],
         },
       ],
@@ -292,3 +200,36 @@ for (const [restriction, permissions] of [
     });
   });
 }
+
+test("only the policy role may attest the served checkpoint for its exact outstanding menu", () => {
+  using store = new WorkflowStore(":memory:");
+  admitPair(store, {});
+  const step = advancePair(store);
+  step({ kind: "reduce" });
+  reporter(step)("ready", { done: false, subject: "seed", split: "train", learning: true });
+  const { choice } = step({ kind: "reduce" });
+  if (!choice) {
+    throw new Error("Expected a menu");
+  }
+  const choices = new Choices(store);
+  const selection = {
+    run,
+    decision: choice.decision,
+    revision: choice.revision,
+    checkpoint: choice.checkpoint,
+    option: "no",
+  };
+  const message = { id: run, action: "select", selection, servedCheckpoint: "original" };
+  expect(() => choices.submit(message, "host")).toThrow();
+  expect(() => choices.submit(message, "other")).toThrow();
+  expect(() => choices.submit({ ...message, servedCheckpoint: "replacement" }, "author")).toThrow();
+  const first = choices.submit(message, "author");
+  expect(first.reply).toEqual({ accepted: true, revision: choice.revision });
+  expect(choices.submit(message, "author").reply).toEqual(first.reply);
+  expect(() => choices.submit({ id: run, action: "select", selection }, "author")).toThrow("Conflicting");
+  expect(reactions(store).history(run).entries.at(-1)?.input).toMatchObject({
+    kind: "select",
+    actor: "author",
+    servedCheckpoint: "original",
+  });
+});

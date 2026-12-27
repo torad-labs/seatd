@@ -126,7 +126,15 @@ function buildGovernanceMethods(
     menu: (request: WorkflowMenuRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
       call("menu", { id: request.id }, options),
     select: (request: WorkflowSelectRequest, options?: WorkflowCallOptions): Promise<WorkflowJsonValue> =>
-      call("select", { id: request.id, selection: request.selection }, options),
+      call(
+        "select",
+        {
+          id: request.id,
+          selection: request.selection,
+          ...(request.servedCheckpoint !== undefined && { servedCheckpoint: request.servedCheckpoint }),
+        },
+        options,
+      ),
     decisions: (
       request: WorkflowDecisionsRequest,
       options?: WorkflowCallOptions,
