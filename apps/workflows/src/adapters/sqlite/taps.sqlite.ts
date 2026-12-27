@@ -1,6 +1,7 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { annotate, annotations, changes, observation, ordinal } from "./tap-annotations.sqlite.ts";
-import { identifier, numberIn, profile, project, type TapProfile } from "./tap-fields.sqlite.ts";
+import { projection } from "./tap-causality.sqlite.ts";
+import { identifier, numberIn, profile, type TapProfile } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const MAX_PAGE = 64;
@@ -125,7 +126,7 @@ class Taps {
     const after = numberIn(payload.after, 0, row.delivered);
     const limit = numberIn(payload.limit, 1, MAX_PAGE);
     const [run] = address;
-    const head = revision + ordinal(this.db, run);
+    const head = grant.fields.includes("operation.decision") ? revision : revision + ordinal(this.db, run);
     const start = Math.max(after, head - grant.retention);
     const through = Math.min(head, start + limit);
     const deltas = this.page(run, grant, { start, through });
@@ -143,14 +144,18 @@ class Taps {
 
   private page(run: string, grant: TapProfile, range: { start: number; through: number }): unknown[] {
     const { start, through } = range;
-    const notes = changes(this.db, run, start, through);
-    const first = start - ordinal(this.db, run, start);
+    // Operation subscriptions have their own journal-only cursor: no annotation
+    // identity or even its presence crosses this grant.
+    const linked = grant.fields.includes("operation.decision");
+    const notes = linked ? [] : changes(this.db, run, start, through);
+    const first = linked ? start : start - ordinal(this.db, run, start);
     const count = through - start - notes.length;
     const entries = this.db
       .query<{ seq: number; entry: string }, [string, number, number]>(
         "SELECT seq,entry FROM reaction_entries WHERE run=? AND seq>? AND seq<=? ORDER BY seq",
       )
       .all(run, first, first + count);
+    const projectEntry = projection(this.db, run, grant);
     const deltas: unknown[] = [];
     let index = 0;
     for (let cursor = start + 1; cursor <= through; cursor += 1) {
@@ -163,8 +168,8 @@ class Taps {
         if (!row) {
           throw new Error("Missing observation source");
         }
-        const fields = project(grant, JSON.parse(row.entry));
-        deltas.push({ source: "reaction", cursor, seq: row.seq, sign: 1, fields });
+        const projected = projectEntry(JSON.parse(row.entry));
+        deltas.push({ source: "reaction", cursor, seq: row.seq, sign: 1, ...projected });
       }
     }
     return deltas;

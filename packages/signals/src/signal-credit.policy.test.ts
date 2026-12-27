@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test";
+import { bindSignals, parseSignalRules, type Rule } from "./signal-rules.policy.ts";
+import { MemorySignalStore } from "./signal-store.memory.ts";
+import type { ReactionTapDelta, ScalarMap, SignalRecipient, SignalStore, TapDelta } from "./signals.types.ts";
+
+const rule: Rule = {
+  on: "inspection.finished",
+  issuer: "inspector",
+  suite: "format@1",
+  translate: { GOOD: "pass", BAD: "fail" },
+  label: "inspection@1",
+  values: { pass: 1, fail: 0 },
+  credit: { via: "operation.decision", role: "editor", policy: "isolated@1" },
+};
+const delayed: Rule = {
+  ...rule,
+  on: "followup.finished",
+  issuer: "auditor",
+  suite: "repeat@1",
+  label: "regression@1",
+  translate: { REPEATED: "regressed" },
+  values: { regressed: -1 },
+};
+const address = { run: "run", subscriber: "learning", revision: 1 };
+const subscription = bindSignals({ ...address, retention: 128, signals: [rule, delayed] });
+const winner = { id: "d2", actor: "worker", role: "editor", checkpoint: "release-2" };
+const contributor = { ...winner, id: "d3", checkpoint: "release-3" };
+const THIRD = 3;
+const FOURTH = 4;
+
+function receipt(
+  cursor: number,
+  fields: ScalarMap,
+  causality: readonly SignalRecipient[] = [winner],
+): ReactionTapDelta {
+  return {
+    source: "reaction",
+    seq: cursor,
+    cursor,
+    sign: 1,
+    fields: {
+      "input.kind": "receipt",
+      operation: "change-2",
+      action: rule.on,
+      version: 1,
+      subject: "document-2",
+      suite: rule.suite,
+      issuer: rule.issuer,
+      code: "GOOD",
+      split: "train",
+      ...fields,
+    },
+    causality,
+  };
+}
+
+function ingest(store: SignalStore, ...deltas: TapDelta[]): void {
+  const through = Math.max(...deltas.map((delta) => delta.cursor));
+  store.ingestPage(address, { acknowledged: 0, head: through, through, deltas });
+}
+
+function read(store: SignalStore, after = 0) {
+  return store.page({ ...address, after, limit: 32 });
+}
+
+test("a delayed verdict follows the applied decision rather than the latest checkpoint", () => {
+  const store = new MemorySignalStore();
+  store.register(subscription);
+  const first = { ...winner, id: "d1", checkpoint: "release-1" };
+  ingest(
+    store,
+    receipt(1, { operation: "change-1", subject: "document-1", code: "BAD" }, [first]),
+    receipt(2, {}, [winner, winner]),
+    receipt(THIRD, { operation: "change-3", subject: "document-3" }, [contributor]),
+    receipt(FOURTH, { issuer: delayed.issuer, suite: delayed.suite, action: delayed.on, code: "REPEATED" }),
+  );
+  expect(read(store).changes.filter(({ kind }) => kind === "allocation")).toMatchObject([
+    { rule: rule.label, recipient: first, value: 0 },
+    { rule: rule.label, recipient: winner, value: 1 },
+    { rule: rule.label, recipient: contributor, value: 1 },
+    { rule: delayed.label, recipient: winner, value: -1, subject: "document-2" },
+  ]);
+});
+
+test("an ineligible counter-report disputes the same unit in either order, never an adjacent version", () => {
+  for (const reverse of [true, false]) {
+    const store = new MemorySignalStore();
+    store.register(subscription);
+    const good = receipt(reverse ? 2 : 1, {});
+    const bad = receipt(reverse ? 1 : 2, { code: "BAD" }, []);
+    ingest(store, ...(reverse ? [bad, good] : [good, bad]), receipt(THIRD, { version: 2 }));
+    const page = read(store);
+    const active = page.changes.filter(({ version }) => version === 1);
+    expect(active.at(-1)).toMatchObject({ kind: "exclusion", reason: "disputed", sign: 1 });
+    expect(active.filter(({ kind }) => kind === "allocation").reduce((sum, change) => sum + change.sign, 0)).toBe(0);
+    expect(page.changes.at(-1)).toMatchObject({ version: 2, kind: "allocation", value: 1 });
+    ingest(store, receipt(FOURTH, {}));
+    expect(read(store, page.through).changes).toEqual([]);
+  }
+});
+
+test("a restricted report cannot disclose or contradict the learning unit", () => {
+  const store = new MemorySignalStore();
+  store.register(subscription);
+  ingest(store, receipt(1, {}));
+  const before = read(store);
+  ingest(store, receipt(2, { split: "exam", code: "BAD" }, [contributor]));
+  expect(read(store, before.through).changes).toMatchObject([
+    { kind: "exclusion", reason: "restricted-split", operation: "", subject: "" },
+  ]);
+});
+
+test("unapproved reports cannot label a decision; incomplete groups cannot redistribute a missing share", () => {
+  const store = new MemorySignalStore();
+  const credit = { ...rule.credit, policy: "shared@1", weights: { d2: THIRD, d3: 1 } } as const;
+  store.register(bindSignals({ ...address, retention: 128, signals: [{ ...rule, credit }] }));
+  ingest(store, receipt(1, { issuer: "client" }));
+  const first = read(store);
+  expect(first.changes).toMatchObject([{ kind: "exclusion", reason: "unapproved-source" }]);
+  ingest(store, receipt(2, {}, [winner, winner]));
+  expect(read(store, first.through).changes).toMatchObject([
+    { kind: "exclusion", sign: -1 },
+    { kind: "label", label: "pass" },
+    { kind: "exclusion", reason: "incomplete-contributors" },
+  ]);
+});
+
+test("binding checks grants, mappings, policy and denominators before subscribing", () => {
+  const denied = subscription.fields.filter((field) => field !== "operation.decision");
+  expect(() => parseSignalRules([rule], denied)).toThrow();
+  expect(() => parseSignalRules([{ ...rule, values: { pass: 1 } }], subscription.fields)).toThrow();
+  for (const weights of [{ d2: 0 }, { d2: -1 }, { d2: Number.POSITIVE_INFINITY }]) {
+    const credit = { ...rule.credit, policy: "shared@1", weights };
+    expect(() => parseSignalRules([{ ...rule, credit }], subscription.fields)).toThrow();
+  }
+  expect(parseSignalRules(subscription.signals, subscription.fields)).toEqual(subscription.signals);
+});
+
+test("an authorized correction retracts only its version and does not cross a delayed channel", () => {
+  const store = new MemorySignalStore();
+  store.register(subscription);
+  ingest(
+    store,
+    receipt(1, {}),
+    receipt(2, { issuer: delayed.issuer, suite: delayed.suite, action: delayed.on, code: "REPEATED" }),
+  );
+  const original = read(store);
+  const withdrawal = {
+    source: "annotation",
+    version: 1,
+    key: "document-2",
+    operation: "change-2",
+    kind: delayed.on,
+    status: "disputed",
+    sign: -1,
+    fields: {},
+  } as const;
+  ingest(store, { ...withdrawal, cursor: THIRD }, { ...withdrawal, cursor: FOURTH });
+  expect(read(store, original.through).changes).toMatchObject([
+    { rule: delayed.label, kind: "allocation", sign: -1, recipient: winner },
+    { rule: delayed.label, kind: "label", sign: -1 },
+    { rule: delayed.label, kind: "exclusion", sign: 1, reason: "disputed" },
+  ]);
+});

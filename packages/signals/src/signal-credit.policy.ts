@@ -1,0 +1,178 @@
+import { awardIdentity, type EvaluatedEvidence } from "./signal-evaluator.policy.ts";
+import type {
+  ReactionTapDelta,
+  Rule,
+  SignalRecipient,
+  SignalRecordValue,
+  SignalRule,
+  SignalSubject,
+  TapDelta,
+} from "./signals.types.ts";
+
+type Allocation = Extract<SignalRecordValue, { kind: "allocation" }>;
+type Exclusion = Extract<SignalRecordValue, { kind: "exclusion" }>;
+type Prior = (id: string) => readonly SignalRecordValue[];
+
+function exclusion(reason: string): Exclusion {
+  return { kind: "exclusion", reason };
+}
+
+function recipients(
+  credit: Rule["credit"],
+  edges: readonly SignalRecipient[],
+): readonly SignalRecipient[] | Exclusion {
+  const unique = new Map<string, SignalRecipient>();
+  for (const { id, actor, role, checkpoint } of edges) {
+    if (!id || !actor || !checkpoint || role !== credit.role) {
+      return exclusion("ineligible-decision");
+    }
+    const prior = unique.get(id);
+    if (prior && (prior.actor !== actor || prior.checkpoint !== checkpoint)) {
+      return exclusion("conflicting-decision");
+    }
+    unique.set(id, { id, actor, role, checkpoint });
+  }
+  if (unique.size === 0) {
+    return exclusion("missing-decision");
+  }
+  const { weights } = credit;
+  if (weights) {
+    const required = Object.keys(weights);
+    if (required.length !== unique.size || required.some((id) => !unique.has(id))) {
+      return exclusion("incomplete-contributors");
+    }
+  } else if (unique.size !== 1) {
+    return exclusion("not-isolated");
+  }
+  return [...unique.values()].toSorted((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
+}
+
+function allocate(
+  credit: Rule["credit"],
+  delta: ReactionTapDelta,
+  mapping: { readonly label: string; readonly value: number },
+): readonly (Allocation | Exclusion)[] {
+  const eligible = recipients(credit, delta.causality ?? []);
+  if ("kind" in eligible) {
+    return [eligible];
+  }
+  const weights = credit.weights;
+  const total = weights ? Object.values(weights).reduce((sum, n) => sum + n, 0) : 1;
+  return eligible.map((recipient) => ({
+    kind: "allocation",
+    label: mapping.label,
+    value: mapping.value * ((weights?.[recipient.id] ?? 1) / total),
+    recipient,
+  }));
+}
+
+function addressFor(rule: SignalRule, delta: TapDelta): SignalSubject | undefined {
+  const { operation, version } = delta.source === "reaction" ? delta.fields : delta;
+  const subject = delta.source === "reaction" ? delta.fields.subject : delta.key;
+  if (
+    typeof operation !== "string" || !operation ||
+    typeof subject !== "string" || !subject ||
+    typeof version !== "number" || !Number.isSafeInteger(version) || version < 0
+  ) {
+    return undefined;
+  }
+  return { rule: rule.id, operation, version, subject, units: rule.units };
+}
+
+function trainingRecords(
+  profile: Rule,
+  delta: ReactionTapDelta,
+  prior: readonly SignalRecordValue[],
+): readonly SignalRecordValue[] | undefined {
+  const { code, issuer, suite } = delta.fields;
+  const previous = prior.find((entry) => entry.kind === "label");
+  if (issuer !== profile.issuer || suite !== profile.suite) {
+    return previous ? undefined : [exclusion("unapproved-source")];
+  }
+  if (typeof code !== "string" || !Object.hasOwn(profile.translate, code)) {
+    return previous ? undefined : [exclusion("unmapped")];
+  }
+  const label = profile.translate[code];
+  const value = label === undefined ? undefined : profile.values[label];
+  if (label === undefined || value === undefined) {
+    return previous ? undefined : [exclusion("unsupported-evidence")];
+  }
+  // Contradiction takes precedence over eligibility. A checker need not have
+  // a creditable decision path to invalidate its earlier verdict.
+  if (previous && previous.label !== label) {
+    return [exclusion("disputed")];
+  }
+  if (prior.some((entry) => entry.kind === "allocation")) {
+    return undefined;
+  }
+  return [{ kind: "label", label }, ...allocate(profile.credit, delta, { label, value })];
+}
+
+function evaluateProfile(
+  rule: SignalRule,
+  delta: TapDelta,
+  ledger: { readonly run: string; readonly read: Prior },
+): EvaluatedEvidence | undefined {
+  const { profile } = rule;
+  if (!profile) {
+    return undefined;
+  }
+  const redacted = { rule: rule.id, operation: "", subject: "", version: 0, units: rule.units };
+  if (delta.source === "reaction") {
+    const fields = delta.fields;
+    if (fields["input.kind"] !== "receipt" || (fields.event ?? fields.action) !== profile.on) {
+      return undefined;
+    }
+    if (fields.split !== "train" && fields.split !== "training") {
+      return { address: redacted, records: [exclusion("restricted-split")] };
+    }
+  } else if (
+    delta.kind !== profile.on ||
+    (delta.status !== "disputed" && delta.sign !== -1) ||
+    (delta.fields.split !== undefined && delta.fields.split !== "train" && delta.fields.split !== "training")
+  ) {
+    return undefined;
+  }
+  const address = addressFor(rule, delta);
+  if (!address) {
+    return { address: redacted, records: [exclusion("unsupported-evidence")] };
+  }
+  const prior = ledger.read(awardIdentity(ledger.run, address));
+  if (prior.some((entry) => entry.kind === "exclusion" && entry.reason === "disputed")) {
+    return undefined;
+  }
+  if (delta.source === "annotation") {
+    return { address, records: [exclusion("disputed")] };
+  }
+  const records = trainingRecords(profile, delta, prior);
+  if (records) {
+    return { address, records };
+  }
+  return undefined;
+}
+
+function memberKey(record: SignalRecordValue, rule: SignalRule): string {
+  if (rule.profile && record.kind === "allocation") {
+    return `allocation:${record.recipient.id}`;
+  }
+  return record.kind;
+}
+
+function recordId(id: string, record: SignalRecordValue, rule: SignalRule): string {
+  if (rule.profile && record.kind === "allocation") {
+    return Bun.CryptoHasher.hash("sha256", JSON.stringify([id, rule.profile.credit.policy, record.recipient.id]), "hex");
+  }
+  return id;
+}
+
+function claimValue(records: readonly SignalRecordValue[], units: string): string {
+  const allocations = records.filter((entry) => entry.kind === "allocation").map((entry) => ({ ...entry, units }));
+  if (allocations.length === 1) {
+    return JSON.stringify(allocations[0]);
+  }
+  // Pin the complete split as one claim. A competing reader cannot reserve
+  // only one member of a group and leave the remainder partially assigned.
+  return JSON.stringify(allocations);
+}
+
+export { claimValue, evaluateProfile, memberKey, recordId };

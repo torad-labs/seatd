@@ -1,6 +1,7 @@
 import { extractReceiptFact, projectPageOperations, type ReceiptFact } from "./signal-evaluator.policy.ts";
 import {
   type AwardEntry,
+  applyProfiles,
   applyReceipt,
   collectGaps,
   collectUnsupported,
@@ -27,6 +28,7 @@ function viewKey({ run, subscriber, revision }: SubscriptionAddress): string {
 }
 
 function storeDeltas(
+  awards: Map<string, AwardEntry>,
   view: ViewState,
   page: TapDeltaPage,
 ): { dirtyReceipts: ReceiptFact[]; dirtyNotes: AnnotationTapDelta[] } {
@@ -35,8 +37,14 @@ function storeDeltas(
   }
   const dirtyReceipts: ReceiptFact[] = [];
   const dirtyNotes: AnnotationTapDelta[] = [];
+  const hasDirect = view.subscription.signals.some((rule) => !rule.profile);
   for (const delta of page.deltas) {
     if (delta.cursor > view.tapCursor) {
+      applyProfiles(awards, view, delta);
+      view.tapCursor = delta.cursor;
+      if (!hasDirect) {
+        continue;
+      }
       if (delta.source === "reaction") {
         const receipt = extractReceiptFact(delta);
         if (receipt) {
@@ -47,7 +55,6 @@ function storeDeltas(
         recordAnnotation(view, delta);
         dirtyNotes.push(delta);
       }
-      view.tapCursor = delta.cursor;
     }
   }
   if (page.through > view.tapCursor) {
@@ -117,7 +124,7 @@ class MemorySignalStore implements SignalStore {
 
   ingestPage(address: SubscriptionAddress, page: TapDeltaPage): void {
     const view = this.requireView(address);
-    const { dirtyReceipts, dirtyNotes } = storeDeltas(view, page);
+    const { dirtyReceipts, dirtyNotes } = storeDeltas(this.awards, view, page);
     for (const receipt of dirtyReceipts) {
       applyReceipt(this.awards, view, { receipt });
     }

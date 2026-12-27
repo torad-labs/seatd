@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { extractReceiptFact, projectPageOperations, type ReceiptFact } from "./signal-evaluator.policy.ts";
-import { applyReceipt, collectGaps, readReceipt, recordAnnotation, SCHEMA } from "./signal-ledger.sqlite.ts";
+import { applyProfiles, applyReceipt, collectGaps, readReceipt, recordAnnotation, SCHEMA } from "./signal-ledger.sqlite.ts";
 import { channelContractDigest, readIntegerIn } from "./signal-rules.policy.ts";
 import type {
   AllocationPage,
@@ -101,8 +101,8 @@ class SqliteSignalStore implements SignalStore, Disposable {
       .transaction(() => {
         const row = this.requireView(address);
         const subscription: SignalSubscription = JSON.parse(row.config);
-        const ingested = this.storeDeltas(row.view, row.tapCursor, page);
-        let { head } = row;
+        const ingested = this.storeDeltas(row, subscription, page);
+        let { head } = ingested;
         for (const receipt of ingested.dirtyReceipts) {
           head = applyReceipt(this.db, row.view, { subscription, receipt, head });
         }
@@ -193,11 +193,12 @@ class SqliteSignalStore implements SignalStore, Disposable {
   }
 
   private storeDeltas(
-    viewId: number,
-    initialCursor: number,
+    row: ViewRow,
+    subscription: SignalSubscription,
     page: TapDeltaPage,
-  ): { tapCursor: number; dirtyReceipts: ReceiptFact[]; dirtyNotes: AnnotationTapDelta[] } {
-    let tapCursor = initialCursor;
+  ): { head: number; tapCursor: number; dirtyReceipts: ReceiptFact[]; dirtyNotes: AnnotationTapDelta[] } {
+    const viewId = row.view;
+    let { tapCursor, head } = row;
     if (page.gap && page.gap.through > tapCursor) {
       this.db.run("INSERT OR IGNORE INTO signal_feed_gaps VALUES (?,?,?)", [
         viewId,
@@ -207,8 +208,14 @@ class SqliteSignalStore implements SignalStore, Disposable {
     }
     const dirtyReceipts: ReceiptFact[] = [];
     const dirtyNotes: AnnotationTapDelta[] = [];
+    const hasDirect = subscription.signals.some((rule) => !rule.profile);
     for (const delta of page.deltas) {
       if (delta.cursor > tapCursor) {
+        head = applyProfiles(this.db, viewId, { subscription, delta, head });
+        tapCursor = delta.cursor;
+        if (!hasDirect) {
+          continue;
+        }
         if (delta.source === "reaction") {
           const receipt = extractReceiptFact(delta);
           if (receipt) {
@@ -233,13 +240,12 @@ class SqliteSignalStore implements SignalStore, Disposable {
           recordAnnotation(this.db, viewId, delta);
           dirtyNotes.push(delta);
         }
-        tapCursor = delta.cursor;
       }
     }
     if (page.through > tapCursor) {
       tapCursor = page.through;
     }
-    return { tapCursor, dirtyReceipts, dirtyNotes };
+    return { head, tapCursor, dirtyReceipts, dirtyNotes };
   }
 
   private lookupView(address: SubscriptionAddress): ViewRow | null {
