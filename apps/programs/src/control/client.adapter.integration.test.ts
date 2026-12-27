@@ -276,17 +276,15 @@ test("reconcile uses the original operation and does not send the request twice"
   const request = { operation: "review:3", action: "check" };
   const receipt = { application: "revision-3", outcome: "Checked" };
   await Bun.write(file, JSON.stringify({ ...receipt, request }));
-  const reply = await client([...root, "reconcile", "review", file]);
-  expect(reply).toEqual({
+  const expected = {
     id: "review",
     token: HOST_TOKEN,
-    action: "reconcile",
     operation: request.operation,
     requestDigest: Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex"),
     receipt,
-  });
-  for (const action of ["receipt", "recover", "answer"]) {
-    expect(await client([...root, action, "review", file])).toEqual({ ...reply, action });
+  };
+  for (const action of ["reconcile", "receipt", "recover", "answer"]) {
+    expect(await client([...root, action, "review", file])).toEqual({ ...expected, action });
   }
   expect(await client([...root, "reconcile", "review"])).toEqual({
     id: "review",
