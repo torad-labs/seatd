@@ -47,6 +47,11 @@ function handleTranscriptPlanner(state: WakeupState, step: PlannerStep): void {
   // While agy holds or cancels a prompt, its lines are that prompt's.
   const isOthers = isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined;
   if (state.selfTurnSource !== "driver" && isOthers) {
+    // A recorded call advances the transcript even before the driver opens its own turn.
+    // Consume the prior words without drawing them, or an identical later reply is lost.
+    if (step.toolCalls.length > 0 && step.isDiscarded !== true && isPromptHeld(state.session)) {
+      pastRecentTurn(state, step);
+    }
     return;
   }
   // The read separates the ended turn's words from this call's reply. If the read

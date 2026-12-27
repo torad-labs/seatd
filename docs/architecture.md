@@ -1383,6 +1383,25 @@ The queue assigns capacity before the existing endpoint controller starts a chil
 reuses that identity and the endpoint journal. Per-source evidence cursors are separate from
 projection checkpoints. A blocked source cannot hide an eligible predecessor on another source.
 
+The authenticated host uses `observe` to revise an admitted evidence port. A change must name the same
+subject, producer and generation. Ordered sources advance by one across all their ports. A higher input
+version supersedes the prior proof; a changed negative reading withdraws it, and a changed positive
+reading at the same version corrects it. Unordered sources need a higher version. Exact redelivery is
+idempotent. Reusing a position with different bytes, skipping a position, going backwards or substituting
+a child result is not a correction.
+
+| Proof state | Capture | Result |
+| --- | --- | --- |
+| Running, grading or awaiting cleanup | Changed evidence | Invalidate in the terminal writer's transaction; never release a pending success |
+| Terminal | Changed evidence | Open a separate evidence revision against the sealed journal position |
+| Either | Retry of an accepted position | Keep the existing revision and do not repeat an effect |
+
+After a change, `observe` and `cursors` include the latest `proofRevision`. Its ordinal orders corrections
+within the run, its base identifies the original journal position, and it records the prior fact and the
+replacement. An open revision is evidence for a new decision, not permission to re-execute the old
+workload. The terminal cut and its replay stay immutable. No deadline, action budget, operation identity
+or publication authority is renewed. A fresh execution requires a separate admission.
+
 | State | Event | Next state |
 | --- | --- | --- |
 | Queued | Both local and provider capacity available | Active |

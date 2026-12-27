@@ -25,6 +25,8 @@ interface Frontier {
   readonly ports: readonly EvidencePort[];
   readonly mailbox: readonly Captured[];
   readonly consumed: readonly Captured[];
+  /** Latest revision per port while cleanup drains. The workload mailbox remains frozen. */
+  readonly revised?: readonly Observation[];
 }
 
 /** The typed port, not the transport object's insertion order, defines the payload bytes. */
@@ -159,5 +161,74 @@ function nextEvidence(frontier: Frontier): Captured | undefined {
   return undefined;
 }
 
+/** A new source position is not permission to overwrite the observation the run used. */
+function changeOf(
+  prior: Observation,
+  fact: Observation,
+  received: number | undefined,
+): "superseded" | "withdrawn" | "corrected" {
+  observationBytes(fact);
+  if (
+    fact.id !== prior.id ||
+    fact.subject !== prior.subject ||
+    fact.producer !== prior.producer ||
+    fact.generation !== prior.generation ||
+    fact.result !== undefined ||
+    prior.result !== undefined ||
+    typeof fact.isPositive !== "boolean" ||
+    typeof fact.reference !== "string" ||
+    !fact.reference ||
+    fact.reference.length > maxReference ||
+    !Number.isSafeInteger(fact.version) ||
+    fact.version < prior.version
+  ) {
+    throw new Error("Unmatched evidence revision");
+  }
+  if (received === undefined) {
+    if (fact.sequence !== undefined || fact.version === prior.version) {
+      throw new Error("Conflicting unordered evidence");
+    }
+  } else if (fact.sequence !== received + 1 || !Number.isSafeInteger(fact.sequence)) {
+    throw new Error("Conflicting source sequence or gap");
+  }
+  if (fact.version > prior.version) {
+    return "superseded";
+  }
+  if (fact.reference === prior.reference && fact.isPositive === prior.isPositive) {
+    throw new Error("Unchanged evidence at a new position");
+  }
+  if (fact.isPositive) {
+    return "corrected";
+  }
+  return "withdrawn";
+}
+
+function receivedThrough(frontier: Frontier, fact: Observation): number | undefined {
+  return (
+    frontier.revised?.findLast((change) => sameSource(change, fact))?.sequence ??
+    frontier.mailbox.findLast((row) => sameSource(row.fact, fact))?.fact.sequence
+  );
+}
+
+function revisedFrontier(frontier: Frontier | undefined, fact: Observation, reason: string): Frontier {
+  const prior =
+    frontier?.revised?.find((row) => row.id === fact.id) ??
+    frontier?.mailbox.find((row) => row.fact.id === fact.id)?.fact;
+  if (!(frontier && prior) || changeOf(prior, fact, receivedThrough(frontier, fact)) !== reason) {
+    throw new Error("Invalid evidence revision");
+  }
+  const others = frontier.revised?.filter((row) => row.id !== fact.id) ?? [];
+  return { ...frontier, revised: [...others, fact] };
+}
+
 export type { Frontier, Observation };
-export { capture, duplicate, nextEvidence, sources };
+export {
+  capture,
+  changeOf,
+  duplicate,
+  nextEvidence,
+  observationBytes,
+  receivedThrough,
+  revisedFrontier,
+  sources,
+};

@@ -205,12 +205,14 @@ class Groups {
     }
     const { run } = slot;
     if (command.observation) {
-      if (slot.state !== "active") {
+      if (slot.state !== "active" && slot.state !== "settled") {
         throw new Error("Item is not active");
       }
       this.journal.capture(run, { input: { kind: "observe", fact: command.observation }, at: Date.now() });
-      this.unpark(run);
-      this.pump();
+      if (slot.state === "active") {
+        this.unpark(run);
+        this.pump();
+      }
       return Promise.resolve(this.journal.cursors(run));
     }
     if (command.projection) {
