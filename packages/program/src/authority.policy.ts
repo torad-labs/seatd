@@ -80,6 +80,7 @@ function redirectable(goal: CheckObjective, action: string): Effect {
   if (
     !(contract && effect && Object.hasOwn(contract.effects, action)) ||
     Object.keys(effect.outcomes).some((event) => isProofEvent(contract, event)) ||
+    contract.requiredReceipts?.some((receipt) => receipt.action === action) ||
     goal.duties?.some((duty) => duty.action === action) ||
     !named(action) ||
     isControlKind(action)

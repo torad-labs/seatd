@@ -68,6 +68,8 @@ function checkKeyedScope(entry: Extract<ScopeSpec, { kind: "keyed" }>, events: R
     throw new Error(`${entry.id}: invalid keyed scope`);
   }
   for (const event of entry.events) {
+    if (event === "program.started")
+      throw new Error(entry.id + ": startup cannot be redelivered by a keyed scope");
     if (!events.has(event)) {
       throw new Error(`${entry.id}: undeclared keyed scope event ${event}`);
     }

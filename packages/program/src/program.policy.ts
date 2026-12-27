@@ -1,3 +1,4 @@
+import { checkCompletion } from "./completion.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
@@ -259,6 +260,7 @@ function indexProgram(
   };
   const index = { source: canonical, interests, controllers, reducers };
   const actions = progress(index, spec, allScopes);
+  checkCompletion(index, spec, allScopes);
   const outcomesByAction = new Map<string, readonly string[]>(
     Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
   );

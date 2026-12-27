@@ -1,4 +1,5 @@
 import { extensionFor } from "./extension.policy.ts";
+import { checkProviders } from "./provider-contract.policy.ts";
 import { checkDelegation } from "./objective.policy.ts";
 import {
   type Capability,
@@ -45,6 +46,7 @@ function serialize(details: ProgramData, extras: PlanExtras, original: CheckObje
     }
     objective = { ...objective, extension: extensionFor(objective, original) };
   }
+  checkProviders(objective);
   return {
     version: PROGRAM_VERSION,
     ...details,

@@ -1,3 +1,4 @@
+import { worklist } from "./batch.policy.ts";
 import { maximum, name, record } from "./program-checks.policy.ts";
 import type { Contract, Shape } from "./program-data.types.ts";
 import { sameShape } from "./schema-match.policy.ts";
@@ -35,6 +36,30 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
     proofs.add(event);
   }
   record(effects);
+  if (spec.members !== undefined) worklist(spec.members);
+  if (spec.requiredReceipts !== undefined) {
+    if (
+      !Array.isArray(spec.requiredReceipts) ||
+      !spec.requiredReceipts.length ||
+      spec.requiredReceipts.length > maximum
+    )
+      throw new Error("Expected bounded required receipts");
+    const seen = new Set<string>();
+    for (const receipt of spec.requiredReceipts) {
+      record(receipt);
+      const { action, outcome } = receipt;
+      name(action);
+      name(outcome);
+      const key = JSON.stringify([action, outcome]);
+      if (
+        Object.keys(receipt).length !== 2 ||
+        seen.has(key) ||
+        !Object.hasOwn(effects[action]?.outcomes ?? {}, outcome)
+      )
+        throw new Error(action + ": duplicate or undeclared mandatory receipt " + outcome);
+      seen.add(key);
+    }
+  }
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
     throw new Error("Expected finite request budget");
   }
