@@ -32,7 +32,7 @@ function accept(
   const current = journal.read(run);
   if (current.cut.phase === "sent" && current.cut.request?.operation === receipt.request.operation) {
     journal.commit(run, current.revision, { input: { kind: "receipt", receipt }, at });
-  } else if (current.cut.phase !== "closed" && current.cut.keyedScopes) {
+  } else {
     journal.commit(run, current.revision, {
       input: { kind: "lateReceipt", receipt, dispatch: revision },
       at,
@@ -44,7 +44,7 @@ function accept(
 async function progress(
   journal: Journal,
   run: string,
-  { checker, now }: { checker: Checker; now(): number },
+  { checker, now, evidence = journal }: { checker: Checker; now(): number; evidence?: Journal },
 ): Promise<void> {
   const { revision, cut } = journal.read(run);
   if (cut.phase === "closed") {
@@ -82,13 +82,13 @@ async function progress(
   if (cut.phase === "sent") {
     const receipt = await checker.lookup(request);
     if (receipt) {
-      accept(journal, run, { revision, receipt, at: now() });
+      accept(evidence, run, { revision: cut.cause, receipt, at: now() });
     } else {
       journal.commit(run, revision, { input: { kind: "unknown" }, at: now() });
     }
     return;
   }
-  return send(journal, run, { at, binding, request, revision, checker, now });
+  return send(journal, run, { at, binding, request, revision, checker, now, evidence });
 }
 async function send(
   journal: Journal,
@@ -100,7 +100,8 @@ async function send(
     revision,
     checker,
     now,
-  }: { at: number; binding: Binding; request: Request; revision: number; checker: Checker; now(): number },
+    evidence,
+  }: { at: number; binding: Binding; request: Request; revision: number; checker: Checker; now(): number; evidence: Journal },
 ): Promise<void> {
   let claimTime = at;
   if (checker.beforeClaim) {
@@ -117,7 +118,7 @@ async function send(
   }
   const receipt = await checker.send(request);
   if (receipt) {
-    accept(journal, run, { revision: revision + 1, receipt, at: now() });
+    accept(evidence, run, { revision: revision + 1, receipt, at: now() });
   }
 }
 

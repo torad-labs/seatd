@@ -1,4 +1,4 @@
-import { isAcceptedOutcome } from "./finalizer-claim.policy.ts";
+import { claim, isAcceptedOutcome } from "./finalizer-claim.policy.ts";
 import type { Binding, Journal, Receipt } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
@@ -33,7 +33,17 @@ async function applyFinalizer(
     }
     return { revision, receipt: await checker.lookup(top.request) };
   }
-  const claimed = journal.commit(run, revision, {
+  // Preflight the exact frozen request before recording an irreversible send claim.
+  const candidate = claim(journal.admission(run), top, binding);
+  if (checker.beforeClaim) {
+    await checker.beforeClaim(candidate);
+  }
+  const current = journal.read(run);
+  const pending = current.cut.finalizers?.findLast((entry) => entry.status === "draining");
+  if (!pending || !Bun.deepEquals(pending, top)) {
+    throw new Error(`Finalizer ${top.id} changed during preflight`);
+  }
+  const claimed = journal.commit(run, current.revision, {
     input: { kind: "claimFinalizer", id: top.id, binding },
     at: Date.now(),
   });
@@ -41,8 +51,7 @@ async function applyFinalizer(
   if (!request) {
     throw new Error(`Lost finalizer claim for ${top.id}`);
   }
-  await checker.beforeClaim?.(request);
-  return { revision: revision + 1, receipt: await checker.send(request) };
+  return { revision: current.revision + 1, receipt: await checker.send(request) };
 }
 
 function failed(top: FinalizerRecord, outcome: string): Error {
@@ -64,10 +73,18 @@ async function drainFinalizerStack(options: DrainOptions): Promise<void> {
   if (!receipt) {
     throw failed(top, "none");
   }
-  const result = journal.commit(run, application.revision, {
-    input: { kind: "drainFinalizer", id: top.id, receipt },
-    at: Date.now(),
-  });
+  const input = { kind: "drainFinalizer", id: top.id, receipt } as const;
+  const at = Date.now();
+  let result = journal.commit(run, application.revision, { input, at });
+  if (!result) {
+    // Capturing newer evidence can invalidate the business result during cleanup.
+    // Rebase the receipt only, never the mutation, and only onto its own open claim.
+    const current = journal.read(run);
+    const pending = current.cut.finalizers?.findLast((entry) => entry.status === "draining");
+    if (pending?.id === top.id && !pending.receipt && Bun.deepEquals(pending.request, receipt.request)) {
+      result = journal.commit(run, current.revision, { input, at });
+    }
+  }
   if (!result) {
     throw new Error(`Lost finalizer revision for ${top.id}`);
   }
