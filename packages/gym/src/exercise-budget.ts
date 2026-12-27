@@ -6,6 +6,8 @@ import type { CaptureClass, CaptureSpec } from "./gym.types.ts";
 import { isPositive } from "./roles.ts";
 
 interface Limits {
+  /** Total requests across all attempts, including reset and the independent grade. */
+  readonly requests?: number;
   readonly turns: number;
   readonly duration: string;
 }
@@ -59,15 +61,15 @@ function segments(
   graph: Flow,
   apply: string,
   grade: string,
-): { visit(event: string): Segment; needsLimit(): boolean } {
+): { visit(event: string): Segment; cycleCost(): number } {
   const active = new Map<string, number>();
-  let needsLimit = false;
+  let cycleCost = 0;
   const known = new Map<string, Segment>();
   function visit(event: string, requests = 0): Segment {
     // A turn bounds apply, but not a request cycle inside the segment.
     const entry = active.get(event);
     if (entry !== undefined && requests > entry) {
-      needsLimit = true;
+      cycleCost = Math.max(cycleCost, requests - entry);
     }
     const prior = known.get(event);
     if (prior) {
@@ -94,51 +96,98 @@ function segments(
     known.set(event, result);
     return result;
   }
-  return { visit, needsLimit: (): boolean => needsLimit };
+  return { visit, cycleCost: (): number => cycleCost };
 }
 
 interface Allowance {
   readonly isInteractive: boolean;
   readonly participantWithGrade?: number | undefined;
 }
-function requestLimit(
-  config: Common,
-  rules: readonly (Rule | Reducer)[],
-  turns: number,
-  { isInteractive, participantWithGrade }: Allowance,
-): number {
-  const { services = [], builder, world, labels } = config;
-  const bindings = [world, ...services];
-  if (builder) {
-    bindings.push(builder);
-  }
-  if (!isInteractive) {
-    const names = new Set(
-      bindings.flatMap((binding) => Object.keys(binding.operations).map((key) => `${binding.id}.${key}`)),
-    );
-    return Math.max(1, requestSites(rules, names).size) * turns + 2;
-  }
+interface Demand {
+  readonly required: number;
+  readonly retry: number;
+}
+
+function episodeDemand(graph: Flow, world: Handle, grade: string, turns: number): Demand {
   const operations = new Map(Object.entries(world.operations));
   const reset = operations.get("reset");
   const apply = operations.get("apply");
   if (reset === undefined || apply === undefined) {
     throw new Error("Interactive world requires reset and apply");
   }
-  const graph = flow([...bindings, labels.examiner], rules);
-  const { visit, needsLimit } = segments(graph, `${world.id}.apply`, `${labels.examiner.id}.grade`);
+  const { visit, cycleCost } = segments(graph, `${world.id}.apply`, grade);
   const first = visit(outcome(reset).name);
-  const step = visit(outcome(apply).name);
+  const success = outcome(apply).name;
+  const step = visit(success);
   const initial = Math.max(0, first.beforeApply);
   const repeat = Math.max(0, step.beforeApply);
-  const summary = Math.max(0, step.beforeGrade);
-  const required = 1 + initial + turns + (turns - 1) * repeat + summary + 1;
-  if (!needsLimit()) {
-    return required;
+  let summary = Math.max(0, step.beforeGrade);
+  let retry = 0;
+  // Only the successful apply receipt advances the turn. A rejected
+  // attempt plus the path to its replacement is an independent cycle.
+  for (const event of Object.keys(apply.outcomes)) {
+    if (event !== success) {
+      const failure = visit(event);
+      retry = Math.max(retry, 1 + failure.beforeApply);
+      summary = Math.max(summary, failure.beforeGrade);
+    }
   }
-  if (participantWithGrade === undefined || !isPositive(participantWithGrade)) {
-    throw new Error("Auxiliary request loops require an explicit participant limit");
+  const full = 1 + initial + turns + (turns - 1) * repeat + summary + 1;
+  const early = Object.keys(reset.outcomes).map((event) => 1 + visit(event).beforeGrade + 1);
+  return { required: Math.max(full, ...early), retry: Math.max(retry, cycleCost()) };
+}
+
+function requestDemand(
+  config: Common,
+  rules: readonly (Rule | Reducer)[],
+  turns: number,
+  isInteractive: boolean,
+): Demand {
+  const { services = [], builder, world, labels } = config;
+  const bindings = [world, ...services];
+  if (builder) {
+    bindings.push(builder);
   }
-  return Math.max(required, participantWithGrade);
+  if (isInteractive) {
+    const graph = flow([...bindings, labels.examiner], rules);
+    return episodeDemand(graph, world, `${labels.examiner.id}.grade`, turns);
+  }
+  const names = new Set(
+    bindings.flatMap((binding) => Object.keys(binding.operations).map((key) => `${binding.id}.${key}`)),
+  );
+  return { required: Math.max(1, requestSites(rules, names).size) * turns + 2, retry: 0 };
+}
+
+function requestLimit(demand: Demand, requests: number | undefined, allowance: Allowance): number {
+  const { required, retry } = demand;
+  const { participantWithGrade } = allowance;
+  if (requests !== undefined && (!isPositive(requests) || requests > MAX_REQUESTS)) {
+    throw new Error(`Expected limits.requests between 1 and ${MAX_REQUESTS}`);
+  }
+  if (retry > 0 && requests === undefined && participantWithGrade === undefined) {
+    throw new Error("Request loops require limits.requests or an explicit participant limit");
+  }
+  const minimum = required + retry;
+  // The participant limit has already been extended by one for the host
+  // grade. Intersect it with the total ceiling, not the no-retry estimate.
+  let limit = requests ?? required;
+  if (participantWithGrade !== undefined) {
+    if (!isPositive(participantWithGrade)) {
+      throw new Error("Expected a positive participant limit including the grade");
+    }
+    if (retry > 0 && requests === undefined) {
+      limit = participantWithGrade;
+    } else {
+      limit = Math.min(limit, participantWithGrade);
+    }
+  }
+  if ((allowance.isInteractive || requests !== undefined) && limit < minimum) {
+    throw new Error(`Request limit cannot complete ${minimum} episode requests including grade`);
+  }
+  if (limit > MAX_REQUESTS) {
+    throw new Error(`Episode needs ${limit} requests including reset and grade; maximum is ${MAX_REQUESTS}`);
+  }
+  return limit;
 }
 
 function budget(
@@ -152,14 +201,11 @@ function budget(
   if (!(isPositive(timeoutMs) && isPositive(limits.turns))) {
     throw new Error("Expected positive turn and duration bounds");
   }
-  let limit = limits.turns + 2;
+  let demand = { required: limits.turns + 2, retry: 0 };
   if (config) {
-    limit = requestLimit(config, rules, limits.turns, allowance);
+    demand = requestDemand(config, rules, limits.turns, allowance.isInteractive);
   }
-  if (limit > MAX_REQUESTS) {
-    throw new Error(`Episode needs ${limit} requests including reset and grade; maximum is ${MAX_REQUESTS}`);
-  }
-  return { timeoutMs, limit };
+  return { timeoutMs, limit: requestLimit(demand, limits.requests, allowance) };
 }
 
 export type { Budget, Common, Limits };

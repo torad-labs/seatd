@@ -252,14 +252,6 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
       isInteractive: config.mode === "interactive",
       participantWithGrade: metadata.limit,
     });
-  if (
-    config.mode === "interactive" &&
-    bounds &&
-    metadata.limit !== undefined &&
-    metadata.limit < bounds.limit
-  ) {
-    throw new Error(`Participant limit cannot complete ${bounds.limit} episode requests including grade`);
-  }
   return {
     ...trial,
     ...metadata,
@@ -267,7 +259,7 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
     caps,
     initial: { ...scoped.initial, ...controls.initial },
     ...(bounds && {
-      limit: Math.min(metadata.limit ?? bounds.limit, bounds.limit),
+      limit: bounds.limit,
       timeoutMs: Math.min(metadata.timeoutMs ?? bounds.timeoutMs, bounds.timeoutMs),
     }),
     rules,
