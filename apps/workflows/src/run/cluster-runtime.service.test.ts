@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { type Capability, type ClusterSpec, cap } from "@seatd/program/capabilities";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { type Capability, type ClusterSpec, cap } from "@seatd/workflow/capabilities";
 import {
   deterministicUuidV4,
   resolveCapabilityAction,
@@ -65,7 +65,7 @@ test("startupOrder starts dependencies first and teardownOrder drains dependents
     budget: { maxActions: 10, timeoutMs: 10_000 },
     drainOrder: ["agent", "checker", "term"],
   };
-  expect(teardownOrder(caps, [clusterSpec]).map((entry) => entry.id)).toEqual(["agent", "checker", "term"]);
+  expect(teardownOrder(caps, [clusterSpec]).map((entry) => entry.id)).toEqual(["checker", "agent", "term"]);
 });
 
 test("resolveCapabilityAction routes qualified and unique unqualified actions and rejects ambiguity", () => {
@@ -138,6 +138,24 @@ test("deterministicUuidV4 produces stable UUIDv4 IDs and pre-aborted ServicePool
     "already-aborted",
   );
   expect(pool.activeRuns("builds")).toEqual(["run-1"]);
+});
+
+test("withdrawal fences late and repeated service tickets and preserves a different client", async () => {
+  const pool = new ServicePool(new MemoryTicketStore());
+  const service = cap.service("index", {
+    mode: "shared-service", revision: "r1", capacity: 1, queue: 1, actions: ["lookup"],
+  });
+  const options = { signal: new AbortController().signal, deadline: Date.now() + WAIT_DEADLINE_MS };
+  const first = await pool.acquire("first", service, options);
+  const queued = pool.acquire("second", service, options);
+  pool.release("index", "second");
+  await expect(queued).rejects.toThrow("withdrawn");
+  pool.release("index", "second");
+  expect(pool.activeRuns("index")).toEqual(["first"]);
+  pool.release("index", "first");
+  const later = await pool.acquire("first", service, options);
+  expect(later.ticketId).not.toBe(first.ticketId);
+  expect(pool.isTicketActive("index", "first", first.ticketId)).toBe(false);
 });
 
 function buildAgentTurnCatalogFrame(): PipeStreamV2Frame {

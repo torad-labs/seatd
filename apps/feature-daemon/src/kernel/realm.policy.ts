@@ -6,7 +6,7 @@ function isSeatVisibleToRealm(realm: CallerRealm | undefined, seat: string): boo
     return true;
   }
   return (
-    seat === realm.seat ||
+    (!realm.explicitOnly && seat === realm.seat) ||
     realm.ownedChildren.includes(seat) ||
     realm.grants.some((grant) => grant.target === seat)
   );
@@ -99,14 +99,13 @@ function intersectGrants(
 ): readonly RealmTargetGrant[] {
   const result: RealmTargetGrant[] = [];
   for (const left of first) {
-    const right = second.find(
-      (candidate) =>
-        candidate.target === left.target &&
-        (left.partition === undefined ||
-          candidate.partition === undefined ||
-          left.partition === candidate.partition),
-    );
-    if (right !== undefined) {
+    for (const right of second) {
+      if (
+        right.target !== left.target ||
+        (left.partition !== undefined && right.partition !== undefined && left.partition !== right.partition)
+      ) {
+        continue;
+      }
       const mode = intersectMode(left.mode, right.mode);
       const partition = left.partition ?? right.partition;
       result.push({
@@ -130,6 +129,7 @@ function intersectScoped(tokenRealm: ScopedRealm, peerRealm: ScopedRealm): Scope
   return {
     kind: "scoped",
     realmId: peerRealm.realmId,
+    ...((tokenRealm.explicitOnly || peerRealm.explicitOnly) && { explicitOnly: true }),
     seat,
     revision: Math.max(tokenRealm.revision, peerRealm.revision),
     ...(workspaceDir !== undefined && { workspaceDir }),

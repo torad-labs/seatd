@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { intersectRealms } from "#kernel/realm.policy.ts";
 import type { ScopedRealm } from "#kernel/realm.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { authorize } from "./authorization.policy.ts";
@@ -112,6 +113,39 @@ describe("K2 observe and shared-service binding modes", () => {
       realmRefusal: { requiredMode: "exclusive", target: "service-seat" },
     });
   });
+});
+
+test("a managed identity carries no implicit self control or host authority", () => {
+  const realm: ScopedRealm = { ...BASE_REALM, explicitOnly: true, ownedChildren: [] };
+  const principal = { kind: "seat", seat: seat(realm.seat) } as const;
+  expect(authorize({ realm, principal, verb: "kill", access: EXCLUSIVE_SELF, target: principal.seat }))
+    .toMatchObject({ kind: "denied", realmRefusal: { requiredMode: "exclusive" } });
+  expect(authorize({ realm, principal, verb: "readScreen", access: OBSERVE, target: seat("observer-seat") }).kind)
+    .toBe("allowed");
+  expect(authorize({ realm, principal, verb: "shutdown", access: HOST_ONLY, target: undefined }))
+    .toMatchObject({ kind: "denied", realmRefusal: { requiredMode: "host" } });
+});
+
+test("a delegated peer retains only partitions common to both credentials, regardless of order", () => {
+  const peer: ScopedRealm = {
+    ...BASE_REALM,
+    grants: [
+      { target: "index", mode: "partitioned", partition: "one" },
+      { target: "index", mode: "partitioned", partition: "two" },
+    ],
+  };
+  const realm = intersectRealms({ ...BASE_REALM, grants: [{ target: "index", mode: "exclusive" }] }, peer);
+  if (realm.kind !== "scoped") {
+    throw new Error("Delegated scope was lost");
+  }
+  const check = { realm, verb: "write", access: PARTITIONED, target: "index" };
+  expect(authorizeScopedRealm({ ...check, partition: "two" }).kind).toBe("allowed");
+  expect(authorizeScopedRealm({ ...check, partition: "one" }).kind).toBe("allowed");
+  expect(authorizeScopedRealm({ ...check, partition: "three" })).toMatchObject({
+    kind: "denied",
+    realmRefusal: { target: "index", howToGrant: expect.stringContaining("parent port") },
+  });
+  expect(authorizeScopedRealm({ ...check, access: EXCLUSIVE, partition: "two" }).kind).toBe("denied");
 });
 
 describe("K2 partitioned, exclusive, and admin modes", () => {

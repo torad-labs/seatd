@@ -5,7 +5,7 @@ import type {
   MonitorRuntimeState,
   ReactionPlan,
   Ticket,
-} from "@seatd/workflow/reactions";
+} from "@seatd/program/reactions";
 import type { Frontier, Observation } from "./evidence.policy.ts";
 
 interface Binding {
@@ -142,6 +142,7 @@ interface Proof {
 }
 
 interface Cut {
+  readonly mode?: "attended" | "service" | "autonomous";
   readonly choice?: Menu;
   readonly selection?: Selection;
   readonly actor?: string;

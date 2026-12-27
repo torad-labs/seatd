@@ -14,7 +14,9 @@ function realmOfBinding(binding: LauncherBinding): ScopedRealm {
   return {
     kind: "scoped",
     realmId,
+    // Managed endpoints receive only explicit grants, not implicit control of their launcher.
     seat: binding.seat,
+    ...(binding.managedSource !== undefined && { explicitOnly: true }),
     revision: realmRef?.revision ?? 1,
     ...(policy?.workspaceDir !== undefined && { workspaceDir: policy.workspaceDir }),
     ownedChildren: policy?.ownedChildren ?? [],

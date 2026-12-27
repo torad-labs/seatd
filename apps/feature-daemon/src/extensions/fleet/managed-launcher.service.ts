@@ -46,6 +46,9 @@ function registerScoped(
   io.launchers.put({
     seat,
     managedSource: record.source,
+    ...(record.request.realmPolicy?.grants.length && {
+      realmPolicy: { grants: record.request.realmPolicy.grants },
+    }),
     lineage: {
       launch: ids.uuid(),
       realm: { run: ids.uuid(), id: ids.uuid(), revision: 1 },

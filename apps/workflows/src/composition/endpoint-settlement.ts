@@ -66,7 +66,7 @@ function scheduleDeadline(
     clearTimeout(prior);
     ctx.timers.delete(run);
   }
-  if (delay <= 0) {
+  if (delay <= 0 || effective === Number.MAX_SAFE_INTEGER) {
     return;
   }
   const timer = setTimeout(
@@ -99,7 +99,7 @@ function currentRow(ctx: SettlementContext, run: string): Lifetime {
 async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number): Promise<void> {
   const { run } = row;
   const latest = currentRow(ctx, run);
-  if (!isReadyToRetire(ctx.journal, deadline, latest)) {
+  if ((latest.live || latest.fault === undefined) && !isReadyToRetire(ctx.journal, deadline, latest)) {
     return;
   }
   if (
@@ -144,7 +144,6 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
 function startLeaseRenewals(
   ctx: SettlementContext,
   runId: string,
-  deadline: number,
   signal: AbortSignal,
 ): ReturnType<typeof setInterval> {
   return setInterval(() => {
@@ -152,9 +151,14 @@ function startLeaseRenewals(
       return;
     }
     const latest = ctx.rows.read(runId);
-    for (const lease of Object.values(latest?.leaseBindings ?? {})) {
+    if (!latest || latest.settled || latest.cancelled) {
+      return;
+    }
+    const due = latest.live ? ctx.journal.read(runId).cut.deadline : latest.started + latest.plan.objective.timeoutMs;
+    const deadline = Math.min(due, Date.now() + LEASE_RENEW_INTERVAL_MS);
+    for (const lease of Object.values(latest.leaseBindings ?? {})) {
       void verifyAndRenewLease(ctx.root, lease, {
-        ttlMs: Math.max(MIN_LEASE_TTL_MS, deadline - Date.now()),
+        ttlMs: Math.max(MIN_LEASE_TTL_MS, due - Date.now()),
         limit: { deadline, signal },
       }).catch((error: unknown) => {
         if (!signal.aborted) {

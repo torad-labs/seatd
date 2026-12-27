@@ -1,6 +1,8 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { requireBoundServices } from "../control/workflow-frames.policy.ts";
+import { checkMemberGrants } from "../run/attachment-realm.policy.ts";
 import type { Command } from "./programs.ts";
 
 interface Context {
@@ -15,6 +17,8 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
   if (!(plan && hasCapabilities) || subject === undefined) {
     throw new Error("Expected managed endpoint");
   }
+  checkMemberGrants(plan);
+  requireBoundServices(plan);
   if (existing) {
     if (
       existing.subject !== subject ||
