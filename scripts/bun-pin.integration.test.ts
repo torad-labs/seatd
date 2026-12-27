@@ -85,7 +85,7 @@ const REPOSITORY = Bun.fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT_SOURCES = [
   "scripts/*.ts",
   "scripts/lint-scope/*.ts",
-  "apps/{cli,pipe,web,workflows}/package.json",
+  "apps/{cli,pipe,web,programs}/package.json",
   "packages/screen-engine/src/rio-screen*.ts",
   "packages/protocol/src/seatd-variables.ts",
 ];
