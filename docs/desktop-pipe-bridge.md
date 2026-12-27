@@ -27,6 +27,10 @@ A Stop of a child seat pressed while seatd is away is held, and sent once the la
 (`pipe-child-seats-stop.service.ts`): it names one episode, so it can reach no other seat. It is answered as failed
 only when the launcher ends or seatd refuses the seat for good.
 
+When `agy` marks a reply's content as shortened, the Desktop watcher reads the full reply for that conversation
+and step from `transcript_full.jsonl` before comparing it with the live stream. If the full record does not arrive
+in time, the stream supplies the text. The preview with a missing middle never becomes a separate answer.
+
 The `agy` translator takes news from the driver of one connection, never by the most recent prompt.
 What it says beside an answer goes in informational frames and is never a Desktop control request. Model and effort readback reports the session's
 applied values, not host configuration files.

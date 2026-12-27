@@ -72,7 +72,8 @@ interface WakeupState {
   idleTimer: (() => void) | undefined;
   /** Cancels the settle wait after `agy`'s reply, at whose end the person's turn ends. */
   replySettleTimer: (() => void) | undefined;
-  pendingReplyContent: string | undefined;
+  /** No pending reply when undefined. A null preview leaves all text to the driver. */
+  pendingReplyContent: string | null | undefined;
   pendingReplyDrawn: string;
   /** True while a pending reply's open message was kept unclosed for the settle wait, so continuation flushes it. */
   isPendingReplyUnflushed: boolean;

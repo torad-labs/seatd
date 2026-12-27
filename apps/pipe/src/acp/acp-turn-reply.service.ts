@@ -90,7 +90,9 @@ function settlePendingReply(state: WakeupState): void {
     return;
   }
   clearReplySettleTimer(state);
-  drawReplyTail(state, live, content, drawn);
+  if (content !== null) {
+    drawReplyTail(state, live, content, drawn);
+  }
   endTurnAtSettledReply(state.session);
 }
 
@@ -109,6 +111,11 @@ function scheduleReplySettle(state: WakeupState, _live: LiveSession): void {
  * announcement or an answer that lags it would otherwise be drawn as a call the turn left running.
  */
 function isReplyDueNow(state: WakeupState): boolean {
+  // Every driver chunk rechecks this condition. A background call alone cannot make the first chunk
+  // of a stream-only reply its last. A waiting person can still end the turn immediately.
+  if (state.pendingReplyContent === null && !state.isMessageWaiting) {
+    return false;
+  }
   if (isReplyTheTurnsEnd(state.session)) {
     return true;
   }
@@ -177,6 +184,10 @@ function handleHostMessage(state: WakeupState, line: JsonRecord): void {
 function handlePendingTextChunk(state: WakeupState, text: string): void {
   const content = state.pendingReplyContent;
   if (content === undefined) {
+    return;
+  }
+  if (content === null) {
+    state.isPendingReplyUnflushed = true;
     return;
   }
   const wasMissingTail = replyTailOf(state.pendingReplyDrawn, content).length > 0;
@@ -275,6 +286,14 @@ function flushUserTurnPlannerStep(
     return;
   }
   cancelPendingReply(state);
+  if (step.isTruncated === true) {
+    // Even after waiting for the full file we only have a preview. Let the driver supply the words during
+    // the normal settle window. No preview can finish a reply or count as text the driver owes us.
+    state.pendingReplyContent = null;
+    state.isPendingReplyUnflushed = state.hasUserTurnTextOutput;
+    finishPendingReplyIfReady(state);
+    return;
+  }
   // The turn's text is this reply's until the driver says more, which then begins the text no step records yet.
   state.turnStepText = step.content;
   state.session.interaction.replyStep(live.connection, step.content);

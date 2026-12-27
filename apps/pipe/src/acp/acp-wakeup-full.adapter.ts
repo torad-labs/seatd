@@ -4,7 +4,7 @@ import { wholeStepFromTail } from "./acp-transcript-full.policy.ts";
 import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
 
 /*
- * Resolves a truncated `agy` transcript step (`checkpoint`, `user_input`, or chat-question `tool_result`) against
+ * Resolves a truncated `agy` transcript step (reply, checkpoint, input or chat answer) against
  * `transcript_full.jsonl`. Because `agy` appends `transcript.jsonl` right before flushing `transcript_full.jsonl`, a
  * directory watch waking on `transcript.jsonl` can look before the full line lands; bounded backoff waits briefly for
  * that flush before falling back to the truncated step.
@@ -28,6 +28,9 @@ interface FullStepReader {
 function isCutStep(step: WakeupTranscriptStep): boolean {
   if (step.stepIndex === undefined) {
     return false;
+  }
+  if (step.kind === "planner") {
+    return step.isTruncated === true && step.isDiscarded !== true;
   }
   if (step.kind === "checkpoint" || step.kind === "user_input") {
     return step.isTruncated === true;
