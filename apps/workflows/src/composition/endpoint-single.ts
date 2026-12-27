@@ -12,14 +12,15 @@ import {
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
-import type { Cut, Journal, Receipt, Request } from "../run/reactions.policy.ts";
+import type { Binding, Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
-import type { FinalizerRecord } from "../run/reactions.types.ts";
 import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
+import type { ContinueRun } from "./endpoint-host.types.ts";
 
 const SEAT_LENGTH = 16;
 
 interface SingleDriveContext {
+  readonly continuation?: Promise<ContinueRun>;
   readonly root: string;
   readonly rows: Endpoints;
   readonly journal: ReturnType<typeof reactions>;
@@ -72,26 +73,24 @@ async function drainSingleFinalizers(
   row: Lifetime,
   options: { readonly live: Live; readonly signal: AbortSignal },
 ): Promise<void> {
-  const { plan } = row;
-  if (!plan.endpoint) {
+  const { endpoint } = row.plan;
+  if (!(endpoint && ctx.journal.read(row.run).cut.finalizers?.some((entry) => entry.status === "draining"))) {
     return;
   }
   const { live, signal } = options;
   const cleanupSpec: Spec = {
     run: row.run,
     key: row.key,
-    endpoint: plan.endpoint,
-    deadline: Date.now() + plan.endpoint.cleanupMs,
+    endpoint,
+    deadline: Date.now() + endpoint.cleanupMs,
   };
   const journal = guardedJournal(ctx.journal, signal);
   const checker = await checkerForSingle(ctx, cleanupSpec, live, signal);
   await drainFinalizerStack({
     run: row.run,
-    subject: row.subject,
     journal,
-    binding: live.binding,
-    resolveAction: (entry: FinalizerRecord): string => entry.action,
-    send: (request: Request): Promise<Receipt | undefined> => checker.send(request),
+    checker,
+    bindingFor: (): Binding => live.binding,
   });
 }
 
@@ -108,7 +107,7 @@ async function syncSingleEpochAndFinalizers(
       ctx.rows.save({ ...existingRow, activeEpoch: fenced.epoch });
     }
   }
-  if ((cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
+  if (cut.phase !== "closed" && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
     const row = ctx.rows.read(run);
     if (row !== undefined) {
       await drainSingleFinalizers(ctx, row, options);
@@ -132,6 +131,18 @@ async function advanceSingle(
       ctx.scheduleWake?.(run, spec.deadline);
     }
     return;
+  }
+  if (cut.request?.attachment && (cut.phase === "committed" || cut.phase === "sent")) {
+    if (!ctx.continuation) {
+      throw new Error("Missing attachment controller");
+    }
+    const continuation = await ctx.continuation;
+    signal.throwIfAborted();
+    return continuation(cut.request).then(() => {
+      if (ctx.journal.read(run).cut.phase !== "sent") {
+        return advanceSingle(ctx, spec, live, signal);
+      }
+    });
   }
   if (spec.endpoint.confinement?.provider === "wasm-v1" && cut.phase === "sent" && cut.request) {
     const receipt = ctx.rows.broker.proof(spec.key, cut.request);
@@ -234,6 +245,7 @@ async function settleSingle(
       finalizerError = error;
     }
   }
+  options.signal.throwIfAborted();
   if (plan.endpoint.confinement) {
     revokeIsolateScope(key, ctx.rows.broker);
     ctx.rows.broker.revoke(key);
@@ -261,18 +273,12 @@ async function settleSingle(
 }
 
 function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boolean {
-  if (row.cancelled) {
+  if (row.cancelled || row.fault !== undefined) {
     return true;
   }
   if (row.live) {
     const { cut } = journal.read(row.run);
-    if (cut.phase === "closed") {
-      return true;
-    }
-    if (row.fault !== undefined && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
-      return true;
-    }
-    return false;
+    return cut.phase === "closed";
   }
   return Date.now() >= deadline;
 }

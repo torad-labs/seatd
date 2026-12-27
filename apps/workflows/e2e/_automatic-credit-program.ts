@@ -2,12 +2,51 @@ import { buildProgram } from "@seatd/program/compiler";
 
 import type { ProgramPlan } from "@seatd/program/reactions";
 
+import type { Rule } from "@seatd/signals";
+
+function patchChecks(): readonly Rule[] {
+  const isolated = { via: "operation.decision", role: "editor", policy: "isolated@1" } as const;
+  return [
+    {
+      on: "build.finished",
+      issuer: "workspace",
+      suite: "compile@1",
+      translate: Object.fromEntries([
+        ["OK", "pass"],
+        ["TYPE_ERROR", "fail"],
+      ]),
+      label: "build@1",
+      values: { pass: 1, fail: 0 },
+      credit: isolated,
+    },
+    {
+      on: "regression.checked",
+      issuer: "workspace",
+      suite: "repro@1",
+      translate: Object.fromEntries([["REPRODUCED", "regressed"]]),
+      label: "regression@1",
+      values: { regressed: -1 },
+      credit: isolated,
+    },
+    {
+      on: "comparison.checked",
+      issuer: "workspace",
+      suite: "pair@1",
+      translate: Object.fromEntries([["MATCH", "equivalent"]]),
+      label: "agreement@1",
+      values: { equivalent: 1 },
+      credit: { ...isolated, policy: "weighted@1", weights: { $contributor: 1, $subject: 3 } },
+    },
+  ];
+}
+
 const peer = Bun.fileURLToPath(new URL("./_automatic-credit-peer.ts", import.meta.url));
 
-async function repair(home: string): Promise<ProgramPlan> {
+async function repair(home: string, enabled = true): Promise<ProgramPlan> {
   const path = `${home}/repair.ts`;
   const config = JSON.stringify({
     cmd: [process.execPath, peer, home],
+    ...(enabled && { signals: patchChecks() }),
     io: "jsonl",
     workspace: "shared",
     cwd: home,
@@ -19,7 +58,9 @@ import { cap, choose, on, port, program, reduce, stop } from "@seatd/program";
 
 const subject = { subject:"string" };
 const pair = { ...subject, contributor:"string" };
-const report = { ...subject, code:"string", suite:"string", split:"string" };
+const report = { ...subject, code:"string", suite:"string", split:"string",
+  proposed:"string",applied:"string",baselineClean:"boolean",completeContributors:"boolean",
+  unassisted:"boolean",servedCheckpoint:"string" };
 const Ready = port("candidate.ready", { baseline:"string", patch:"string" });
 const Built = port("build.finished", { ...report, next:"string", complete:"boolean", checked:"boolean" });
 const Regression = port("regression.checked", report);
@@ -39,15 +80,16 @@ const workspace = cap.program("workspace", { ...${config}, actions:{
 
 export default program({
   name:"repair", caps:[workspace], timeoutMs:60000, limit:12,
-  policy:{rule:"author",role:"editor",checkpoint:"draft-v1",mode:"rule",visible:["diagnostic"],limit:3},
+  policy:{rule:"author",role:"editor",checkpoint:"draft-v1",mode:"model",visible:["diagnostic"],limit:3},
   initial:{base:"", rejected:"", accepted:"", finalTree:"", diagnostic:""},
   rules:[
     on({when:"program.started",requests:[workspace.actions.open]},()=>workspace.actions.open({})),
     reduce(Ready,(_,candidate)=>({base:candidate.baseline})),
     on({id:"author",when:Ready,reads:["diagnostic"],chooses:[Proposal],requests:[workspace.actions.edit]},
-      candidate=>choose(Proposal,{context:["diagnostic"],defaultOption:"apply",options:{
-        apply:workspace.actions.edit({subject:candidate.baseline,patch:candidate.patch}),
-        replace:workspace.actions.edit({subject:candidate.baseline,patch:"zero"}),
+      candidate=>choose(Proposal,{context:["diagnostic"],options:{
+        text:workspace.actions.edit({subject:candidate.baseline,patch:"text"}),
+        empty:workspace.actions.edit({subject:candidate.baseline,patch:"empty"}),
+        zero:workspace.actions.edit({subject:candidate.baseline,patch:"zero"}),
       }})),
     reduce(Built,(state,result)=>({
       diagnostic:result.code,

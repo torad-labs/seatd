@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { PROGRAM_PREFACE } from "@seatd/protocol/limits";
 import { connectWorkflows } from "./workflow-client.service.ts";
 import type { WorkflowJsonObject } from "./workflow-client.types.ts";
 import { WorkflowClientError } from "./workflow-exchange.adapter.ts";
@@ -45,6 +46,7 @@ function writeAll(socket: Bun.Socket, bytes: Uint8Array): void {
 function startFakeWorkflowServer(responder: ServerResponder): FakeWorkflowServer {
   const socketPath = `/tmp/seatd-wf-client-${crypto.randomUUID().slice(0, ID_SLICE)}.sock`;
   const requests: WorkflowJsonObject[] = [];
+  const selected = new WeakSet<Bun.Socket>();
   const readers = new Map<Bun.Socket, WorkflowMessageReader>();
   const server = Bun.listen({
     unix: socketPath,
@@ -54,7 +56,16 @@ function startFakeWorkflowServer(responder: ServerResponder): FakeWorkflowServer
       },
       data(socket: Bun.Socket, bytes: Uint8Array): void {
         const reader = readers.get(socket);
-        const message = reader?.read(bytes);
+        let chunk = bytes;
+        if (!selected.has(socket)) {
+          if (bytes[0] !== PROGRAM_PREFACE) {
+            socket.terminate();
+            return;
+          }
+          selected.add(socket);
+          chunk = bytes.subarray(1);
+        }
+        const message = reader?.read(chunk);
         if (!isRecord(message)) {
           return;
         }

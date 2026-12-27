@@ -1,3 +1,4 @@
+import { checkCompletion } from "./completion.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
@@ -15,13 +16,14 @@ import type {
 import {
   checkChoiceContext,
   checkReads,
-  destinations,
   maximum,
   name,
   possibleFromIntent,
   record,
   validatePatch,
 } from "./program-checks.policy.ts";
+import { acknowledgement, destinations } from "./proof-events.policy.ts";
+import { compareKey } from "./schema-v2.policy.ts";
 import {
   checkEmitAcyclicity,
   collectActions,
@@ -65,16 +67,15 @@ function enqueueDestinations(
   spec: Contract,
   options: { readonly depth: number; readonly queue: { event: string; depth: number }[] },
 ): void {
-  if (options.depth >= spec.limit) {
-    return;
-  }
   for (const next of destinations(exits, spec)) {
     const isMicrostep = exits.some((exit) => exit.kind === "emit" && exit.port === next);
-    let nextDepth = options.depth + 1;
-    if (isMicrostep) {
-      nextDepth = options.depth;
+    if (isMicrostep || options.depth < spec.limit) {
+      let nextDepth = options.depth + 1;
+      if (isMicrostep) {
+        nextDepth = options.depth;
+      }
+      options.queue.push({ event: next, depth: nextDepth });
     }
-    options.queue.push({ event: next, depth: nextDepth });
   }
 }
 
@@ -85,26 +86,32 @@ function progress(
 ): ReadonlySet<string> {
   const actions = new Set<string>();
   const queue = seedQueue(scopes);
-  const reached = new Set<string>();
-  let hasSuccess = false;
+  const reached = new Map<string, number>();
+  const pendingProofs = new Set([spec.proof, ...(spec.proofAlternatives ?? [])]);
   for (const { event, depth } of queue) {
-    if (!reached.has(event)) {
-      reached.add(event);
+    if (depth < (reached.get(event) ?? Number.POSITIVE_INFINITY)) {
+      reached.set(event, depth);
       const rule = index.controllers[event];
       if (!rule) {
         throw new Error(`Missing resolution for ${event}`);
       }
       const exits = possibleFromIntent(rule.intent, index.reducers[event], rule.id);
       collectActions(exits, actions);
-      hasSuccess ||= exits.some(
-        (exit) =>
-          exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
-      );
+      if (
+        exits.some(
+          (exit) =>
+            exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
+        )
+      ) {
+        pendingProofs.delete(event);
+      }
       enqueueDestinations(exits, spec, { depth, queue });
     }
   }
-  if (!hasSuccess) {
-    throw new Error(`${index.source.name} → program.started: proof unreachable within budget`);
+  if (pendingProofs.size > 0) {
+    throw new Error(
+      `${index.source.name} → program.started: proof unreachable within budget: ${[...pendingProofs].join(", ")}`,
+    );
   }
   for (const event of Object.keys(index.controllers)) {
     if (!reached.has(event)) {
@@ -119,6 +126,10 @@ function addExitProduced(
   outcomesByAction: ReadonlyMap<string, readonly string[]>,
   produced: Set<string>,
 ): void {
+  if (exit.kind === "request" && exit.reply) {
+    produced.add(exit.reply.wake.port);
+    addExitProduced(exit.reply.wake.onExpire, outcomesByAction, produced);
+  }
   if (exit.kind === "emit" || exit.kind === "awakeable") {
     produced.add(exit.port);
   } else if (exit.kind === "attach") {
@@ -150,6 +161,30 @@ function collectProducedEvents(
   return produced;
 }
 
+function replyEvents(
+  source: Source,
+  spec: Contract,
+  tables: { controls: ReadonlyMap<string, Controller>; patches: ReadonlyMap<string, Reducer> },
+): Set<string> {
+  const { controls, patches } = tables;
+  const acknowledgements = new Set<string>();
+  for (const rule of controls.values()) {
+    for (const exit of possibleFromIntent(rule.intent, patches.get(rule.when), rule.id)) {
+      if (exit.kind === "request" && exit.reply) {
+        const expected = acknowledgement(source, spec, exit);
+        if (exit.reply.accepted !== expected) {
+          throw new Error(`${rule.id}: changed acknowledgement outcome`);
+        }
+        if (!rule.wakes?.includes(exit.reply.wake.port)) {
+          throw new Error(`${rule.id}: undeclared reply port`);
+        }
+        acknowledgements.add(exit.reply.accepted);
+      }
+    }
+  }
+  return acknowledgements;
+}
+
 function buildTables(
   source: Source,
   spec: Contract,
@@ -162,10 +197,14 @@ function buildTables(
   const ids = new Set<string>();
   const controls = bind(source.rules, ids, { events });
   const patches = bind(source.reducers, ids, { events });
+  const acknowledgements = replyEvents(source, spec, { controls, patches });
   const controllers: Record<string, Controller> = {};
   const interests: Record<string, string> = {};
   const reducers: Record<string, Reducer> = {};
-  for (const event of [...events.keys()].toSorted()) {
+  const resolved = [...events.keys()].filter(
+    (event) => controls.has(event) || !acknowledgements.has(event) || patches.has(event),
+  );
+  for (const event of resolved.toSorted(compareKey)) {
     const rule = controls.get(event);
     const fields = events.get(event);
     if (!(rule && fields)) {
@@ -236,6 +275,7 @@ function indexProgram(
   };
   const index = { source: canonical, interests, controllers, reducers };
   const actions = progress(index, spec, allScopes);
+  checkCompletion(index, spec, allScopes);
   const outcomesByAction = new Map<string, readonly string[]>(
     Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
   );

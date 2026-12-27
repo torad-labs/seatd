@@ -5,11 +5,12 @@ import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-
 import { clusterChecker } from "./cluster-runtime.service.ts";
 import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
 import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
-import type { Cut, Journal, Receipt, Request } from "./reactions.policy.ts";
+import type { Binding, Cut, Journal } from "./reactions.policy.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
 import { pollDaemonStreamBatch } from "./stream-observer.adapter.ts";
 import { retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
@@ -54,20 +55,20 @@ async function drainClusterFinalizers(
   const checker = clusterChecker(ctx, row, primary, { deadlineOverride: cleanupDeadline });
   await drainFinalizerStack({
     run: row.run,
-    subject: row.subject,
     journal,
-    binding: primary.binding,
-    resolveAction(entry: FinalizerRecord): string {
-      let actionName = entry.action;
-      if (entry.cap !== undefined && !entry.action.startsWith(`${entry.cap}.`)) {
-        actionName = `${entry.cap}.${entry.action}`;
-      }
-      if (resolveCapabilityAction(row.plan.caps ?? [], actionName) === undefined) {
+    checker,
+    bindingFor(entry: FinalizerRecord): Binding {
+      const actionName = finalizerAction(entry);
+      const routed = resolveCapabilityAction(row.plan.caps ?? [], actionName);
+      if (!routed || routed.capability.kind === "daemon-stream") {
         throw new Error(`Finalizer ${entry.id} references unknown capability action ${actionName}`);
       }
-      return actionName;
+      const live = row.capLives?.[routed.capability.id];
+      if (!live) {
+        throw new Error(`Capability ${routed.capability.id} is not open`);
+      }
+      return live.binding;
     },
-    send: (request: Request): Promise<Receipt | undefined> => checker.send(request),
   });
 }
 
@@ -206,7 +207,7 @@ async function retireClusterCapabilities(
       return;
     }
     try {
-      await retireOneCapability(ctx, row, { cap, isClean: options.isClean });
+      await retireOneCapability(ctx, row, { cap, isClean: options.isClean && firstError === undefined });
     } catch (error) {
       firstError ??= error;
     }

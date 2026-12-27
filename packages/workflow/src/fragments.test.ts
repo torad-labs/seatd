@@ -39,8 +39,8 @@ function shipment(): Fragment[] {
 }
 
 test("wrapping scopes every private reference but preserves public wires and independent verification", () => {
-  const inner = compose("inner", shipment());
-  const source = compose("outer", [fragment("box", inner)]);
+  const inner = compose("inner", shipment(), { terminals: ["second"] });
+  const source = compose("outer", [fragment("box", inner)], { terminals: ["box"] });
   const plan = compileProgram(source, objective);
   expect(plan.initial).toEqual({ "box.first.file": "", "box.second.file": "", "box.second.ready": false });
   expect(plan.reducers?.inspected).toEqual({
@@ -64,7 +64,9 @@ test("wrapping scopes every private reference but preserves public wires and ind
 test("reordering declarations leaves the serialized source unchanged", () => {
   const reversed = { ...finish, initial: { ready: false, file: "" }, rules: finish.rules.toReversed() };
   const parts = [fragment("second", reversed), fragment("first", start)];
-  expect(JSON.stringify(compose("job", parts))).toBe(JSON.stringify(compose("job", shipment())));
+  expect(JSON.stringify(compose("job", parts, { terminals: ["second"] }))).toBe(
+    JSON.stringify(compose("job", shipment(), { terminals: ["second"] })),
+  );
 });
 
 test("two instances of a factory have isolated state even with the same local keys", () => {
@@ -105,7 +107,9 @@ test("fully qualified sibling state is neither a read nor a write grant", () => 
     { ...finish, reducers: [writer] },
   ]) {
     const parts = [fragment("first", start), fragment("second", changed)];
-    expect(() => compose("job", parts)).toThrow("undeclared local state first.file");
+    expect(() => compose("job", parts, { terminals: ["second"] })).toThrow(
+      "undeclared local state first.file",
+    );
   }
 });
 
@@ -118,12 +122,14 @@ test("shared endpoint action order is immaterial; distinct endpoints compose as 
   };
   const first = fragment("first", { ...start, endpoint });
   const second = fragment("second", { ...finish, endpoint: { ...endpoint, actions: ["inspect", "pack"] } });
-  const source = compose("job", [second, first]);
+  const source = compose("job", [second, first], { terminals: ["second"] });
   expect(compileProgram(source, { ...objective, endpoint }).endpoint?.actions).toEqual(["inspect", "pack"]);
   const secondEndpoint: Endpoint = {
     ...endpoint,
     template: { ...endpoint.template, id: "packer", argv: ["packer", "b", "a"] },
   };
-  const multi = compose("job", [first, fragment("second", { ...finish, endpoint: secondEndpoint })]);
+  const multi = compose("job", [first, fragment("second", { ...finish, endpoint: secondEndpoint })], {
+    terminals: ["second"],
+  });
   expect(multi.caps?.map((entry) => entry.id)).toEqual(["crate", "packer"]);
 });

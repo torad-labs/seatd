@@ -40,7 +40,7 @@ export function review(instance: string) {
 const PROJECT = `
 import { compose } from "@seatd/workflow/fragments";
 import { review } from "@example/review";
-export default compose("desk", [review("editor")]);`;
+export default compose("desk", [review("editor")], {terminals:["editor"]});`;
 const SPEC = "objective.json";
 const OBJECTIVE = JSON.stringify({
   action: "inspect",

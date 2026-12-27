@@ -37,9 +37,8 @@ interface Harness {
   readonly reported: Reported[];
 }
 
-function harness(): Harness {
+function harness(launcher = createMemoryTerminalLauncher()): Harness {
   const clock = createManualClock(STARTED_AT);
-  const launcher = createMemoryTerminalLauncher();
   const table = createTerminalTable({
     launcher,
     clock,
@@ -92,6 +91,17 @@ describe("output and exits", () => {
 });
 
 describe("release", () => {
+  test("a process surviving release remains a controller exclusion until exit", async () => {
+    const rig = harness(createMemoryTerminalLauncher({ isHangupIgnored: true }));
+    const { id, terminal } = await spawned(rig);
+    expect(rig.table.release(id).ok).toBe(true);
+    await nextTurn();
+    expect(rig.table.liveStarts().has(terminal.pid)).toBe(true);
+    terminal.exit(EXITED_ZERO);
+    await nextTurn();
+    expect(rig.table.liveStarts().size).toBe(0);
+  });
+
   test("releasing a live terminal suppresses its exit without losing the exit of its stopped neighbor", async () => {
     const rig = harness();
     const { id, terminal } = await spawned(rig);
@@ -101,6 +111,7 @@ describe("release", () => {
     await nextTurn();
     expect(rig.table.signal(id, "SIGTERM").ok).toBe(false);
     expect(terminal.signals).toEqual(["SIGINT"]);
+    expect([...rig.table.liveStarts().keys()]).toEqual([live.terminal.pid]);
     expect(rig.table.release(live.id).ok).toBe(true);
     const unheld = { ok: false, error: { reason: `no terminal ${live.id} is held` } } as const;
     expect(rig.table.write(live.id, new Uint8Array())).toEqual(unheld);

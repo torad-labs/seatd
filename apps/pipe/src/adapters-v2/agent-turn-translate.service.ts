@@ -29,6 +29,7 @@ interface ActiveTurn {
   readonly turnId: string;
   readonly expectedSchema?: JsonObject;
   readonly tools: Map<string, string>;
+  lastSteer?: { readonly action: string; readonly actor: string };
   cancelActionId: string | undefined;
   cancelReason: string | undefined;
   usage?: AgentTurnUsage;
@@ -275,6 +276,7 @@ class AgentTurnTranslator {
       outcome,
       generation: this.generation,
       ...this.provenance,
+      ...(activeTurn.lastSteer && { lastSteer: activeTurn.lastSteer }),
       ...(result !== undefined && { result }),
       ...(summary !== undefined && { summary }),
       ...(detail !== undefined && { detail }),

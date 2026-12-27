@@ -21,7 +21,7 @@ import { programArguments } from "./program-arguments.policy.ts";
 import { runRemoteIfRequested } from "./remote-ssh.adapter.ts";
 import type { ReportContext } from "./report.service.ts";
 import { reportUsage } from "./usage-report.service.ts";
-import { runWorkflowCli } from "./workflow-cli.adapter.ts";
+import { executableAt, runWorkflowCli } from "./workflow-cli.adapter.ts";
 
 /** What the command acts on, as its line named it: the seat, the group or the message, when it names one. */
 function subjectOf(command: ParsedCommand): string | undefined {
@@ -154,7 +154,7 @@ export async function runSeatdHere(input: {
   readonly argv: readonly string[];
   readonly environment: CliEnvironment;
 }): Promise<number> {
-  const argv = programArguments(input.argv, input.environment.cwd);
+  const argv = programArguments(input.argv, executableAt(input.environment.cwd));
   const family = await runFamily(argv, input.environment);
   if (family !== undefined) {
     return family;

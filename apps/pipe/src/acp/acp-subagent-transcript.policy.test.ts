@@ -45,13 +45,13 @@ test("extracts conversationId from updates/text and matches USER_INPUT or SYSTEM
   const systemHead = JSON.stringify({
     type: "SYSTEM_MESSAGE",
     content:
-      "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-22T21:07:07Z sender=parent-1 priority=MESSAGE_PRIORITY_HIGH content=Perform a rigorous code review of scripts/inkling2\n</SYSTEM_MESSAGE>",
+      "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-22T21:07:07Z sender=parent-1 priority=MESSAGE_PRIORITY_HIGH content=Perform a rigorous code review of scripts/check-output\n</SYSTEM_MESSAGE>",
   });
   expect(
-    isTranscriptForPrompt(systemHead, "Perform a rigorous code review of scripts/inkling2", "parent-1"),
+    isTranscriptForPrompt(systemHead, "Perform a rigorous code review of scripts/check-output", "parent-1"),
   ).toBe(true);
   expect(
-    isTranscriptForPrompt(systemHead, "Perform a rigorous code review of scripts/inkling2", "parent-2"),
+    isTranscriptForPrompt(systemHead, "Perform a rigorous code review of scripts/check-output", "parent-2"),
   ).toBe(false);
 });
 

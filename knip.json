@@ -24,6 +24,7 @@
         "src/main.ts",
         "src/adapters/transcripts/_session-identity-program.ts",
         "e2e/_transport-only.ts",
+        "e2e/_reconnecting-child.ts",
         "e2e/_durable-inbox-box.ts",
         "e2e/_fake-openshell-cli.ts",
         "e2e/_holder-left-by-a-throw.ts",
@@ -39,6 +40,7 @@
       "entry": [
         "src/main.ts",
         "e2e/_holder-without-evidence.ts",
+        "e2e/_held-controller.ts",
         "src/**/*.test.ts",
         "e2e/**/*.e2e.test.ts"
       ],
@@ -70,7 +72,7 @@
       "project": ["src/**/*.ts", "e2e/**/*.ts"]
     },
     "apps/workflows": {
-      "entry": ["src/**/*.test.ts", "e2e/**/*.test.ts"],
+      "entry": ["e2e/_prepare-native.ts", "src/**/*.test.ts", "e2e/**/*.test.ts"],
       "project": ["src/**/*.ts!", "e2e/**/*.ts!"]
     },
     "packages/*": {

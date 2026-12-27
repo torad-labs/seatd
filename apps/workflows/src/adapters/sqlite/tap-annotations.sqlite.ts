@@ -1,6 +1,8 @@
+import type { Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import type { Fields } from "@seatd/workflow/reactions";
+import type { Admission, Entry } from "../../run/reactions.types.ts";
+import { issuer, resolvePath } from "./causal.sqlite.ts";
 import { identifier, MAX_FIELDS, numberIn, select, type TapProfile } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -19,7 +21,12 @@ const annotations = `
   CREATE TABLE IF NOT EXISTS tap_changes(
     run TEXT NOT NULL, cursor INTEGER NOT NULL, ordinal INTEGER NOT NULL,
     slot INTEGER NOT NULL REFERENCES tap_slots(slot) ON DELETE CASCADE,
-    sign INTEGER NOT NULL, status TEXT NOT NULL, PRIMARY KEY(run,cursor));`;
+    sign INTEGER NOT NULL, status TEXT NOT NULL, PRIMARY KEY(run,cursor));
+  CREATE TABLE IF NOT EXISTS tap_corrections(
+    run TEXT NOT NULL, cursor INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+    slot INTEGER NOT NULL REFERENCES tap_slots(slot) ON DELETE CASCADE,
+    sign INTEGER NOT NULL, status TEXT NOT NULL, origin TEXT NOT NULL, issuer TEXT, suite TEXT,
+    PRIMARY KEY(run,cursor));`;
 
 interface Slot {
   slot: number;
@@ -28,6 +35,8 @@ interface Slot {
 }
 
 interface Change {
+  issuer?: string | null;
+  suite?: string | null;
   cursor: number;
   sign: number;
   status: string;
@@ -59,10 +68,14 @@ function canonical(value: JsonValue | undefined): string {
 
 // Each auxiliary change takes the next position after the current reaction cut.
 // Its ordinal counts only auxiliary changes. Subtracting it recovers the journal seek key.
-function ordinal(db: Database, run: string, cursor = Number.MAX_SAFE_INTEGER): number {
+function ordinal(db: Database, run: string, cursor = Number.MAX_SAFE_INTEGER, linked = false): number {
+  let table = "tap_changes";
+  if (linked) {
+    table = "tap_corrections";
+  }
   const last = db
     .query<{ ordinal: number }, [string, number]>(
-      "SELECT ordinal FROM tap_changes WHERE run=? AND cursor<=? ORDER BY cursor DESC LIMIT 1",
+      `SELECT ordinal FROM ${table} WHERE run=? AND cursor<=? ORDER BY cursor DESC LIMIT 1`,
     )
     .get(run, cursor);
   return last?.ordinal ?? 0;
@@ -106,6 +119,7 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
   if (prior) {
     if (prior.disputed === 0 && prior.fields !== fields) {
       dispute(db, { run, slot: prior.slot, cursor, next });
+      correct(db, address, prior.slot, revision);
     }
     return;
   }
@@ -148,7 +162,90 @@ function dispute(
   ]);
 }
 
-function changes(db: Database, run: string, after: number, through: number): Change[] {
+// Keep the original operation-only cursor stable for pre-existing grants.
+// Only a contradiction for the exact authenticated training evidence enters
+// this clock. Never copy host-supplied fields or a sealed subject to it.
+function correct(
+  db: Database,
+  [run, key, version, operation, kind]: [string, string, number, string, string],
+  slot: number,
+  revision: number,
+): void {
+  const row = db
+    .query<{ entry: string; admission: string }, [string, string]>(
+      `SELECT entry,admission FROM reaction_entries JOIN reaction_runs USING(run)
+      WHERE run=? AND json_extract(entry,'$.input.receipt.request.operation')=?
+      AND json_extract(entry,'$.input.kind')='receipt'`,
+    )
+    .get(run, operation);
+  if (!row) {
+    throw new Error("Missing applied observation");
+  }
+  const entry: Entry = JSON.parse(row.entry);
+  const admission: Admission = JSON.parse(row.admission);
+  if (entry.input.kind !== "receipt") {
+    return;
+  }
+  const { request, fields, outcome } = entry.input.receipt;
+  if (
+    !fields ||
+    (fields.split !== "train" && fields.split !== "training") ||
+    entry.cut.event !== outcome ||
+    outcome !== kind ||
+    fields.subject !== key ||
+    request.inputVersion !== version
+  ) {
+    return;
+  }
+  const resolved = resolvePath(db, run, entry);
+  if (resolved && "restriction" in resolved) {
+    return;
+  }
+  const origin = resolved?.operation ?? operation;
+  const owner = issuer(admission, request.action) ?? null;
+  let suite: string | null = null;
+  const { suite: label } = fields;
+  if (typeof label === "string") {
+    suite = label;
+  }
+  const next = ordinal(db, run, Number.MAX_SAFE_INTEGER, true) + 1;
+  const cursor = revision + next;
+  db.run(
+    `INSERT INTO tap_corrections VALUES (?,?,?,?,-1,'accepted',?,?,?),
+      (?,?,?,?,1,'disputed',?,?,?)`,
+    [run, cursor, next, slot, origin, owner, suite, run, cursor + 1, next + 1, slot, origin, owner, suite],
+  );
+}
+
+function visibleCorrection(grant: TapProfile, change: Change): boolean {
+  if (!["operation", "subject", "version", "event"].every((key) => grant.fields.includes(key))) {
+    return false;
+  }
+  return (
+    !grant.channels ||
+    grant.channels.some(
+      (channel) =>
+        channel.issuer === change.issuer && channel.suite === change.suite && channel.event === change.kind,
+    )
+  );
+}
+
+function changes(
+  db: Database,
+  run: string,
+  range: { start: number; through: number },
+  linked = false,
+): Change[] {
+  const { start: after, through } = range;
+  if (linked) {
+    return db
+      .query<Change, [string, number, number]>(
+        `SELECT cursor,sign,status,key,version,origin AS operation,kind,'{}' AS fields,issuer,suite
+        FROM tap_corrections JOIN tap_slots USING(slot)
+        WHERE tap_corrections.run=? AND cursor>? AND cursor<=? ORDER BY cursor`,
+      )
+      .all(run, after, through);
+  }
   return db
     .query<Change, [string, number, number]>(
       `SELECT cursor,sign,status,key,version,operation,kind,fields FROM tap_changes JOIN tap_slots USING(slot)
@@ -158,7 +255,13 @@ function changes(db: Database, run: string, after: number, through: number): Cha
 }
 
 function observation(grant: TapProfile, change: Change): Omit<Change, "fields"> & { fields: Fields } {
-  const { fields, ...address } = change;
+  const { fields, issuer: _issuer, suite: _suite, ...address } = change;
+  if (grant.fields.includes("operation.decision")) {
+    return {
+      ...address,
+      fields: select(grant, { issuer: change.issuer ?? undefined, suite: change.suite ?? undefined }),
+    };
+  }
   if (change.status === "disputed") {
     return { ...address, fields: {} };
   }
@@ -167,4 +270,4 @@ function observation(grant: TapProfile, change: Change): Omit<Change, "fields"> 
   return { ...address, fields: select(grant, Object.fromEntries(pairs)) };
 }
 
-export { annotate, annotations, changes, observation, ordinal };
+export { annotate, annotations, changes, observation, ordinal, visibleCorrection };

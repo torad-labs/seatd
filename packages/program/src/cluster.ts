@@ -62,6 +62,7 @@ interface ClusterOptions {
   readonly budget: ClusterBudget;
   readonly drainOrder?: readonly string[];
   readonly fragments?: readonly Fragment[];
+  readonly terminals?: readonly string[];
 }
 
 /** Compose multiple capabilities and fragments into one cluster with reverse-dependency drain order. */
@@ -102,7 +103,7 @@ function group(
   if (options.fragments === undefined) {
     return { spec: clusterSpec, caps: sortedCaps };
   }
-  const composed = compose(clusterName, options.fragments);
+  const composed = compose(clusterName, options.fragments, { terminals: options.terminals ?? [] });
   return {
     spec: clusterSpec,
     caps: sortedCaps,

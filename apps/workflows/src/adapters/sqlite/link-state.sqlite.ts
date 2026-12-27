@@ -1,3 +1,4 @@
+import type { ChildResult } from "../../run/child-result.types.ts";
 import type { Reservation } from "./link-escrow.sqlite.ts";
 
 type Final = "returned" | "cancelled" | "failed";
@@ -10,6 +11,8 @@ interface Authority {
 }
 
 interface Link extends Reservation, Authority {
+  readonly continuation?: true;
+  readonly result?: ChildResult;
   id: string;
   port: string;
   trigger: string;

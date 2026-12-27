@@ -168,9 +168,10 @@ test(
     }
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
     const { entries } = reactions(store).history(run);
-    expect(entries.filter((entry) => entry.cut.phase === "closed")).toMatchObject([
-      { cut: { receipt: row.receipt, disposition: "failure" } },
-    ]);
+    expect(
+      entries.filter((entry) => entry.input.kind === "reduce" && entry.cut.phase === "closed"),
+    ).toMatchObject([{ cut: { receipt: row.receipt, disposition: "failure" } }]);
+    expect(entries.at(-1)?.input).toEqual({ kind: "settleCleanup", result: "proven" });
     expect(await ledger(home)).toEqual([row]);
   },
   TIMEOUT_MS,

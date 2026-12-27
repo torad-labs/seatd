@@ -41,6 +41,7 @@ import type {
 } from "./gym.types.ts";
 import { lesson as createLesson } from "./lesson.ts";
 import { environment as createEnvironment, isPositive, slotsFor } from "./roles.ts";
+import { trialCounts as countTrials } from "./trial-counts.ts";
 import {
   type Attempt,
   type AttemptReceipt,
@@ -50,12 +51,13 @@ import {
   type TrialOutcome,
 } from "./trial-results.ts";
 
+const trialCounts: typeof countTrials = countTrials;
 const MAX_REQUESTS = 64;
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
 function wrap(instance: string, source: Source): Source {
-  return compose(instance, [fragment(instance, source)]);
+  return compose(instance, [fragment(instance, source)], { terminals: [instance] });
 }
 
 function project(recipe: Recipe, source: Source, request: { action: string; contract: Contract }): Project {
@@ -249,6 +251,7 @@ export type {
   ViewSpec,
   WorldRole,
 } from "./gym.types.ts";
+export type { TrialCounts } from "./trial-counts.ts";
 export type { Attempt, AttemptReceipt, TrialOutcome } from "./trial-results.ts";
 export {
   capture,
@@ -266,6 +269,7 @@ export {
   results,
   settleTrials,
   step,
+  trialCounts,
   trials,
   validReceipt,
   view,

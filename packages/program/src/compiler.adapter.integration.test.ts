@@ -168,6 +168,27 @@ test("a supplied bundle keeps its own callback implementations", async () => {
   expect(result).toBe("bundled");
 });
 
+test("supplied modules can construct rules through a re-exported SDK alias", async () => {
+  const library = {
+    ...LIBRARY,
+    source: `import { on as make } from "@seatd/program/program";
+      export { make as on };
+      export function finish(label) {
+        return make({ id: "finish", when: "closed" }, ({ stop: end }) => {
+          if (label !== undefined) { return end(label); }
+          return end("failure");
+        });
+      }`,
+  };
+  const entry = 'import { finish } from "@local/tiles"; export default finish("success");';
+  const result = await withTree({ "flow.ts": entry }, (tree) => buildSource(`${tree}/flow.ts`, [library]));
+  expect(result).toEqual({
+    id: "finish",
+    when: "closed",
+    intent: { kind: "stop", disposition: "success" },
+  });
+});
+
 test("module names, ABI and transitive imports are checked before construction", async () => {
   const entry = 'import "@local/tiles"; export default true;';
   await withTree({ "flow.ts": entry, "other.ts": "export default true;" }, async (tree) => {

@@ -6,9 +6,11 @@ import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
+import type { ServiceLive } from "../run/lifetime.types.ts";
 import { drive, launch } from "../run/program.service.ts";
 import { programStatus } from "../run/program-status.policy.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
+import { admittedServices } from "../run/service-ticket.policy.ts";
 import { copyForDrain } from "./drain.ts";
 import { acquire } from "./platform.ts";
 
@@ -16,6 +18,7 @@ const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
 
 type Journal = ReturnType<typeof reactions>;
 interface Command {
+  terminalSeat?: string;
   batch?: Batch;
   ticket?: Ticket;
   slotId?: string;
@@ -207,7 +210,20 @@ async function simulateProgram(plan: ReactionPlan, fixture: Fixture): Promise<Hi
   using store = new WorkflowStore(":memory:");
   const journal = reactions(store);
   const run = "simulation";
-  const admission = launch({ plan, input: fixture.subject, run }, "simulation");
+  const draft = launch({ plan, input: fixture.subject, run }, "simulation");
+  const providers: Record<string, ServiceLive> = {};
+  for (const cap of plan.caps ?? []) {
+    if (cap.kind === "service" && cap.serviceId !== undefined) {
+      providers[cap.id] = {
+        kind: "service",
+        serviceId: cap.serviceId,
+        revision: cap.snapshot ?? cap.revision,
+        ticketId: `simulation:${cap.id}`,
+        binding: draft.binding,
+      };
+    }
+  }
+  const admission = { ...draft, ...admittedServices(plan, providers) };
   journal.admit(admission, 0);
   for (const fact of fixture.observations ?? []) {
     journal.capture(run, { input: { kind: "observe", fact }, at: 0 });

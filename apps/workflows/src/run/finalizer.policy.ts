@@ -116,16 +116,55 @@ function pushFinalizers(
   return { ...cut, finalizers: [...prior, ...added] };
 }
 
-function handleDrainFinalizer(before: Cut, id: string): Cut {
+// Ordinary admission is closed, but the endpoint still owns its resources.
+function beginCleanup(cut: Cut): Cut {
+  if (cut.phase !== "closed") {
+    return cut;
+  }
+  const finalizers = drainFinalizers(cut.finalizers);
+  const pending = { ...cut, ...(finalizers && { finalizers }), cleanup: "pending" as const };
+  const { disposition } = cut;
+  if (disposition === "success" || disposition === "graduated") {
+    return { ...pending, disposition: "settling", pendingDisposition: disposition };
+  }
+  return pending;
+}
+
+function finishCleanup(before: Cut, result: "proven" | "failed"): Cut {
+  if (before.phase !== "closed" || before.cleanup !== "pending") {
+    throw new Error("No pending endpoint cleanup");
+  }
+  if (result === "proven" && before.finalizers?.some((entry) => entry.status !== "drained")) {
+    throw new Error("Missing finalizer evidence");
+  }
+  const { pendingDisposition, ...cut } = before;
+  if (!pendingDisposition) {
+    return { ...cut, cleanup: result };
+  }
+  if (result === "failed") {
+    return { ...cut, cleanup: result, disposition: "failure" };
+  }
+  return { ...cut, cleanup: result, disposition: pendingDisposition };
+}
+
+function nextFinalizer(before: Cut, id: string): FinalizerRecord {
   const list = before.finalizers ?? [];
   const draining = list.filter((entry) => entry.status === "draining");
   const top = draining.at(-1);
-  if (!top || top.id !== id) {
+  if (before.cleanup === "failed" || !top || top.id !== id) {
     throw new Error(`Finalizer ${id} is not the next LIFO finalizer to drain`);
+  }
+  return top;
+}
+
+function handleDrainFinalizer(before: Cut, id: string): Cut {
+  const top = nextFinalizer(before, id);
+  if (top.request) {
+    throw new Error("Claimed finalizer requires an application receipt");
   }
   return {
     ...before,
-    finalizers: list.map((entry) => {
+    finalizers: (before.finalizers ?? []).map((entry) => {
       if (entry.id === id) {
         return { ...entry, status: "drained" as const };
       }
@@ -136,9 +175,12 @@ function handleDrainFinalizer(before: Cut, id: string): Cut {
 
 export {
   activeScopeOf,
+  beginCleanup,
   cancelAllAwakeables,
   cancelScopeAwakeables,
   drainFinalizers,
+  finishCleanup,
   handleDrainFinalizer,
+  nextFinalizer,
   pushFinalizers,
 };

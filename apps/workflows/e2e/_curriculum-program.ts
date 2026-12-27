@@ -1,4 +1,5 @@
 import { buildProgram } from "@seatd/program/compiler";
+import { exerciseExtension } from "./_curriculum-attachment.ts";
 import { PEER } from "./_curriculum-peer.ts";
 
 // Build the same author input that a CLI user supplies. No executor imports in this module's output.
@@ -21,12 +22,14 @@ async function campaign(
   await Bun.write(
     source,
     `
-import { cap, on, port, program, reduce, spec, stop } from "@seatd/program";
+import { attach, cap, on, port, program, reduce, spec, stop } from "@seatd/program";
 
 const Completed = port<{next:number,ref:string,label:number}>("episode.finished",{next:"number",ref:"string",label:"number"});
 const Ready = port<{checkpoint:string}>("student.ready",{checkpoint:"string"});
 const Proposed = port<{unit:string}>("gym.proposed",{unit:"string"});
-const Attached = port<{child:string}>("gym.attached",{child:"string"});
+const Written = port<{artifactId:string}>("proposal.written",{artifactId:"string"});
+const Exercise = port("exercise", Written.schema);
+const Attached = port<{child:string,result:string}>("gym.attached",{child:"string",result:"string"});
 const Practiced = port<{ref:string}>("practice.completed",{ref:"string"});
 const Published = port<{candidate:string}>("checkpoint.published",{candidate:"string"});
 const Continue = port<{checkpoint:string}>("exam.continue",{checkpoint:"string"});
@@ -47,7 +50,7 @@ const student = cap.program("student",{...${launch("student")},actions:{
   writeGym:{input:Ready.schema,outcomes:{"gym.proposed":Proposed.schema}},
 }});
 const builder = cap.program("builder",{...${launch("builder")},actions:{
-  attach:{input:Proposed.schema,outcomes:{"gym.attached":Attached.schema,"gym.refused":Refused.schema}},
+  write:{input:Proposed.schema,outcomes:{"proposal.written":Written.schema,"gym.refused":Refused.schema}},
 }});
 const examiner = cap.program("examiner",{...${launch("examiner")},actions:{
   examine:{input:Published.schema,outcomes:{"exam.passed":Passed.schema,"exam.continue":Continue.schema,"exam.incomplete":Missing.schema}},
@@ -67,7 +70,8 @@ const rules = [
     row.next < 3 ? world.actions.play({slot:row.next}) : trainer.actions.seed({ref:row.ref})),
   on({when:Invalid,stops:["failure"]},reason=>stop("failure",reason)),
   on({when:Ready,requests:[student.actions.writeGym]},current=>student.actions.writeGym(current)),
-  on({when:Proposed,requests:[builder.actions.attach]},proposal=>builder.actions.attach(proposal)),
+  on({when:Proposed,requests:[builder.actions.write]},proposal=>builder.actions.write(proposal)),
+  on({when:Written,attaches:[Exercise]},data=>attach(Exercise,{artifactId:data.artifactId})),
   on({when:Refused,stops:["failure"]},reason=>stop("failure",reason)),
   on({when:Attached,requests:[world.actions.practice]},child=>world.actions.practice(child)),
   on({when:Practiced,requests:[trainer.actions.learn]},evidence=>trainer.actions.learn(evidence)),
@@ -80,6 +84,8 @@ const rules = [
 ];
 export default program({
   name:"course",timeoutMs:120000,caps:[world,trainer,student,builder,examiner],specs:[seal],
+  extension:${JSON.stringify(exerciseExtension(home, socket))},
+  effects:{exercise:{input:Exercise.schema,outcomes:{"gym.attached":Attached.schema,"gym.refused":Refused.schema}}},
   initial:{remaining:3},rules:${order},
 });
 `,

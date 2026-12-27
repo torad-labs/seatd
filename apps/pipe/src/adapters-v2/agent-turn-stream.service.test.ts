@@ -3,6 +3,8 @@ import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { createAgentTurnAdapter } from "./agent-turn-adapter.service.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
+import type { PipeDriver } from "./pipe-adapter.port.ts";
+import type { DriverResult } from "./pipe-adapter.types.ts";
 
 function findFact(facts: readonly AdapterFact[], name: string): AdapterFact | undefined {
   return facts.find((fact) => fact.name === name);
@@ -86,8 +88,20 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
     id: "act-codex-1",
     outcome: "completed",
   });
-  expect(receiptOf(findFact(done.facts, "application")).model).toBe("codex-5");
+  const receipt = receiptOf(findFact(done.facts, "application"));
+  expect(receipt.model).toBe("codex-5");
+  expect(receipt.lastSteer).toBeUndefined();
 });
+
+function switchModel(driver: PipeDriver): Promise<DriverResult> {
+  return driver.act({
+    generation: 1,
+    id: "hijack-1",
+    actor: "host",
+    name: "switchModel",
+    payload: { model: "x" },
+  });
+}
 
 test("Claude-stream session supports targeted steer, cancelTurn without killing seat, and refuses hijack", async () => {
   const adapter = createAgentTurnAdapter(claudeStreamAdapter("host", "claude-stream"), {
@@ -96,14 +110,7 @@ test("Claude-stream session supports targeted steer, cancelTurn without killing 
   });
   await adapter.driver.initialize(1);
 
-  const hijack = await adapter.driver.act({
-    generation: 1,
-    id: "hijack-1",
-    actor: "host",
-    name: "switchModel",
-    payload: { model: "x" },
-  });
-  expect(hijack.outcome).toBe("refused");
+  expect((await switchModel(adapter.driver)).outcome).toBe("refused");
 
   await adapter.driver.act({
     generation: 1,
@@ -137,6 +144,10 @@ test("Claude-stream session supports targeted steer, cancelTurn without killing 
     id: "act-claude-1",
     outcome: "cancelled",
     detail: "user requested stop",
+  });
+  expect(receiptOf(findFact(ended.facts, "application")).lastSteer).toEqual({
+    action: "st-1",
+    actor: "host",
   });
   const next = await adapter.driver.act({
     generation: 1,

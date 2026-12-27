@@ -1,7 +1,10 @@
 import type { EvidencePort } from "@seatd/workflow/reactions";
 import { eligible } from "@seatd/workflow/requirements";
 
+import type { ChildResult } from "./child-result.types.ts";
+
 interface Observation {
+  readonly result?: ChildResult;
   readonly id: string;
   readonly producer: string;
   readonly generation: number;
@@ -35,6 +38,7 @@ function observationBytes(fact: Observation): string {
     version,
     reference,
     isPositive,
+    ...(fact.result !== undefined && { result: fact.result }),
     ...(fact.sequence !== undefined && { sequence: fact.sequence }),
   };
   if (Object.keys(record).length !== Object.keys(fact).length) {

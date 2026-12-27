@@ -1,16 +1,9 @@
 import ts from "typescript";
 import type { Expr } from "./expr.policy.ts";
-import {
-  type Environment,
-  expression,
-  fail,
-  fields,
-  literal,
-  properties,
-  type Role,
-  unwrap,
-} from "./lower-expression.adapter.ts";
-import { intent } from "./lower-intent.adapter.ts";
+import type { Environment, HelperScope, Role } from "./helper-scope.adapter.ts";
+import { expression, fail, fields, literal, properties, unwrap } from "./lower-expression.adapter.ts";
+import { bind } from "./lower-helper.adapter.ts";
+import { intent, replyExpression } from "./lower-intent.adapter.ts";
 
 function combine(cond: Expr, guard: Expr | undefined): Expr {
   if (guard) {
@@ -61,7 +54,7 @@ function guarded(cond: Expr, { yes, no }: { yes: Branch[]; no: Branch[] }): Bran
 }
 
 function branch(statement: ts.Statement, env: Environment): Branch[] {
-  const scope = { ...env, locals: new Map(env.locals) };
+  const scope = { ...env, locals: new Map(env.locals), replies: new Map(env.replies) };
   if (ts.isBlock(statement)) {
     return block(statement.statements, scope, { at: statement });
   }
@@ -72,10 +65,18 @@ function defineLocals(list: ts.VariableDeclarationList, env: Environment): void 
     fail(list.parent);
   }
   for (const decl of list.declarations) {
-    if (!(ts.isIdentifier(decl.name) && decl.initializer)) {
+    if (!decl.initializer) {
       fail(decl);
     }
-    env.locals.set(decl.name.text, expression(decl.initializer, env));
+    const reply = replyExpression(decl.initializer, env);
+    if (reply === undefined) {
+      bind(decl.name, expression(decl.initializer, env), env, { read: expression, fail });
+    } else {
+      if (!ts.isIdentifier(decl.name)) {
+        fail(decl);
+      }
+      env.replies.set(decl.name.text, reply);
+    }
   }
 }
 function conditional(
@@ -113,22 +114,32 @@ function block(statements: readonly ts.Statement[], env: Environment, { at }: { 
 }
 interface Options {
   role: Role;
+  library: HelperScope;
   helpers: Readonly<Record<string, string>>;
   signature?: Map<string, ts.Expression>;
   sealed?: Set<string>;
 }
 function environment(
   fn: ts.ArrowFunction,
-  { role, helpers, signature = new Map<string, ts.Expression>(), sealed = new Set<string>() }: Options,
+  {
+    role,
+    helpers,
+    library,
+    signature = new Map<string, ts.Expression>(),
+    sealed = new Set<string>(),
+  }: Options,
 ): Environment {
   if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length > 2) {
     return fail(fn);
   }
   const params = fn.parameters.map((param) => {
-    if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken) {
+    if (param.initializer || param.dotDotDotToken) {
       return fail(param);
     }
-    return param.name.text;
+    if (ts.isIdentifier(param.name)) {
+      return param.name.text;
+    }
+    return "";
   });
   const reads = signature.get("reads");
   if (reads && !ts.isArrayLiteralExpression(reads)) {
@@ -140,6 +151,11 @@ function environment(
   }
   return {
     role,
+    library,
+    active: [],
+    level: 0,
+    budget: { remaining: 4096 },
+    replies: new Map(),
     signature,
     sealed,
     helpers,
@@ -149,8 +165,55 @@ function environment(
     state,
   };
 }
+function bindState(param: ts.ParameterDeclaration, env: Environment): void {
+  if (env.role === "on" || !ts.isObjectBindingPattern(param.name)) {
+    fail(param, "read context through ctx.state");
+  }
+  for (const element of param.name.elements) {
+    const key = element.propertyName ?? element.name;
+    if (!ts.isIdentifier(key) || element.initializer || element.dotDotDotToken) {
+      fail(element);
+    }
+    bind(element.name, { op: "state", path: [key.text] }, env, { read: expression, fail });
+  }
+}
+function bindParameters(fn: ts.ArrowFunction, env: Environment): void {
+  const eventIndex = Number(env.role === "reduce");
+  for (const [index, param] of fn.parameters.entries()) {
+    if (!ts.isIdentifier(param.name)) {
+      if (index === eventIndex) {
+        bind(param.name, { op: "event", path: [] }, env, { read: expression, fail });
+      } else {
+        bindState(param, env);
+      }
+    }
+  }
+}
+function reduction(rows: Branch[]): string {
+  const results = rows.map((row) => {
+    const patch: Record<string, Expr> = JSON.parse(row.value);
+    return { guard: row.guard, patch };
+  });
+  const keys = new Set(results.flatMap((result) => Object.keys(result.patch)));
+  const compute: Record<string, Expr> = {};
+  for (const key of keys) {
+    const current: Expr = { op: "state", path: [key] };
+    let value: Expr = current;
+    for (const result of results.toReversed()) {
+      const next = result.patch[key] ?? current;
+      if (result.guard) {
+        value = { op: "if", cond: result.guard, whenTrue: next, whenFalse: value };
+      } else {
+        value = next;
+      }
+    }
+    compute[key] = value;
+  }
+  return `{},{compute:${JSON.stringify(compute)}}`;
+}
 function lower(fn: ts.ArrowFunction, options: Options): string {
   const env = environment(fn, options);
+  bindParameters(fn, env);
   let rows: Branch[];
   if (ts.isBlock(fn.body)) {
     rows = block(fn.body.statements, env, { at: fn });
@@ -162,10 +225,10 @@ function lower(fn: ts.ArrowFunction, options: Options): string {
     return fail(fn);
   }
   if (options.role === "reduce") {
-    if (rows.length !== 1) {
-      return fail(fn, "put reducer conditions inside patch fields");
+    if (rows.length === 1) {
+      return `{},{compute:${first.value}}`;
     }
-    return `{},{compute:${first.value}}`;
+    return reduction(rows);
   }
   const isController = options.role === "on";
   if (isController && rows.length === 1) {

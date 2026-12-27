@@ -2254,6 +2254,16 @@ A run can also be started by something other than a person, for as long as its s
 
 ## Programs
 
+`run` submits one verified program to the daemon. Use `--command` or `--` for literal argv, `--program` for a declaration or plan. An executable path wins over a document-like suffix unless explicitly selected as a program. A command returns after durable terminal binding, not after exit. `check` reports whether the objective was independent, derived from source or embedded in a plan.
+
+`ps` and `stop` use the caller’s credentials. Unscoped roles and live seats have lifecycle access, not host history or administrative authority. An attach token remains scoped to its own seat. Use `cancel ID` to target a program explicitly. Use `show ID` for the full journal, `inspect ID` for outstanding work and `reconcile ID` for interrupted work.
+
+- `batch PLAN WORK --id ID` admits a checked worklist; `withdraw ID SLOT` cancels one item.
+- `link attach ID PORT TRIGGER REVISION PLAN` registers a child. Use `link links ID`, then `link trigger ID PORT TRIGGER EPOCH` or the handover commands. `link cancel ID PORT TRIGGER EPOCH` targets just one child.
+- `tap subscribe ID PROFILE`, `tap annotate ID RECORD` and `tap revoke ID SUBSCRIBER REVISION` administer readers. Use `events` for delivery and acknowledgement.
+- `choose ID` reads a pending decision. Supply the selection file as the next argument. `decisions ID` displays the recorded answers.
+
+
 A program can be an ordinary executable or a set of rules that reacts to events. A workflow is one use of a program. Start the daemon once. Use the same root for processes, runs and operator decisions.
 
 ```sh

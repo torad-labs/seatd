@@ -1,7 +1,7 @@
+import { isProofEvent } from "@seatd/program/reactions";
 import { evalExpr } from "@seatd/workflow/expr-eval";
 import { advanceMonitors } from "@seatd/workflow/monitor";
 import type { Choice, Controller, ControllerIntent, Exit, Fields } from "@seatd/workflow/reactions";
-import { matchesShape } from "@seatd/workflow/schema-match";
 import { decide } from "./choice.policy.ts";
 import { cancelAllAwakeables, drainFinalizers, pushFinalizers } from "./finalizer.policy.ts";
 import {
@@ -12,7 +12,8 @@ import {
   project,
 } from "./microstep.policy.ts";
 import { issue, settle } from "./proposal-issue.policy.ts";
-import type { Admission, Cut, Receipt, Selection } from "./reactions.types.ts";
+import type { Admission, Cut, Selection } from "./reactions.types.ts";
+import { issueReply } from "./reply-handle.policy.ts";
 
 function resolveIntent(intent: ControllerIntent, values: Fields, eventPayload: Fields): Exit | Choice {
   if (intent.kind !== "match") {
@@ -164,7 +165,7 @@ function applyStop(
     };
   }
   const hasProof = Boolean(next.receipt) || Boolean(plan.specs?.length) || hasAwakeableProof(next);
-  if (next.event !== plan.objective.contract?.proof || !hasProof) {
+  if (!(isProofEvent(plan.objective.contract, next.event) && hasProof)) {
     throw new Error("Required evidence missing");
   }
   const remaining = plan.objective.duties?.length ?? 0;
@@ -184,12 +185,13 @@ function applyRequest(
   options: {
     readonly seq: number;
     readonly id: string;
+    readonly at: number;
     readonly intent: Extract<Exit, { kind: "request" | "attach" }>;
     readonly eventPayload: Fields;
   },
 ): Cut {
   const { seq, id, intent, eventPayload } = options;
-  if (intent.kind === "request" && next.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
+  if (next.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
     const finalizers = drainFinalizers(next.finalizers);
     const awakeables = cancelAllAwakeables(next.awakeables);
     return {
@@ -208,14 +210,23 @@ function applyRequest(
     values: next.values,
     eventPayload,
   });
-  const args = evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload });
-  let action: string;
-  if (intent.kind === "attach") {
-    action = intent.port;
-  } else {
-    ({ action } = intent);
+  if (intent.kind === "request" && intent.reply) {
+    return issueReply(admission, withCleanups, { seq, id, intent, at: options.at, eventPayload });
   }
-  return issue(admission, withCleanups, { seq, id, action, arguments: args, after: [] });
+  const args = evalArguments(intent.reads, intent.payload, { values: next.values, eventPayload });
+  if (intent.kind === "request") {
+    return issue(admission, withCleanups, { seq, id, action: intent.action, arguments: args, after: [] });
+  }
+  const producer = next.receipt?.request.operation;
+  const attachment = { port: intent.port, ...(producer !== undefined && { producer }) };
+  return issue(admission, withCleanups, {
+    seq,
+    id,
+    action: intent.port,
+    arguments: args,
+    after: [],
+    attachment,
+  });
 }
 
 function apply(
@@ -249,30 +260,21 @@ function apply(
     return buildAwakeableCut(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
   }
   if (intent.kind === "attach" || intent.kind === "request") {
-    return applyRequest(admission, next, { seq, id, intent, eventPayload });
+    return applyRequest(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
   }
-  return applyStop(admission, next, { seq, id, intent });
+  let returned: Fields[string] | undefined;
+  if (intent.evidence !== undefined) {
+    returned = evalExpr(intent.evidence, { state: next.values, event: eventPayload });
+  }
+  return applyStop(
+    admission,
+    {
+      ...next,
+      ...(intent.label !== undefined && intent.label !== "" && { terminalLabel: intent.label }),
+      ...(returned !== undefined && { returned }),
+    },
+    { seq, id, intent },
+  );
 }
 
-function verifyOutcome(admission: Admission, before: Cut, receipt: Receipt): void {
-  const { contract } = admission.plan.objective;
-  if (!contract || before.finish !== undefined) {
-    if (
-      receipt.fields !== undefined ||
-      !(receipt.outcome === "check.passed" || receipt.outcome === "check.failed")
-    ) {
-      throw new Error("Conflicting application evidence");
-    }
-    return;
-  }
-  const outcomes = contract.effects[receipt.request.action]?.outcomes;
-  const schema = outcomes?.[receipt.outcome];
-  const registry = { ...contract.schemas, ...admission.plan.schemas };
-  if (
-    !(schema && Object.hasOwn(outcomes, receipt.outcome) && matchesShape(schema, receipt.fields, registry))
-  ) {
-    throw new Error(`Unexpected outcome for ${receipt.request.action}`);
-  }
-}
-
-export { apply, propose, selected, verifyOutcome };
+export { apply, propose, selected };

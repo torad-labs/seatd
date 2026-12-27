@@ -4,7 +4,25 @@ import { type GlobalTake, takeGlobalOptions } from "./global-options.policy.ts";
 import { printFamilyHelp } from "./help-run.service.ts";
 
 const PROGRAM_HELP = new Map([
-  ["run", "seatd run <program.ts | plan.json | command> [subject or arguments] [--objective FILE]"],
+  [
+    "run",
+    "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--objective FILE]",
+  ],
+  ["show", "seatd show ID [--slot SLOT]"],
+  ["withdraw", "seatd withdraw ID SLOT"],
+  ["abandon", "seatd abandon ID SLOT ORIGINAL-RUN"],
+  ["reconcile", "seatd reconcile ID [RECEIPT]"],
+  ["cursors", "seatd cursors ID [--slot SLOT]"],
+  ["project", "seatd project ID FILE [--slot SLOT]"],
+  ["observe", "seatd observe ID FILE [--slot SLOT]"],
+  ["batch", "seatd batch PLAN WORK --id ID [--objective FILE]"],
+  [
+    "link",
+    "seatd link attach ID PORT TRIGGER REVISION PLAN | links ID | trigger|prepare|ready|barrier|activate|cancel ID PORT TRIGGER EPOCH [--role ROLE]",
+  ],
+  ["tap", "seatd tap subscribe ID PROFILE | annotate ID RECORD | revoke ID SUBSCRIBER REVISION"],
+  ["decisions", "seatd decisions ID"],
+  ["cancel", "seatd cancel PROGRAM-ID"],
   ["build", "seatd build PROGRAM.ts [-o PLAN.json] [--map MAP.json]"],
   ["check", "seatd check PROGRAM.ts|PLAN.json [--objective FILE]"],
   ["test", "seatd test PROGRAM.ts|PLAN.json FIXTURES.json"],
@@ -16,6 +34,10 @@ const PROGRAM_HELP = new Map([
     "seatd events ID [deltas] SUBSCRIBER REVISION AFTER LIMIT | seatd events ID ack SUBSCRIBER REVISION THROUGH",
   ],
 ]);
+
+function executableAt(cwd: string): (name: string) => boolean {
+  return (name: string): boolean => Bun.which(name, { cwd }) !== null;
+}
 
 declare const SEATD_MULTICALL: boolean | undefined;
 
@@ -57,7 +79,37 @@ function workflowHelp(argv: readonly string[], prefix: GlobalTake): GlobalTake |
   }
 }
 
+function eventArgs(args: string[]): boolean {
+  const id = args.shift();
+  if (id === undefined) {
+    return false;
+  }
+  let action = "deltas";
+  if (args[0] === "ack") {
+    action = "ack";
+  }
+  if (args[0] === action) {
+    args.shift();
+  }
+  args.unshift(action, id);
+  return true;
+}
+
 function actionArgs(command: string, args: string[]): boolean {
+  if (command === "reconcile") {
+    args.unshift("recover");
+    return true;
+  }
+  if (command === "link") {
+    if (args[0] === "cancel") {
+      args[0] = "cancelChild";
+      return true;
+    }
+    return ["attach", "links", "prepare", "ready", "barrier", "activate", "trigger"].includes(args[0] ?? "");
+  }
+  if (command === "tap") {
+    return ["subscribe", "annotate", "revoke"].includes(args[0] ?? "");
+  }
   if (command === "choose") {
     let action = "menu";
     if (args[1] !== undefined && !args[1].startsWith("--")) {
@@ -65,18 +117,7 @@ function actionArgs(command: string, args: string[]): boolean {
     }
     args.unshift(action);
   } else if (command === "events") {
-    const id = args.shift();
-    if (id === undefined) {
-      return false;
-    }
-    let action = "deltas";
-    if (args[0] === "ack") {
-      action = "ack";
-    }
-    if (args[0] === action) {
-      args.shift();
-    }
-    args.unshift(action, id);
+    return eventArgs(args);
   } else {
     if (args.length === 0) {
       return false;
@@ -112,7 +153,7 @@ function programCommand(
 }
 
 /** Only family help is seatd's. The client gets the action and all its operands verbatim, including option-like data. */
-export async function runWorkflowCli(
+async function runWorkflowCli(
   argv: readonly string[],
   environment: CliEnvironment,
 ): Promise<number | undefined> {
@@ -136,10 +177,14 @@ export async function runWorkflowCli(
   }
   // Workflow results are already JSON. Leading color switches affect help only, never a case or file name.
   const globals: string[] = [];
-  if (prefix.root !== undefined && !args.some((arg) => arg === "--root" || arg.startsWith("--root="))) {
+  let options = args;
+  if (command === "run" && args.includes("--")) {
+    options = args.slice(0, args.indexOf("--"));
+  }
+  if (prefix.root !== undefined && !options.some((arg) => arg === "--root" || arg.startsWith("--root="))) {
     globals.push("--root", prefix.root);
   }
-  const child = Bun.spawn([...workflowsProgram(), "client", ...args, ...globals], {
+  const child = Bun.spawn([...workflowsProgram(), "client", ...globals, ...args], {
     cwd: environment.cwd,
     env: { ...environment.env },
     stdin: "inherit",
@@ -148,3 +193,5 @@ export async function runWorkflowCli(
   });
   return await child.exited;
 }
+
+export { executableAt, runWorkflowCli };

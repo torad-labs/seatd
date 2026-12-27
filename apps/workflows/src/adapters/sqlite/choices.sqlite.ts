@@ -1,6 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { isInteractiveMode, matches } from "../../run/choice.policy.ts";
-import type { Menu, Selection } from "../../run/reactions.types.ts";
+import { matches } from "../../run/choice.policy.ts";
+import type { Cut, Menu, Selection } from "../../run/reactions.types.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -15,11 +15,12 @@ function encode(actor: string, selection: Selection): Decision {
   const { run, decision, revision, checkpoint, option } = selection;
   return { run, revision, actor, answer: JSON.stringify({ run, decision, revision, checkpoint, option }) };
 }
-function offer(choice: Menu | undefined, isAvailable: boolean): Omit<Menu, "role"> {
-  if (!(choice && isAvailable)) {
+function offer({ choice, phase, deadline }: Cut, actor: string): Omit<Menu, "role"> {
+  const available = phase !== "closed" && Date.now() < deadline;
+  if (!(choice && available) || (actor !== "host" && actor !== choice.role)) {
     throw new Error(unavailable);
   }
-  const { role: _role, ...menu } = choice;
+  const { role: _role, policyMode: _mode, isLearningAllowed: _learning, ...menu } = choice;
   return menu;
 }
 
@@ -55,18 +56,17 @@ class Choices {
       throw new Error(unavailable);
     }
     const { admission, entries } = this.journal.history(id);
-    const { policy } = admission.objective;
-    if (!policy || (actor !== "host" && actor !== policy.role)) {
+    const { cut, revision } = this.journal.read(id);
+    if (actor !== "host" && actor !== admission.objective.policy?.role) {
       throw new Error(unavailable);
     }
-    const { cut, revision } = this.journal.read(id);
     if (action === "menu") {
-      return { reply: offer(cut.choice, cut.phase !== "closed" && Date.now() < cut.deadline) };
+      return { reply: offer(cut, actor) };
     }
     const prior = entries.find(
       ({ seq, cut: step }) => step.choice?.revision === seq && matches(step.choice, selection),
     )?.cut.choice;
-    if (!(prior && matches(prior, selection))) {
+    if (!(prior && (actor === "host" || actor === prior.role) && matches(prior, selection))) {
       throw new Error("Invalid policy selection");
     }
     const answer = encode(actor, selection);
@@ -78,9 +78,23 @@ class Choices {
     if (at >= cut.deadline || cut.phase === "closed" || cut.choice?.revision !== selection.revision) {
       throw new Error("Stale policy selection");
     }
+    this.save(answer, selection, { cut, at, revision });
+    if (cut.phase === "choosing" && (admission.plan.endpoint || admission.plan.caps?.length)) {
+      return { reply, resume: id };
+    }
+    return { reply };
+  }
+
+  private save(
+    answer: Decision,
+    selection: Selection,
+    snapshot: { cut: Cut; at: number; revision: number },
+  ): void {
+    const { run: id, actor } = answer;
+    const { cut, at, revision } = snapshot;
     this.db
       .transaction(() => {
-        if (isInteractiveMode(policy.mode)) {
+        if (cut.phase === "choosing") {
           const accepted = this.journal.commit(id, revision, {
             input: { kind: "select", selection, actor },
             at,
@@ -97,10 +111,6 @@ class Choices {
         ]);
       })
       .immediate();
-    if (isInteractiveMode(policy.mode) && (admission.plan.endpoint || admission.plan.caps?.length)) {
-      return { reply, resume: id };
-    }
-    return { reply };
   }
 
   inspect(id: string): unknown[] {

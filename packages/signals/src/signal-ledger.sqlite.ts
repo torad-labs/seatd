@@ -1,5 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { claimValue, evaluateProfile, memberKey, recordId } from "./signal-credit.policy.ts";
+import {
+  claimValue,
+  evaluateProfile,
+  invalidatesAward,
+  memberKey,
+  recordId,
+} from "./signal-credit.policy.ts";
 import {
   type AnnotationSlot,
   awardBasis,
@@ -77,6 +83,7 @@ const SCHEMA: string = `
     disputed INTEGER NOT NULL,
     record TEXT NOT NULL,
     PRIMARY KEY(view, id, kind));
+  CREATE INDEX IF NOT EXISTS signal_member_awards ON signal_members(id,view);
   CREATE INDEX IF NOT EXISTS signal_disputes ON signal_members(view, disputed);
   CREATE TABLE IF NOT EXISTS signal_changes(
     view INTEGER NOT NULL REFERENCES signal_subscriptions(view) ON DELETE CASCADE,
@@ -175,9 +182,6 @@ function claimAward(
 ): SignalRecordValue {
   const { run, id, rule, award } = scope;
   const basis = awardBasis(rule);
-  if (record.kind === "exclusion" && record.reason === "disputed") {
-    db.run("UPDATE signal_awards SET active=0 WHERE id=? AND basis=?", [id, basis]);
-  }
   if (record.kind !== "allocation") {
     return record;
   }
@@ -201,8 +205,7 @@ function updateLedger(
     readonly head: number;
   },
 ): number {
-  let { head } = context;
-  const { run, rule, evaluated } = context;
+  const { run, rule, evaluated, head } = context;
   const { address, records } = evaluated;
   const id = awardIdentity(run, address);
   const next = new Map<string, SignalRecordValue>();
@@ -218,6 +221,37 @@ function updateLedger(
       ]);
     }
   }
+  if (records.some(invalidatesAward)) {
+    db.run("UPDATE signal_awards SET active=0 WHERE id=? AND basis=?", [id, awardBasis(rule)]);
+    // Advance each affected projection, never its independent input cursor.
+    // Deleting each recipient member queues its own outbox withdrawal.
+    const peers = db
+      .query<{ view: number; head: number }, [string, number]>(
+        `SELECT DISTINCT view,head FROM signal_members JOIN signal_subscriptions USING(view)
+         JOIN signal_awards USING(id) WHERE id=? AND view<>? AND active=0
+         AND json_extract(record,'$.kind')='allocation'`,
+      )
+      .all(id, viewId);
+    for (const peer of peers) {
+      const through = reconcileMembers(db, peer.view, { id, rule, head: peer.head, next: new Map(next) });
+      db.run("UPDATE signal_subscriptions SET head=? WHERE view=?", [through, peer.view]);
+    }
+  }
+  return reconcileMembers(db, viewId, { id, rule, head, next });
+}
+
+function reconcileMembers(
+  db: Database,
+  viewId: number,
+  context: {
+    readonly id: string;
+    readonly rule: SignalRule;
+    readonly head: number;
+    readonly next: Map<string, SignalRecordValue>;
+  },
+): number {
+  let { head } = context;
+  const { id, rule, next } = context;
   const prior = db
     .query<{ kind: string; record: string }, [number, string]>(
       "SELECT kind,record FROM signal_members WHERE view=? AND id=? ORDER BY kind",

@@ -10,6 +10,7 @@ const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
 const validReader = /^[a-z][a-z0-9-]{0,127}$/u;
 
 interface TapProfile {
+  readonly channels?: readonly { issuer: string; event: string; suite: string; transfer?: true }[];
   readonly id: string;
   readonly revision: number;
   readonly reader: string;
@@ -30,6 +31,15 @@ function numberIn(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): n
   }
   return value;
 }
+
+const attestations = [
+  "receipt.fields.applied",
+  "receipt.fields.baselineClean",
+  "receipt.fields.unassisted",
+  "receipt.fields.completeContributors",
+  "receipt.fields.servedCheckpoint",
+  "receipt.fields.proposed",
+];
 
 const fixed = new Set([
   "input.kind",
@@ -145,23 +155,40 @@ function fixedFields({ input, cut }: Entry): Scalars {
   }
   return source;
 }
-function project(grant: TapProfile, entry: Entry): Fields {
+function training(fields: Fields): boolean {
+  return (
+    (fields.split === "train" || fields.split === "training") &&
+    (!Object.hasOwn(fields, "learning") || fields.learning === true)
+  );
+}
+
+function readable(grant: TapProfile, key: string, name: string, canTransfer: boolean): boolean {
+  if (name === "comparison" && !canTransfer) {
+    return false;
+  }
+  return !attestations.includes(key) || grant.fields.includes("operation.decision");
+}
+
+function project(grant: TapProfile, entry: Entry, transfer = false): Fields {
   const { input, cut } = entry;
   const source = fixedFields(entry);
   for (const key of grant.fields) {
     const { group, name } = path.exec(key)?.groups ?? {};
-    if (name !== undefined) {
-      if (group === "values") {
-        source[key] = own(cut.values, name);
-      } else if (input.kind === "receipt" && group === "receipt.fields") {
-        source[key] = own(input.receipt.fields, name);
-      } else if (group === "receipt.findings" && input.kind === "receipt") {
-        source[key] = own(input.receipt.findings, name);
-      }
+    if (name !== undefined && group === "values") {
+      source[key] = own(cut.values, name);
+    } else if (
+      input.kind === "receipt" &&
+      name !== undefined &&
+      group === "receipt.fields" &&
+      readable(grant, key, name, transfer)
+    ) {
+      source[key] = own(input.receipt.fields, name);
+    } else if (name !== undefined && group === "receipt.findings" && input.kind === "receipt") {
+      source[key] = own(input.receipt.findings, name);
     }
   }
   return select(grant, source);
 }
 
 export type { TapProfile };
-export { identifier, MAX_FIELDS, numberIn, profile, project, select };
+export { attestations, identifier, MAX_FIELDS, numberIn, profile, project, select, training };

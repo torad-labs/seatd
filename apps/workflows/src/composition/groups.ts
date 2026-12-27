@@ -1,7 +1,10 @@
-import { Batches, type BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
+import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { requireExecutables } from "../control/native-preflight.adapter.ts";
+import { measured } from "./batch-grade.ts";
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
@@ -76,7 +79,7 @@ class Groups {
     if (state === "withdrawing") {
       request = { action: "cancel", id: run };
     }
-    void this.perform(slot, request).then(
+    void this.perform(group, slot, request).then(
       () => {
         if (this.busy.get(run) === state) {
           this.busy.delete(run);
@@ -109,7 +112,7 @@ class Groups {
     this.parked.set(run, timer);
   }
 
-  private async perform(slot: Slot, request: Command): Promise<void> {
+  private async perform(group: BatchRecord, slot: Slot, request: Command): Promise<void> {
     const { run, state } = slot;
     try {
       await this.controller.submit(request);
@@ -128,13 +131,26 @@ class Groups {
     if (this.signal.aborted || this.busy.get(run) !== state) {
       return;
     }
-    this.finish(slot);
+    this.finish(group, slot);
   }
 
-  private finish({ run, state, disposition: prior }: Slot): void {
+  private finish(group: BatchRecord, { run, state, disposition: prior }: Slot): void {
     const lifetime = this.leases.read(run);
     if (lifetime && !lifetime.settled) {
       this.park(run, lifetime.started + lifetime.plan.objective.timeoutMs);
+      return;
+    }
+    if (lifetime?.settled && lifetime.isRetired === false) {
+      this.queue.finish(run, { disposition: "uncertain", isQuarantined: true });
+      return;
+    }
+    if (group.batch.completion && state === "active" && prior !== "uncertain") {
+      const disposition = this.measure(run, lifetime);
+      this.queue.finish(run, {
+        disposition,
+        isUnissued: disposition === "expired",
+        isQuarantined: disposition === "uncertain",
+      });
       return;
     }
     let disposition = "cancelled";
@@ -149,9 +165,31 @@ class Groups {
     this.queue.finish(run, { disposition, isQuarantined: disposition === "uncertain" });
   }
 
+  private measure(run: string, lifetime: ReturnType<Endpoints["read"]>): string {
+    if (!lifetime?.settled || lifetime.fault !== undefined || lifetime.cancelled) {
+      return "uncertain";
+    }
+    // Only an expiry before any request can enter the replacement branch.
+    if (!lifetime.live) {
+      return "expired";
+    }
+    const { cut } = this.journal.read(run);
+    if (cut.disposition === "expired" && cut.cleanup === "proven" && !cut.request) {
+      const { entries } = this.journal.history(run);
+      if (!entries.some((entry) => entry.cut.request)) {
+        return "expired";
+      }
+    }
+    return measured(cut, lifetime.plan);
+  }
+
   private view(group: BatchRecord): unknown {
     const { id, slots } = group;
-    return { id, slots, events: this.queue.events(id) };
+    const events = this.queue.events(id);
+    if (group.batch.completion) {
+      return { id, slots, events, replacements: group.replacements, ...summary(group) };
+    }
+    return { id, slots, events };
   }
 
   private inspect(group: BatchRecord, command: Command): Promise<unknown> {
@@ -199,6 +237,9 @@ class Groups {
     ) {
       throw new Error("Batch ID already in use");
     }
+    if (!this.queue.read(id)) {
+      requireExecutables(plan.objective);
+    }
     this.queue.admit(id, plan, batch);
   }
 
@@ -207,7 +248,7 @@ class Groups {
     if (
       slot?.state !== "quarantined" ||
       slot.run !== command.originalRun ||
-      !this.leases.read(slot.run)?.settled
+      this.leases.read(slot.run)?.isRetired !== true
     ) {
       throw new Error("Expected the original quarantined run and verified endpoint retirement");
     }

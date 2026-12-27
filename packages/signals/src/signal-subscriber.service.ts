@@ -1,3 +1,4 @@
+import { type BoundPlan, subscriptionsFor } from "./signal-bindings.policy.ts";
 import { readIntegerIn } from "./signal-rules.policy.ts";
 import type {
   AllocationPage,
@@ -31,6 +32,25 @@ class SignalSubscriber {
     this.source = source;
     this.store = store;
     this.pageLimit = readIntegerIn(options?.pageLimit ?? DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT);
+  }
+
+  /** Resume the host-installed grants from their committed offsets. No write
+   * to the program, no profile chosen by the observer, no role delegation. */
+  async follow(run: string, admitted: BoundPlan): Promise<readonly SignalSubscription[]> {
+    const subscriptions = subscriptionsFor(run, admitted);
+    const deliveries = await Promise.allSettled(
+      subscriptions.map(async (subscription) => {
+        this.register(subscription);
+        return await this.catchUp(subscription);
+      }),
+    );
+    const failed = deliveries
+      .filter((delivery) => delivery.status === "rejected")
+      .map((delivery) => delivery.reason);
+    if (failed.length > 0) {
+      throw new AggregateError(failed, "Binding delivery incomplete");
+    }
+    return subscriptions;
   }
 
   register(subscription: SignalSubscription): void {
@@ -70,10 +90,11 @@ class SignalSubscriber {
     address: SubscriptionAddress,
     state: { readonly remaining: number; readonly fetched: number; readonly hasGap: boolean },
   ): Promise<IngestResult> {
+    const before = this.store.cursor(address);
     const step = await this.syncOnce(address);
     const fetched = state.fetched + step.fetched;
     const hasGap = state.hasGap || step.hasGap;
-    if (step.through >= step.head || step.fetched === 0 || state.remaining <= 1) {
+    if (step.through >= step.head || step.through === before || state.remaining <= 1) {
       return { ...step, fetched, hasGap };
     }
     return await this.drainPages(address, { remaining: state.remaining - 1, fetched, hasGap });

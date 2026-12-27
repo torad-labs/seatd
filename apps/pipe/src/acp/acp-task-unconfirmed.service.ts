@@ -187,19 +187,6 @@ function usesShownOf(state: DrawerState, callId: string): number {
   ).length;
 }
 
-/** A later launch can reuse the raw id without a second row reaching Desktop. An unqualified
- * terminal word then cannot identify the background command. Its named report and Stop still work. */
-function isOtherLaunchPossible(state: DrawerState, record: TaskLifecycle): boolean {
-  if (!record.isTurnOver || record.owner !== "launch" || record.alias === undefined) {
-    return false;
-  }
-  const binding = state.deps.launchBindings?.callBindingOf?.(record.callId);
-  if (binding === "ambiguous" || binding === "unreadable") {
-    return true;
-  }
-  return binding !== undefined && record.launch !== undefined && binding.token !== record.launch;
-}
-
 /**
  * After interruption even a denied later hook can reuse the call id without leaving a new launch record.
  * A bare result for that id cannot retire an earlier background command while its group still runs.
@@ -275,9 +262,6 @@ function endCallLate(
     endCallReportedLate(state, owing, end);
   }
   if ((owing !== undefined && owing !== record) || usesShownOf(state, record.callId) > 1) {
-    return;
-  }
-  if (isOtherLaunchPossible(state, record)) {
     return;
   }
   const task = record.alias;

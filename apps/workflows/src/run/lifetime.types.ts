@@ -58,6 +58,7 @@ interface LeaseFenceRecord {
 }
 
 interface Lifetime {
+  terminalSeat?: string;
   run: string;
   key: string;
   plan: ReactionPlan;
@@ -70,6 +71,7 @@ interface Lifetime {
   activeEpoch?: number;
   cancelled?: true;
   settled?: true;
+  isRetired?: boolean;
   fault?: string;
 }
 

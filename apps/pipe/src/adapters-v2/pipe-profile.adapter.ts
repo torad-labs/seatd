@@ -51,7 +51,7 @@ async function openAdapter(
     throw new Error(`no adapter is named ${String(spec)}`);
   }
   if (spec.kind === "program-stdio") {
-    return programAdapter("stdio", spec.actions);
+    return programAdapter("stdio", spec.actions, spec.stdio);
   }
   if (spec.kind === "program-jsonl") {
     return programAdapter("jsonl", spec.actions);

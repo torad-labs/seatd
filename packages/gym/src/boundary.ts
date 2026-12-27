@@ -59,6 +59,8 @@ function checkCompoundExprSealed(expression: Expr, ctx: BoundaryContext): void {
         checkExprSealed(expression.key, ctx);
       }
       return;
+    case "trim":
+    case "integer":
     case "len":
       checkExprSealed(expression.target, ctx);
       return;
@@ -166,6 +168,9 @@ function checkActionIntentBoundary(
     return;
   }
   if (intent.kind === "request") {
+    if (intent.reply) {
+      checkIntentBoundary(intent.reply.wake, ctx);
+    }
     if (ctx.sealedActions.has(intent.action)) {
       throw new Error(`Participant rule ${ctx.ruleId} cannot invoke sealed action: ${intent.action}`);
     }

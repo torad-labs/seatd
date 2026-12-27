@@ -1,10 +1,12 @@
-import { readToken, socketPathIn } from "@seatd/client/fleet-connection";
+import { readToken } from "@seatd/client/fleet-connection";
 import { chooseTokenSource } from "@seatd/client/fleet-root";
 import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import type { ControlPeer } from "@seatd/host/control-peer";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readVariable } from "@seatd/protocol/variable-names";
 import type { RealmRefusal } from "@seatd/protocol/verb-spec";
+import { readWhoamiResult } from "@seatd/protocol/verb-whoami";
+import { daemonAddress } from "../run/daemon-address.adapter.ts";
 import { command } from "../run/managed.adapter.ts";
 
 type Principal =
@@ -78,7 +80,7 @@ async function authenticate(root: string, proof: Credential, matches?: OwnerMatc
     }
     return episode(root, proof.token);
   }
-  const live = await createSeatdClient({ socketPath: socketPathIn(root), token: proof.token });
+  const live = await createSeatdClient({ socketPath: daemonAddress(root), token: proof.token });
   if (!live.ok) {
     throw new Error("daemon rejected workflow credential");
   }
@@ -94,6 +96,23 @@ async function episode(root: string, token: string): Promise<Principal> {
   return { kind: "seat", seat: live.seat, episode: live.episode };
 }
 
+/** Same unscoped lifecycle principals as Wire-1, not tap administrators.
+ * The peer check precedes this lookup. An attach grant cannot call whoami. */
+async function lifecycleCaller(root: string, token: string): Promise<void> {
+  const connection = await createSeatdClient({ socketPath: daemonAddress(root), token });
+  if (!connection.ok) {
+    throw new Error("Invalid program credential");
+  }
+  try {
+    const caller = await connection.value.call("whoami", { args: { kind: true }, read: readWhoamiResult });
+    if (!caller.ok || (caller.value.kind !== "role" && caller.value.kind !== "seat")) {
+      throw new Error("Program lifecycle requires an unscoped role or seat");
+    }
+  } finally {
+    connection.value.close();
+  }
+}
+
 class WorkflowRealmError extends Error {
   readonly realmRefusal: RealmRefusal;
 
@@ -106,13 +125,10 @@ class WorkflowRealmError extends Error {
   }
 }
 
-export type { Credential, OwnerMatch, Principal };
-export { authenticate, credential, WorkflowRealmError };
-
 /** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
-export async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
+async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
   const token = (await Bun.file(`${root}/host.token`).text()).trim();
-  const live = await createSeatdClient({ socketPath: socketPathIn(root), token });
+  const live = await createSeatdClient({ socketPath: daemonAddress(root), token });
   if (!live.ok) {
     throw new Error("Cannot authenticate workflow coordinator; check the daemon and --root DIR");
   }
@@ -137,3 +153,6 @@ export async function requireWorkflowPeer(root: string, peer: ControlPeer): Prom
     live.value.close();
   }
 }
+
+export type { Credential, OwnerMatch, Principal };
+export { authenticate, credential, lifecycleCaller, requireWorkflowPeer, WorkflowRealmError };

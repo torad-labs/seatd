@@ -1,8 +1,38 @@
+import type { Observation } from "../../run/evidence.policy.ts";
 import type { StreamObservation } from "../../run/stream-observer.adapter.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 
-/** Capture daemon-stream observations into the run journal's waiting frontier.
- * Returns the count of stored observations and the last stored event cursor. */
+function referenceOf(obs: StreamObservation): string {
+  let position: string;
+  if (obs.kind === "gap") {
+    position = `gap:${obs.fromCursor}:${obs.toCursor}`;
+  } else {
+    position = `${obs.cursor}:${obs.eventKind}`;
+  }
+  return `stream:${obs.capId}:${position}:${JSON.stringify(obs)}`;
+}
+
+function cursorOf(obs: StreamObservation): number {
+  if (obs.kind === "gap") {
+    return obs.toCursor;
+  }
+  return obs.cursor;
+}
+
+function append(journal: ReturnType<typeof reactions>, run: string, fact: Observation, at: number): boolean {
+  try {
+    journal.capture(run, { input: { kind: "observe", fact }, at });
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Evidence backpressure:")) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/** The daemon cursor counts raw entries. The journal orders selected facts (including
+ * explicit gaps) consecutively within each producer generation. */
 function captureStreamObservations(
   run: string,
   options: {
@@ -17,42 +47,42 @@ function captureStreamObservations(
   if (cut.phase !== "waiting" || cut.frontier === undefined) {
     return { stored: 0 };
   }
-  const { ports } = cut.frontier;
-  const capturedPorts = new Set<string>();
+  const { ports, mailbox } = cut.frontier;
+  const capturedPorts = new Set(mailbox.map(({ fact }) => fact.id));
+  const references = new Set(mailbox.map(({ fact }) => fact.reference));
+  const received = new Map<string, number>();
+  for (const { fact } of mailbox) {
+    received.set(`${fact.producer}:${fact.generation}`, fact.sequence ?? 0);
+  }
   let stored = 0;
   let lastStoredCursor: number | undefined;
   for (const obs of observations) {
+    const reference = referenceOf(obs);
     const matched = ports.find(
       (port) => !capturedPorts.has(port.id) && (port.producer === obs.capId || port.producer === obs.source),
     );
-    if (matched !== undefined) {
-      let id = `stream:${obs.capId}:${obs.kind}`;
-      let sequence: number | undefined;
-      if (obs.kind === "gap") {
-        id = `stream:${obs.capId}:gap:${obs.fromCursor}:${obs.toCursor}`;
-        lastStoredCursor = obs.toCursor;
-      } else {
-        id = `stream:${obs.capId}:${obs.cursor}:${obs.eventKind}`;
-        sequence = obs.cursor;
-        lastStoredCursor = obs.cursor;
+    if (matched && !references.has(reference)) {
+      const { id, producer, generation } = matched;
+      const key = `${producer}:${generation}`;
+      const sequence = (received.get(key) ?? 0) + 1;
+      const fact = {
+        id,
+        producer,
+        generation,
+        subject,
+        version: 1,
+        reference,
+        isPositive: obs.kind === "event",
+        sequence,
+      };
+      if (!append(journal, run, fact, at)) {
+        // Commit the accepted prefix; the next poll resumes at the first unaccepted entry.
+        break;
       }
-      journal.capture(run, {
-        input: {
-          kind: "observe",
-          fact: {
-            id: matched.id,
-            producer: matched.producer,
-            generation: matched.generation,
-            subject,
-            version: 1,
-            reference: `${id}:${JSON.stringify(obs)}`,
-            isPositive: obs.kind === "event",
-            ...(sequence !== undefined && { sequence }),
-          },
-        },
-        at,
-      });
-      capturedPorts.add(matched.id);
+      capturedPorts.add(id);
+      references.add(reference);
+      received.set(key, sequence);
+      lastStoredCursor = cursorOf(obs);
       stored += 1;
     }
   }

@@ -1,4 +1,5 @@
 import {
+  checkWorkspaceWaits as programCheckWorkspaceWaits,
   compileProgram as programCompileProgram,
   compileReactions as programCompileReactions,
   confinedEndpoint as programConfinedEndpoint,
@@ -10,6 +11,7 @@ import {
   verifyReactions as programVerifyReactions,
 } from "@seatd/program/reactions";
 
+const checkWorkspaceWaits: typeof programCheckWorkspaceWaits = programCheckWorkspaceWaits;
 const compileProgram: typeof programCompileProgram = programCompileProgram;
 const deriveObjective: typeof programDeriveObjective = programDeriveObjective;
 const compileReactions: typeof programCompileReactions = programCompileReactions;
@@ -53,6 +55,7 @@ export type {
   Ticket,
 } from "@seatd/program/reactions";
 export {
+  checkWorkspaceWaits,
   compileProgram,
   compileReactions,
   confinedEndpoint,

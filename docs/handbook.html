@@ -135,7 +135,7 @@ ab-12    ──► AB-12       ──► no match   ──► reject
 <article id="Dispatch" data-group="Start here" data-title="Dispatch lab">
 <h1>Dispatch: why did a label fail?</h1>
 <p>A printer uppercases the label. A scanner accepts two letters, a hyphen and three digits. Both <strong>AB-123</strong> and <strong>AB-12</strong> print, but only the first label can ship. The program must see a scanner result before it can succeed.</p>
-<p>Open <a href="https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts">dispatch.ts</a>. Each command gets one JSON line on stdin. The printer uses <code>tr</code>, so it uppercases the key as well as the value. Its output port and the scanner input agree on <code>LABEL</code>. The rule requests validation only after that fact arrives. A printer failure takes a different path from a rejected label.</p>
+<p>Open <a href="https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts">dispatch.ts</a>. Each action maps one string field directly to stdin, without JSON framing or an added newline. The printer runs <code>tr</code> on the label alone. Its <code>stdout</code> becomes the scanner’s label, which <code>grep -Ex</code> checks as a whole line. A printer failure takes a different path from a rejected label.</p>
 <h2 id="Dispatch-1">Rehearse without a daemon</h2>
 <p>Run <code>bash examples/workflows/dispatch.sh</code> from the checkout with the matching CLI, Bun, Bash, tr and grep. This is the complete script. It runs the two utilities locally to produce reports, then simulates and replays the program. It never opens a live root.</p>
 <pre><code class="language-sh">#!/usr/bin/env bash
@@ -148,8 +148,8 @@ seatd build examples/programs/dispatch.ts -o &quot;$work/dispatch.plan&quot; &gt
 seatd check &quot;$work/dispatch.plan&quot; &gt;&quot;$work/check.json&quot;
 cd &quot;$work&quot;
 for input in ab-123 ab-12; do
-  printed=$(printf '{&quot;label&quot;:&quot;%s&quot;}\n' &quot;$input&quot; | tr a-z A-Z)
-  if printf '%s\n' &quot;$printed&quot; | grep -Exq '^\{&quot;LABEL&quot;:&quot;[A-Z]{2}-[0-9]{3}&quot;\}$'; then
+  printed=$(printf %s &quot;$input&quot; | tr a-z A-Z)
+  if printf %s &quot;$printed&quot; | grep -Exq '[A-Z]{2}-[0-9]{3}'; then
     verdict=label.valid
   else
     code=$?
@@ -158,7 +158,7 @@ for input in ab-123 ab-12; do
   fi
   cat &gt;&quot;$input.json&quot; &lt;&lt;JSON
 {&quot;subject&quot;:&quot;$input&quot;,&quot;reports&quot;:[
-  {&quot;application&quot;:&quot;print-$input&quot;,&quot;outcome&quot;:&quot;label.prepared&quot;,&quot;fields&quot;:$printed},
+  {&quot;application&quot;:&quot;print-$input&quot;,&quot;outcome&quot;:&quot;label.prepared&quot;,&quot;fields&quot;:{&quot;stdout&quot;:&quot;$printed&quot;}},
   {&quot;application&quot;:&quot;scan-$input&quot;,&quot;outcome&quot;:&quot;$verdict&quot;,&quot;fields&quot;:{}}
 ]}
 JSON
@@ -181,24 +181,23 @@ ab-12 → AB-12 → label.invalid → failure
 <h2 id="Dispatch-2">Complete program</h2>
 <pre><code class="language-ts">import { cap, cluster, on, port, reduce, stop } from &quot;@seatd/program&quot;;
 
-// tr uppercases the entire JSON line, including the field name.
-const prepared = port&lt;{ LABEL: string }&gt;(&quot;label.prepared&quot;, { LABEL: &quot;string&quot; });
+const prepared = port&lt;{ stdout: string }&gt;(&quot;label.prepared&quot;, { stdout: &quot;string&quot; });
 const printer = cap.program(&quot;printer&quot;, {
   cmd: [&quot;tr&quot;, &quot;a-z&quot;, &quot;A-Z&quot;],
-  io: &quot;stdio&quot;,
   actions: {
     normalize: {
       input: { label: &quot;string&quot; },
+      stdio: { stdin: { field: &quot;label&quot; } },
       outcomes: { &quot;label.prepared&quot;: prepared.schema, &quot;printer.failed&quot;: {} },
     },
   },
 });
 const scanner = cap.program(&quot;scanner&quot;, {
-  cmd: [&quot;grep&quot;, &quot;-Ex&quot;, '^\\{&quot;LABEL&quot;:&quot;[A-Z]{2}-[0-9]{3}&quot;\\}$'],
-  io: &quot;stdio&quot;,
+  cmd: [&quot;grep&quot;, &quot;-Ex&quot;, &quot;[A-Z]{2}-[0-9]{3}&quot;],
   actions: {
     validate: {
-      input: { LABEL: &quot;string&quot; },
+      input: { stdout: &quot;string&quot; },
+      stdio: { stdin: { field: &quot;stdout&quot; } },
       outcomes: { &quot;label.valid&quot;: {}, &quot;label.invalid&quot;: {} },
     },
   },
@@ -214,9 +213,9 @@ export default cluster(&quot;dispatch&quot;, {
     on({ when: &quot;program.started&quot;, requests: [printer.actions.normalize] }, start =&gt;
       printer.actions.normalize({ label: start.subject }),
     ),
-    reduce(prepared, (_, label) =&gt; ({ cleaned: label.LABEL })),
+    reduce(prepared, (_, label) =&gt; ({ cleaned: label.stdout })),
     on({ when: prepared, requests: [scanner.actions.validate] }, label =&gt;
-      scanner.actions.validate({ LABEL: label.LABEL }),
+      scanner.actions.validate({ stdout: label.stdout }),
     ),
     on({ when: &quot;printer.failed&quot;, stops: [&quot;failure&quot;] }, () =&gt; stop(&quot;failure&quot;)),
     on({ when: &quot;label.valid&quot;, stops: [&quot;success&quot;] }, () =&gt; stop(&quot;success&quot;)),
@@ -813,10 +812,10 @@ seatd --root &quot;$ROOT&quot; inspect proof1
 <p>Both limits are positive safe integers. If admission reports that nine actions are needed, reducing capacity to one won't help. Raise the total allowance if appropriate, or submit a smaller worklist.</p>
 <h2 id="Concurrency-2">Submit and follow a single item</h2>
 <p>Use the authenticated program service. In these commands <code>ROOT</code> selects its configured root. The plan and objective must describe a managed endpoint; a local outbox has no endpoint for the scheduler to retire.</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; batch scan.plan samples.json --objective scan.json --id tiles
-seatd workflow --root &quot;$ROOT&quot; show tiles
-seatd workflow --root &quot;$ROOT&quot; show tiles --slot second
-seatd workflow --root &quot;$ROOT&quot; replay tiles --slot second
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; batch scan.plan samples.json --objective scan.json --id tiles
+seatd --root &quot;$ROOT&quot; show tiles
+seatd --root &quot;$ROOT&quot; show tiles --slot second
+seatd --root &quot;$ROOT&quot; replay tiles --slot second
 </code></pre>
 <p>Use a second terminal for inspection while submission is in progress. With both places occupied, the third item waits without a process. Once either endpoint retires successfully and releases its place, the next eligible item can start. Replay reads the selected history; it does not repeat a scan.</p>
 <p>Read <code>state</code> and <code>disposition</code> separately. A settled item with disposition <code>failure</code> is a completed negative result. It does not mean the scheduler failed. Correlate output by slot ID and run, not by subject or arrival order.</p>
@@ -836,8 +835,8 @@ seatd workflow --root &quot;$ROOT&quot; replay tiles --slot second
 <p>The service declaration does not start a provider. The adapter forwards the issued request ticket (<code>id</code>, <code>provider</code>, <code>revision</code>, <code>client</code>) to the independently operated service. Preserve the original request in the application receipt and set <code>receipt.served</code> to the revision that actually handled it. An edited ticket or a different revision cannot prove the requested work. Arrange for the provider to withdraw work on client disconnect.</p>
 <h2 id="Concurrency-4">Withdraw one item or cancel the batch</h2>
 <p>Choose the scope deliberately. These are alternatives:</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; withdraw tiles repeat
-seatd workflow --root &quot;$ROOT&quot; cancel tiles
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; withdraw tiles repeat
+seatd --root &quot;$ROOT&quot; cancel tiles
 </code></pre>
 <table>
 <thead>
@@ -853,11 +852,11 @@ seatd workflow --root &quot;$ROOT&quot; cancel tiles
 <p>Withdrawal of <code>repeat</code> leaves <code>first</code> alone even though they share a subject. Cancellation is not rollback of work already applied by an external service.</p>
 <h2 id="Concurrency-5">Recover occupied capacity</h2>
 <p>If retirement was interrupted, keep the original service state and use the original batch ID:</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; recover tiles
-seatd workflow --root &quot;$ROOT&quot; show tiles
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; reconcile tiles
+seatd --root &quot;$ROOT&quot; show tiles
 </code></pre>
 <p>Recovery can complete cleanup without inventing a new operation. If the endpoint has retired but proof is disputed, a quarantined item still occupies capacity. Inspect the member history. Only if you intend to give up that result, copy the exact member <code>run</code> from <code>show</code> into <code>ORIGINAL_RUN</code> and use:</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; abandon tiles second &quot;$ORIGINAL_RUN&quot;
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; abandon tiles second &quot;$ORIGINAL_RUN&quot;
 </code></pre>
 <p>Abandonment requires verified retirement. It frees the place without declaring success or issuing a replacement. Do not submit the same subject under a new ID as a recovery mechanism.</p>
 <p>For a generated worklist see the <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/trials.ts">portable trial recipes</a>. The <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/batch.e2e.test.ts">batch examples</a> show two places serving twelve items, including one deliberately held open.</p>
@@ -916,24 +915,26 @@ const packing: CheckObjective = {
 </tbody>
 </table>
 <p>For example, if weighing grows a calibration port with two proposals, one child and two actions, the outer minimum becomes three proposals, two children, three actions and depth two. Also grant the calibration action at the outer port and give the weighing program its own matching wait. A waiting child needs a bounded producer; it cannot defer the question back up the tree.</p>
-<h2 id="Delegation-3">Register a plan without starting it</h2>
+<h2 id="Delegation-3">Start a child from a decision</h2>
+<p>A program can issue an attachment on an admitted extension port after work begins. The parent binds the proposal to its outstanding operation, verifies the child against the grant and reserves its budget. On restart the same trigger identifies the same child. Only settled evidence can satisfy the success route. Handle failure, incomplete work and cancellation explicitly; an independent sibling may still finish. Use <code>seatd link cancel PARENT PORT TRIGGER EPOCH</code> to withdraw one child without cancelling the parent.</p>
+<h2 id="Delegation-4">Register a plan without starting it</h2>
 <p>Assume <code>parcel7</code> is a waiting parent on the authenticated program service, and <code>ROOT</code> selects that service. Inspect the current parent revision first. The example uses revision zero.</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; show parcel7
-seatd workflow --root &quot;$ROOT&quot; attach parcel7 weight reading1 0 weigh.plan
-seatd workflow --root &quot;$ROOT&quot; links parcel7
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; show parcel7
+seatd --root &quot;$ROOT&quot; link attach parcel7 weight reading1 0 weigh.plan
+seatd --root &quot;$ROOT&quot; link links parcel7
 </code></pre>
 <p>The arguments after <code>attach</code> are parent ID, port, trigger identity, parent journal revision and compiled child plan. Choose a stable trigger such as <code>reading1</code>. Registration verifies and pins the plan and reserves its descendant budget. Expect an attached link owned by the host at epoch 1 and no child launch.</p>
 <p>The <strong>revision</strong> protects the parent decision you inspected. The <strong>epoch</strong> identifies who may start this particular child. Do not use one as the other. After a lost response inspect <code>links</code>; retry the identical proposal rather than rebuilding it under the same identity. A different plan cannot replace the registration.</p>
-<h2 id="Delegation-4">Start directly or transfer the right to start</h2>
+<h2 id="Delegation-5">Start directly or transfer the right to start</h2>
 <p>Choose one path from the attached state. To start under host authority:</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 1
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; link trigger parcel7 weight reading1 1
 </code></pre>
 <p>Alternatively, if <code>dispatcher</code> was declared as successor and provisioned as a role, use this sequence <strong>instead</strong>:</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; prepare parcel7 weight reading1 1
-seatd workflow --root &quot;$ROOT&quot; ready parcel7 weight reading1 1 --role dispatcher
-seatd workflow --root &quot;$ROOT&quot; barrier parcel7 weight reading1 1
-seatd workflow --root &quot;$ROOT&quot; activate parcel7 weight reading1 2 --role dispatcher
-seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 2 --role dispatcher
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; link prepare parcel7 weight reading1 1
+seatd --root &quot;$ROOT&quot; link ready parcel7 weight reading1 1 --role dispatcher
+seatd --root &quot;$ROOT&quot; link barrier parcel7 weight reading1 1
+seatd --root &quot;$ROOT&quot; link activate parcel7 weight reading1 2 --role dispatcher
+seatd --root &quot;$ROOT&quot; link trigger parcel7 weight reading1 2 --role dispatcher
 </code></pre>
 <table>
 <thead>
@@ -948,10 +949,10 @@ seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 2 --role
 </tbody>
 </table>
 <p>If a step is interrupted, read <code>links parcel7</code> and continue from the recorded state with the correct role. In particular, a fenced link needs activation, not another epoch-1 trigger. This protocol cannot transfer an already running process or make an external writer stop.</p>
-<h2 id="Delegation-5">Consume a result or stop the tree</h2>
+<h2 id="Delegation-6">Consume a result or stop the tree</h2>
 <p>After verified child settlement, the coordinator delivers the application reference to the matching parent evidence port. The parent runs its own check. A successful weighing does not establish that packing succeeded. An ordinary <code>observe</code> call cannot supply the return. Replay uses the committed reference without weighing again.</p>
 <p>For a nested registration, take the child ID from <code>links</code> and use it as the next parent ID. To withdraw the entire tree, cancel the root:</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; cancel parcel7
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; cancel parcel7
 </code></pre>
 <p>Cancellation or expiry prevents further descendant starts and retires owned endpoints. If admission says the parent is no longer waiting, inspect its current evidence and deadline before spending another proposal. For an exhausted budget or an incompatible child, change the design for a new run rather than trying to enlarge an accepted grant.</p>
 <p>See the shipped <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/_attachment.ts">parent and child declarations</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/attachment.e2e.test.ts">attachment scenarios</a> for a printing example.</p>
@@ -961,7 +962,9 @@ seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 2 --role
 <article id="Observers" data-group="Compose systems" data-title="Observers and choices">
 <h1>Observers and policy choices</h1>
 <p>A dashboard wants to display sample quality. A supervisor wants to decide whether to resample. These are different permissions. An observer can read a filtered history without participating in the program. A policy role can answer a particular menu, but cannot invent an action. If a result is necessary for success, require it in the program's evidence or proof contract.</p>
-<h2 id="Observers-1">Grant a reader only the fields it needs</h2>
+<h2 id="Observers-1">Follow a binding</h2>
+<p>Put signal declarations on the binding. The admitted issuer, event and suite determine what a reader may see. A subscriber follows the run and admitted plan, then consumes the committed decision path. No application-written decision annotations are needed. Separate actor, policy mode and serving checkpoint; denied learning, an assisted turn or a disputed receipt cannot be exported as an autonomous success. Read a corrected allocation as a retraction, not a second sample.</p>
+<h2 id="Observers-2">Grant a reader only the fields it needs</h2>
 <p>Suppose <code>lot42</code> is an existing run that reports a Boolean <code>clear</code> field. Save this profile as <code>display.json</code>:</p>
 <pre><code class="language-json">{
   &quot;id&quot;: &quot;display&quot;,
@@ -972,7 +975,7 @@ seatd workflow --root &quot;$ROOT&quot; trigger parcel7 weight reading1 2 --role
 }
 </code></pre>
 <p>The host registers this profile on the authenticated program service. The provisioned <code>viewer</code> role can then read a first page. <code>ROOT</code> selects the service root.</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; subscribe lot42 display.json
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; tap subscribe lot42 display.json
 seatd --root &quot;$ROOT&quot; events lot42 display 1 0 16 --role viewer
 </code></pre>
 <p>The last three numbers are profile revision, position <strong>after</strong> which to read and maximum page size. The profile revision identifies the grant, not the current program revision. Each run, subscriber ID and revision has its own position. A reader cannot grant access, annotate, revoke, inspect the full run or acknowledge another role's page by virtue of this grant.</p>
@@ -989,7 +992,7 @@ seatd --root &quot;$ROOT&quot; events lot42 display 1 0 16 --role viewer
 </tbody>
 </table>
 <p>Use a single name starting with an ASCII letter and continuing with letters, digits, underscores or hyphens, at most 64 characters in total. Wildcards, nested paths and sensitive field names are not supported. Only grant fields whose <strong>values</strong> are appropriate for that reader.</p>
-<h2 id="Observers-2">Persist a page before acknowledging</h2>
+<h2 id="Observers-3">Persist a page before acknowledging</h2>
 <p>A page contains <code>head</code> (latest position), <code>through</code> (end of this page), <code>acknowledged</code> (saved acknowledgement), <code>deltas</code> and possibly <code>gap</code>. Positions order program reactions and host annotations together. Do not substitute a reaction sequence number for the page cursor.</p>
 <ol>
 <li>Start at zero. Request between 1 and 64 changes.</li>
@@ -1002,10 +1005,10 @@ seatd --root &quot;$ROOT&quot; events lot42 display 1 7 16 --role viewer
 <p>Reading advances delivery, not acknowledgement. An acknowledgement cannot move backwards or exceed delivery. A read cannot skip ahead of delivery. After a lost response, resume from the last saved position rather than guessing <code>head</code>.</p>
 <p>Retention is 1–4096 positions. For example, with retention 128 and head 150, reading from zero reports <code>gap: {from: 1, through: 22}</code> and begins at 23. Record the missing interval and mark totals incomplete or rebuild from an authorized baseline. Acknowledging the next page cannot restore missing history. Slow readers never stop dispatch.</p>
 <p>The host can close this grant:</p>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; revoke lot42 display 1
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; tap revoke lot42 display 1
 </code></pre>
 <p>If a profile changes, publish a new revision and retire the old grant explicitly. For an unavailable observation, confirm the run, exact revision, reader role and revocation status with the host.</p>
-<h2 id="Observers-3">Add optional context after a result</h2>
+<h2 id="Observers-4">Add optional context after a result</h2>
 <p>Suppose a later inspection assigns a grade. The host copies the exact <code>operation</code> from an accepted receipt on this run into <code>grade.json</code>. Replace the illustrative operation below with that value.</p>
 <pre><code class="language-json">{
   &quot;key&quot;: &quot;finish&quot;,
@@ -1015,11 +1018,11 @@ seatd --root &quot;$ROOT&quot; events lot42 display 1 7 16 --role viewer
   &quot;fields&quot;: { &quot;grade&quot;: &quot;B&quot; }
 }
 </code></pre>
-<pre><code class="language-sh">seatd workflow --root &quot;$ROOT&quot; annotate lot42 grade.json
+<pre><code class="language-sh">seatd --root &quot;$ROOT&quot; tap annotate lot42 grade.json
 </code></pre>
 <p>Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.</p>
 <p>Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching <code>workflows.sqlite</code>, use <code>@seatd/signals</code> (<code>SignalSubscriber</code> over <code>deltas</code>/<code>ack</code>, handling <code>sign: -1</code> contradiction retractions) or <code>@seatd/gym/views</code> (<code>GymViewProjector</code>). See <a href="#Portability">Portable programs</a> and the <a href="https://github.com/torad-labs/seatd/blob/main/apps/workflows/e2e/observer.e2e.test.ts">observer scenarios</a> for conflicting reports, independent readers and permission boundaries.</p>
-<h2 id="Observers-4">Offer a bounded choice</h2>
+<h2 id="Observers-5">Offer a bounded choice</h2>
 <p>Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program using either binary <code>choose(field, { yes, no })</code> or multi-option <code>chooseMenu(port, { context, options, defaultOption? })</code>. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
 <pre><code class="language-ts">on({ id: &quot;next&quot;, when: &quot;sampled&quot; }, ({ choose, request }) =&gt;
   choose(&quot;clear&quot;, {
@@ -1053,7 +1056,7 @@ seatd --root &quot;$ROOT&quot; events lot42 display 1 7 16 --role viewer
 <pre><code class="language-json">{&quot;run&quot;:&quot;lot42&quot;,&quot;decision&quot;:&quot;next&quot;,&quot;revision&quot;:4,&quot;checkpoint&quot;:&quot;sampling-v2&quot;,&quot;option&quot;:&quot;yes&quot;}
 </code></pre>
 <pre><code class="language-sh">seatd --root &quot;$ROOT&quot; choose lot42 choice.json --role supervisor
-seatd workflow --root &quot;$ROOT&quot; decisions lot42
+seatd --root &quot;$ROOT&quot; decisions lot42
 </code></pre>
 <p>The host reads <code>decisions</code>. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses <code>recover lot42</code> to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.</p>
 <p>Host routes (<code>forbid</code>, <code>redirect</code>, or <code>intercept</code>) can prohibit an action or reroute an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects and intercepts cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.</p>
@@ -1105,31 +1108,18 @@ seatd replay shipping.plan shipping.history --objective labels.json
 <tr><th>Capability kind</th><th>Constructor</th><th>Purpose</th></tr>
 </thead>
 <tbody>
-<tr><td><code>pipe-tool</code></td><td><code>cap.endpoint(id, { kind: &quot;pipe-tool&quot;, mode, endpoint })</code></td><td>Managed pipe process for deterministic tools and utilities.</td></tr>
-<tr><td><code>pipe-agent</code></td><td><code>cap.endpoint(id, { kind: &quot;pipe-agent&quot;, mode, endpoint })</code></td><td>Managed pipe agent implementing the <code>seatd/agent-turn@1</code> catalog interface with turn provenance.</td></tr>
-<tr><td><code>terminal</code></td><td><code>cap.endpoint(id, { kind: &quot;terminal&quot;, mode, endpoint })</code></td><td>Interactive PTY seat bound to a program capability.</td></tr>
-<tr><td><code>service</code></td><td><code>cap.service(id, { mode, revision, capacity, queue, actions })</code></td><td>Shared provider issuing concurrent tickets with bounded capacity and queue slots.</td></tr>
-<tr><td><code>daemon-stream</code></td><td><code>cap.stream(id, { source, events })</code></td><td>Read-only (<code>observe</code>) subscription to daemon lifecycle or activity events.</td></tr>
-<tr><td><code>transform-wasm</code></td><td><code>cap.endpoint(id, { kind: &quot;transform-wasm&quot;, mode, endpoint })</code></td><td>Confined Core WebAssembly text transform (see below).</td></tr>
+<tr><td>Ordinary command</td><td><code>cap.program(id, {cmd, io: &quot;stdio&quot;, actions})</code></td><td>Map approved fields to stdin, literal arguments and environment.</td></tr>
+<tr><td>Persistent process</td><td><code>cap.program(id, {cmd, io: &quot;jsonl&quot;, actions})</code></td><td>Correlate replies with requests.</td></tr>
+<tr><td>Terminal or agent</td><td><code>cap.program(id, {cmd, io: &quot;pty&quot;, actions})</code> or <code>io: &quot;agent&quot;</code></td><td>Wait for the bound episode or conversational turn.</td></tr>
+<tr><td>Shared provider</td><td><code>cap.service(id, config).client(name, grant)</code></td><td>Pin a revision and a bounded ticket.</td></tr>
+<tr><td>Daemon stream</td><td><code>cap.stream(id, {source, events})</code></td><td>Select only named observations; preserve gaps.</td></tr>
 </tbody>
 </table>
-<p>Binding modes (<code>&quot;observe&quot; | &quot;shared-service&quot; | &quot;partitioned&quot; | &quot;exclusive&quot; | &quot;admin&quot;</code>) state how each capability is held. <code>cluster(name, { caps, wires?, budget, drainOrder?, fragments? })</code> computes <code>drainOrder</code> automatically from <code>dependsOn</code> so dependents drain before their dependencies.</p>
+<p>Use <code>cluster(name, {seats, clients, wires, budget, rules})</code> for a bounded group. Dependencies drain in reverse order. Admission checks the whole declared native tool set and rejects a missing executable before the first effect. A fragment may stop its enclosing program only when the host names its instance in <code>compose(name, parts, {terminals})</code>.</p>
 <h2 id="Portability-5">Layer-2 packages: <code>@seatd/signals</code> and <code>@seatd/gym</code></h2>
-<p>Two pure Layer-2 packages build on top of <code>ProgramPlan</code> v2 without adding domain tables to <code>workflows.sqlite</code>:</p>
-<ul>
-<li><strong><code>@seatd/signals</code></strong> (<code>@seatd/signals/types</code>, <code>./rules</code>, <code>./memory</code>, <code>./sqlite</code>, <code>./subscriber</code>): <code>SignalSubscriber</code> reads post-commit tap deltas (<code>deltas</code> / <code>ack</code>) into a <code>MemorySignalStore</code> or <code>SqliteSignalStore</code> and evaluates <code>SignalRule</code> mappings into labels, exclusions and credit allocations. Conflicting annotations arrive with <code>sign: -1</code> so downstream totals retract cleanly while <code>workflows.sqlite</code> stays domain-blind.</li>
-<li><strong><code>@seatd/gym</code></strong> (<code>@seatd/gym</code>, <code>@seatd/gym/views</code>): constructs structured multi-role environments (<code>environment</code>, <code>prepare</code>, <code>trials</code>, <code>lesson</code>, <code>exercise</code>, <code>wrapExercise</code>) with strict role separation:
-<ul>
-<li><code>ParticipantRole</code> (<code>pipe-agent</code> or <code>policy</code>) — cannot read sealed fields, invoke sealed actions, or self-certify completion.</li>
-<li><code>WorldRole</code> (<code>pipe-tool</code> or <code>terminal</code>, <code>mode: &quot;exclusive&quot;</code>) — owns environment reset, step and cleanup.</li>
-<li><code>ServiceRole</code> — shared concurrent services (<code>cap.service</code>).</li>
-<li>Optional confined <code>BuilderRole</code> (<code>pipe-tool</code> with <code>isolate</code> confinement).</li>
-<li>Sealed <code>ExaminerRole</code> — owns <code>sealedFields</code>, <code>sealedActions</code>, a <code>SpecMonitor</code>, and optional <code>forbid</code>/<code>intercept</code> routes.</li>
-<li><code>@seatd/gym/views</code> exports <code>GymViewProjector</code> and <code>toSignalSubscription</code> to project tap deltas into <code>training</code>, <code>evaluation</code> or <code>diagnostics</code> views via <code>@seatd/signals</code>.</li>
-</ul>
-</li>
-</ul>
-<p>The <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a> show how to supply <code>@seatd/gym</code> at build time: once compiled, the resulting <code>ProgramPlan</code> is plain data and runs without <code>@seatd/gym</code> installed on the target host.</p>
+<p><code>@seatd/gym</code> exposes <code>episode</code>, <code>exercise</code>, <code>wrap</code>, <code>native</code>, <code>interactive</code>, <code>prepare</code> and <code>trials</code>. Reuse the participant’s rules; substitute only the authorized environment bindings. A separate examiner certifies the outcome after cleanup. A valid zero is a result; an interrupted attempt is not. <code>trialCounts</code> retains the operational denominator and exclusions.</p>
+<p><code>@seatd/signals/subscriber</code> reads grants derived from the admitted binding. Call <code>reader.follow(run, plan)</code> before catching up. A delayed check refers to the exact applied subject. Changing a rule creates a new view, never a new execution. The replay core needs neither optional library.</p>
+<p>See <a href="https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md">portable recipes</a>.</p>
 <h2 id="Portability-6">OS confinement (<code>isolate</code>) and <code>SEATD_BROKER_FD</code></h2>
 <p>When a capability must run untrusted native code rather than a Core WebAssembly module, pin an OS confinement specification on its endpoint:</p>
 <pre><code class="language-json">{

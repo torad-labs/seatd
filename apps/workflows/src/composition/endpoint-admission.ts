@@ -1,6 +1,7 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { requireBoundServices } from "../control/workflow-frames.policy.ts";
 import { checkMemberGrants } from "../run/attachment-realm.policy.ts";
 import type { Command } from "./programs.ts";
@@ -21,6 +22,7 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
   requireBoundServices(plan);
   if (existing) {
     if (
+      existing.terminalSeat !== command.terminalSeat ||
       existing.subject !== subject ||
       JSON.stringify(existing.plan) !== JSON.stringify(plan) ||
       JSON.stringify(existing.ticket) !== JSON.stringify(ticket)
@@ -33,12 +35,14 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
   if (store.isRemoved(id) || store.list().some((entry) => entry.id === id) || journal.list().includes(id)) {
     throw new Error("Run ID already in use");
   }
+  requireExecutables(plan.objective);
   const row = {
     run: id,
     key: crypto.randomUUID(),
     plan,
     subject,
     started: Date.now(),
+    ...(command.terminalSeat !== undefined && { terminalSeat: command.terminalSeat }),
     ...(ticket && { ticket }),
   };
   ctx.rows.save(row);

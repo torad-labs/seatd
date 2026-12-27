@@ -1,23 +1,26 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
-import { attachSignals, bindSignals, type Rule } from "@seatd/signals";
+import { connectWorkflows } from "@seatd/client/workflow-client";
 import { MemorySignalStore } from "@seatd/signals/memory";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
   AllocationPage,
+  SignalStore,
   SignalSubscription,
   TapAckRequest,
   TapDeltaPage,
   TapDeltaRequest,
   TapDeltaSource,
 } from "@seatd/signals/types";
+import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
-import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
 import { Taps } from "../src/adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
+import type { Menu } from "../src/run/reactions.types.ts";
 
+const OPTIONAL = /(?:@seatd|packages)\/(?:gym|signals)(?:\/|$)/u;
 const PAGE = 64;
-const address = { run: "repair", subscriber: "checks", revision: 1 };
+const address = { run: "repair", subscriber: "binding-workspace", revision: 1 };
 
 interface Decision {
   id: string;
@@ -26,92 +29,114 @@ interface Decision {
 }
 
 function decisions({ entries }: History): Decision[] {
-  return entries.flatMap(({ seq, cut }) => {
-    if (cut.phase !== "committed" || cut.choice?.revision !== seq || !cut.request) {
+  return entries.flatMap(({ seq, cut, input }) => {
+    if (input.kind !== "select" || cut.phase !== "committed" || input.actor !== "editor" || !cut.request) {
       return [];
     }
-    const { decision, revision } = cut.choice;
+    const { decision, revision } = input.selection;
     return [{ id: `${decision}:${revision}`, operation: cut.request.operation, seq }];
   });
 }
 
-function binding(first: string, second: string): SignalSubscription {
-  const isolated = { via: "operation.decision", role: "editor", policy: "isolated@1" } as const;
-  const patchChecks: readonly Rule[] = [
-    {
-      on: "build.finished",
-      issuer: "workspace",
-      suite: "compile@1",
-      translate: Object.fromEntries([
-        ["OK", "pass"],
-        ["TYPE_ERROR", "fail"],
-      ]),
-      label: "build@1",
-      values: { pass: 1, fail: 0 },
-      credit: isolated,
-    },
-    {
-      on: "regression.checked",
-      issuer: "workspace",
-      suite: "repro@1",
-      translate: Object.fromEntries([["REPRODUCED", "regressed"]]),
-      label: "regression@1",
-      values: { regressed: -1 },
-      credit: isolated,
-    },
-    {
-      on: "comparison.checked",
-      issuer: "workspace",
-      suite: "pair@1",
-      translate: Object.fromEntries([["MATCH", "equivalent"]]),
-      label: "agreement@1",
-      values: { equivalent: 1 },
-      credit: { ...isolated, policy: "weighted@1", weights: { [first]: 1, [second]: 3 } },
-    },
-  ];
-  return bindSignals({ ...address, retention: PAGE, signals: patchChecks });
+async function chooseAsEditor(daemon: PlainDaemon, id: string, option: string): Promise<unknown> {
+  const token = (await Bun.file(`${daemon.place.root}/editor.token`).text()).trim();
+  const editor = connectWorkflows(daemon.socketPath, { token, role: "editor" });
+  const menu: Omit<Menu, "role"> = JSON.parse(JSON.stringify(await editor.menu({ id })));
+  if (menu.run !== id || !menu.options.includes(option) || menu.checkpoint !== "draft-v1") {
+    throw new Error("Unexpected editor assignment");
+  }
+  const { run, decision, revision, checkpoint } = menu;
+  await editor.select({ id, selection: { run, decision, revision, checkpoint, option } });
+  return await daemon.host.programs.recover({ id }, { timeoutMs: 60_000 });
 }
 
-function grant({ subscriber, revision, fields, retention }: SignalSubscription): TapProfile {
-  return { id: subscriber, revision, reader: "analyst", fields: [...fields], retention };
-}
-
-async function project(
-  host: SeatdClient,
-  subscription: SignalSubscription,
-): Promise<{ page: AllocationPage; repeated: AllocationPage }> {
-  const { run: id } = subscription;
+function readerFor(host: SeatdClient, store: SignalStore = new MemorySignalStore()): SignalSubscriber {
   const source: TapDeltaSource = {
-    async deltas({ subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
+    async deltas({ run: id, subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
       const page = await host.programs.call("deltas", { id, subscriber, revision, after, limit });
       return JSON.parse(JSON.stringify(page));
     },
-    async ack({ subscriber, revision, through }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
+    async ack({
+      run: id,
+      subscriber,
+      revision,
+      through,
+    }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
       const ack = await host.programs.ack({ id, subscriber, revision, through });
       return JSON.parse(JSON.stringify(ack));
     },
   };
-  await attachSignals(host.programs, subscription, "analyst");
-  const reader = new SignalSubscriber(source, new MemorySignalStore(), { pageLimit: 2 });
-  reader.register(subscription);
-  await reader.catchUp(address);
+  return new SignalSubscriber(source, store, { pageLimit: 2 });
+}
+
+type Plan = History["admission"]["plan"];
+type Binding = NonNullable<Parameters<SignalSubscriber["follow"]>[1]["endpoint"]>;
+
+function binding({ template, signals }: NonNullable<Plan["endpoint"]>): Binding {
+  return { template, signals: (signals ?? []).map((rule) => ({ ...rule })) };
+}
+
+function follow(reader: SignalSubscriber, id: string, plan: Plan): Promise<readonly SignalSubscription[]> {
+  const { endpoint, caps } = plan;
+  return reader.follow(id, {
+    ...(endpoint && { endpoint: binding(endpoint) }),
+    caps: (caps ?? []).map((cap) => {
+      if ("endpoint" in cap && cap.endpoint) {
+        return { id: cap.id, endpoint: binding(cap.endpoint) };
+      }
+      return { id: cap.id };
+    }),
+  });
+}
+
+async function project(
+  host: SeatdClient,
+  history: History,
+  store: SignalStore,
+): Promise<{
+  page: AllocationPage;
+  repeated: AllocationPage;
+  reader: SignalSubscriber;
+  subscription: SignalSubscription;
+}> {
+  const { run: id } = address;
+  const reader = readerFor(host, store);
+  const [subscription] = await follow(reader, id, history.admission.plan);
+  if (!subscription) {
+    throw new Error("Missing binding subscription");
+  }
   const page = reader.allocations({ ...address, after: 0, limit: PAGE });
   await reader.catchUp(address);
   const repeated = reader.allocations({ ...address, after: page.through, limit: PAGE });
-  return { page, repeated };
+  return { page, repeated, reader, subscription };
 }
 
 // Reuse the actual admission, clock, dispatch and application identities. Independent
 // launches would have different IDs even with exactly the same business inputs.
+function removeSignals(admission: History["admission"]): void {
+  for (const caps of [admission.plan.caps, admission.plan.objective.caps, admission.objective.caps]) {
+    for (const cap of caps ?? []) {
+      if (cap.kind !== "daemon-stream" && cap.endpoint) {
+        const { signals: _signals, ...endpoint } = cap.endpoint;
+        Object.assign(cap, { endpoint });
+      }
+    }
+  }
+}
+
 function reproduce(history: History, fault?: SignalSubscription): { failures: number; bytes: string } {
   using store = new WorkflowStore(":memory:");
   const journal = reactions(store);
   const { run: id, subscriber, revision } = address;
-  journal.admit(history.admission, history.started);
+  const admission = structuredClone(history.admission);
+  if (!fault) {
+    removeSignals(admission);
+  }
+  journal.admit(admission, history.started);
   let taps: Taps | undefined;
   if (fault) {
     taps = new Taps(store);
-    taps.submit({ id, action: "subscribe", profile: { ...grant(fault) } }, "host");
+    taps.activate(id);
     taps.submit({ id, action: "revoke", subscriber, revision }, "host");
   }
   let failures = 0;
@@ -131,4 +156,44 @@ function reproduce(history: History, fault?: SignalSubscription): { failures: nu
   return { failures, bytes: JSON.stringify(journal.history(id).entries) };
 }
 
-export { address, binding, decisions, project, reproduce };
+// Run the committed inputs against the executor without either optional package.
+async function stripped(home: string, history: History): Promise<void> {
+  const built = await Bun.build({
+    entrypoints: [Bun.fileURLToPath(new URL("./_automatic-credit-replay.ts", import.meta.url))],
+    target: "bun",
+    format: "esm",
+    plugins: [
+      {
+        name: "execution-only",
+        setup(builder: Bun.PluginBuilder): void {
+          builder.onResolve({ filter: OPTIONAL }, ({ path }) => {
+            throw new Error(`Execution cannot depend on ${path}`);
+          });
+        },
+      },
+    ],
+  });
+  const [entry] = built.outputs;
+  if (!entry || built.outputs.length !== 1) {
+    throw new Error("Expected a self-contained replay module");
+  }
+  const file = `${home}/replay.mjs`;
+  await Bun.write(file, entry, { createPath: true });
+  const processRun = Bun.spawn([process.execPath, "--no-install", file], {
+    cwd: home,
+    env: {},
+    stdin: Response.json(history),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [status, text, failure] = await Promise.all([
+    processRun.exited,
+    new Response(processRun.stdout).text(),
+    new Response(processRun.stderr).text(),
+  ]);
+  if (status !== 0 || text !== JSON.stringify(history.entries.at(-1)?.cut)) {
+    throw new Error(`Stripped replay diverged: ${failure}`);
+  }
+}
+
+export { address, chooseAsEditor, decisions, follow, project, readerFor, reproduce, stripped };

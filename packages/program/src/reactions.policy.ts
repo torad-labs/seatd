@@ -4,27 +4,32 @@ import { capsFor } from "./capabilities.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
-import { checkMode, deriveObjective as objectiveFor } from "./objective.policy.ts";
+import {
+  checkAttachmentPorts,
+  checkMode,
+  checkStartup,
+  deriveObjective as objectiveFor,
+} from "./objective.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
   Controller,
   Endpoint,
   ProgramPlan,
-  ScopeSpec,
   Source,
-  SpecMonitor,
   Subscription,
 } from "./program.types.ts";
+import { isProofEvent as proofEvent } from "./proof-events.policy.ts";
 import {
+  buildPlanExtras,
   indexReactionRules,
-  type PlanExtras,
   PROGRAM_VERSION,
   serialize,
   subscription,
 } from "./reactions-serialize.policy.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
+import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
 function confinedEndpoint(input: ConfinedInput): Endpoint {
   return pinConfined(input);
@@ -70,37 +75,12 @@ function checkStartIntent(start: Controller["intent"] | undefined, action: strin
     (start.kind === "request" && start.action === action) ||
     start.kind === "emit" ||
     start.kind === "match" ||
-    start.kind === "awakeable";
+    start.kind === "choose" ||
+    start.kind === "awakeable" ||
+    (start.kind === "attach" && start.port === action);
   if (!isAllowed) {
     throw new Error("Unexpected initial action");
   }
-}
-
-function mergeScopes(source: Source, objective: CheckObjective): ScopeSpec[] {
-  const uniqueScopes = new Map<string, ScopeSpec>();
-  for (const entry of [...(source.scopes ?? []), ...(objective.scopes ?? [])]) {
-    uniqueScopes.set(entry.id, entry);
-  }
-  return [...uniqueScopes.values()];
-}
-
-function buildPlanExtras(
-  source: Source,
-  objective: CheckObjective,
-  options: { readonly actions: ReadonlySet<string>; readonly specs: readonly SpecMonitor[] },
-): PlanExtras {
-  const endpoint = endpointFor(objective, options.actions, source.endpoint);
-  const caps = capsFor(objective, options.actions, source.caps);
-  const clusters = objective.clusters ?? source.clusters;
-  const scopes = mergeScopes(source, objective);
-  return {
-    ...(endpoint !== undefined && { endpoint }),
-    ...(caps !== undefined && { caps }),
-    ...(clusters !== undefined && { clusters }),
-    ...(options.specs.length > 0 && { specs: options.specs }),
-    ...(scopes.length > 0 && { scopes }),
-    ...(source.schemas !== undefined && { schemas: source.schemas }),
-  };
 }
 
 function deriveObjective(source: Source): CheckObjective {
@@ -108,6 +88,7 @@ function deriveObjective(source: Source): CheckObjective {
 }
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   checkMode(source, objective);
+  checkAttachmentPorts(source, objective);
   const { contract, action, timeoutMs } = objective;
   if (
     !(contract && named(action) && Number.isSafeInteger(timeoutMs)) ||
@@ -135,6 +116,7 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
     Object.values(controllers).find((rule) => rule.when === "program.started")?.intent,
     action,
   );
+  checkStartup(source, contract, { action, hasSpecs: specs.length > 0 });
   if (objective.policy !== undefined) {
     pinned = { ...pinned, policy: policyFor(source, objective.policy) };
   }
@@ -236,6 +218,9 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
   return plan;
 }
 
+const isProofEvent: typeof proofEvent = proofEvent;
+const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
+
 export type { Batch, Ticket } from "./batch.policy.ts";
 export type {
   BindingMode,
@@ -268,10 +253,12 @@ export type {
   Subscription,
 } from "./program.types.ts";
 export {
+  checkWorkspaceWaits,
   compileProgram,
   compileReactions,
   confinedEndpoint,
   deriveObjective,
+  isProofEvent,
   linkCost,
   simulateBatch,
   verifyBatch,

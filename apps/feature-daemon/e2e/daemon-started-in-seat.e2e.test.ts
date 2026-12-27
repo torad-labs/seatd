@@ -5,12 +5,8 @@ import { makeHome } from "./_harness.ts";
 import { becomes, connectedTo, daemonOver, endAtTheEnd, isAlive } from "./_real-daemon.ts";
 import { startRealHolder } from "./_real-holder.ts";
 
-/*
- * A daemon restarted by hand from inside one of its seats, over a real holder: it runs on that seat's terminal, below
- * the seat's shell or in its place, and carries its scope. Under session containment (macOS, and Linux with no systemd
- * user manager) a stop finds a seat's processes by all three, so the daemon asked to stop that seat must end what is
- * the seat's and go on serving the others, with its own terminal gone; and it must refuse where the seat is itself.
- */
+// A held process cannot take over its own holder, even after the previous daemon stops.
+// An independent replacement must still recover the other seats.
 
 const DAEMON = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const TEST_MS = 90_000;
@@ -77,6 +73,7 @@ async function endOf(host: SeatdClient, seat: string): Promise<void> {
 /** A daemon a person restarted by hand inside the seat `target`, beside another seat, both held across the restart. */
 interface Restarted {
   readonly host: SeatdClient;
+  readonly rejected: number;
   readonly daemon: number;
   readonly holder: number;
   readonly target: number;
@@ -119,8 +116,22 @@ async function restartedInside(from: keyof typeof STARTED_FROM): Promise<Restart
     }
     return Number.parseInt(await file.text(), 10) || undefined;
   });
-  endAtTheEnd(cleanups, daemon);
-  return { host: await connectedTo(home.rootDir), daemon, holder: holder.pid, target, beside };
+  await becomes("the held daemon to exit", (): true | undefined => {
+    if (!isAlive(daemon)) {
+      return true;
+    }
+    return undefined;
+  });
+  expect([holder.pid, beside].map(isAlive)).toEqual([true, true]);
+  const replacement = daemonOver(DAEMON, place);
+  return {
+    host: await connectedTo(home.rootDir),
+    rejected: daemon,
+    daemon: replacement.pid,
+    holder: holder.pid,
+    target,
+    beside,
+  };
 }
 
 /** The daemon still does a daemon's work: it starts a seat, ends it, and stops when told to. */
@@ -140,9 +151,10 @@ async function expectServing(running: Restarted, workDir: string): Promise<void>
   });
 }
 
-test("a daemon started from a seat's shell ends that seat when asked and serves on, its terminal gone and its other seats running", async () => {
+test("a held shell cannot install a controller; an outside replacement can end the surviving shell", async () => {
   const running = await restartedInside("shell");
-  expect(running.daemon).not.toBe(running.target);
+  expect(running.rejected).not.toBe(running.target);
+  expect(isAlive(running.target)).toBe(true);
 
   expect(await running.host.kill("target")).toMatchObject({ ok: true, value: { isKilled: true } });
   await endOf(running.host, "target");
@@ -151,14 +163,9 @@ test("a daemon started from a seat's shell ends that seat when asked and serves 
   await expectServing(running, "/");
 });
 
-test("a daemon that is a seat's own program refuses to end that seat, and serves on", async () => {
+test("a held leader cannot install itself as controller; an outside replacement recovers its neighbor", async () => {
   const running = await restartedInside("leader");
-  expect(running.daemon).toBe(running.target);
-
-  expect(await running.host.kill("target")).toMatchObject({
-    ok: false,
-    error: { reason: "seat target runs this daemon, which never ends itself: stop the daemon instead" },
-  });
-
+  expect(running.rejected).toBe(running.target);
+  await endOf(running.host, "target");
   await expectServing(running, "/");
 });

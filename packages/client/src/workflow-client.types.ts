@@ -24,16 +24,29 @@ interface WorkflowCallOptions {
 }
 
 interface WorkflowClientOptions {
+  /** Only explicit standalone legacy servers speak unprefixed frames. */
+  readonly transport?: "mux" | "dedicated";
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }
 
-interface WorkflowRunRequest {
-  readonly id: string;
-  readonly plan: WorkflowJsonObject;
-  readonly objective?: WorkflowJsonObject;
-  readonly subject?: string;
-}
+type WorkflowRunRequest =
+  | {
+      readonly id: string;
+      readonly argv: readonly string[];
+      readonly cwd: string;
+      readonly plan?: never;
+      readonly objective?: never;
+      readonly subject?: never;
+    }
+  | {
+      readonly argv?: never;
+      readonly cwd?: never;
+      readonly id: string;
+      readonly plan: WorkflowJsonObject;
+      readonly objective?: WorkflowJsonObject;
+      readonly subject?: string;
+    };
 
 interface WorkflowBatchRequest {
   readonly id: string;

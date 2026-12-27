@@ -1,12 +1,14 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { Report } from "../../../examples/programs/curriculum-examiner.ts";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
+import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { Cut, History } from "../src/run/reactions.policy.ts";
 import { wire } from "./_curriculum-attachment.ts";
 import { bindings } from "./_curriculum-bindings.ts";
-import type { Course, Report } from "./_curriculum-evidence.ts";
+import type { Course } from "./_curriculum-evidence.ts";
 import { campaign } from "./_curriculum-program.ts";
 
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
@@ -85,6 +87,31 @@ async function replayResult(
   const journal = reactions(store);
   const { cut, revision } = journal.read(id);
   const history = journal.history(id);
+  const links = new Links(store).list(id);
+  const returns = history.entries.flatMap(({ input }) => {
+    if (input.kind === "receipt" && input.receipt.request.attachment) {
+      return [input.receipt];
+    }
+    return [];
+  });
+  if (
+    links.length !== providers.history.length ||
+    returns.length !== links.length ||
+    links.some(
+      (link, index) =>
+        link.state !== "returned" ||
+        link.trigger !== returns[index]?.request.operation ||
+        link.child !== returns[index]?.fields?.child ||
+        link.child !== providers.history[index]?.admission.run ||
+        link.digest !== returns[index]?.attachment?.digest ||
+        !returns[index]?.attachment?.isSettled ||
+        link.result?.value !== returns[index]?.fields?.result ||
+        link.result?.status !== "success" ||
+        returns[index]?.attachment?.reference !== providers.history[index]?.entries.at(-1)?.cut.proof,
+    )
+  ) {
+    throw new Error("The parent history and settled children disagree");
+  }
   await stripped(home, [history, ...providers.history]);
   if (journal.read(id).revision !== revision) {
     throw new Error("Replay changed the source journal");
@@ -121,7 +148,7 @@ async function runCourse(options: Run): Promise<Result> {
   const id = "qualification";
   const socket = `${place.dir}/training.sock`;
   const sealed = `${place.dir}/sealed`;
-  await Bun.write(`${sealed}/exam.json`, JSON.stringify(options.config.measures), { createPath: true });
+  await Bun.write(`${sealed}/exam.json`, JSON.stringify(options.config.strategies), { createPath: true });
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const providers = bindings({
     config: options.config,

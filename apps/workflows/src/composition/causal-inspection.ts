@@ -95,6 +95,13 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
       id,
       revision,
       phase: cut.phase,
+      ...(store.db
+        .query(`SELECT 1 FROM endpoints WHERE run = ?
+              AND json_extract(record, '$.terminalSeat') = ?`)
+        .get(id, id) !== null && { kind: "terminal" }),
+      ...(cut.ruleFailure && { ruleFailure: cut.ruleFailure }),
+      ...(cut.disposition !== undefined && { disposition: cut.disposition }),
+      ...(cut.cleanup && { cleanup: cut.cleanup }),
       event: cut.event,
       deadline: cut.deadline,
       owner: cut.owner ?? admission.principal,
@@ -106,6 +113,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
       edges,
       ...outstanding(cut),
       ...programStatus(cut),
+      ...(cut.cleanup === "pending" && { status: "settling" }),
     };
   })();
 }

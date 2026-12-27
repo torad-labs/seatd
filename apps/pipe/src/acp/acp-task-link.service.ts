@@ -25,6 +25,19 @@ import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
  * and a name the witness recorded for that id, or one read from the transcript, may be that use's.
  */
 
+/** A later launch can reuse the raw id without a second row reaching Desktop. An unqualified
+ * terminal word then cannot identify the background command. Its named report and Stop still work. */
+function isOtherLaunchPossible(state: DrawerState, record: TaskLifecycle): boolean {
+  if (!record.isTurnOver || record.owner !== "launch" || record.alias === undefined) {
+    return false;
+  }
+  const binding = state.deps.launchBindings?.callBindingOf?.(record.callId);
+  if (record.launch === "conflict" || binding === "ambiguous" || binding === "unreadable") {
+    return true;
+  }
+  return binding !== undefined && record.launch !== undefined && binding.token !== record.launch;
+}
+
 /**
  * A turn's synthetic result leaves its call open for the real answer. A step can identify the newest use
  * before its task is drawn: its launch must be witnessed for this id, unclaimed, and every earlier open
@@ -33,6 +46,9 @@ import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
 function isAmbiguousAnswer(state: DrawerState, callId: string, task: string | undefined): boolean {
   const { byCall, byFace, byAlias, byLaunch } = state.lifecycle;
   const latest = byCall.get(callId);
+  if (latest !== undefined && task === undefined && isOtherLaunchPossible(state, latest)) {
+    return true;
+  }
   if (latest === undefined || latest.sequence === 1) {
     return false;
   }

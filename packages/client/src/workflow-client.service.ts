@@ -187,7 +187,9 @@ function connectWorkflows(
     }
     const request = buildWireRequest(action, fields, await resolveAuth(auth));
     const callOptions: WorkflowCallOptions = { timeoutMs, ...(signal !== undefined && { signal }) };
-    return unwrapReply(await exchangeWorkflowFrame(socketPath, request, callOptions));
+    return unwrapReply(
+      await exchangeWorkflowFrame(socketPath, request, callOptions, clientOptions.transport),
+    );
   };
 
   async function deltas(

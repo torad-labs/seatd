@@ -76,17 +76,25 @@ function start(db: WorkflowStore, run: string, split?: string): string {
   return request.operation;
 }
 
-function withTapStore(run: (path: string) => void): void {
+function storeDirectory(): Disposable & { path: string } {
   const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-taps.XXXXXX"]).stdout.toString().trim();
   if (!directory) {
     throw new Error("Missing observation database directory");
   }
-  const path = `${directory}/workflows.sqlite`;
-  try {
-    run(path);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
+  return {
+    path: directory,
+    [Symbol.dispose](): void {
+      const cleanup = Bun.spawnSync(["rm", "-rf", "--", directory]);
+      if (!cleanup.success) {
+        throw new Error(cleanup.stderr.toString());
+      }
+    },
+  };
 }
 
-export { start, withTapStore };
+function withTapStore(run: (path: string) => void): void {
+  using directory = storeDirectory();
+  run(`${directory.path}/workflows.sqlite`);
+}
+
+export { start, storeDirectory, withTapStore };

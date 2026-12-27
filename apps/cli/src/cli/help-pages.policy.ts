@@ -43,11 +43,15 @@ const PROGRAM_TOPICS = [
   ["check", "verify a source or plan against an optional objective"],
   ["test", "simulate with recorded fixtures"],
   ["replay", "reconstruct a run without dispatch"],
+  ["batch", "run a bounded worklist against one plan"],
+  ["link", "attach a child or hand over its trigger"],
+  ["tap", "grant, annotate or revoke an observation stream"],
   ["ps", "list seats and programs"],
   ["inspect", "explain waits, ownership and missing evidence"],
   ["send", "message a seat"],
   ["choose", "view a menu or submit a selection"],
   ["events", "read or acknowledge changes"],
+  ["cancel", "cancel a program by run ID"],
 ] as const;
 const PROGRAM_WIDTH = Math.max(...PROGRAM_TOPICS.map(([name]) => Bun.stringWidth(name)));
 

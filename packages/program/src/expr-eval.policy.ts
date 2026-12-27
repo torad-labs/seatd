@@ -72,6 +72,9 @@ function evalQuantifier(
   next: number,
 ): boolean {
   const list = evalExpr(expression.list, scope, next);
+  if (Array.isArray(list) && list.length > MAX_ARRAY) {
+    throw new Error("Array state bound exceeded");
+  }
   if (!Array.isArray(list)) {
     return false;
   }
@@ -99,7 +102,7 @@ function evalLen(target: StateValue): number {
 
 function evalAppend(list: StateValue, value: StateValue): StateValue {
   if (!Array.isArray(list)) {
-    return [value];
+    throw new Error("Spread requires an array");
   }
   if (list.length >= MAX_ARRAY) {
     throw new Error("Array state bound exceeded");
@@ -123,6 +126,12 @@ function evalCollection(
     case "includes": {
       const list = evalExpr(expression.list, scope, next);
       const value = evalExpr(expression.value, scope, next);
+      if (typeof list === "string" && typeof value === "string") {
+        return list.includes(value);
+      }
+      if (Array.isArray(list) && list.length > MAX_ARRAY) {
+        throw new Error("Array state bound exceeded");
+      }
       return Array.isArray(list) && list.some((entry) => deepEqual(entry, value));
     }
     case "object": {
@@ -197,7 +206,19 @@ function evalBinary(
   return evalNumericCmp(expression.op, left, right);
 }
 
+const maxOperations = 65_536;
 function evalExpr(expression: Expr, scope: EvalScope, depth = 0): StateValue {
+  const budget = scope.budget ?? { remaining: maxOperations };
+  budget.remaining -= 1;
+  if (budget.remaining < 0) {
+    throw new Error("Expression operation bound exceeded");
+  }
+  if (scope.budget) {
+    return evaluate(expression, scope, depth);
+  }
+  return evaluate(expression, { ...scope, budget }, depth);
+}
+function evaluate(expression: Expr, scope: EvalScope, depth: number): StateValue {
   if (depth > MAX_EXPR_DEPTH) {
     throw new Error("Expression evaluation depth exceeded");
   }
@@ -211,6 +232,15 @@ function evalExpr(expression: Expr, scope: EvalScope, depth = 0): StateValue {
       return readPath(scope.event, expression.path);
     case "var":
       return scope.bindings?.[expression.name] ?? null;
+    case "trim": {
+      const value = evalExpr(expression.target, scope, next);
+      if (typeof value !== "string") {
+        throw new Error("trim requires a string");
+      }
+      return value.trim();
+    }
+    case "integer":
+      return Number.isSafeInteger(evalExpr(expression.target, scope, next));
     case "get": {
       const { target, key: keyExpr } = expression;
       let key: StateValue;

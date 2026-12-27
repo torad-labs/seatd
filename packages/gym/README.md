@@ -66,3 +66,16 @@ head with the same baseline can be superseded. The optional fourth argument
 is an authorized stop boundary, never inferred from how many receipts arrived.
 Preparation accepts imported cases or an explicit generator, with separate
 sealed-input, audited-manifest and publication outcomes for generation.
+
+A bounded `episode` also accepts the unchanged participant configuration
+above. Pass `participant`, `input`, `result`, `replaces`, `world`, `labels`
+and `limits: { turns: 8, duration: "2m" }`. The episode uses the same scoped
+binding substitution, exit cleanup and independent grading as an exercise.
+Pass its `initial`, `limit` and `timeoutMs` to the outer program. Do not
+supply a second controller through `rules` or a native mode for that participant.
+
+When an environment can begin in a solved state, declare `goalAlreadyMet:
+"boolean"` on the reset outcome and report the state **after** injection.
+The episode requires false before handing the observation to the participant.
+For a native or wrapped task, the independent grade can also declare this
+field on its verified port. A solved baseline cannot certify a positive grade.

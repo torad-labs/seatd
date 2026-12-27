@@ -1,8 +1,9 @@
+import type { Endpoint } from "@seatd/program/reactions";
 import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import type { Endpoint } from "@seatd/workflow/reactions";
 import { readFrames } from "../adapters/host-files/workflow-files.adapter.ts";
-import { catalogOf, Evidence } from "./endpoint-evidence.policy.ts";
+import { catalogOf } from "./endpoint-catalog.policy.ts";
+import { Evidence } from "./endpoint-evidence.policy.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import { command } from "./managed.adapter.ts";
 import type { Receipt, Request } from "./reactions.policy.ts";
@@ -76,7 +77,11 @@ async function reconcile(root: string, recording: Recording, limit: Limit): Prom
   const { evidence, launch } = recording;
   const result = await changed(launch.directory, limit, async () => {
     await recording.read(limit);
-    const { receipt } = await command(root, { op: "lookup", launchKey: launch.launchKey, id: evidence.id });
+    const { receipt } = await command(
+      root,
+      { op: "lookup", launchKey: launch.launchKey, id: evidence.id },
+      limit,
+    );
     if (receipt === null) {
       return null;
     }

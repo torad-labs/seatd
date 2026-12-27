@@ -3,12 +3,12 @@ import type {
   CleanupIntent,
   Contract,
   ControllerIntent,
-  Effect,
   Exit,
   Fields,
   Reducer,
   Shape,
 } from "./program.types.ts";
+import { isProofEvent } from "./proof-events.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 
 const maximum = 64;
@@ -97,7 +97,28 @@ function checkRequestReads(
   checkBindingMap(undefined, exit.payload, { state, when, label: "request" });
   record(exit.reads);
   const suppliedKeys = new Set([...Object.keys(exit.reads), ...Object.keys(exit.payload ?? {})]);
-  if (suppliedKeys.size !== Object.keys(effect.input).length) {
+  if (exit.reply) {
+    const { field, accepted, wake } = exit.reply;
+    name(field);
+    const outcomes = Object.keys(effect.outcomes);
+    if (
+      suppliedKeys.has(field) ||
+      effect.input[field] !== "string" ||
+      !outcomes.includes(accepted) ||
+      wake.kind !== "awakeable" ||
+      wake.onExit !== undefined ||
+      wake.onExpire.kind === "awakeable" ||
+      (wake.onExpire.kind === "request" && wake.onExpire.reply)
+    ) {
+      throw new Error(`${when}: invalid reply correlation`);
+    }
+    suppliedKeys.add(field);
+    checkReads(wake, state, options);
+  }
+  if (
+    suppliedKeys.size !== Object.keys(effect.input).length ||
+    [...suppliedKeys].some((key) => !Object.hasOwn(effect.input, key))
+  ) {
     throw new Error("Incomplete effect input");
   }
   for (const [field, key] of Object.entries(exit.reads)) {
@@ -123,7 +144,7 @@ function checkStopReads(
   }
   const isSuccess = exit.disposition === "success" || exit.disposition === "graduated";
   const isFailure = exit.disposition === "failure" || exit.disposition === "exhausted";
-  if (!(isFailure || (isSuccess && options.when === options.spec.proof))) {
+  if (!(isFailure || (isSuccess && isProofEvent(options.spec, options.when)))) {
     throw new Error(`${options.when}: missing independent proof`);
   }
 }
@@ -243,39 +264,4 @@ function checkChoiceContext(intent: ControllerIntent, state: Fields, ruleId: str
   }
 }
 
-function destinations(exits: readonly Exit[], spec: Contract): string[] {
-  return exits.flatMap((exit) => {
-    if (exit.kind === "stop") {
-      return [];
-    }
-    if (exit.kind === "emit") {
-      return [exit.port];
-    }
-    if (exit.kind === "awakeable") {
-      return [exit.port, ...destinations([exit.onExpire], spec)];
-    }
-    if (exit.kind === "attach") {
-      const effect: Effect | undefined = spec.effects[exit.port];
-      if (effect) {
-        return Object.keys(effect.outcomes);
-      }
-      return [exit.port];
-    }
-    const effect: Effect | undefined = spec.effects[exit.action];
-    if (!effect) {
-      throw new Error(`Unknown action ${exit.action}`);
-    }
-    return Object.keys(effect.outcomes);
-  });
-}
-
-export {
-  checkChoiceContext,
-  checkReads,
-  destinations,
-  maximum,
-  name,
-  possibleFromIntent,
-  record,
-  validatePatch,
-};
+export { checkChoiceContext, checkReads, maximum, name, possibleFromIntent, record, validatePatch };

@@ -9,7 +9,7 @@ import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
 import { validateClusters } from "./scopes.policy.ts";
 import { vocabulary } from "./vocabulary.policy.ts";
-import { checkWaits } from "./wait.policy.ts";
+import { checkWorkspaceWaits } from "./wait.policy.ts";
 
 const role = /^[a-z][a-z0-9-]{0,31}$/u;
 
@@ -43,7 +43,18 @@ function declaration(objective: CheckObjective): void {
     fields(objective.criterion, ["fields", "limit"]);
   }
   if (objective.contract !== undefined) {
-    fields(objective.contract, ["scope", "limit", "effects", "emits", "awakeables", "schemas", "proof"]);
+    fields(objective.contract, [
+      "scope",
+      "limit",
+      "effects",
+      "emits",
+      "awakeables",
+      "schemas",
+      "proof",
+      "proofAlternatives",
+      "requiredReceipts",
+      "members",
+    ]);
     for (const effect of Object.values(objective.contract.effects)) {
       fields(effect, ["input", "outcomes", "cap"]);
     }
@@ -129,11 +140,20 @@ function cleanupFor(
   }
   return cleanup;
 }
+function childActions(goal: CheckObjective): Set<string> {
+  const actions = new Set(Object.keys(goal.contract?.effects ?? {}));
+  actions.add(goal.action);
+  for (const nested of goal.extension?.ports ?? []) {
+    if (!goal.requires?.some((wait) => wait.id === nested.id)) {
+      actions.delete(nested.id);
+    }
+  }
+  return actions;
+}
 function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): CheckObjective {
   declaration(goal);
   const pinned = checker(goal);
-  const actions = new Set(Object.keys(goal.contract?.effects ?? {}));
-  actions.add(goal.action);
+  const actions = childActions(goal);
   const endpoint = endpointFor(goal, actions);
   const caps = capsFor(goal, actions);
   validateClusters(goal.clusters, caps);
@@ -198,6 +218,15 @@ function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPor
   };
 }
 
+function checkInheritedCaps(parent: CheckObjective, port: ExtensionPort): void {
+  for (const cap of port.child.caps ?? []) {
+    const ancestor = parent.caps?.find((candidate) => candidate.id === cap.id);
+    if (ancestor && (ancestor.kind !== cap.kind || ancestor.mode !== cap.mode)) {
+      throw new Error(`${port.id}: widened capability ${cap.id}`);
+    }
+  }
+}
+
 // Every wait is run-local and points strictly down the tree. evidence() already checks sibling cycles.
 function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonly string[]): Extension {
   fields(limits, ["maxProposals", "maxActions", "maxChildren", "maxDepth", "ports"]);
@@ -206,17 +235,31 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     throw new Error("Expected finite attachment budgets");
   }
   const waits = parent.requires ?? [];
-  if (!(Array.isArray(ports) && ports.length > 0) || ports.length !== waits.length) {
+  if (!(Array.isArray(ports) && ports.length > 0) || ports.length < waits.length) {
     throw new Error("Every attachment requires a matching evidence port");
   }
   const byId = new Map<string, ExtensionPort>();
   for (const port of ports) {
+    if (byId.has(port.id)) {
+      throw new Error(`${port.id}: duplicate extension port`);
+    }
     byId.set(port.id, port);
   }
-  const pinned = waits.map(({ id, producer, generation }): ExtensionPort => {
+  // Preserve the original evidence order for replay. Dynamic grants follow by stable id.
+  const evidencePorts = waits.map(({ id, producer, generation }) => {
     const original = byId.get(id);
     if (!original || producer !== id || generation !== 1) {
       throw new Error(`${id}: missing or mismatched attachment producer`);
+    }
+    byId.delete(id);
+    return original;
+  });
+  const dynamic = [...byId.values()].toSorted((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
+  const pinned = [...evidencePorts, ...dynamic].map((original, index): ExtensionPort => {
+    const isWait = index < evidencePorts.length;
+    const effect = parent.contract?.effects[original.id];
+    if (!isWait && (!effect || Object.keys(effect.outcomes).length !== 2)) {
+      throw new Error(`${original.id}: expected attachment success and refusal outcomes`);
     }
     const port = grant(original, inherited);
     requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
@@ -227,15 +270,9 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     ) {
       throw new Error(`${port.id}: UNBOUNDED_PARK: cannot await ${port.child.mode} termination`);
     }
-    for (const cap of port.child.caps ?? []) {
-      const ancestor = parent.caps?.find((candidate) => candidate.id === cap.id);
-      if (ancestor && (ancestor.kind !== cap.kind || ancestor.mode !== cap.mode)) {
-        throw new Error(`${port.id}: widened capability ${cap.id}`);
-      }
-    }
+    checkInheritedCaps(parent, port);
     return { ...port, child: pinChild(port.child, port, parent.timeoutMs) };
   });
-  checkWaits(parent, pinned);
   budget(limits, pinned);
   return { maxProposals, maxActions, maxChildren, maxDepth, ports: pinned };
 }
@@ -245,7 +282,9 @@ function extensionFor(parent: CheckObjective, original: CheckObjective): Extensi
     throw new Error("Expected an acyclic managed attachment declaration");
   }
   declaration(original);
-  return portsFor(parent, original.extension);
+  const extension = portsFor(parent, original.extension);
+  checkWorkspaceWaits({ ...parent, extension });
+  return extension;
 }
 
 export { cost, extensionFor };

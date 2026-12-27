@@ -1,72 +1,80 @@
-import type { Live } from "./lifetime.types.ts";
-import type { Journal, Receipt, Request } from "./reactions.policy.ts";
+import { isAcceptedOutcome } from "./finalizer-claim.policy.ts";
+import type { Binding, Journal, Receipt } from "./reactions.policy.ts";
+import type { Checker } from "./reactions.service.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
-import { digest } from "./values.policy.ts";
 
-const FINALIZER_SUCCESS_OUTCOMES = new Set(["check.passed", "terminal.exited", "turn.completed"]);
-const FINALIZER_SUCCESS_SUFFIXES = [
-  ".passed",
-  ".completed",
-  ".succeeded",
-  ".ok",
-  ".done",
-  ".clean",
-  ".reset",
-  ".closed",
-  ".released",
-  ".stopped",
-  ".drained",
-];
-
-function isFinalizerSuccessOutcome(outcome: string): boolean {
-  if (FINALIZER_SUCCESS_OUTCOMES.has(outcome)) {
-    return true;
-  }
-  return FINALIZER_SUCCESS_SUFFIXES.some((suffix) => outcome.endsWith(suffix));
+function isFinalizerSuccessOutcome(outcome: string, declaredSuccess?: string): boolean {
+  return isAcceptedOutcome(outcome, declaredSuccess);
 }
 
-/** Shared LIFO finalizer drain helper used by both single-endpoint and cluster runs. */
-async function drainFinalizerStack(options: {
+interface DrainOptions {
   readonly run: string;
-  readonly subject: string;
   readonly journal: Journal;
-  readonly binding: Live["binding"];
-  resolveAction(entry: FinalizerRecord): string;
-  send(request: Request): Promise<Receipt | undefined>;
-}): Promise<void> {
-  const { run, subject, journal, binding, resolveAction, send } = options;
+  readonly checker: Checker;
+  bindingFor(entry: FinalizerRecord): Binding;
+}
 
-  async function drainTop(): Promise<void> {
-    const { revision, cut } = journal.read(run);
-    const draining = (cut.finalizers ?? []).filter((entry: FinalizerRecord) => entry.status === "draining");
-    const top = draining.at(-1);
-    if (top === undefined) {
-      return;
+interface Application {
+  readonly revision: number;
+  readonly receipt: Receipt | undefined;
+}
+
+// A committed claim may already have mutated the endpoint, even if no reply survived.
+async function applyFinalizer(
+  options: DrainOptions,
+  top: FinalizerRecord,
+  revision: number,
+): Promise<Application> {
+  const { run, journal, checker } = options;
+  const binding = options.bindingFor(top);
+  if (top.request) {
+    if (JSON.stringify(binding) !== JSON.stringify(top.request.binding)) {
+      throw new Error(`Finalizer ${top.id} binding changed`);
     }
-    const actionName = resolveAction(top);
-    const payload = JSON.stringify({
-      subject,
-      ...(top.arguments !== undefined && { arguments: top.arguments }),
-    });
-    const receipt = await send({
-      run,
-      operation: JSON.stringify(["onExit", top.id, top.epoch]),
-      binding,
-      action: actionName,
-      payload,
-      fingerprint: digest([payload]),
-      inputVersion: 1,
-      family: top.action,
-    });
-    if (receipt === undefined || !isFinalizerSuccessOutcome(receipt.outcome)) {
-      const got = receipt?.outcome ?? "none";
-      throw new Error(`Finalizer ${top.id} (${actionName}) did not succeed (outcome: ${got})`);
-    }
-    journal.commit(run, revision, { input: { kind: "drainFinalizer", id: top.id }, at: Date.now() });
-    return await drainTop();
+    return { revision, receipt: await checker.lookup(top.request) };
   }
+  const claimed = journal.commit(run, revision, {
+    input: { kind: "claimFinalizer", id: top.id, binding },
+    at: Date.now(),
+  });
+  const request = claimed?.finalizers?.find((entry) => entry.id === top.id)?.request;
+  if (!request) {
+    throw new Error(`Lost finalizer claim for ${top.id}`);
+  }
+  await checker.beforeClaim?.(request);
+  return { revision: revision + 1, receipt: await checker.send(request) };
+}
 
-  await drainTop();
+function failed(top: FinalizerRecord, outcome: string): Error {
+  return new Error(`Finalizer ${top.id} (${top.action}) did not succeed (outcome: ${outcome})`);
+}
+
+async function drainFinalizerStack(options: DrainOptions): Promise<void> {
+  const { run, journal } = options;
+  const { revision, cut } = journal.read(run);
+  const top = cut.finalizers?.findLast((entry) => entry.status === "draining");
+  if (!top) {
+    return;
+  }
+  if (top.receipt || cut.cleanup === "failed") {
+    throw failed(top, top.receipt?.outcome ?? "none");
+  }
+  const application = await applyFinalizer(options, top, revision);
+  const { receipt } = application;
+  if (!receipt) {
+    throw failed(top, "none");
+  }
+  const result = journal.commit(run, application.revision, {
+    input: { kind: "drainFinalizer", id: top.id, receipt },
+    at: Date.now(),
+  });
+  if (!result) {
+    throw new Error(`Lost finalizer revision for ${top.id}`);
+  }
+  if (result.finalizers?.some((entry) => entry.id === top.id && entry.status !== "drained")) {
+    throw failed(top, receipt.outcome);
+  }
+  return await drainFinalizerStack(options);
 }
 
 export { drainFinalizerStack, isFinalizerSuccessOutcome };

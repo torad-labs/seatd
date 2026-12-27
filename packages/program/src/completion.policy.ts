@@ -1,0 +1,84 @@
+import { possibleFromIntent } from "./program-checks.policy.ts";
+import type { Contract, Controller, Exit, Reducer, ScopeSpec } from "./program-data.types.ts";
+import { destinations } from "./proof-events.policy.ts";
+import { seedQueue } from "./scopes.policy.ts";
+
+interface RouteBank {
+  readonly controllers: Readonly<Record<string, Controller>>;
+  readonly reducers: Readonly<Record<string, Reducer>>;
+}
+interface Receipt {
+  readonly action: string;
+  readonly outcome: string;
+}
+
+function withoutReceipt(exit: Exit, receipt: Receipt, spec: Contract): string[] {
+  if (exit.kind === "awakeable") {
+    return [exit.port, ...withoutReceipt(exit.onExpire, receipt, spec)];
+  }
+  if (exit.kind !== "request") {
+    return destinations([exit], spec);
+  }
+  const outcomes = Object.keys(spec.effects[exit.action]?.outcomes ?? {});
+  const remaining = outcomes.filter(
+    (outcome) => exit.action !== receipt.action || outcome !== receipt.outcome,
+  );
+  if (!exit.reply) {
+    return remaining;
+  }
+  const { accepted, wake } = exit.reply;
+  if (!remaining.includes(accepted)) {
+    return remaining;
+  }
+  return [...remaining.filter((outcome) => outcome !== accepted), ...withoutReceipt(wake, receipt, spec)];
+}
+
+function shortestGap(
+  bank: RouteBank,
+  spec: Contract,
+  receipt: Receipt,
+  roots: readonly string[],
+): string[] | undefined {
+  const queue = roots.map((event) => [event]);
+  const seen = new Set<string>();
+  function follow(event: string, trace: string[]): string[] | undefined {
+    const rule = bank.controllers[event];
+    if (!rule) {
+      return;
+    }
+    for (const exit of possibleFromIntent(rule.intent, bank.reducers[event], rule.id)) {
+      if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
+        return [...trace, `stop(${exit.disposition})`];
+      }
+      for (const next of withoutReceipt(exit, receipt, spec)) {
+        queue.push([...trace, next]);
+      }
+    }
+  }
+  for (const trace of queue) {
+    const event = trace.at(-1);
+    if (event !== undefined && !seen.has(event)) {
+      seen.add(event);
+      const result = follow(event, trace);
+      if (result) {
+        return result;
+      }
+    }
+  }
+}
+
+/** Remove one trusted receipt edge at a time. Any remaining path to success is a counterexample. */
+function checkCompletion(bank: RouteBank, spec: Contract, scopes: readonly ScopeSpec[]): void {
+  if (!spec.requiredReceipts) {
+    return;
+  }
+  const roots = seedQueue(scopes).map((seed) => seed.event);
+  for (const receipt of spec.requiredReceipts) {
+    const path = shortestGap(bank, spec, receipt, roots);
+    if (path) {
+      throw new Error(`MISSING_RECEIPT: ${path.join(" → ")} requires ${receipt.action} → ${receipt.outcome}`);
+    }
+  }
+}
+
+export { checkCompletion };

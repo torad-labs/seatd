@@ -136,7 +136,7 @@ export async function stopCommand(command: CommandOf<"stop">, run: StopRun): Pro
         client.hasCapability("program-control-v1")
       ) {
         const identity = await client.whoami();
-        if (identity.ok && identity.value.kind === "host") {
+        if (identity.ok) {
           const ids = await client.listPrograms();
           if (Array.isArray(ids) && ids.includes(command.seat)) {
             await client.stopProgram({ id: command.seat });

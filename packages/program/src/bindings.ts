@@ -7,6 +7,8 @@ import type {
 } from "./capability-data.types.ts";
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
 import type { Shape } from "./schema-v2.policy.ts";
+import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
+import { type StdioMapping, stdioFor } from "./stdio.policy.ts";
 
 interface Port<T = unknown> {
   readonly name: string;
@@ -28,6 +30,7 @@ function eventName(ref: EventRef): string {
 }
 
 interface Operation {
+  readonly stdio?: StdioMapping;
   readonly input: Shape;
   readonly outcomes: Readonly<Record<string, Shape>>;
   readonly success?: string;
@@ -64,7 +67,7 @@ interface Launch {
   readonly cleanupMs?: number;
   readonly catalog?: Endpoint["catalog"];
   readonly dependsOn?: readonly string[];
-  readonly signals?: readonly unknown[];
+  readonly signals?: readonly BindingRule[];
   readonly realmPolicy?: RealmPolicy;
 }
 interface Binding<A extends Operations = Operations> {
@@ -147,10 +150,11 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
     },
     catalog: config.catalog ?? catalogFor(config, adapter),
     actions: Object.keys(operations),
+    ...stdioFor(operations, io === "stdio" && config.adapter === undefined),
     cleanupMs: config.cleanupMs ?? defaultCleanupMs,
     ...(Object.keys(outcomes).length > 0 && { outcomes }),
     ...(config.sandbox && { confinement: { provider: "isolate", ...config.sandbox } }),
-    ...(config.signals && { signals: config.signals }),
+    ...(config.signals !== undefined && { signals: bindingRules(id, config.signals, operations) }),
   };
 }
 type Connected<A extends Operations> = Binding<A> & { readonly ports: Readonly<Record<string, Port>> };
@@ -199,6 +203,37 @@ interface Shared<A extends Operations> extends Binding<A> {
 type SharedOptions<A extends Operations> = Omit<ServiceCapability, "id" | "kind" | "mode" | "actions"> &
   Launch & { readonly access: "shared"; readonly actions: A };
 type ServiceOptions = Omit<ServiceCapability, "id" | "kind">;
+function withStdio(provider: Endpoint | undefined, config: SharedOptions<Operations>): Endpoint | undefined {
+  const { actions } = config;
+  if (provider || (config.cmd ?? config.argv) === undefined) {
+    const { stdio } = stdioFor(actions, provider?.template.io === "stdio");
+    if (provider && stdio) {
+      if (provider.stdio) {
+        throw new Error("Specify stdio mappings on either the service or endpoint");
+      }
+      return { ...provider, stdio };
+    }
+  }
+  return provider;
+}
+function serviceProvider(id: string, config: SharedOptions<Operations>): Endpoint | undefined {
+  const { actions } = config;
+  let provider = config.endpoint;
+  provider = withStdio(provider, config);
+  if (config.signals !== undefined && provider) {
+    if (provider.signals !== undefined) {
+      throw new Error("Specify observations on either the service or endpoint");
+    }
+    provider = { ...provider, signals: bindingRules(id, config.signals, actions) };
+  }
+  if (config.signals !== undefined && !provider && (config.cmd ?? config.argv) === undefined) {
+    throw new Error("Binding observations require a provider");
+  }
+  if (provider === undefined && (config.cmd ?? config.argv) !== undefined) {
+    provider = buildEndpoint(id, config, config.actions);
+  }
+  return provider;
+}
 function service(id: string, config: ServiceOptions): ServiceCapability;
 function service<const A extends Operations>(id: string, config: SharedOptions<A>): Shared<A>;
 function service(
@@ -209,10 +244,7 @@ function service(
     return { id, kind: "service", ...config };
   }
   const { actions } = config;
-  let provider = config.endpoint;
-  if (provider === undefined && (config.cmd ?? config.argv) !== undefined) {
-    provider = buildEndpoint(id, config, config.actions);
-  }
+  const provider = serviceProvider(id, config);
   function bind(name: string, options: ClientOptions<string>): Binding {
     const operations: Record<string, Operation> = {};
     for (const action of options.use) {

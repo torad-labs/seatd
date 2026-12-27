@@ -39,6 +39,7 @@ test(
         isDupAccepted: false,
         dupRevDelta: 0,
       });
+      expect(ran.practiceCount).toBeGreaterThan(0);
       expect(ran.menuOptions).toEqual(["propose", "halt"]);
       expect(ran.finalCut).toMatchObject({
         phase: "closed",

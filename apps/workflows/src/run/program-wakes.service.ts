@@ -9,7 +9,11 @@ interface Pending extends Journal {
 function earliestDeadline(cut: Cut): number {
   let earliest = cut.deadline;
   for (const record of Object.values(cut.awakeables ?? {})) {
-    if (record.status === "pending" && record.deadline < earliest) {
+    if (
+      record.status === "pending" &&
+      (!record.submission || cut.phase === "waiting") &&
+      record.deadline < earliest
+    ) {
       earliest = record.deadline;
     }
   }
@@ -51,7 +55,7 @@ function resume(journal: Journal, run: string): { readonly due?: number; readonl
       journal.commit(run, revision, { input, at });
       committed = true;
     } else if (cut.phase === "closed") {
-      return { hasWorkToSend: false };
+      return { hasWorkToSend: committed };
     } else {
       return {
         due: earliestDeadline(cut),

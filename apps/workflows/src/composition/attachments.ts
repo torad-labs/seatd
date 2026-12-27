@@ -4,6 +4,11 @@ import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { childResult } from "../run/child-result.policy.ts";
+import type { ChildResult } from "../run/child-result.types.ts";
+import type { Request } from "../run/reactions.policy.ts";
+import { claimChild, returnChild } from "./attachment-continuation.ts";
+import { cancellationTarget, listAttachments, summary } from "./attachment-selection.ts";
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
@@ -12,7 +17,10 @@ const MAX_DELAY = 2_147_483_647;
 
 function linkCommand(payload: JsonObject): LinkCommand | undefined {
   const { action, id } = payload;
-  if (typeof action !== "string" || !OPERATIONS.has(action)) {
+  if (
+    typeof action !== "string" ||
+    !(OPERATIONS.has(action) || (action === "cancel" && payload.port !== undefined))
+  ) {
     return;
   }
   if (typeof id !== "string") {
@@ -20,11 +28,6 @@ function linkCommand(payload: JsonObject): LinkCommand | undefined {
   }
   const { port, trigger, revision, epoch, child } = payload;
   return JSON.parse(JSON.stringify({ id, action, port, trigger, revision, epoch, child }));
-}
-
-function summary(link: Link): Pick<Link, "id" | "child" | "trigger" | "epoch" | "state" | "port" | "digest"> {
-  const { id, child, trigger, epoch, state, port, digest } = link;
-  return { id, child, trigger, epoch, state, port, digest };
 }
 
 class Attachments {
@@ -50,11 +53,24 @@ class Attachments {
     this.rows = new Endpoints(store);
     this.signal = options.signal;
     this.failed = options.failed;
+    managed.bindAttachments((request) => this.continueRun(request));
     this.signal.addEventListener("abort", () => {
       for (const timer of this.timers.values()) {
         clearTimeout(timer);
       }
     });
+  }
+
+  private context(): Parameters<typeof claimChild>[0] {
+    return { rows: this.rows, store: this.store, journal: this.journal, links: this.links };
+  }
+
+  private async continueRun(request: Request): Promise<void> {
+    this.signal.throwIfAborted();
+    const link = claimChild(this.context(), request);
+    if (link) {
+      await this.drive(link);
+    }
   }
 
   private report(error: unknown): void {
@@ -73,7 +89,7 @@ class Attachments {
     }
     for (const link of this.links.pending()) {
       this.schedule(link);
-      if (link.state === "running") {
+      if (link.state === "running" && !link.continuation) {
         void this.drive(link).catch((error: unknown) => this.report(error));
       }
     }
@@ -105,13 +121,14 @@ class Attachments {
   async submit(command: LinkCommand, actor: string): Promise<unknown> {
     const { action, id, port } = command;
     if (action === "links" && actor === "host") {
-      return this.links.list(id).map((entry) => {
-        const description = summary(entry);
-        if (entry.state === "returned" && entry.plan.endpoint?.confinement) {
-          return { ...description, artifact: this.rows.broker.artifact(entry.child) };
-        }
-        return description;
-      });
+      return listAttachments(this.links, this.rows, id);
+    }
+    if (action === "cancel") {
+      const selected = cancellationTarget(this.links, command, actor);
+      if (!(selected.result || ["returned", "failed", "cancelled"].includes(selected.state))) {
+        await this.fail(selected, "cancelled");
+      }
+      return summary(this.links.parent(selected.child) ?? selected);
     }
     const link = this.links.apply(command, actor);
     if (link.state === "running" && action === "trigger") {
@@ -156,8 +173,12 @@ class Attachments {
     const { cut } = this.journal.read(id);
     const { admission } = this.journal.history(id);
     const now = Date.now();
+    let canReturn = cut.phase === "waiting";
+    if (link.continuation) {
+      canReturn = cut.phase === "sent" && cut.request?.operation === link.trigger;
+    }
     if (
-      cut.phase !== "waiting" ||
+      !canReturn ||
       now >= deadline ||
       (!this.rows.read(child) && now + plan.objective.timeoutMs > deadline)
     ) {
@@ -169,21 +190,23 @@ class Attachments {
       await result;
     } catch (error) {
       this.signal.throwIfAborted();
+      if (!(error instanceof Error)) {
+        throw error;
+      }
       const row = this.rows.read(child);
       if (row?.live && this.journal.read(child).cut.phase === "sent" && Date.now() < deadline) {
         // A claim may already have applied. The original trigger can only look it up.
         this.schedule(link);
         return;
       }
-      await this.fail(link);
-      throw error;
+      return this.fail(link);
     }
     this.signal.throwIfAborted();
     await this.deliver(link);
   }
 
   private async deliver(link: Link): Promise<void> {
-    const { id, child, port, deadline } = link;
+    const { child, deadline } = link;
     const current = this.links.parent(child);
     if (current?.state !== "running") {
       return;
@@ -193,23 +216,26 @@ class Attachments {
       this.schedule(link);
       return;
     }
-    if (!row.live || row.cancelled || row.fault !== undefined || Date.now() >= deadline) {
-      return this.fail(link);
+    if (!row.live || row.fault !== undefined || Date.now() >= deadline) {
+      return this.finish(link, { status: "incomplete" });
     }
-    const { cut } = this.journal.read(child);
-    const reference = cut.proof ?? cut.proofs?.[0]?.receipt.application;
-    if (cut.disposition !== "success" || !reference || this.journal.read(id).cut.phase !== "waiting") {
-      return this.fail(link);
+    if (row.cancelled) {
+      return this.finish(link, { status: "cancelled" });
     }
-    const { input: subject, version } = this.journal.history(id).admission;
-    const fact = { id: port, producer: port, generation: 1, subject, version, reference, isPositive: true };
-    this.store.db
-      .transaction(() => {
-        this.journal.capture(id, { at: Date.now(), input: { kind: "observe", fact } });
-        this.links.complete(child, "returned");
-      })
-      .immediate();
-    this.unschedule(child);
+    await this.finish(link, childResult(this.journal.read(child).cut));
+  }
+
+  private async finish(link: Link, result: ChildResult): Promise<void> {
+    this.unschedule(link.child);
+    if (!returnChild(this.context(), link, result)) {
+      return;
+    }
+    const { id } = link;
+    if (link.continuation && this.pending.has(link.child)) {
+      // The awaiting driver advances its own cut. Re-entering it here would
+      // await the parent from inside the very child it is waiting for.
+      return;
+    }
     await this.managed.submit({ action: "recover", id });
     this.signal.throwIfAborted();
     const upstream = this.links.parent(id);
@@ -236,13 +262,10 @@ class Attachments {
     }
   }
 
-  private async cancel(id: string, failedChild?: string): Promise<unknown> {
+  private async cancel(id: string): Promise<unknown> {
     const stops: string[] = [];
     this.store.db
       .transaction(() => {
-        if (failedChild !== undefined) {
-          this.links.complete(failedChild, "failed");
-        }
         this.freeze(id, stops);
       })
       .immediate();
@@ -263,17 +286,13 @@ class Attachments {
     return this.managed.submit({ action: "show", id });
   }
 
-  private async fail(link: Link): Promise<void> {
+  private async fail(link: Link, status: "cancelled" | "incomplete" = "incomplete"): Promise<void> {
     if (this.links.parent(link.child)?.state !== link.state) {
       return;
     }
-    let root = link.id;
-    let ancestor = this.links.parent(root);
-    while (ancestor) {
-      root = ancestor.id;
-      ancestor = this.links.parent(root);
-    }
-    await this.cancel(root, link.child);
+    // Only a direct parent cancellation freezes siblings. This branch owns its subtree.
+    await this.cancel(link.child);
+    await this.finish(link, { status });
   }
 }
 

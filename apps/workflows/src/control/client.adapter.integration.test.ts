@@ -6,7 +6,7 @@ import { type CheckObjective, compileProgram } from "@seatd/workflow/reactions";
 import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { client } from "./client.adapter.ts";
-import { exchange } from "./socket.adapter.ts";
+import { exchangeDedicated as exchange } from "./socket.adapter.ts";
 import { MAX_PLAN_BYTES } from "./workflow-frames.policy.ts";
 
 function echo(request: JsonValue): Promise<JsonValue> {

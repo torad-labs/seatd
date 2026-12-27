@@ -7,7 +7,7 @@ import {
   removePlace,
 } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import { PRESS } from "./_attachment-peer.ts";
 import { PEER } from "./_endpoint-peer.ts";
 

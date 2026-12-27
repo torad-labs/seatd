@@ -8,7 +8,10 @@ export async function runDaemonEntry(args: readonly string[]): Promise<void> {
   await daemon(args, {
     programs(root: string): ServerPrograms {
       const { wrap, bind } = programTransport(root);
-      return { wrap, prepare: (): ReturnType<typeof prepareRuntime> => prepareRuntime(root, bind) };
+      return {
+        wrap,
+        prepare: (path: string): ReturnType<typeof prepareRuntime> => prepareRuntime(root, bind, path),
+      };
     },
   });
 }

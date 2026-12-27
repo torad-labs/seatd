@@ -59,29 +59,21 @@ A `ProgramPlan` v2 program can declare multiple heterogeneous capabilities (`@se
 
 | Capability kind | Constructor | Purpose |
 | --- | --- | --- |
-| `pipe-tool` | `cap.endpoint(id, { kind: "pipe-tool", mode, endpoint })` | Managed pipe process for deterministic tools and utilities. |
-| `pipe-agent` | `cap.endpoint(id, { kind: "pipe-agent", mode, endpoint })` | Managed pipe agent implementing the `seatd/agent-turn@1` catalog interface with turn provenance. |
-| `terminal` | `cap.endpoint(id, { kind: "terminal", mode, endpoint })` | Interactive PTY seat bound to a program capability. |
-| `service` | `cap.service(id, { mode, revision, capacity, queue, actions })` | Shared provider issuing concurrent tickets with bounded capacity and queue slots. |
-| `daemon-stream` | `cap.stream(id, { source, events })` | Read-only (`observe`) subscription to daemon lifecycle or activity events. |
-| `transform-wasm` | `cap.endpoint(id, { kind: "transform-wasm", mode, endpoint })` | Confined Core WebAssembly text transform (see below). |
+| Ordinary command | `cap.program(id, {cmd, io: "stdio", actions})` | Map approved fields to stdin, literal arguments and environment. |
+| Persistent process | `cap.program(id, {cmd, io: "jsonl", actions})` | Correlate replies with requests. |
+| Terminal or agent | `cap.program(id, {cmd, io: "pty", actions})` or `io: "agent"` | Wait for the bound episode or conversational turn. |
+| Shared provider | `cap.service(id, config).client(name, grant)` | Pin a revision and a bounded ticket. |
+| Daemon stream | `cap.stream(id, {source, events})` | Select only named observations; preserve gaps. |
 
-Binding modes (`"observe" | "shared-service" | "partitioned" | "exclusive" | "admin"`) state how each capability is held. `cluster(name, { caps, wires?, budget, drainOrder?, fragments? })` computes `drainOrder` automatically from `dependsOn` so dependents drain before their dependencies.
+Use `cluster(name, {seats, clients, wires, budget, rules})` for a bounded group. Dependencies drain in reverse order. Admission checks the whole declared native tool set and rejects a missing executable before the first effect. A fragment may stop its enclosing program only when the host names its instance in `compose(name, parts, {terminals})`.
 
 ## Layer-2 packages: `@seatd/signals` and `@seatd/gym`
 
-Two pure Layer-2 packages build on top of `ProgramPlan` v2 without adding domain tables to `workflows.sqlite`:
+`@seatd/gym` exposes `episode`, `exercise`, `wrap`, `native`, `interactive`, `prepare` and `trials`. Reuse the participant’s rules; substitute only the authorized environment bindings. A separate examiner certifies the outcome after cleanup. A valid zero is a result; an interrupted attempt is not. `trialCounts` retains the operational denominator and exclusions.
 
-- **`@seatd/signals`** (`@seatd/signals/types`, `./rules`, `./memory`, `./sqlite`, `./subscriber`): `SignalSubscriber` reads post-commit tap deltas (`deltas` / `ack`) into a `MemorySignalStore` or `SqliteSignalStore` and evaluates `SignalRule` mappings into labels, exclusions and credit allocations. Conflicting annotations arrive with `sign: -1` so downstream totals retract cleanly while `workflows.sqlite` stays domain-blind.
-- **`@seatd/gym`** (`@seatd/gym`, `@seatd/gym/views`): constructs structured multi-role environments (`environment`, `prepare`, `trials`, `lesson`, `exercise`, `wrapExercise`) with strict role separation:
-  - `ParticipantRole` (`pipe-agent` or `policy`) — cannot read sealed fields, invoke sealed actions, or self-certify completion.
-  - `WorldRole` (`pipe-tool` or `terminal`, `mode: "exclusive"`) — owns environment reset, step and cleanup.
-  - `ServiceRole` — shared concurrent services (`cap.service`).
-  - Optional confined `BuilderRole` (`pipe-tool` with `isolate` confinement).
-  - Sealed `ExaminerRole` — owns `sealedFields`, `sealedActions`, a `SpecMonitor`, and optional `forbid`/`intercept` routes.
-  - `@seatd/gym/views` exports `GymViewProjector` and `toSignalSubscription` to project tap deltas into `training`, `evaluation` or `diagnostics` views via `@seatd/signals`.
+`@seatd/signals/subscriber` reads grants derived from the admitted binding. Call `reader.follow(run, plan)` before catching up. A delayed check refers to the exact applied subject. Changing a rule creates a new view, never a new execution. The replay core needs neither optional library.
 
-The [portable recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md) show how to supply `@seatd/gym` at build time: once compiled, the resulting `ProgramPlan` is plain data and runs without `@seatd/gym` installed on the target host.
+See [portable recipes](https://github.com/torad-labs/seatd/blob/main/examples/workflows/portable/README.md).
 
 ## OS confinement (`isolate`) and `SEATD_BROKER_FD`
 

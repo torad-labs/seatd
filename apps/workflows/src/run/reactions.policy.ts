@@ -1,76 +1,21 @@
 import { routeAction } from "@seatd/program/authority";
-import { initialMonitors } from "@seatd/program/monitor";
-import { type Controller, verifyReactions } from "@seatd/program/reactions";
+import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
-import { cancelAllAwakeables, drainFinalizers, handleDrainFinalizer } from "./finalizer.policy.ts";
+import { verifyOutcome } from "./contract-evidence.policy.ts";
+import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
+import { advanceFinalizer } from "./finalizer-claim.policy.ts";
+import { initial as initialCut, positive } from "./initial.policy.ts";
 import { expireChoice, handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
-import { propose, selected, verifyOutcome } from "./proposal.policy.ts";
+import { propose, selected } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
-import type { Admission, Cut, Entry, Input, KeyedScopeState, Receipt } from "./reactions.types.ts";
+import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 
-import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
+import { acknowledge } from "./reply-handle.policy.ts";
 
-function positive(value: number): boolean {
-  return Number.isSafeInteger(value) && value > 0;
-}
-
-function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState> | undefined {
-  const keyedEntries = (plan.scopes ?? []).filter((entry) => entry.kind === "keyed");
-  if (keyedEntries.length > 0) {
-    return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
-  }
-  return undefined;
-}
-
-function initial(admission: Admission, at: number): Cut {
-  const { binding, objective, plan, principal, launchKey, input, version } = admission;
-  verifyReactions(plan, objective);
-  verifyTicket(admission);
-  verifyServices(admission);
-  const deadline = at + objective.timeoutMs;
-  const names = [principal, launchKey, binding.launch, binding.child, binding.realm.id, binding.realm.run];
-  if (
-    !(
-      names.every((name) => typeof name === "string" && name.length > 0 && !name.includes("\0")) &&
-      [version, binding.generation, binding.realm.revision, deadline].every(positive) &&
-      Number.isSafeInteger(at)
-    ) ||
-    at < 0 ||
-    typeof input !== "string"
-  ) {
-    throw new Error("Invalid check admission");
-  }
-  const { requires } = plan.objective;
-  let monitors: Cut["monitors"];
-  if (plan.specs?.length) {
-    monitors = initialMonitors(plan.specs);
-  }
-  const keyedScopes = initialScopes(plan);
-  const base: Cut = {
-    ...(objective.mode !== undefined && { mode: objective.mode }),
-    phase: "pending",
-    event: "program.started",
-    cause: 0,
-    deadline,
-    ...(plan.initial && { values: plan.initial }),
-    ...(monitors !== undefined && { monitors }),
-    ...(keyedScopes !== undefined && { keyedScopes }),
-    remaining:
-      (plan.objective.contract?.limit ?? plan.objective.criterion?.limit ?? 1) +
-      (plan.objective.duties?.length ?? 0),
-    state: {},
-  };
-  if (requires?.length) {
-    return idleWindow({
-      ...base,
-      phase: "waiting",
-      frontier: { ports: requires, mailbox: [], consumed: [] },
-    });
-  }
-  return base;
-}
+const initial: typeof initialCut = initialCut;
 
 function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; at: number }): Cut {
   const { plan } = admission;
@@ -197,8 +142,8 @@ function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): C
   if (input.kind === "invalidate") {
     return invalidate(admission, before, input);
   }
-  if (input.kind === "drainFinalizer") {
-    return handleDrainFinalizer(before, input.id);
+  if (input.kind === "claimFinalizer" || input.kind === "drainFinalizer") {
+    return advanceFinalizer(admission, before, input);
   }
   if (input.kind === "keyed") {
     return handleKeyed(admission, before, { input, seq, at, reduce });
@@ -225,20 +170,42 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
   if (input.kind === "receipt" && before.phase === "sent") {
     verifyOutcome(admission, before, input.receipt);
     validateFindings(admission, before, input.receipt);
-    return answer(before, input.receipt, { seq, at });
+    return acknowledge(answer(before, input.receipt, { seq, at }));
   }
   if (input.kind === "unknown" && before.phase === "sent") {
-    return { ...before, phase: "answered", cause: seq, event: "check.unknown" };
+    return acknowledge({ ...before, phase: "answered", cause: seq, event: "check.unknown" });
   }
   if (input.kind === "expire" && before.phase === "committed" && at >= before.deadline) {
-    return { ...before, phase: "answered", cause: seq, event: "check.expired" };
+    return acknowledge({ ...before, phase: "answered", cause: seq, event: "check.expired" });
   }
   throw new Error(`Cannot ${input.kind} at ${before.phase} for ${admission.binding.realm.run}`);
 }
 
 /** The committed claim precedes the external send. No transition back to committed exists. */
 function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
-  return idleWindow(transition(admission, resumeWindow(admission, before, step), step));
+  if (step.input.kind === "lateReceipt") {
+    return before;
+  }
+  if (step.input.kind === "settleCleanup") {
+    let pending = before;
+    if (before.phase === "closed" && before.cleanup === undefined) {
+      pending = beginCleanup(before);
+    }
+    return finishCleanup(pending, step.input.result);
+  }
+  const current = resumeWindow(admission, before, step);
+  const next = idleWindow(
+    localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
+  );
+  if (
+    !admission.isLegacyReduction &&
+    before.phase !== "closed" &&
+    admission.principal === "host" &&
+    (admission.plan.endpoint || admission.plan.caps?.length)
+  ) {
+    return beginCleanup(next);
+  }
+  return next;
 }
 
 function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
@@ -259,6 +226,7 @@ function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
 }
 
 interface History {
+  readonly legacyThrough?: number;
   readonly admission: Admission;
   readonly started: number;
   readonly entries: readonly Entry[];
@@ -269,7 +237,23 @@ function replay(history: History): Cut {
   const { admission, started, entries } = history;
   let cut = initial(admission, started);
   for (const [index, entry] of entries.entries()) {
-    const expected = advance(admission, cut, entry);
+    if (entry.input.kind === "lateReceipt") {
+      const prior = entries[entry.input.dispatch - 1];
+      if (
+        !prior ||
+        prior.seq >= entry.seq ||
+        prior.input.kind !== "dispatch" ||
+        !matchesReceipt(prior.cut.request, entry.input.receipt)
+      ) {
+        throw new Error("Late receipt has no matching dispatch");
+      }
+      verifyOutcome(admission, prior.cut, entry.input.receipt);
+    }
+    let reducer = admission;
+    if (index < (history.legacyThrough ?? 0)) {
+      reducer = { ...admission, isLegacyReduction: true };
+    }
+    const expected = advance(reducer, cut, entry);
     if (entry.seq !== index + 1 || JSON.stringify(expected) !== JSON.stringify(entry.cut)) {
       throw new Error(`Diverged after ${index}: ${cut.event} → ${expected.rule}, cause ${cut.cause}`);
     }

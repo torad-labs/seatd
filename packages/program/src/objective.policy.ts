@@ -1,5 +1,14 @@
-import type { CheckObjective, Contract, ControllerIntent, RealmPolicy, Source } from "./program.types.ts";
+import type {
+  AttachIntent,
+  CheckObjective,
+  Contract,
+  Controller,
+  ControllerIntent,
+  RealmPolicy,
+  Source,
+} from "./program.types.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
+import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 
 const defaultTimeoutMs = 60_000;
 const defaultLimit = 64;
@@ -27,21 +36,10 @@ function operationalEffects(source: Source): Contract["effects"] {
 
 function objectiveContract(source: Source): { action: string; contract: Contract } {
   const effects = operationalEffects(source);
-  const start = source.rules.find((rule) => rule.when === "program.started")?.intent;
-  let [action] = Object.keys(effects);
-  if (start?.kind === "request") {
-    ({ action } = start);
-  }
-  const proof = source.rules.find((rule) =>
-    possibleFromIntent(
-      rule.intent,
-      source.reducers.find((reducer) => reducer.when === rule.when),
-      rule.id,
-    ).some(
-      (exit) => exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
-    ),
-  )?.when;
-  if (!(action && proof)) {
+  const index = exitsByEvent(source);
+  const [action] = firstActions(index);
+  const [proof, ...proofAlternatives] = terminalProofs(index);
+  if (action === undefined || proof === undefined || action === "" || proof === "") {
     throw new Error(`${source.name}: expected a declared action and reachable successful terminal proof`);
   }
   const { emits, awakeables, schemas, clusters } = source;
@@ -51,7 +49,10 @@ function objectiveContract(source: Source): { action: string; contract: Contract
       scope: source.name,
       limit: source.limit ?? clusters?.[0]?.budget.maxActions ?? defaultLimit,
       effects,
+      ...(source.requiredReceipts && { requiredReceipts: source.requiredReceipts }),
+      ...(source.members && { members: source.members }),
       proof,
+      ...(proofAlternatives.length > 0 && { proofAlternatives }),
       ...(emits && { emits }),
       ...(awakeables && { awakeables }),
       ...(schemas && { schemas }),
@@ -105,16 +106,65 @@ function checkMode(source: Source, objective: CheckObjective): void {
     throw new Error("Execution mode differs from independent objective");
   }
   if (mode === "autonomous") {
-    const manual = source.rules.find(
-      (rule) => isManual(rule.intent) && (!objective.policy || objective.policy.mode === "human"),
-    );
-    if (manual || objective.policy?.mode === "human") {
+    const manual = source.rules.find((rule) => isManual(rule.intent) && objective.policy?.rule !== rule.id);
+    if (
+      manual ||
+      objective.policy?.mode === "human" ||
+      objective.policy?.overrides?.some((override) => override.mode === "human")
+    ) {
       throw new Error(
         `UNBOUNDED_PARK: autonomous → ${manual?.when ?? objective.policy?.rule} → human choice; declare attended mode`,
       );
     }
   }
 }
+function checkPayload(rule: Controller, exit: AttachIntent, objective: CheckObjective): void {
+  const input = objective.contract?.effects[exit.port]?.input;
+  const keys = new Set([...Object.keys(exit.reads ?? {}), ...Object.keys(exit.payload ?? {})]);
+  if (!input || keys.size !== Object.keys(input).length || Object.keys(input).some((key) => !keys.has(key))) {
+    throw new Error(`${rule.id}: incompatible attachment payload`);
+  }
+}
+function checkAttachmentPorts(source: Source, objective: CheckObjective): void {
+  const ports = new Set(objective.extension?.ports.map((port) => port.id));
+  for (const wait of objective.requires ?? []) {
+    ports.delete(wait.id);
+  }
+  const used = new Set<string>();
+  for (const rule of source.rules) {
+    const reducer = source.reducers.find((patch) => patch.when === rule.when);
+    const exits = possibleFromIntent(rule.intent, reducer, rule.id);
+    for (const exit of exits.filter((candidate) => candidate.kind === "attach")) {
+      if (!(ports.has(exit.port) && rule.attaches?.includes(exit.port))) {
+        throw new Error(`${rule.id}: undeclared attachment port ${exit.port}`);
+      }
+      checkPayload(rule, exit, objective);
+      used.add(exit.port);
+    }
+  }
+  for (const port of ports) {
+    if (!used.has(port)) {
+      throw new Error(`${port}: missing attachment producer`);
+    }
+  }
+}
+
+function checkStartup(
+  source: Source,
+  contract: Contract,
+  options: { action: string; hasSpecs: boolean },
+): void {
+  const { action, hasSpecs } = options;
+  const startup = exitsByEvent(source);
+  if (!hasSpecs) {
+    requireInitialEvidence(startup);
+  }
+  const entries = firstActions(startup);
+  if (entries.some((entry) => Object.hasOwn(contract.effects, entry)) && !entries.includes(action)) {
+    throw new Error(`Unexpected initial action: ${action}; expected ${entries.join(" or ")}`);
+  }
+}
+
 function requireSubset(
   request: RealmPolicy | undefined,
   authority: RealmPolicy | undefined,
@@ -157,4 +207,4 @@ function checkDelegation(goal: CheckObjective): void {
   }
 }
 
-export { checkDelegation, checkMode, deriveObjective, requireSubset };
+export { checkAttachmentPorts, checkDelegation, checkMode, checkStartup, deriveObjective, requireSubset };

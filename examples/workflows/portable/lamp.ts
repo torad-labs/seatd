@@ -27,7 +27,7 @@ function host(work: Source, policy: "requireLight" | "record"): Source {
           ),
     ],
   });
-  return { ...compose(policy, [fragment("meter", work), fragment("reader", reader)]), effects: { inspect: meter }, limit: 1, timeoutMs: 20_000 };
+  return { ...compose(policy, [fragment("meter", work), fragment("reader", reader)], {terminals:["reader"]}), effects: { inspect: meter }, limit: 1, timeoutMs: 20_000 };
 }
 
 export { host, lamp };

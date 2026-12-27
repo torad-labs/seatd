@@ -1,4 +1,6 @@
+import ts from "typescript";
 import { authorSources } from "./embed.adapter.ts" with { type: "macro" };
+import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lowerSource } from "./lowering.adapter.ts";
 import { type CheckObjective, compileProgram, type ProgramPlan, type Source } from "./reactions.policy.ts";
 import { isRecord } from "./schema.policy.ts";
@@ -6,6 +8,7 @@ import { isRecord } from "./schema.policy.ts";
 const BUN_MODE = "BUN_BE_BUN";
 const SDK = "@seatd/workflow";
 const MODULE_NAME = /^(?:@[\w-][\w.-]*\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/u;
+const ERROR_SEPARATOR = /[^\w.-]+/u;
 const TYPESCRIPT = /\.tsx?$/u;
 const ALL_IMPORTS = /.*/u;
 const RUNTIME_IMPORT = /\b(?:import|require|__require)\s*\(/u;
@@ -17,6 +20,9 @@ interface AuthorModule {
 }
 
 interface Project {
+  readonly sources: Map<string, string>;
+  readonly locations: Map<string, string>;
+  readonly library: HelperScope;
   readonly helpers: Readonly<Record<string, string>>;
   readonly dir: string;
   readonly file: string;
@@ -48,6 +54,46 @@ function authorModule(descriptor: unknown): AuthorModule {
   return { name, source, abi };
 }
 
+function sourceLibrary(project: Pick<Project, "dir" | "files" | "paths" | "sources">): HelperScope {
+  return helperScope((importer, specifier) => {
+    let target = project.paths.get(specifier);
+    if (target === undefined && specifier.startsWith(".")) {
+      target = localPath(project, importer, specifier);
+    }
+    if (target !== undefined) {
+      const text = project.sources.get(target);
+      if (text !== undefined) {
+        return { file: target, text };
+      }
+    }
+  });
+}
+
+async function loadSource(project: Project, file: string, visited = new Set<string>()): Promise<void> {
+  if (visited.has(file)) {
+    return;
+  }
+  visited.add(file);
+  const text = await Bun.file(file).text();
+  project.sources.set(file, text);
+  const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const dependencies: string[] = [];
+  for (const statement of ast.statements) {
+    if (
+      ts.isImportDeclaration(statement) &&
+      !statement.importClause?.isTypeOnly &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text.startsWith(".")
+    ) {
+      const target = localPath(project, file, statement.moduleSpecifier.text);
+      if (TYPESCRIPT.test(target)) {
+        dependencies.push(target);
+      }
+    }
+  }
+  await Promise.all(dependencies.map((target) => loadSource(project, target, visited)));
+}
+
 async function projectOf(
   path: string,
   modules: readonly AuthorModule[],
@@ -69,6 +115,7 @@ async function projectOf(
     paths.set(name.replace(SDK, "@seatd/program"), target);
   }
   const files: Record<string, string> = {};
+  const sources = new Map<string, string>();
   for (const descriptor of modules) {
     const { name, source } = authorModule(descriptor);
     if (paths.has(name)) {
@@ -76,17 +123,24 @@ async function projectOf(
     }
     const destination = `${home}modules/${name}.ts`;
     paths.set(name, destination);
-    // ABI modules are already authored libraries. Only lower local declaration sources.
     files[destination] = source;
+    sources.set(destination, source);
   }
   const embedded = await authorSources();
   for (const [name, source] of Object.entries(embedded)) {
     files[`${home}${name}`] = source;
   }
-  return { dir, file, files, paths, helpers };
+  const locations = new Map<string, string>();
+  const library = sourceLibrary({ dir, files, paths, sources });
+  const project: Project = { dir, file, files, paths, helpers, library, locations, sources };
+  for (const [target, text] of sources) {
+    files[target] = lowerSource(target, { text, helpers, library, locations, isModule: true });
+  }
+  await loadSource(project, file);
+  return project;
 }
 
-function localPath(project: Project, importer: string, path: string): string {
+function localPath(project: Pick<Project, "dir" | "files">, importer: string, path: string): string {
   const home = `${project.dir}.seatd-author/`;
   if (importer.startsWith(home) && path.startsWith("./")) {
     const embeddedTarget = `${home}${path.slice(2)}`;
@@ -122,7 +176,12 @@ function resolver(project: Project, script: string): Bun.BunPlugin {
         }
         return {
           loader: "ts",
-          contents: lowerSource(path, { text: await Bun.file(path).text(), helpers: project.helpers }),
+          contents: lowerSource(path, {
+            text: project.sources.get(path) ?? (await Bun.file(path).text()),
+            helpers: project.helpers,
+            library: project.library,
+            locations: project.locations,
+          }),
         };
       });
       builder.onResolve({ filter: ALL_IMPORTS }, ({ importer, path, kind }) => {
@@ -208,7 +267,20 @@ export async function buildProgram(
   objective?: CheckObjective,
   options?: BuildProgramOptions,
 ): Promise<ProgramPlan> {
-  const raw = await constructSource(await projectOf(path, options?.modules ?? [], options?.helpers));
+  const project = await projectOf(path, options?.modules ?? [], options?.helpers);
+  const raw = await constructSource(project);
   const source: Source = JSON.parse(JSON.stringify(raw));
-  return compileProgram(source, objective);
+  try {
+    return compileProgram(source, objective);
+  } catch (error) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    const tokens = error.message.split(ERROR_SEPARATOR);
+    const location =
+      tokens.map((key) => key && project.locations.get(key)).find(Boolean) ??
+      project.locations.get("") ??
+      `${path}:1:1`;
+    throw new Error(`${location}: ${error.message}`, { cause: error });
+  }
 }

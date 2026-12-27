@@ -36,12 +36,27 @@ function lowering(plan: ReactionPlan): unknown {
   const rules = Object.values(plan.bank).map(({ id, when, intent }) => {
     const names = id.split(".");
     const local = names.pop();
-    return { id, instance: names.join("."), local, when, intent, reducer: plan.reducers?.[when] };
+    const rule = plan.bank[when];
+    return {
+      id,
+      instance: names.join("."),
+      local,
+      when,
+      intent,
+      reducer: plan.reducers?.[when],
+      reads: (rule && "reads" in rule && rule.reads) || [],
+      requests: (rule && "requests" in rule && rule.requests) || [],
+    };
   });
   return {
     rules,
     actions: plan.endpoint?.actions ?? Object.keys(plan.objective.contract?.effects ?? {}),
     catalog: plan.endpoint?.catalog,
+    capabilities: plan.caps?.map(({ id, kind, mode }) => ({ id, kind, mode })),
+    assumptions: {
+      actions: Object.keys(plan.objective.contract?.effects ?? {}),
+      evidence: plan.objective.requires ?? [],
+    },
     requires: plan.objective.requires,
     timeoutMs: plan.objective.timeoutMs,
   };

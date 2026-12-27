@@ -2,52 +2,24 @@ import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
-
-const CLI = Bun.fileURLToPath(new URL("../../cli/src/cli/seatd-entry.ts", import.meta.url));
-const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("./_native-binding-peer.ts", import.meta.url));
-const LIMIT_MS = 60_000;
-const ENV: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: PIPE,
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-};
-
-async function invoke(place: { root: string; home: string }, ...args: string[]): Promise<void> {
-  const child = Bun.spawn([process.execPath, CLI, ...args, "--root", place.root], {
-    env: Object.fromEntries([
-      ["HOME", place.home],
-      ["PATH", process.env.PATH],
-      [SEATD_VARIABLE.root.current, place.root],
-    ]),
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [code, out, err] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  if (code !== 0) {
-    throw new Error(`Program CLI exited ${code}: ${err} ${out}`);
-  }
-}
+import { ENV, invoke, LIMIT_MS, PEER } from "./_native-binding-cli.ts";
 
 function dispatch(home: string): string {
   return `
-import {cap,on,port,program,stop} from "@seatd/program";
+import {cap,on,port,program,reduce,stop} from "@seatd/program";
 const upper = cap.program("upper",{
   cmd:["tr","a-z","A-Z"],cwd:${JSON.stringify(home)},
-  actions:{convert:{input:{text:"string"},outcomes:{Converted:{stdout:"string"},Failed:{}}}}
+  actions:{convert:{input:{text:"string"},stdio:{stdin:{field:"text"}},outcomes:{Converted:{stdout:"string"},Failed:{}}}}
 });
 const filter = cap.program("filter",{
-  cmd:["grep","HELLO"],cwd:${JSON.stringify(home)},
-  actions:{match:{input:{text:"string"},outcomes:{Matched:{exitCode:"number"},Missed:{}}}}
+  cmd:["grep","-Fx","--"],cwd:${JSON.stringify(home)},
+  actions:{match:{input:{text:"string",pattern:"string"},stdio:{stdin:{field:"text"},argv:["pattern"]},outcomes:{Matched:{exitCode:"number"},Missed:{}}}}
 });
 const Converted = port<{stdout:string}>("Converted",{stdout:"string"});
-export default program({name:"dispatch",caps:[upper,filter],rules:[
+export default program({name:"dispatch",initial:{converted:""},caps:[upper,filter],rules:[
+  reduce(Converted,(_,data)=>({converted:data.stdout})),
   on({when:"program.started",requests:[upper.actions.convert]},data=>upper.actions.convert({text:data.subject})),
-  on({when:Converted,requests:[filter.actions.match]},data=>filter.actions.match({text:data.stdout})),
+  on({when:Converted,requests:[filter.actions.match]},data=>filter.actions.match({text:data.stdout,pattern:"HELLO"})),
   on({when:"Matched",stops:["success"]},()=>stop("success")),
   on({when:"Failed",stops:["failure"]},()=>stop("failure")),
   on({when:"Missed",stops:["failure"]},()=>stop("failure")),
@@ -64,7 +36,9 @@ test(
       await Bun.write(source, dispatch(place.home));
       await invoke(place, "run", source, "hello", "--id", "match");
       const before = await daemon.host.programs.show({ id: "match" });
-      expect(before).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
+      expect(before).toMatchObject({
+        cut: { phase: "closed", disposition: "success", values: { converted: "HELLO" } },
+      });
       await invoke(place, "run", source, "bye", "--id", "miss");
       expect(await daemon.host.programs.show({ id: "miss" })).toMatchObject({
         cut: { phase: "closed", disposition: "failure" },

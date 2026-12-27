@@ -8,7 +8,7 @@ import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
 import { watchEndpoint } from "../src/composition/platform.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import { PEER } from "./_endpoint-peer.ts";
 import { ENTRY, type Job, type Provider, provider } from "./_preview-provider.ts";
 

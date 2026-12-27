@@ -9,8 +9,8 @@ seatd build examples/programs/dispatch.ts -o "$work/dispatch.plan" >"$work/build
 seatd check "$work/dispatch.plan" >"$work/check.json"
 cd "$work"
 for input in ab-123 ab-12; do
-  printed=$(printf '{"label":"%s"}\n' "$input" | tr a-z A-Z)
-  if printf '%s\n' "$printed" | grep -Exq '^\{"LABEL":"[A-Z]{2}-[0-9]{3}"\}$'; then
+  printed=$(printf %s "$input" | tr a-z A-Z)
+  if printf %s "$printed" | grep -Exq '[A-Z]{2}-[0-9]{3}'; then
     verdict=label.valid
   else
     code=$?
@@ -19,7 +19,7 @@ for input in ab-123 ab-12; do
   fi
   cat >"$input.json" <<JSON
 {"subject":"$input","reports":[
-  {"application":"print-$input","outcome":"label.prepared","fields":$printed},
+  {"application":"print-$input","outcome":"label.prepared","fields":{"stdout":"$printed"}},
   {"application":"scan-$input","outcome":"$verdict","fields":{}}
 ]}
 JSON

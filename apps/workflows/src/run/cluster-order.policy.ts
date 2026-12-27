@@ -1,6 +1,6 @@
 import type { Capability, ClusterSpec, EndpointCapability } from "@seatd/program/capabilities";
-import type { IsolateLive, Lifetime } from "./lifetime.types.ts";
-import type { Receipt, Request } from "./reactions.types.ts";
+import type { CapabilityLive, IsolateLive, Lifetime, Live } from "./lifetime.types.ts";
+import type { Binding, Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
 const CAP_KEY_LENGTH = 32;
@@ -149,7 +149,39 @@ function teardownOrder(caps: readonly Capability[], clusters?: readonly ClusterS
   return result;
 }
 
-function projectContractReceipt(row: Lifetime, request: Request, receipt: Receipt): Receipt {
+const SEAT_LENGTH = 16;
+
+function primaryBindingOf(row: Lifetime, capLives: Readonly<Record<string, CapabilityLive>>): Live {
+  const firstPipe = Object.values(capLives).find(
+    (entry): entry is Live & { readonly kind: "pipe-tool" | "pipe-agent" | "transform-wasm" } =>
+      entry.kind === "pipe-tool" || entry.kind === "pipe-agent" || entry.kind === "transform-wasm",
+  );
+  if (firstPipe !== undefined) {
+    const { binding, source, child, attempt, episode, seat } = firstPipe;
+    return { binding, source, child, attempt, episode, seat };
+  }
+  const [first] = Object.values(capLives);
+  const binding: Binding = first?.binding ?? {
+    launch: row.key,
+    realm: { run: row.run, id: "cluster", revision: 1 },
+    child: "cluster",
+    generation: 1,
+  };
+  return {
+    binding,
+    source: `cluster:${row.run}`,
+    child: 1,
+    attempt: 1,
+    episode: "seat_1",
+    seat: row.key.slice(0, SEAT_LENGTH),
+  };
+}
+
+function projectContractReceipt(row: Lifetime, request: Request, original: Receipt): Receipt {
+  let receipt = original;
+  if (receipt.fields?.assisted === true) {
+    receipt = { ...receipt, assisted: true };
+  }
   const effect = row.plan.objective.contract?.effects[request.action];
   if (effect === undefined) {
     return { ...receipt, request };
@@ -181,6 +213,7 @@ export {
   capLaunchKey,
   deterministicUuidV4,
   isolateLiveOf,
+  primaryBindingOf,
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,

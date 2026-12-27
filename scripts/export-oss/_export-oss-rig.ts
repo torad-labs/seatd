@@ -25,7 +25,7 @@ const isWithoutGitleaks = Bun.env.EXPORT_OSS_WITHOUT_GITLEAKS === "1";
 const PERSON = "zephyrine";
 const HOME = `/home/${PERSON}/projects/thing`;
 const HOST = "quarrybox";
-const TOOL = "glimmerdock";
+const TOOL = "lanterndock";
 /** No report may print one of these: each is part of a value the sweep finds. */
 const MATCHED_TEXTS: readonly string[] = [PERSON, "quarry-mail", HOST, TOOL];
 /** Where the recording's chunks, and a prompt's colours, cut the person's name, so no part holds it whole. */

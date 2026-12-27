@@ -5,7 +5,8 @@ The tap owner controls field access and authenticates evidence. The external
 subscriber cannot schedule operations or settle a run.
 
 ```ts
-import { attachSignals, bindSignals, type Rule } from "@seatd/signals";
+import { cap } from "@seatd/program";
+import type { Rule } from "@seatd/signals";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import { SqliteSignalStore } from "@seatd/signals/sqlite";
 
@@ -16,17 +17,29 @@ const checks: readonly Rule[] = [{
   credit: { via: "operation.decision", role: "editor", policy: "isolated@1" },
 }];
 
-const subscription = bindSignals({
-  run, subscriber: "quality", revision: 1, retention: 256, signals: checks,
+// Binding module: the work rules do not import this subscriber.
+const inspector = cap.program("inspector", {
+  cmd: ["inspect"], io: "jsonl", signals: checks,
+  actions: { check: { input: { subject: "string" }, outcomes: {
+    "inspection.finished": { subject: "string", code: "string", suite: "string", split: "string" },
+  } } },
 });
-await attachSignals(host.programs, subscription, "analyst");
-// source is the authorized tap for subscription.fields and this revision.
+
+// External consumer: source uses the host's authorized deltas and ack methods.
 using store = new SqliteSignalStore("signals.sqlite");
-const subscriber = new SignalSubscriber(source, store);
-subscriber.register(subscription);
-await subscriber.catchUp(subscription);
-const page = subscriber.allocations({ ...subscription, after: 0, limit: 32 });
+const consumer = new SignalSubscriber(source, store);
+for (const subscription of await consumer.follow(run, admittedPlan)) {
+  const page = consumer.allocations({ ...subscription, after: 0, limit: 32 });
+  // Consume page.changes and persist page.through with the downstream changes.
+}
 ```
+
+The host automatically activates a host-only grant per admitted binding. Descriptors
+cannot choose readers, request extra fields or use another endpoint's issuer.
+The binding controls event and suite; the host derives the issuer from the
+applied action. Labels must be distinct within a run. Call `follow` on delivery
+notifications and restart to resume from the external store. A revoked grant
+stays revoked. A failed consumer cannot change a program's operational result.
 
 The database must be separate from the operational journal. Consume signed
 membership changes in cursor order; a negative sign withdraws the previous
@@ -43,16 +56,63 @@ if intervention, incomplete provenance or access restrictions block attribution.
 A repeated receipt can supply missing edges. A trusted contradictory verdict
 for the same unit retracts all shares even when it supplies no edges.
 
-For a shared contribution use `policy: "shared@1", weights: { left: 3, right: 1 }`.
+For joint evidence use `policy: "shared@1", weights: { $subject: 3, $contributor: 1 }`.
 A direct decision ID is the controller name followed by a colon and its
 committed menu revision. A delayed checker names the same immutable `subject`
 in its arguments and verified receipt. For joint evidence it also supplies
 `contributor` in both. Each reference must uniquely resolve to an earlier
 applied choice in the same run and input version. The issuer is the bound
-capability ID, never a field provided by the endpoint. Lineage subscriptions
-read the reaction cursor without host annotations.
+capability ID, never a field provided by the endpoint. A host correction names the
+applied report operation, its outcome as `kind`, the exact subject as `key`
+and its input version. Contradictory annotations for that same address append
+one withdrawal and one dispute. The subscriber receives no annotation content.
+Sealed or unrelated notes cannot revoke a label.
 
-Keys are decision IDs. Multiple paths to the same decision count once.
+Weights may also be keyed by exact decision IDs. Multiple paths to the same decision count once.
 Both recipients must be present and eligible; otherwise the verified label
 remains but neither recipient earns credit. A changed mapping, policy or
 objective needs a new channel identity.
+
+### When an allocation is admissible
+
+A valid verdict can still have no eligible model decision. The tap must identify
+the decision as model-owned and its authenticated actor must match the role.
+A human override, shadow answer or fixed rule is not a model decision. The
+trusted report needs the same served checkpoint, equal nonempty proposed and
+applied digests, a clean baseline, no assistance and a closed contributor set.
+If any condition fails the label survives, with an exclusion instead of credit.
+
+A `transfer@1` profile evaluates the admitted recipe author, not a player
+score. Its training panel supplies `receipt.fields.comparison` as serialized
+JSON bound to the decision, recipe digest, checkpoint, operation and version.
+Each independent seed compares disjoint authored and control learners with
+matched diagnostics, inputs, sampling and budgets. The value is the mean
+difference of their before-to-after changes in percentage points. At least
+two seeds, complete coverage and the panel's quality decision are required.
+The profile's mapping selects the label, not the magnitude of teaching credit.
+
+### Separate delivery from consumption
+
+Use `store.consumption.plan` on the trusted native manifest before an export.
+Pin the learner lineage, recipe, consumer, batch, slot, physical attempt and
+turn or whole sibling group, plus the allowed use IDs. A snapshot or label
+revision never creates a new scheduled use. Only a `dispatch` response from
+`claim` authorizes that operation. A lost confirmation requires `reconcile`
+against the trainer's durable operation lookup, not another update. Record
+a matching trainer receipt with `confirm`. No store method starts a trainer.
+
+### Publication and correction
+
+`store.exports.publish` checks the current grant against a still-active
+allocation. An outcome-only delivery references that allocation and carries
+no tokens. A demonstration instead requires a positive result and an exact
+native token span; an on-policy request additionally needs aligned sampled
+IDs and current behavior log probabilities. Missing evidence is not inferred
+from terminal output. A revoked grant or a delivery gap blocks publication.
+
+A receiver deduplicates by delivery ID. After the receiver commits, record
+its receipt with `acknowledge`. An interrupted delivery keeps its original ID.
+Read `withdrawals(consumer)` for corrections and record each removal with
+`acknowledgeWithdrawal`. This outbox never rolls back a trainer update.
+`offline` can reinterpret an acknowledged label with a different versioned
+mapping; its result is neither an allocation nor a new consumption right.

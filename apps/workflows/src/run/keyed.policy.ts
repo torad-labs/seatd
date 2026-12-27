@@ -1,4 +1,4 @@
-import { matchesShape } from "@seatd/workflow/schema-match";
+import { validateContractPayload } from "./contract-evidence.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
 import { cancelAllAwakeables, cancelScopeAwakeables, drainFinalizers } from "./finalizer.policy.ts";
 import { apply } from "./proposal.policy.ts";
@@ -9,30 +9,6 @@ type ReduceFn = (
   before: Cut,
   options: { readonly seq: number; readonly at: number },
 ) => Cut;
-
-function validateContractPayload(admission: Admission, event: string, payload: unknown): void {
-  const { contract } = admission.plan.objective;
-  if (!contract) {
-    return;
-  }
-  const registry = { ...contract.schemas, ...admission.plan.schemas };
-  const shape = contract.emits?.[event] ?? contract.awakeables?.[event];
-  if (shape !== undefined) {
-    if (!matchesShape(shape, payload, registry)) {
-      throw new Error(`Invalid payload for event ${event}`);
-    }
-    return;
-  }
-  for (const effect of Object.values(contract.effects)) {
-    const outcomeShape = effect.outcomes[event];
-    if (outcomeShape !== undefined) {
-      if (!matchesShape(outcomeShape, payload, registry)) {
-        throw new Error(`Invalid payload for event ${event}`);
-      }
-      return;
-    }
-  }
-}
 
 function resolveAwakeable(
   admission: Admission,
@@ -51,6 +27,15 @@ function resolveAwakeable(
   const record = before.awakeables?.[token];
   if (record?.status !== "pending") {
     throw new Error(`Invalid or already-settled awakeable token: ${token}`);
+  }
+  if (
+    record.submission &&
+    (before.phase !== "waiting" ||
+      before.receipt?.request.operation !== record.submission.operation ||
+      before.receipt.request.action !== record.submission.action ||
+      before.receipt.outcome !== record.submission.accepted)
+  ) {
+    throw new Error("Reply before acknowledgement or wrong submission");
   }
   if (options.at >= record.deadline || options.at >= before.deadline) {
     throw new Error(`Expired awakeable token: ${token}`);

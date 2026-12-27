@@ -1,3 +1,5 @@
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { ProcessStart } from "@seatd/host/process-start";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Result } from "#kernel/result.ts";
@@ -16,6 +18,7 @@ import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
 
 export interface TerminalTableDeps {
   readonly launcher: TerminalLauncher;
+  readonly facts?: ProcessFacts;
   readonly clock: Clock;
   readonly logger: Logger;
   /** `SEATD_HOLDER_REPLAY_BYTES`. */
@@ -46,6 +49,8 @@ export interface TerminalTable {
   checkpoint(id: number, order: CheckpointOrder): Result<void, TerminalRefusal>;
   /** Closes the terminal if it is open and forgets it. Its exit, if it comes later, is not reported. */
   release(id: number): Result<void, TerminalRefusal>;
+  /** Includes released processes until exit. A missing start cannot clear a matching pid. */
+  liveStarts(): ReadonlyMap<number, ProcessStart | undefined>;
   /** Every terminal a controller is handed, by id. */
   snapshot(): readonly TerminalSnapshot[];
   /** Stops spawning and closes every terminal, which hangs each process up. */

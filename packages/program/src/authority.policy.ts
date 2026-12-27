@@ -1,14 +1,54 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
-import type { CheckObjective, Contract, Effect, Policy, PolicyMode, Route, Source } from "./program.types.ts";
+import type { CheckObjective, Contract, Effect, Policy, Route, Source } from "./program.types.ts";
+import { isProofEvent } from "./proof-events.policy.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, json, positive } from "./schema.policy.ts";
 import { sameShape } from "./schema-match.policy.ts";
 
 const maximum = 64;
-const policyFields = 6;
+const policyFields = new Set([
+  "rule",
+  "role",
+  "checkpoint",
+  "visible",
+  "limit",
+  "mode",
+  "learning",
+  "overrides",
+]);
+const overrideFields = new Set(["fromChoice", "mode", "checkpoint", "learning"]);
+function validateOverrides(policy: Policy): void {
+  if (policy.learning !== undefined && typeof policy.learning !== "boolean") {
+    throw new Error("Expected boolean learning permission");
+  }
+  if (policy.overrides === undefined) {
+    return;
+  }
+  if (!Array.isArray(policy.overrides) || policy.overrides.length > policy.limit) {
+    throw new Error("Expected bounded policy overrides");
+  }
+  let last = 0;
+  for (const override of policy.overrides) {
+    if (
+      !isRecord(override) ||
+      Object.keys(override).some((key) => !overrideFields.has(key)) ||
+      !positive(override.fromChoice) ||
+      override.fromChoice <= last ||
+      override.fromChoice > policy.limit ||
+      typeof override.mode !== "string" ||
+      !POLICY_MODES.has(override.mode) ||
+      typeof override.checkpoint !== "string" ||
+      !checkpointName.test(override.checkpoint) ||
+      (override.learning !== undefined && typeof override.learning !== "boolean")
+    ) {
+      throw new Error("Expected ordered policy overrides with a pinned checkpoint and mode");
+    }
+    last = override.fromChoice;
+  }
+}
 const roleName = /^(?=.{1,32}$)[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/u;
 const checkpointName = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$/u;
-const POLICY_MODES = new Set<PolicyMode>(["rule", "control", "shadow", "human", "model"]);
+const POLICY_MODES = new Set<string>(["rule", "control", "shadow", "human", "model"]);
 
 function governed(objective: CheckObjective): boolean {
   return objective.policy !== undefined || objective.routes !== undefined;
@@ -36,7 +76,7 @@ function policyFor(source: Source, policy: Policy): Policy {
   }
   if (
     !isRecord(policy) ||
-    Object.keys(policy).length !== policyFields ||
+    Object.keys(policy).some((key) => !policyFields.has(key)) ||
     typeof role !== "string" ||
     !roleName.test(role) ||
     ["host", "seat", "attach"].includes(role) ||
@@ -56,7 +96,17 @@ function policyFor(source: Source, policy: Policy): Policy {
   ) {
     throw new Error("Expected distinct visible state keys");
   }
-  return { rule, role, checkpoint, visible: visible.toSorted(), limit, mode };
+  validateOverrides(policy);
+  return {
+    rule,
+    role,
+    checkpoint,
+    visible: visible.toSorted(),
+    limit,
+    mode,
+    ...(policy.learning !== undefined && { learning: policy.learning }),
+    ...(policy.overrides && { overrides: policy.overrides }),
+  };
 }
 
 function compatible(left: Effect, right: Effect): boolean {
@@ -78,7 +128,8 @@ function redirectable(goal: CheckObjective, action: string): Effect {
   const effect = contract?.effects[action];
   if (
     !(contract && effect && Object.hasOwn(contract.effects, action)) ||
-    Object.hasOwn(effect.outcomes, contract.proof) ||
+    Object.keys(effect.outcomes).some((event) => isProofEvent(contract, event)) ||
+    contract.requiredReceipts?.some((receipt) => receipt.action === action) ||
     goal.duties?.some((duty) => duty.action === action) ||
     !named(action) ||
     isControlKind(action)

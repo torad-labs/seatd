@@ -1,5 +1,6 @@
 import { connectToDaemon } from "@seatd/client/fleet-connection";
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { daemonAddress } from "./daemon-address.adapter.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 
 type Operation<T> = (client: SeatdClient) => Promise<T>;
@@ -10,7 +11,12 @@ async function connected<T>(root: string, run: Operation<T>, limit?: Limit): Pro
     checkTime(limit);
     deadlineMs = performance.now() + (limit.deadline - Date.now());
   }
-  const link = await connectToDaemon({ rootFlag: root, env: {}, deadlineMs });
+  const link = await connectToDaemon({
+    rootFlag: root,
+    socketPath: daemonAddress(root),
+    env: {},
+    deadlineMs,
+  });
   if (!link.ok) {
     throw new Error("workflow daemon connection unavailable");
   }

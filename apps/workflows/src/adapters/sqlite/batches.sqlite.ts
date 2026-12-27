@@ -1,24 +1,7 @@
-import type { Batch, ReactionPlan, Ticket } from "@seatd/workflow/reactions";
-import { admitClient, complete, grant, schema, withdraw } from "./batch-queue.sqlite.ts";
+import type { Batch, ReactionPlan } from "@seatd/workflow/reactions";
+import { admitClient, archive, complete, grant, schema, withdraw } from "./batch-queue.sqlite.ts";
+import { type BatchRecord, grade, type Item, type Replacement, type State } from "./batch-summary.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
-
-type State = "queued" | "active" | "withdrawing" | "settled" | "cancelled" | "quarantined";
-
-interface Item {
-  readonly id: string;
-  readonly subject: string;
-  readonly run: string;
-  readonly state: State;
-  readonly ticket?: Ticket;
-  readonly disposition?: string;
-}
-
-interface BatchRecord {
-  readonly id: string;
-  readonly plan: ReactionPlan;
-  readonly batch: Batch;
-  readonly slots: readonly Item[];
-}
 
 interface Header {
   id: string;
@@ -32,6 +15,7 @@ interface Row {
   run: string;
   state: State;
   disposition: string | null;
+  supersedes: string | null;
 }
 
 interface Transition {
@@ -43,10 +27,11 @@ interface Transition {
 }
 
 function slotOf(client: string, { service }: Batch, row: Row): Item {
-  const { run, disposition, ...details } = row;
+  const { run, disposition, supersedes, ...details } = row;
   return {
     ...details,
     run,
+    ...(supersedes !== null && { supersedes }),
     ...(disposition !== null && { disposition }),
     ...(service && { ticket: { id: run, provider: service.id, revision: service.revision, client } }),
   };
@@ -132,10 +117,30 @@ class Batches {
     const batch: Batch = JSON.parse(header.batch);
     const rows = this.db
       .query<Row, [string]>(
-        "SELECT id,subject,run,state,disposition FROM batch_items WHERE client=? ORDER BY rowid",
+        `SELECT i.id,i.subject,i.run,i.state,i.disposition,r.supersedes
+         FROM batch_items i LEFT JOIN batch_replacements r ON r.run=i.run
+         WHERE i.client=? AND i.id NOT LIKE ':%' ORDER BY i.rowid`,
       )
       .all(id);
-    return { id, plan: JSON.parse(header.plan), batch, slots: rows.map((row) => slotOf(id, batch, row)) };
+    const plan: ReactionPlan = JSON.parse(header.plan);
+    const slots = rows.map((row) => slotOf(id, batch, row));
+    if (!batch.completion) {
+      return { id, plan, batch, slots };
+    }
+    const replacements = this.db
+      .query<Replacement, [string]>(
+        "SELECT slot,run,supersedes FROM batch_replacements WHERE client=? ORDER BY rowid",
+      )
+      .all(id);
+    const byId = new Map(slots.map((slot) => [slot.id, slot]));
+    const ordered = batch.slots.map((input) => {
+      const slot = byId.get(input.id);
+      if (slot === undefined || slot.subject !== input.subject) {
+        throw new Error(`Missing batch head: ${input.id}`);
+      }
+      return slot;
+    });
+    return { id, plan, batch, slots: ordered, replacements };
   }
 
   read(id: string): BatchRecord | undefined {
@@ -190,10 +195,82 @@ class Batches {
     );
   }
 
-  finish(run: string, result: { disposition: string; isQuarantined: boolean }): void {
+  private replace(group: BatchRecord, old: Item): void {
+    const limit = group.batch.completion?.maxReplacements ?? 0;
+    if ((group.replacements?.length ?? 0) >= limit || !this.db.query(archive).run(old.run).changes) {
+      return;
+    }
+    const run = `batch:${crypto.randomUUID()}`;
+    this.db.run("INSERT INTO batch_items(run,client,id,subject,state) VALUES(?,?,?,?,'queued')", [
+      run,
+      group.id,
+      old.id,
+      old.subject,
+    ]);
+    this.db.run("INSERT INTO batch_replacements(run,supersedes,client,slot) VALUES(?,?,?,?)", [
+      run,
+      old.run,
+      group.id,
+      old.id,
+    ]);
+  }
+
+  private stop(group: BatchRecord): void {
+    const target = group.batch.completion?.stopAfterSuccesses;
+    if (target === undefined || target === 0) {
+      return;
+    }
+    let successes = 0;
+    const started = group.slots.filter((slot) => slot.state !== "queued" || slot.supersedes !== undefined);
+    for (const slot of started) {
+      const result = grade(slot);
+      if (result === "success") {
+        successes += 1;
+      } else if (result !== "loss") {
+        return;
+      }
+    }
+    if (successes >= target) {
+      this.db.run(
+        "UPDATE batch_items SET state='cancelled', disposition='early-stop' WHERE client=? AND state='queued'",
+        [group.id],
+      );
+    }
+  }
+
+  finish(run: string, result: { disposition: string; isQuarantined: boolean; isUnissued?: boolean }): void {
     const hold = Number(result.isQuarantined);
-    this.db.run(complete, [result.disposition, hold, run, hold]);
+    this.db
+      .transaction(() => {
+        const changed = this.db.query(complete).run(result.disposition, hold, run, hold, result.disposition);
+        if (!changed.changes || hold) {
+          return;
+        }
+        const header = this.db
+          .query<Header, [string]>(
+            `SELECT b.id,b.plan,b.batch FROM batches b JOIN batch_items i ON i.client=b.id
+           WHERE i.run=? AND json_type(b.batch,'$.completion')='object'`,
+          )
+          .get(run);
+        if (!header) {
+          return;
+        }
+        const group = this.record(header);
+        const slot = group.slots.find((candidate) => candidate.run === run);
+        if (
+          slot &&
+          result.isUnissued === true &&
+          slot.state === "settled" &&
+          slot.disposition === "expired"
+        ) {
+          this.replace(group, slot);
+          return;
+        }
+        this.stop(group);
+      })
+      .immediate();
   }
 }
 
-export { Batches, type BatchRecord };
+export type { BatchRecord } from "./batch-summary.sqlite.ts";
+export { Batches };

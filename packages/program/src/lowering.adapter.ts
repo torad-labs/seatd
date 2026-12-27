@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
 import { fail, properties, reference } from "./lower-expression.adapter.ts";
 
@@ -50,13 +51,27 @@ interface Edit {
   value: string;
 }
 interface Context {
+  isModule: boolean;
+  namespaces: Set<string>;
+  library: HelperScope;
   helpers: Readonly<Record<string, string>>;
   aliases: Map<string, string>;
   sealed: Set<string>;
   edits: Edit[];
 }
 function method(call: ts.CallExpression, ctx: Context): string {
-  const name = call.expression.getText().split(".").at(-1) ?? "";
+  const callee = call.expression;
+  if (ctx.isModule) {
+    // Supplied bundles own their callbacks. Only SDK imports identify declarations.
+    if (ts.isIdentifier(callee)) {
+      return ctx.aliases.get(callee.text) ?? "";
+    }
+    if (ts.isPropertyAccessExpression(callee) && ctx.namespaces.has(callee.expression.getText())) {
+      return callee.name.text;
+    }
+    return "";
+  }
+  const name = callee.getText().split(".").at(-1) ?? "";
   return ctx.aliases.get(name) ?? name;
 }
 function collectSpec(call: ts.CallExpression, ctx: Context): void {
@@ -74,15 +89,32 @@ function collectSpec(call: ts.CallExpression, ctx: Context): void {
     }
   }
 }
+const SDK_IMPORT = /^@seatd\/(?:workflow|program)(?:\/|$)/u;
+function collectImport(statement: ts.ImportDeclaration, ctx: Context): void {
+  if (
+    ctx.isModule &&
+    !(ts.isStringLiteral(statement.moduleSpecifier) && SDK_IMPORT.test(statement.moduleSpecifier.text))
+  ) {
+    return;
+  }
+  const bindings = statement.importClause?.namedBindings;
+  if (!bindings || statement.importClause?.isTypeOnly === true) {
+    return;
+  }
+  if (ts.isNamespaceImport(bindings)) {
+    ctx.namespaces.add(bindings.name.text);
+  } else {
+    for (const entry of bindings.elements) {
+      if (!entry.isTypeOnly) {
+        ctx.aliases.set(entry.name.text, entry.propertyName?.text ?? entry.name.text);
+      }
+    }
+  }
+}
 function collect(source: ts.SourceFile, ctx: Context): void {
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement)) {
-      const bindings = statement.importClause?.namedBindings;
-      if (bindings && ts.isNamedImports(bindings)) {
-        for (const entry of bindings.elements) {
-          ctx.aliases.set(entry.name.text, entry.propertyName?.text ?? entry.name.text);
-        }
-      }
+      collectImport(statement, ctx);
     }
   }
   function visit(node: ts.Node): void {
@@ -107,10 +139,17 @@ function controller(node: ts.CallExpression, ctx: Context): void {
   }
   const [parameter] = fn.parameters;
   if (parameter && ts.isObjectBindingPattern(parameter.name) && signature.has("id")) {
-    constructors(fn, parameter.name);
+    // Supplied libraries build constructor rules themselves, even through an aliased SDK import.
+    if (!ctx.isModule) {
+      constructors(fn, parameter.name);
+    }
     return;
   }
-  replace(ctx, fn, lower(fn, { role: "on", helpers: ctx.helpers, signature, sealed: ctx.sealed }));
+  replace(
+    ctx,
+    fn,
+    lower(fn, { role: "on", library: ctx.library, helpers: ctx.helpers, signature, sealed: ctx.sealed }),
+  );
 }
 function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   const name = method(node, ctx);
@@ -119,7 +158,7 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   if (name === "spec" && fn && ts.isObjectLiteralExpression(fn)) {
     function transition(child: ts.Node): void {
       if (ts.isArrowFunction(child)) {
-        replace(ctx, child, lower(child, { role: "spec", helpers }));
+        replace(ctx, child, lower(child, { role: "spec", library: ctx.library, helpers }));
         return;
       }
       ts.forEachChild(child, transition);
@@ -127,8 +166,8 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
     transition(fn);
     return true;
   }
-  if (name === "reduce" && arg && fn && ts.isArrowFunction(fn)) {
-    replace(ctx, fn, lower(fn, { role: "reduce", helpers }));
+  if (name === "reduce" && arg && fn && ts.isArrowFunction(fn) && !ts.isArrowFunction(arg)) {
+    replace(ctx, fn, lower(fn, { role: "reduce", library: ctx.library, helpers }));
     return true;
   }
   if (name === "on" && arg && fn && ts.isObjectLiteralExpression(arg)) {
@@ -137,16 +176,65 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   }
   return false;
 }
+function locationKey(node: ts.Expression): string {
+  if (ts.isStringLiteralLike(node)) {
+    return node.text;
+  }
+  return node.getText();
+}
+function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, string>): void {
+  const name = method(call, ctx);
+  const [arg] = call.arguments;
+  if (!(arg && ["spec", "on", "program", "cluster", "port", "reduce"].includes(name))) {
+    return;
+  }
+  const source = call.getSourceFile();
+  const at = source.getLineAndCharacterOfPosition(call.getStart());
+  const position = `${source.fileName}:${at.line + 1}:${at.character + 1}`;
+  if (ts.isStringLiteralLike(arg)) {
+    locations.set(arg.text, position);
+  }
+  if (
+    name === "on" &&
+    ts.isObjectLiteralExpression(arg) &&
+    arg.properties.every((p) => ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
+  ) {
+    const when = properties(arg).get("when");
+    if (when) {
+      locations.set(locationKey(when), position);
+    }
+  }
+  if (name === "program" || name === "cluster") {
+    locations.set("", position);
+  }
+}
 /** Replace executable arrows with data before bundling the local declaration. */
 function lowerSource(
   file: string,
-  options: { text: string; helpers: Readonly<Record<string, string>> },
+  options: {
+    isModule?: boolean;
+    library?: HelperScope;
+    locations?: Map<string, string>;
+    text: string;
+    helpers: Readonly<Record<string, string>>;
+  },
 ): string {
   const { text, helpers } = options;
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const ctx: Context = { helpers, aliases: new Map(), sealed: new Set(), edits: [] };
+  const ctx: Context = {
+    library: options.library ?? helperScope(() => undefined),
+    helpers,
+    aliases: new Map(),
+    namespaces: new Set(),
+    isModule: options.isModule ?? false,
+    sealed: new Set(),
+    edits: [],
+  };
   collect(source, ctx);
   function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && options.locations) {
+      locate(node, ctx, options.locations);
+    }
     if (ts.isCallExpression(node) && rewrite(node, ctx)) {
       return;
     }

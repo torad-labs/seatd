@@ -177,7 +177,11 @@ test("programHost rejects unbound cap.service at live admission before opening s
       throw error;
     },
   });
-  const wf = connectWorkflows(`${dir.path}/workflows.sock`, { token: HOST_TOKEN });
+  const wf = connectWorkflows(
+    `${dir.path}/workflows.sock`,
+    { token: HOST_TOKEN },
+    { transport: "dedicated" },
+  );
   await expect(
     wf.run({
       id: "unbound-run",

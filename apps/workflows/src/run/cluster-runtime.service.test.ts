@@ -7,7 +7,8 @@ import {
   startupOrder,
   teardownOrder,
 } from "./cluster-order.policy.ts";
-import { catalogOf, Evidence } from "./endpoint-evidence.policy.ts";
+import { catalogOf } from "./endpoint-catalog.policy.ts";
+import { Evidence } from "./endpoint-evidence.policy.ts";
 import type { Request } from "./reactions.policy.ts";
 import { ServicePool, type ServiceTicketRecord, type ServiceTicketStore } from "./service-pool.service.ts";
 

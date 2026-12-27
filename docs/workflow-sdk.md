@@ -15,6 +15,8 @@ seatd stop notes
 
 No TypeScript, profile or custom adapter is required. Use an executable name, an absolute path or a path relative to the working directory. The following arguments are argv, not shell source.
 
+Use `seatd run --command ./tool.ts --id literal` to pass both trailing words to the executable. With `seatd run --program tool.ts` the file is a trusted declaration. In the SDK the two request shapes are `{id, argv, cwd}` and `{id, plan, subject, objective?}`. Submit one or the other. Each command is compiled to a checked PTY program; the ID also names the interactive seat. The run returns once bound; an exit is a separate observation.
+
 ## Subscribe to an outcome
 
 Save this as `read.ts`. The built-in stdio driver sends one JSON line to `cat`. Its exit status selects a declared outcome. The reducer saves the returned text; only the successful outcome permits success.
@@ -102,21 +104,23 @@ See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](
 
 If another application already owns a side effect, keep that ownership. The [campaign](../integrations/campaign/) requests checked work on a pinned tree. The [research program](../integrations/research/) waits for independent approval and a final receipt. Neither should infer acceptance from a worker exiting. Return the original request, stable application identity, outcome and matching fields. After a lost reply reconcile by operation identity; replay never dispatches a write.
 
-The following advanced examples include compatibility commands for batch and host operations. They use the same runtime as `seatd run`.
+The daemon admits worklists, handovers and observers on the same socket as individual runs.
 
 ## Bounded program items
 
 With the program service running on a private root, submit an endpoint plan and a JSON worklist:
 
 ```sh
-seatd workflow batch plan.json work.json --objective objective.json --root "$ROOT" --id proofs
-seatd workflow show proofs --root "$ROOT"
-seatd workflow withdraw proofs cover --root "$ROOT"
+seatd batch plan.json work.json --objective objective.json --root "$ROOT" --id proofs
+seatd show proofs --root "$ROOT"
+seatd withdraw proofs cover --root "$ROOT"
 ```
 
 ```json
 {"version":1,"capacity":1,"maxActions":4,"slots":[{"id":"cover","subject":"front"},{"id":"index","subject":"back"}]}
 ```
+
+An optional `completion` object in the worklist pins `maxReplacements`, `stopAfterSuccesses` and `minimumSuccesses`. Replacement spends a fresh identity only after clean retirement proves no work was issued. A verified loss is never retried. An authorized early stop drains the active prefix; only untouched suffix slots are skipped. The success minimum is independent of that stop target. Read the raw counts, including invalid and unresolved slots, before filtering.
 
 Each item gets its own run, assignment and deadline. Admission reserves the full action bound,
 including settlement duties. Duplicate keys fail before launch. A queued item has no process.
@@ -140,7 +144,7 @@ Neither operation dispatches work.
 Use `--slot SLOT` with show, replay, observe, project or cursors to select a batch member.
 An interrupted retirement remains charged. Recover the batch to finish cleanup, or restart
 its program host. If the proof is still disputed after retirement, the host may explicitly
-abandon the result with `seatd workflow --root DIR abandon ID SLOT RUN`. Use the original
+abandon the result with `seatd --root DIR abandon ID SLOT RUN`. Use the original
 member run from show. This frees capacity only after verified retirement, preserves the
 uncertain disposition and issues no replacement request.
 
@@ -149,7 +153,7 @@ uncertain disposition and issues no replacement request.
 A managed Program v2 objective declares an `extension` with `maxProposals`, `maxActions`,
 `maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, a child objective,
 the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role.
-Declare the corresponding required evidence with the same id and producer and generation 1.
+For an initial wait, declare required evidence with that id, producer and generation 1. For a mid-run attachment, declare the port and its typed outcomes, then issue the attachment from its owning rule. The original parent journals the settled child result. A failed child cannot certify success or cancel unrelated siblings.
 The parent remains responsible for checking the returned application reference. The child gets
 the original subject and its own scoped endpoint, never the parent's control authority.
 See the [printer example](../apps/workflows/e2e/_attachment.ts).
@@ -159,19 +163,19 @@ objective and reserves its subtree. Registration does not launch it. Here the pa
 waiting at journal revision zero. Retry with the same trigger and plan after a lost response.
 
 ```sh
-seatd workflow --root "$ROOT" attach edition sheet first-print 0 print.json
-seatd workflow --root "$ROOT" links edition
-seatd workflow --root "$ROOT" trigger edition sheet first-print 1
+seatd --root "$ROOT" link attach edition sheet first-print 0 print.json
+seatd --root "$ROOT" link links edition
+seatd --root "$ROOT" link trigger edition sheet first-print 1
 ```
 
 To transfer the right to trigger **instead** of starting the child directly:
 
 ```sh
-seatd workflow --root "$ROOT" prepare edition sheet first-print 1
-seatd workflow --root "$ROOT" ready edition sheet first-print 1 --role editor
-seatd workflow --root "$ROOT" barrier edition sheet first-print 1
-seatd workflow --root "$ROOT" activate edition sheet first-print 2 --role editor
-seatd workflow --root "$ROOT" trigger edition sheet first-print 2 --role editor
+seatd --root "$ROOT" link prepare edition sheet first-print 1
+seatd --root "$ROOT" link ready edition sheet first-print 1 --role editor
+seatd --root "$ROOT" link barrier edition sheet first-print 1
+seatd --root "$ROOT" link activate edition sheet first-print 2 --role editor
+seatd --root "$ROOT" link trigger edition sheet first-print 2 --role editor
 ```
 
 The incumbent freezes at preparation. The durable barrier fences epoch 1 even across restart.
@@ -185,11 +189,11 @@ A host may grant an existing run an optional reader. No changes to the program o
 operational decisions are needed. The authenticated daemon accepts these commands:
 
 ```sh
-seatd workflow --root "$ROOT" subscribe RUN profile.json
-seatd workflow --root "$ROOT" annotate RUN observation.json
+seatd --root "$ROOT" tap subscribe RUN profile.json
+seatd --root "$ROOT" tap annotate RUN observation.json
 seatd --root "$ROOT" events RUN gauges 1 0 32 --role auditor
 seatd --root "$ROOT" events RUN ack gauges 1 7 --role auditor
-seatd workflow --root "$ROOT" revoke RUN gauges 1
+seatd --root "$ROOT" tap revoke RUN gauges 1
 ```
 
 Example profile:
@@ -224,10 +228,10 @@ ordinary boolean decides and a policy answer is recorded separately for comparis
 ```sh
 seatd --root "$ROOT" choose RUN --role operator
 seatd --root "$ROOT" choose RUN selection.json --role operator
-seatd workflow --root "$ROOT" decisions RUN
+seatd --root "$ROOT" decisions RUN
 ```
 
-Return only the menu's run, decision, revision and checkpoint with option yes or no.
+Return the menu’s run, decision, revision and checkpoint with one offered option. In attended mode a manual choice without a policy waits for the host. Repeating an accepted answer is idempotent; a conflicting answer cannot overwrite it.
 Only the host receives the outbox: recover the run for a local request. A managed
 endpoint continues automatically. Replay consumes committed decisions; simulation accepts
 an ordered `selections` array in its fixture. See the [socket example](../apps/workflows/e2e/policy.e2e.test.ts).
@@ -272,44 +276,10 @@ pins, generated identities, reads and assumptions. The map carries no authority.
 
 ## Evidence and allocation pages
 
-A host may add `signals` to the observation profile. Each channel pins the action, a granted
-receipt field or host annotation kind, an exact scalar mapping and units. For example:
+Declare the mapping on the executable binding, not in an application callback. Each signal names its issuer, event, suite, translation, values and credit rule. The daemon installs a bounded reader for that binding from the admitted host contract. It never treats a child’s payload as a grant. A revoked reader stays revoked across restart.
 
-```json
-{
-  "id":"meter","revision":1,"reader":"auditor","retention":128,
-  "fields":["receipt.fields.lit","annotation.fields.id","annotation.fields.actor",
-            "annotation.fields.role","annotation.fields.checkpoint"],
-  "signals":[{"id":"light","action":"inspect","source":"receipt","field":"receipt.fields.lit",
-    "values":[{"when":true,"label":"bright","value":1},{"when":false,"label":"dark","value":0}],
-    "units":"marks","decision":{"kind":"assignment","role":"operator","checkpoint":"v1"},"required":true}]
-}
-```
+A `SignalSubscriber` from `@seatd/signals/subscriber` follows the run with `await reader.follow(run, plan)`. Persist its store separately from the operational journal. Catch up before reading the next allocation page. Redelivery must not add credit. Unresolved ancestry, incompatible evidence and retention gaps are not negative outcomes.
 
-Use a verified application receipt, not inferred output. For a receipt channel the host
-annotates the same operation and input version with key `app:` followed by the lowercase SHA-256 hex digest of the UTF-8 JSON string encoding of the application identifier,
-with kind `assignment` in this example, and fields `id`, `actor`, `role` and `checkpoint`.
-For a delayed report, set source to `annotation`, declare a distinct kind and grant
-`annotation.fields.NAME`. Use the same key for that report and its decision.
-A host annotation is an attestation by the host, not a credential passed by the program.
+A policy can pin ordered `overrides` by one-based `fromChoice`, with a mode, checkpoint and optional boolean `learning`. Each decision keeps the identity in force when it was offered. A host answer is an intervention, not a model action. Only an authenticated model choice with matching application and checkpoint evidence is eligible for isolated model credit. A weighted rule can name `$subject` and `$contributor`; a transfer rule instead requires matched comparison evidence. Keep held-out reports private.
 
-Use the Layer-2 `@seatd/signals` subscriber over the Layer-1 post-commit tap delta feed
-(`seatd --root "$ROOT" events RUN meter 1 0 32 --role auditor` / `ack`) to compute
-signal mappings, label joins, and credit allocations in a subscriber-owned store outside
-`workflows.sqlite`.
-
-Pass the last `through` as the next offset. The response contains `head`, `through`,
-`changes`, `gaps` and `ready`. A catching-up page may advance the source frontier without
-producing a change. Store each page with its cursor. A negative sign withdraws membership;
-it is not a negative score. A zero value is still an allocation. Use the semantic ID, not
-the subscriber, to deduplicate deliveries. A disputed label does not count as a loss.
-
-Readiness belongs to this evidence objective. A required allocation waits for its decision;
-the work and other subscribers do not. Missing evidence is not a verdict. Revoking the
-subscription stops delivery without deleting the evidence or repeating an operation.
-
-The first host approval pins the channel meaning for the run, including the mapping, units
-and recipient contract. Give a new interpretation a different channel ID. A revision may
-change its delivery or readiness requirements, not revalue the same channel. Allocation
-pages replace operation addresses with SHA-256 digests unless `operation` is explicitly granted.
-The receipt-derived subject in those pages is the exact key to use for its decision annotation.
+See the [Git exercise](../apps/workflows/e2e/review-campaign.e2e.test.ts) and [delayed credit](../apps/workflows/e2e/automatic-credit.e2e.test.ts) for complete examples.

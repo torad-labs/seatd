@@ -52,7 +52,10 @@ function reserveWithin(plan: ReactionPlan, available: Escrow, maxDepth: number):
   return cost;
 }
 
-function waiting(cut: Cut, port: string): void {
+function waiting(cut: Cut, port: string, trigger?: string): void {
+  if (cut.phase === "sent" && cut.request?.attachment?.port === port && cut.request.operation === trigger) {
+    return;
+  }
   if (
     cut.phase !== "waiting" ||
     !cut.frontier?.ports.some((source) => source.id === port) ||
@@ -90,7 +93,7 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   if (!port || proposal.revision !== revision) {
     throw new Error("Unknown extension port or stale parent revision");
   }
-  waiting(cut, port.id);
+  waiting(cut, port.id, proposal.trigger);
   const plan = verifyLink(parent.plan, port.id, proposal.child);
   checkChildGrants(parent.plan.objective, port, plan);
   const escrow = reserveWithin(plan, available, limits.maxDepth);

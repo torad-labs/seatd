@@ -1,75 +1,17 @@
-import type { Endpoint, Fields } from "@seatd/program/reactions";
+import type { Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
-import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { type Catalog, isAgentTurnCatalog } from "./endpoint-catalog.policy.ts";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
-import type { Receipt, Request } from "./reactions.policy.ts";
+import type { Receipt, Request } from "./reactions.types.ts";
 import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
-
-type Catalog = Extract<PipeStreamV2Frame, { kind: "catalog" }>;
-const AGENT_TURN_INTERFACE = "seatd/agent-turn@1";
 
 interface AgentTurnObservation {
   readonly kind: "turn.started" | "turn.tool" | "turn.output" | "turn.completed";
   readonly payload: JsonObject;
-}
-
-function envelope(value: unknown, field: string): boolean {
-  if (!(isObject(value) && Array.isArray(value.required) && isObject(value.properties))) {
-    return false;
-  }
-  const { id } = value.properties;
-  const nested = value.properties[field];
-  return (
-    value.required.length === 2 &&
-    value.required.includes("id") &&
-    value.required.includes(field) &&
-    isObject(id) &&
-    id.type === "string" &&
-    isObject(nested) &&
-    nested.type === "object"
-  );
-}
-
-function isAgentTurnCatalog(frame: Catalog): boolean {
-  return frame.interfaces.includes(AGENT_TURN_INTERFACE);
-}
-
-function agentTurnActionSchema(value: unknown): boolean {
-  return (
-    isObject(value) && value.type === "object" && Array.isArray(value.required) && isObject(value.properties)
-  );
-}
-
-function catalogOf(endpoint: Endpoint, frame: PipeStreamV2Frame): Catalog {
-  const expected = endpoint.catalog;
-  if (
-    frame.kind !== "catalog" ||
-    !isAdapterCatalog(frame) ||
-    frame.adapter !== expected.adapter ||
-    frame.revision !== expected.revision ||
-    !frame.evidenceKinds.includes("protocol") ||
-    !envelope(frame.facts.application, "receipt")
-  ) {
-    throw new Error("Endpoint catalog does not provide the required actions and application fact");
-  }
-  if (endpoint.template.io === "agent" && !isAgentTurnCatalog(frame)) {
-    throw new Error("Expected a conversational agent binding");
-  }
-  if (isAgentTurnCatalog(frame)) {
-    const hasActions = endpoint.actions.every((name) => agentTurnActionSchema(frame.actions[name]));
-    const hasFacts = isObject(frame.facts["turn.started"]) && isObject(frame.facts["turn.completed"]);
-    if (!(hasActions && hasFacts)) {
-      throw new Error("Agent-turn catalog does not provide required actions and turn facts");
-    }
-    return frame;
-  }
-  if (!endpoint.actions.every((name) => envelope(frame.actions[name], "request"))) {
-    throw new Error("Endpoint catalog does not provide the required actions and application fact");
-  }
-  return frame;
 }
 
 function isReceipt(value: unknown, request: Request): value is Receipt {
@@ -97,11 +39,24 @@ function mapTurnOutcome(outcome: string): "turn.completed" | "check.unknown" | "
   return "turn.failed";
 }
 
+const TURN_METADATA = new Set([
+  "model",
+  "checkpoint",
+  "session",
+  "summary",
+  "turnId",
+  "turnOutcome",
+  "usageQuantity",
+  "assisted",
+  "steerAction",
+  "steerActor",
+]);
+
 function turnFields(result: unknown): Record<string, Fields[string]> {
   const fields: Record<string, Fields[string]> = {};
   if (isObject(result)) {
     for (const [key, entry] of Object.entries(result)) {
-      if (isSafeFieldKey(key) && isStateFieldValue(entry)) {
+      if (!TURN_METADATA.has(key) && isSafeFieldKey(key) && isStateFieldValue(entry)) {
         fields[key] = entry;
       }
     }
@@ -109,18 +64,29 @@ function turnFields(result: unknown): Record<string, Fields[string]> {
   return fields;
 }
 
-function agentTurnReceiptOf(value: unknown, request: Request): Receipt | undefined {
+function agentTurnReceiptOf(value: unknown, request: Request, started?: JsonObject): Receipt | undefined {
   if (
     !isObject(value) ||
     typeof value.application !== "string" ||
     value.application.length === 0 ||
-    typeof value.outcome !== "string" ||
+    (value.outcome !== "completed" && value.outcome !== "cancelled" && value.outcome !== "failed") ||
+    value.generation !== request.binding.generation ||
+    started?.turnId !== value.turnId ||
     (request.ticket !== undefined && value.served !== request.ticket.revision) ||
     typeof value.turnId !== "string"
   ) {
     return undefined;
   }
   const fields = turnFields(value.result);
+  if (value.lastSteer !== undefined) {
+    const steer = value.lastSteer;
+    if (!isObject(steer) || typeof steer.actor !== "string" || typeof steer.action !== "string") {
+      return undefined;
+    }
+    fields.assisted = true;
+    fields.steerAction = steer.action;
+    fields.steerActor = steer.actor;
+  }
   fields.turnId = value.turnId;
   fields.turnOutcome = value.outcome;
   for (const key of ["model", "checkpoint", "session", "summary"]) {
@@ -234,6 +200,18 @@ class Evidence {
       return;
     }
     if (this.isAgentTurn && isTurnFactKind(frame.fact)) {
+      if (
+        !this.admitted ||
+        frame.evidence !== "protocol" ||
+        frame.factId === undefined ||
+        frame.revision !== this.catalog.revision ||
+        typeof frame.payload.turnId !== "string" ||
+        frame.payload.turnId.length === 0 ||
+        (frame.fact === "turn.started" && frame.payload.generation !== this.request.binding.generation) ||
+        (this.turnFacts.length > 0 && frame.payload.turnId !== this.turnFacts[0]?.payload.turnId)
+      ) {
+        throw new Error("Conflicting endpoint turn evidence");
+      }
       this.turnFacts.push({ kind: frame.fact, payload: frame.payload });
     }
   }
@@ -266,10 +244,11 @@ class Evidence {
       throw new Error("Conflicting endpoint application evidence");
     }
     let resolved: Receipt | undefined;
-    if (isReceipt(receipt, this.request)) {
+    if (this.isAgentTurn) {
+      const started = this.turnFacts.find((entry) => entry.kind === "turn.started");
+      resolved = agentTurnReceiptOf(receipt, this.request, started?.payload);
+    } else if (isReceipt(receipt, this.request)) {
       resolved = receipt;
-    } else if (this.isAgentTurn) {
-      resolved = agentTurnReceiptOf(receipt, this.request);
     }
     if (
       resolved === undefined ||
@@ -297,4 +276,4 @@ class Evidence {
 }
 
 export type { AgentTurnObservation };
-export { agentTurnPayloadOf, bareActionName, catalogOf, Evidence, isAgentTurnCatalog, payloadOf };
+export { agentTurnPayloadOf, bareActionName, Evidence, payloadOf };

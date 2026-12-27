@@ -43,6 +43,19 @@ async function loadPlan(source: string, supplied: CheckObjective | undefined): P
   return await json<ReactionPlan>(source);
 }
 
+function sourceOf(
+  input: string,
+  supplied: CheckObjective | undefined,
+): "independent" | "derived" | "embedded" {
+  if (supplied) {
+    return "independent";
+  }
+  if (input.endsWith(".ts")) {
+    return "derived";
+  }
+  return "embedded";
+}
+
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
   if (
@@ -64,7 +77,8 @@ async function local(words: string[], options: Options): Promise<unknown> {
   const plan = verifyReactions(raw, objective);
   requireFit(plan);
   if (action === "check") {
-    return { ok: true, subscriptions: plan.subscriptions, objective: plan.objective };
+    const objectiveSource = sourceOf(input, supplied);
+    return { ok: true, objectiveSource, subscriptions: plan.subscriptions, objective: plan.objective };
   }
   if (action === "batch") {
     return submit(options, { action, id: required(options.id), plan, batch: await json(required(fixture)) });
@@ -153,6 +167,7 @@ async function programClient(words: string[], options: Options): Promise<unknown
 const LINK_ARITY: Readonly<Record<string, number>> = {
   attach: 6,
   links: 2,
+  cancelChild: 5,
   trigger: 5,
   prepare: 5,
   ready: 5,
@@ -163,9 +178,9 @@ const LINK_ARITY: Readonly<Record<string, number>> = {
 async function linkRequest(words: string[], role: string | undefined): Promise<Record<string, unknown>> {
   const [action, parent, port, trigger, version, file] = words;
   const id = required(parent);
-  const transferred = action === "trigger" && version === "2";
+  const transferred = (action === "trigger" || action === "cancelChild") && version === "2";
   const successor = action === "ready" || action === "activate" || transferred;
-  if (successor !== (role !== undefined)) {
+  if (successor !== (role !== undefined) && !(action === "cancelChild" && role === undefined)) {
     throw new Error("Use --role only for ready, activate and trigger at epoch 2");
   }
   if (action === "links") {
@@ -186,7 +201,7 @@ async function linkRequest(words: string[], role: string | undefined): Promise<R
   if (String(epoch) !== version) {
     throw new Error("Expected epoch 1 through barrier and epoch 2 after barrier");
   }
-  return { ...link, epoch };
+  return { ...link, epoch, ...(action === "cancelChild" && { action: "cancel" }) };
 }
 
 const TAP_ARITY: Readonly<Record<string, number>> = {

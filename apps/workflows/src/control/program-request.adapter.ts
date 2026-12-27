@@ -1,7 +1,8 @@
+import { verifyBatch, verifyReactions } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
 import { type Command, IDENTIFIER } from "../composition/programs.ts";
+import { commandProgram } from "./command-program.policy.ts";
 import { requireBoundServices, requireFit } from "./workflow-frames.policy.ts";
 
 function parse(payload: JsonObject): Command {
@@ -52,6 +53,13 @@ function selected(payload: JsonObject, id: string): Command {
   return follow(id, payload);
 }
 function admission(id: string, payload: JsonObject): Command {
+  if (payload.argv !== undefined) {
+    const candidate = commandProgram(payload);
+    const plan = verifyReactions(candidate, candidate.objective);
+    requireFit(plan);
+    requireBoundServices(plan);
+    return { action: "run", id, plan, subject: "", terminalSeat: id };
+  }
   let { objective } = payload;
   if (objective === undefined && isJsonObjectValue(payload.plan)) {
     ({ objective } = payload.plan);

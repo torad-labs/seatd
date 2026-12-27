@@ -18,7 +18,7 @@ interface SignalDecision extends JsonObject {
 interface Credit extends JsonObject {
   readonly via: "operation.decision";
   readonly role: string;
-  readonly policy: "isolated@1" | "shared@1" | "weighted@1";
+  readonly policy: "isolated@1" | "shared@1" | "weighted@1" | "transfer@1";
   readonly weights?: Readonly<Record<string, number>>;
 }
 
@@ -59,6 +59,7 @@ interface SignalSubscription extends SubscriptionAddress {
 }
 
 interface ReactionTapDelta {
+  readonly restriction?: "restricted-decision" | "restricted-effect" | "restricted-report";
   /** Populated only by the authorized tap, from committed application edges. */
   readonly causality?: readonly SignalRecipient[];
   readonly source: "reaction";
@@ -118,6 +119,8 @@ interface SignalSubject {
 }
 
 interface SignalRecipient {
+  readonly mode?: string;
+  readonly path?: "subject" | "contributor";
   readonly id: string;
   readonly actor: string;
   readonly role: string;

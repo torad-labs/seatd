@@ -5,7 +5,7 @@ import type {
   RealmPolicy,
   ScopeSpec,
   SpecMonitor,
-} from "./capabilities.types.ts";
+} from "./capability-data.types.ts";
 import type { Fields } from "./expr.policy.ts";
 import type { Controller, Reducer } from "./program-intents.types.ts";
 import type { SchemaRegistry, Shape } from "./schema-v2.policy.ts";
@@ -16,7 +16,13 @@ interface Effect {
   readonly cap?: string;
 }
 
-interface Contract {
+interface Completion {
+  /** All successful paths require these exact application receipts, not similarly named emissions. */
+  readonly requiredReceipts?: readonly { readonly action: string; readonly outcome: string }[];
+  /** Frozen, ordered logical worklist, independent of scheduling and physical attempt IDs. */
+  readonly members?: readonly { readonly id: string; readonly subject: string }[];
+}
+interface Contract extends Completion {
   readonly scope: string;
   readonly limit: number;
   readonly effects: Readonly<Record<string, Effect>>;
@@ -24,6 +30,8 @@ interface Contract {
   readonly awakeables?: Readonly<Record<string, Shape>>;
   readonly schemas?: SchemaRegistry;
   readonly proof: string;
+  /** Other independently authorized terminal events; absent means proof is the only one. */
+  readonly proofAlternatives?: readonly string[];
 }
 
 interface Duty {
@@ -64,7 +72,15 @@ interface Extension {
 
 type PolicyMode = "rule" | "control" | "shadow" | "human" | "model";
 
+type LearningPermission = boolean;
 interface Policy {
+  readonly learning?: LearningPermission;
+  readonly overrides?: readonly {
+    readonly fromChoice: number;
+    readonly mode: PolicyMode;
+    readonly checkpoint: string;
+    readonly learning?: LearningPermission;
+  }[];
   readonly rule: string;
   readonly role: string;
   readonly checkpoint: string;
@@ -108,7 +124,7 @@ interface CheckObjective extends Execution {
   readonly timeoutMs: number;
 }
 
-interface Source extends Execution {
+interface Source extends Execution, Completion {
   readonly effects?: Readonly<Record<string, Effect>>;
   readonly emits?: Readonly<Record<string, Shape>>;
   readonly awakeables?: Readonly<Record<string, Shape>>;
@@ -188,7 +204,7 @@ export type {
   ServiceCapability,
   SpecMonitor,
   StreamCapability,
-} from "./capabilities.types.ts";
+} from "./capability-data.types.ts";
 export type { Expr, Fields, Scalar, StateValue } from "./expr.policy.ts";
 export type { Handles } from "./program-builders.ts";
 export type {

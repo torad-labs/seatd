@@ -82,7 +82,9 @@ test("Stop of a subagent is not answered with success before agy tells its end, 
   });
 });
 
-test("Stop of a subagent that takes no step has the model end that one alone with agy's own tool, though no turn was running", async () => {
+// Give the idle parent its own permission exchange within the real Stop deadline, even under Rosetta.
+const it: typeof test.serial = test.serial;
+it("Stop of a subagent that takes no step has the model end that one alone with agy's own tool, though no turn was running", async () => {
   await inSession(async (session) => {
     const crew = await startCrew(session, false);
     await answer(session, "The reviewer is at work.");

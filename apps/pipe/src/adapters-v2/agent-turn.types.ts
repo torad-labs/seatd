@@ -72,6 +72,7 @@ interface AgentTurnCompletedPayload {
   readonly id: string;
   readonly turnId: string;
   readonly outcome: AgentTurnOutcome;
+  readonly lastSteer?: { readonly action: string; readonly actor: string };
   readonly generation: number;
   readonly model?: string;
   readonly checkpoint?: string;
@@ -85,6 +86,7 @@ interface AgentTurnCompletedPayload {
 interface AgentTurnApplicationReceipt {
   readonly application: string;
   readonly outcome: AgentTurnOutcome;
+  readonly lastSteer?: { readonly action: string; readonly actor: string };
   readonly turnId: string;
   readonly generation: number;
   readonly model?: string;

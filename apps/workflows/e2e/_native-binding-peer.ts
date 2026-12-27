@@ -28,7 +28,16 @@ function frame(message: unknown): string {
 
 for await (const line of console) {
   const { id, name, method, client, params } = JSON.parse(line);
-  if (protocol === "lines") {
+  if (protocol === "grader") {
+    const prior = await Bun.file(ledger).text();
+    await Bun.write(ledger, `${prior}${frame({ id, name, pid: process.pid })}`);
+    const answer = frame({ id, outcome: "Scored", fields: { score: 1 }, served: "r1" });
+    if (client.namespace === "pause") {
+      await parked(`${ledger}.gate`, answer);
+    } else {
+      await Bun.stdout.write(answer);
+    }
+  } else if (protocol === "lines") {
     serial += 1;
     const prior = await Bun.file(ledger).text();
     await Bun.write(ledger, `${prior}${frame({ name, serial, pid: process.pid })}`);
