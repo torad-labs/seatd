@@ -62,7 +62,8 @@ function optionalMillisecondsOf(reader: FieldReader, key: string): number {
 function switchOf(reader: FieldReader, key: string): boolean {
   const raw = fieldOf(reader, key);
   if (raw === undefined) {
-    return true;
+    // A live check consumes agent turns. A missing setting never opts a profile into those turns.
+    return false;
   }
   if (typeof raw === "boolean") {
     return raw;

@@ -1,8 +1,8 @@
 {
   "antigravity": {
     "agent": "agy",
-    "onInstall": true,
-    "onAgentChange": true,
+    "onInstall": false,
+    "onAgentChange": false,
     "launch": [
       "--agy",
       "--output-format",

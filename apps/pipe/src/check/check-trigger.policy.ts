@@ -4,7 +4,7 @@ import type { BuildMark, CheckRecord, CheckTrigger, FileMark } from "./check-rec
 
 /*
  * When a check runs by itself. Each moment has its own switch in the agent check's data (`onInstall`,
- * `onAgentChange`), both on unless a profile turns them off.
+ * `onAgentChange`), both off unless a profile explicitly enables them.
  *
  * - Install (`seatd-pipe --check --trigger install`, which an installer runs after putting a build in place): each
  *   check whose agent, as installed now, has no record on this build yet.
