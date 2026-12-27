@@ -45,3 +45,40 @@ test("stdio starts fresh commands, delivers EOF and records both matched and unm
     await driver.close();
   }
 });
+
+test("stdio keeps spaces, option-looking data and shell syntax literal in argv, env and raw stdin", async () => {
+  const values = { name: "-n; $(echo replaced)", note: "a b ' $HOME", bytes: "  first\nsecond\0" };
+  const { driver } = programAdapter("stdio", ["print"], {
+    print: { argv: ["name", "note"], env: { PRINT_NOTE: "note" }, stdin: { field: "bytes" } },
+  });
+  await driver.initialize(1);
+  try {
+    const operation = await driver.act({
+      generation: 1,
+      actor: "owner",
+      id: "request",
+      name: "print",
+      payload: {
+        id: "request",
+        request: { payload: JSON.stringify({ arguments: { ...values, mapping: { argv: ["bytes"] } } }) },
+      },
+    });
+    const inspect = `
+      const data = await Bun.stdin.text();
+      console.log(JSON.stringify({words:Bun.argv.slice(-2),note:process.env.PRINT_NOTE,data}));
+    `;
+    const child = Bun.spawn([process.execPath, ENTRY, "--program-stdio", process.execPath, "-e", inspect, "--"], {
+      stdin: new Blob([...operation.input]),
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    const result = await driver.receive({ generation: 1, chunk: await new Response(child.stdout).text() });
+    expect(await child.exited).toBe(0);
+    expect(result.facts.at(-1)?.payload).toMatchObject({
+      id: "request",
+      receipt: { outcome: "process.ok", fields: { words: [values.name, values.note], note: values.note, data: values.bytes } },
+    });
+  } finally {
+    await driver.close();
+  }
+});

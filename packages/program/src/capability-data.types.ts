@@ -1,4 +1,6 @@
 import type { Expr, Fields } from "./expr.policy.ts";
+import type { BindingRule } from "./signal-profile.policy.ts";
+import type { StdioMapping } from "./stdio.policy.ts";
 
 type BindingMode = "observe" | "shared-service" | "partitioned" | "exclusive" | "admin";
 
@@ -48,7 +50,8 @@ interface EndpointCatalog {
 
 interface Endpoint {
   readonly outcomes?: Readonly<Record<string, { readonly success: string; readonly failure: string }>>;
-  readonly signals?: readonly unknown[];
+  readonly signals?: readonly BindingRule[];
+  readonly stdio?: Readonly<Record<string, StdioMapping>>;
   readonly confinement?: ConfinementSpec;
   readonly template: EndpointTemplate;
   readonly catalog: EndpointCatalog;

@@ -2,7 +2,7 @@
 
 A printer uppercases the label. A scanner accepts two letters, a hyphen and three digits. Both **AB-123** and **AB-12** print, but only the first label can ship. The program must see a scanner result before it can succeed.
 
-Open [dispatch.ts](https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts). Each command gets one JSON line on stdin. The printer uses `tr`, so it uppercases the key as well as the value. Its output port and the scanner input agree on `LABEL`. The rule requests validation only after that fact arrives. A printer failure takes a different path from a rejected label.
+Open [dispatch.ts](https://github.com/torad-labs/seatd/blob/main/examples/programs/dispatch.ts). Each action maps one string field directly to stdin, without JSON framing or an added newline. The printer runs `tr` on the label alone. Its `stdout` becomes the scanner’s label, which `grep -Ex` checks as a whole line. A printer failure takes a different path from a rejected label.
 
 ## Rehearse without a daemon
 
@@ -19,8 +19,8 @@ seatd build examples/programs/dispatch.ts -o "$work/dispatch.plan" >"$work/build
 seatd check "$work/dispatch.plan" >"$work/check.json"
 cd "$work"
 for input in ab-123 ab-12; do
-  printed=$(printf '{"label":"%s"}\n' "$input" | tr a-z A-Z)
-  if printf '%s\n' "$printed" | grep -Exq '^\{"LABEL":"[A-Z]{2}-[0-9]{3}"\}$'; then
+  printed=$(printf %s "$input" | tr a-z A-Z)
+  if printf %s "$printed" | grep -Exq '[A-Z]{2}-[0-9]{3}'; then
     verdict=label.valid
   else
     code=$?
@@ -29,7 +29,7 @@ for input in ab-123 ab-12; do
   fi
   cat >"$input.json" <<JSON
 {"subject":"$input","reports":[
-  {"application":"print-$input","outcome":"label.prepared","fields":$printed},
+  {"application":"print-$input","outcome":"label.prepared","fields":{"stdout":"$printed"}},
   {"application":"scan-$input","outcome":"$verdict","fields":{}}
 ]}
 JSON

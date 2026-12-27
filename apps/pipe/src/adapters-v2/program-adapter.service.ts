@@ -79,9 +79,12 @@ function receiveReply(
 }
 
 /** Keep fences in the launcher. A peer supplies only the result of an outstanding operation. */
-function programAdapter(io: "stdio" | "jsonl", actions: unknown): PipeAdapter {
+function programAdapter(io: "stdio" | "jsonl", actions: unknown, mappings?: unknown): PipeAdapter {
   if (!(Array.isArray(actions) && actions.length > 0 && actions.every(isName))) {
     throw new Error("Expected program action names");
+  }
+  if (mappings !== undefined && !isObject(mappings)) {
+    throw new Error("Invalid program input mappings");
   }
   return lineAdapter(programCatalog(io, actions), (source) => {
     const pending = new Map<string, Fields>();
@@ -106,8 +109,9 @@ function programAdapter(io: "stdio" | "jsonl", actions: unknown): PipeAdapter {
         if (isObject(ticket)) {
           client = { namespace: ticket.client, snapshot: ticket.revision };
         }
+        const mapping = mappings && Object.hasOwn(mappings, name) ? mappings[name] : undefined;
         return accepted([
-          framed({ id, name, arguments: body.arguments ?? {}, subject: body.subject, client }),
+          framed({ id, name, arguments: body.arguments ?? {}, subject: body.subject, client, mapping }),
         ]);
       },
       line(line: string, stream?: ProgramOutput["stream"]): readonly AdapterFact[] {

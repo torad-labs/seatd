@@ -5,6 +5,8 @@ import {
   MANAGED_UNKNOWN_LAUNCH,
   type ManagedLaunch,
 } from "@seatd/protocol/managed-pipes";
+import { checkProgramEnv } from "@seatd/protocol/program-stdio";
+import { envDenylistOf } from "@seatd/protocol/seatd-environment";
 import { launchTemplate } from "./confined.adapter.ts";
 import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
 import { declaredReceipt, managedTemplate } from "./endpoint-driver.policy.ts";
@@ -82,6 +84,17 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
   const limit = { deadline: spec.deadline, signal };
   checkTime(limit);
   const { realmPolicy } = template;
+  if (spec.endpoint.stdio) {
+    const deny = envDenylistOf(Bun.env);
+    if (!deny.ok) {
+      throw new Error(deny.error);
+    }
+    for (const mapping of Object.values(spec.endpoint.stdio)) {
+      for (const name of Object.keys(mapping.env ?? {})) {
+        checkProgramEnv(name, deny.value);
+      }
+    }
+  }
   const reservation = await command(root, { op: "reserve", bundle, ids: [id] });
   if (reservation.released) {
     throw new Error("Endpoint capacity already released");
