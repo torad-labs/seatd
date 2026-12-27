@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { compileReactions } from "@seatd/workflow/reactions";
+import { on, program } from "@seatd/program/program";
+import { compileProgram, compileReactions } from "@seatd/program/reactions";
 import { reactions } from "./reactions.sqlite.ts";
 import type { TapProfile } from "./tap-fields.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
@@ -37,11 +38,25 @@ const read: JsonObject = { ...address, action: "deltas", after: 0, limit: 12 };
 const ack: JsonObject = { ...address, action: "ack", through: 4 };
 const revoke: JsonObject = { ...address, action: "revoke" };
 
-function start(db: WorkflowStore, run: string): string {
+function start(db: WorkflowStore, run: string, split?: string): string {
   const journal = reactions(db);
+  const admitted = split ? compileProgram(program({
+    name: "audit",
+    initial: {},
+    rules: [
+      on({ id: "inspect", when: "program.started" }, ({ request }) => request("inspect", {})),
+      on({ id: "done", when: "inspected" }, ({ stop }) => stop("success")),
+    ],
+  }), {
+    ...objective,
+    contract: {
+      scope: "audit", limit: 1, proof: "inspected",
+      effects: { inspect: { input: {}, outcomes: { inspected: { subject: "string", code: "string", split: "string" } } } },
+    },
+  }) : plan;
   const binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
   journal.admit(
-    { principal: "host", launchKey: run, binding, input: "private", version: 1, plan, objective },
+    { principal: "host", launchKey: run, binding, input: "private", version: 1, plan: admitted, objective: admitted.objective },
     0,
   );
   const request = journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 })?.request;
@@ -49,7 +64,10 @@ function start(db: WorkflowStore, run: string): string {
     throw new Error("Missing committed request");
   }
   journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 2 });
-  const receipt = { request, application: "private", outcome: "check.passed" };
+  const receipt = {
+    request, application: "private", outcome: split ? "inspected" : "check.passed",
+    ...(split && { fields: { subject: "private", code: "held-out", split } }),
+  };
   journal.commit(run, 2, { input: { kind: "receipt", receipt }, at: 3 });
   return request.operation;
 }
@@ -284,4 +302,34 @@ test("workflows.sqlite stays domain-blind with zero signal, reward, credit, or a
     expect(FORBIDDEN_LAYER2.test(entry.name)).toBe(false);
     expect(FORBIDDEN_LAYER2.test(entry.sql ?? "")).toBe(false);
   }
+});
+
+test("an operation lineage grant never reveals a sealed application or its note address", () => {
+  using db = new WorkflowStore(":memory:");
+  const operation = start(db, id, "exam");
+  const taps = new Taps(db);
+  const fields = ["input.kind", "operation.decision", "subject", "code", "operation", "receipt.fields.code"];
+  taps.submit({ ...subscribe, profile: { ...profile, fields } }, "host");
+  taps.submit(report(operation, 1), "host");
+  const page = taps.submit(read, "auditor");
+  expect(page).toMatchObject({ head: ANSWERED, through: ANSWERED });
+  const wire = JSON.stringify(page);
+  for (const privateField of ["private", "held-out", "measurement", "causality"]) {
+    expect(wire).not.toContain(privateField);
+  }
+});
+
+test("an unlinked receipt cannot inherit an unrelated decision", () => {
+  using db = new WorkflowStore(":memory:");
+  start(db, id, "train");
+  const taps = new Taps(db);
+  const fields = ["operation.decision", "subject", "code", "version"];
+  taps.submit({ ...subscribe, profile: { ...profile, fields } }, "host");
+  expect(taps.submit(read, "auditor")).toMatchObject({
+    deltas: [
+      { fields: {} },
+      { fields: {} },
+      { fields: { subject: "private", code: "held-out", version: 1 }, causality: [] },
+    ],
+  });
 });

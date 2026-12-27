@@ -6,6 +6,7 @@
     "@seatd/protocol": "workspace:*"
   },
   "exports": {
+    ".": "./src/signal-rules.policy.ts",
     "./types": "./src/signals.types.ts",
     "./rules": "./src/signal-rules.policy.ts",
     "./memory": "./src/signal-store.memory.ts",

@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { SignalDecision, SignalMapping, SignalRule, SignalSubscription } from "./signals.types.ts";
+import { lowerProfile, profileFields } from "./signal-profile.policy.ts";
+import type { Rule, SignalDecision, SignalMapping, SignalRule, SignalSubscription } from "./signals.types.ts";
 
 const MAX_CHANNELS = 32;
 const MAX_VARIANTS = 32;
@@ -128,6 +129,12 @@ function parseBinding(
 }
 
 function parseChannel(input: JsonValue, fields: readonly string[]): SignalRule {
+  if (isJsonObjectValue(input) && Object.hasOwn(input, "on")) {
+    return lowerProfile(input, fields);
+  }
+  if (isJsonObjectValue(input) && isJsonObjectValue(input.profile)) {
+    return lowerProfile(input.profile, fields);
+  }
   const rule = readObject(input, ruleKeys);
   const evidence = parseBinding(rule, fields);
   const values = parseMappings(rule.values, evidence.field);
@@ -208,8 +215,43 @@ function parseSignalSubscription(input: RawSignalSubscription): SignalSubscripti
   };
 }
 
-export type { RawSignalSubscription };
+/**
+ * Compile the binding's approved rules into a subscription. Give only its
+ * fields to the tap owner, and register the subscription with the external
+ * SignalSubscriber. The run and pinned revision identify a delivery; changing
+ * a channel's meaning requires a new label, not just a new subscriber.
+ *
+ * Weights are keyed by decision identity, never traversal position. Receipts
+ * must come from a tap that authenticates the issuer and application and
+ * omits any lineage that is not available for training.
+ */
+function bindSignals(
+  input: Omit<RawSignalSubscription, "fields" | "signals"> & { readonly signals: readonly Rule[] },
+): SignalSubscription {
+  return parseSignalSubscription({ ...input, fields: profileFields });
+}
+
+interface Deployment {
+  subscribe(request: {
+    id: string;
+    profile: { id: string; reader: string; revision: number; retention: number; fields: readonly string[] };
+  }): Promise<unknown>;
+}
+
+/** Install just the approved grant. The projection and its rules never enter the program. */
+async function attachSignals(
+  deployment: Deployment,
+  subscription: SignalSubscription,
+  reader: string,
+): Promise<void> {
+  const { run, subscriber, revision, retention, fields } = subscription;
+  await deployment.subscribe({ id: run, profile: { id: subscriber, reader, revision, retention, fields } });
+}
+
+export type { RawSignalSubscription, Rule };
 export {
+  attachSignals,
+  bindSignals,
   channelContractDigest,
   parseSignalRules,
   parseSignalSubscription,
