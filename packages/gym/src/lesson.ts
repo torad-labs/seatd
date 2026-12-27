@@ -1,3 +1,4 @@
+import { expr } from "@seatd/program/expr";
 import {
   type CheckObjective,
   type CleanupIntent,
@@ -13,6 +14,7 @@ import {
   spec,
 } from "@seatd/program/program";
 import { assertParticipantBoundary } from "./boundary.ts";
+import { revisionHistory } from "./episode-rules.ts";
 import type { LessonConfig, LessonPlan } from "./gym.types.ts";
 import { isPresent } from "./roles.ts";
 
@@ -35,10 +37,54 @@ function failOn(when: string): Controller {
 const remember: Reducer = reduce({ id: "pin", when: "program.started" }, { subject: "subject" });
 const finish = on({ id: "complete", when: "closed" }, ({ stop }) => stop("success"));
 
-function stepController(when: "ready" | "advanced"): Controller {
-  return on({ id: `act.${when}`, when }, ({ request }) =>
-    request("step", { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" }),
+function stepController(when: "ready" | "advanced" | "closed"): Controller {
+  return on({ id: `act.${when}`, when }, ({ match, request, stop }) => {
+    let intent: ReturnType<typeof request> | ReturnType<typeof stop> = stop("success");
+    if (when !== "closed") {
+      intent = request("step", {
+        subject: "subject",
+        epoch: "epoch",
+        observationVersion: "observationVersion",
+      });
+    }
+    return match([{ guard: expr.state("validObservation"), intent }, { intent: stop("failure") }]);
+  });
+}
+
+function observations(): Reducer[] {
+  const version = expr.event("observationVersion");
+  const fresh = expr.and(
+    expr.gt(expr.len(expr.event("epoch")), expr.lit(0)),
+    expr.gt(expr.len(version), expr.lit(0)),
   );
+  const { seen, historyPatch, revisionPatch } = revisionHistory("versions", "pages");
+  const valid = expr.and(
+    expr.state("validObservation"),
+    fresh,
+    expr.eq(expr.state("epoch"), expr.event("epoch")),
+    expr.not(seen),
+  );
+  return [
+    {
+      id: "baseline",
+      when: "ready",
+      patch: { epoch: "epoch", observationVersion: "observationVersion" },
+      compute: {
+        versions: expr.array([version]),
+        validObservation: expr.and(
+          expr.eq(expr.state("epoch"), expr.lit("")),
+          fresh,
+          expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)),
+        ),
+      },
+    },
+    ...["advanced", "closed"].map((when) => ({
+      id: `update.${when}`,
+      when,
+      patch: { observationVersion: "observationVersion" },
+      compute: { validObservation: valid, versions: revisionPatch, pages: historyPatch },
+    })),
+  ];
 }
 
 function activeRoutesFor(effects: Record<string, Effect>, routes: readonly Route[]): Route[] {
@@ -90,17 +136,20 @@ function buildLessonBody(
   return {
     action: resetAction,
     limit: trialPlan.maxSteps + 1,
-    initial: { subject: "", epoch: "", observationVersion: "" },
-    reducers: [
-      remember,
-      reduce({ id: "baseline", when: "ready" }, { epoch: "epoch", observationVersion: "observationVersion" }),
-      reduce({ id: "update", when: "advanced" }, { observationVersion: "observationVersion" }),
-    ],
+    initial: {
+      subject: "",
+      epoch: "",
+      observationVersion: "",
+      validObservation: false,
+      versions: [],
+      pages: [],
+    },
+    reducers: [remember, ...observations()],
     baseRules: [
       startWithCleanup(resetAction, cleanup),
       stepController("ready"),
       stepController("advanced"),
-      finish,
+      stepController("closed"),
       failOn("unclean"),
       failOn("interrupted"),
     ],
@@ -108,12 +157,16 @@ function buildLessonBody(
       [resetAction]: {
         cap: env.world.id,
         input: { subject: "string" },
-        outcomes: { ready: observationShape, unclean: {} },
+        outcomes: { ready: { ...observationShape, goalAlreadyMet: "boolean" }, unclean: {} },
       },
       step: {
         cap: env.world.id,
         input: { subject: "string", ...observationShape },
-        outcomes: { advanced: { observationVersion: "string" }, closed: closedShape, interrupted: {} },
+        outcomes: {
+          advanced: observationShape,
+          closed: { ...closedShape, epoch: "string" },
+          interrupted: {},
+        },
       },
     },
   };

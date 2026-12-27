@@ -80,5 +80,12 @@ Every interactive reset must declare `goalAlreadyMet: "boolean"` on its success
 outcome and report the state **after** injection. Each successful apply must
 advance the observation version within that same epoch.
 The episode requires false before handing the observation to the participant.
+The same checks apply to bounded participants that use the world's `apply`.
+Interactive lessons require the reset flag and return the epoch and a new
+observation version on both `advanced` and `closed`. A service call consumes
+a request, not an interaction turn. The generated request limit includes
+service call sites per turn; explicit participant limits still apply.
+Participant redirects and vetoes are resolved before local substitution;
+a forbidden operation is never dispatched to its local equivalent.
 For a native or wrapped task, the independent grade can also declare this
 field on its verified port. A solved baseline cannot certify a positive grade.

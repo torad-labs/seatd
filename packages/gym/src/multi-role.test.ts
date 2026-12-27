@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { type Endpoint, on, type SpecMonitor, spec } from "@seatd/program/program";
 import { compileProgram, verifyBatch, verifyReactions } from "@seatd/program/reactions";
+import { transition } from "./_exercise.ts";
 import { capture, type EnvironmentDescriptor, environment, lesson, type Trial, trials } from "./gym.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -266,4 +267,34 @@ test("rejects unsealed examiner monitors", () => {
       budget: { maxActions: 8, timeoutMs: TIMEOUT_MS },
     }),
   ).toThrow("isSealed: true");
+});
+
+test("a lesson accepts only new observations from its own unsolved reset, including the closing step", () => {
+  const { source, objective } = lesson("guarded", {
+    mode: "interactive",
+    environment: makeFourRoleEnvironment(),
+    trials: trials("steps", { trials: threeTrials, concurrency: 1, maxSteps: 3, timeoutMs: TIMEOUT_MS }),
+  });
+  const plan = compileProgram(source, objective);
+  const trial = { rules: [...source.reducers, ...source.rules] };
+  const start = { epoch: "first", observationVersion: "zero", goalAlreadyMet: false };
+  const failed = { kind: "stop", disposition: "failure" };
+  for (const change of [{ epoch: "" }, { observationVersion: "" }, { goalAlreadyMet: true }]) {
+    expect(transition(trial, source.initial, "ready", { ...start, ...change }).intent).toMatchObject(failed);
+  }
+  const ready = transition(trial, source.initial, "ready", start);
+  expect(ready.intent).toMatchObject({ kind: "request", action: "step" });
+  expect(transition(trial, ready.state, "ready", start).intent).toMatchObject(failed);
+  const next = { epoch: "first", observationVersion: "one" };
+  const advanced = transition(trial, ready.state, "advanced", next);
+  expect(advanced.intent).toMatchObject({ kind: "request", action: "step" });
+  for (const event of [start, next, { epoch: "other", observationVersion: "two" }]) {
+    expect(transition(trial, advanced.state, "advanced", event).intent).toMatchObject(failed);
+    expect(transition(trial, advanced.state, "closed", event).intent).toMatchObject(failed);
+  }
+  const closed = { ...next, observationVersion: "two", evidence: "receipt", end: "terminated" };
+  expect(transition(trial, advanced.state, "closed", closed).intent).toMatchObject({
+    disposition: "success",
+  });
+  expect(plan.objective.contract?.effects.step?.outcomes.closed).toMatchObject({ epoch: "string" });
 });

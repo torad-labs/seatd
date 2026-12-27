@@ -2,7 +2,7 @@ import type { Fields } from "@seatd/program/reactions";
 import type { Admission, Entry, Receipt } from "../../run/reactions.types.ts";
 import { type Decision, issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
 import { project, select, type TapProfile } from "./tap-fields.sqlite.ts";
-import { disputes } from "./tap-verdict.sqlite.ts";
+import { disputes, observationEntry } from "./tap-verdict.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 interface Projection {
@@ -63,7 +63,7 @@ function comparison(
   const { run, admission, path, owner, channels, fields } = report;
   const restricted = path !== undefined && "restriction" in path;
   let origin: string | undefined;
-  if (restricted && path.restriction === "restricted-report") {
+  if (restricted && path.restriction !== "restricted-effect") {
     origin = verdictOrigin(db, run, entry);
   } else if (path !== undefined && !("restriction" in path)) {
     origin = path.operation;
@@ -118,7 +118,8 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
     return (entry: Entry): Projection => ({ fields: project(grant, entry) });
   }
   const admission = admissionFor(db, run);
-  return (entry: Entry): Projection => {
+  return (committed: Entry): Projection => {
+    const entry = observationEntry(committed);
     const { input, cut } = entry;
     if (input.kind !== "receipt") {
       return { fields: select(grant, { "input.kind": input.kind }) };

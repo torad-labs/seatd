@@ -51,6 +51,7 @@ function substitution(production: readonly Handle[], world: Handle): Route[] {
 
 interface Scope {
   readonly routes: readonly Route[];
+  readonly participantRoutes?: readonly Route[];
   readonly allowed: ReadonlyMap<string, string>;
   readonly locals: ReadonlyMap<string, string>;
   readonly sealed: ReadonlySet<string>;
@@ -63,7 +64,11 @@ interface Scope {
 }
 
 function resolve(action: string, scope: Scope): { action: string; cap: string } {
-  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, action);
+  const proposed = routeAction({ action, routes: scope.participantRoutes ?? [], timeoutMs: 1 }, action);
+  if (proposed === undefined) {
+    throw new Error(`Forbidden participant action: ${action}`);
+  }
+  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed);
   if (target !== undefined && target.length > 0) {
     const cap = scope.allowed.get(target);
     if (cap !== undefined && cap.length > 0) {
@@ -198,4 +203,4 @@ function activeBindings(caps: readonly Binding[], rules: readonly (Rule | Reduce
 }
 
 export type { Handle, Rule, Scope };
-export { activeBindings, bindRule, compatible, resolve, substitution };
+export { activeBindings, bindRule, compatible, requested, resolve, substitution };

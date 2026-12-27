@@ -72,7 +72,12 @@ const config: ExerciseConfig = {
   labels,
 };
 
-function nextState(trial: ReturnType<typeof episode>, prior: Fields, when: string, event: Fields): Fields {
+function nextState(
+  trial: Pick<ReturnType<typeof episode>, "rules">,
+  prior: Fields,
+  when: string,
+  event: Fields,
+): Fields {
   const state = { ...prior };
   for (const rule of trial.rules) {
     if (rule.when === when && "patch" in rule) {
@@ -92,7 +97,7 @@ function nextState(trial: ReturnType<typeof episode>, prior: Fields, when: strin
 }
 
 function transition(
-  trial: ReturnType<typeof episode>,
+  trial: Pick<ReturnType<typeof episode>, "rules">,
   prior: Fields,
   when: string,
   event: Fields,

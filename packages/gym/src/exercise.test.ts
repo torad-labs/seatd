@@ -96,3 +96,29 @@ test("a bounded episode accepts the unchanged production participant and isolate
   expect(JSON.stringify(wrapped)).not.toContain("real-command");
   expect(() => episode("session", { ...config, limits, world: production })).toThrow("Conflicting");
 });
+
+test("participant redirects select the corresponding local operation before substitution", () => {
+  const sender = cap.program("sender", { cmd: ["remote"], actions: { send: inspect, preview: inspect } });
+  const world = cap.program("sandbox", { cmd: ["fixture"], actions: { send: inspect, preview: inspect } });
+  const inspectRule = {
+    ...review[0],
+    requests: [sender.actions.send.key],
+    intent: { ...review[0].intent, cap: sender.id, action: sender.actions.send.key },
+  };
+  const wrapped = exercise("route", {
+    ...config,
+    replaces: sender,
+    world,
+    participant: {
+      name: "worker",
+      initial: {},
+      reducers: [],
+      rules: [inspectRule, review[1]],
+      routes: [{ action: sender.actions.send.key, redirect: sender.actions.preview.key }],
+    },
+  });
+  expect(wrapped.rules.find((rule) => rule.when === "route.Candidate")).toMatchObject({
+    intent: { action: "sandbox.preview", cap: "sandbox" },
+  });
+  expect(wrapped.caps.find(({ id }) => id === world.id)?.operations).not.toHaveProperty("send");
+});

@@ -138,3 +138,24 @@ test("keyed scopes and wake schemas retain their local identities after substitu
     intent: { action: "fixture.inspect" },
   });
 });
+
+test("a participant veto survives local substitution, including after an alias", () => {
+  const action = production.actions.inspect.key;
+  expect(() => campaign({ ...participant, routes: [{ action, forbid: true }] })).toThrow("Forbidden");
+  expect(() =>
+    campaign({
+      ...participant,
+      routes: [
+        { action, redirect: "alias.inspect" },
+        { action: "alias.inspect", forbid: true },
+      ],
+    }),
+  ).toThrow("Forbidden");
+  const source = campaign({
+    ...participant,
+    routes: [{ action, intercept: "fixture.inspect" }],
+  });
+  expect(compileProgram(source).objective.contract?.requiredReceipts).toEqual([
+    { action: "fixture.inspect", outcome: "report" },
+  ]);
+});

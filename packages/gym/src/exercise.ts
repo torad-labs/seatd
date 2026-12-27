@@ -10,8 +10,17 @@ import {
   type Shape,
   type Source,
 } from "@seatd/program/program";
-import { activeBindings, bindRule, type Handle, type Rule, type Scope, substitution } from "./binding.ts";
+import {
+  activeBindings,
+  bindRule,
+  type Handle,
+  requested,
+  type Rule,
+  type Scope,
+  substitution,
+} from "./binding.ts";
 import { capture } from "./dialect.ts";
+import { interactive } from "./episode-controls.ts";
 import { type Inherited, inherited } from "./exercise-contract.ts";
 import { type Assessment, type GradingSuite, grading, project } from "./grading.ts";
 import type { CaptureClass, CaptureSpec } from "./gym.types.ts";
@@ -77,13 +86,28 @@ const milliseconds = new Map([
 ]);
 const durationPattern = /^(?<amount>[1-9]\d*)(?<unit>ms|s|m|h)$/u;
 
-function budget(limits: Limits): Budget {
+function budget(limits: Limits, config?: Common, rules: readonly (Rule | Reducer)[] = []): Budget {
   const groups = durationPattern.exec(limits.duration)?.groups;
   const timeoutMs = Number(groups?.amount) * (milliseconds.get(groups?.unit ?? "") ?? 0);
   if (!(isPositive(timeoutMs) && isPositive(limits.turns))) {
     throw new Error("Expected positive turn and duration bounds");
   }
-  return { timeoutMs, limit: limits.turns + 2 };
+  // The engine charges requests, not turns. Allow each service call site
+  // per turn, separately from reset, apply and the independent grade.
+  const services = new Set(
+    (config?.services ?? []).flatMap(({ id, operations }) =>
+      Object.keys(operations).map((key) => `${id}.${key}`),
+    ),
+  );
+  const calls = rules.filter((rule) => {
+    if (!("intent" in rule)) {
+      return false;
+    }
+    const actions = new Set<string>();
+    requested(rule.intent, actions);
+    return [...actions].some((action) => services.has(action));
+  });
+  return { timeoutMs, limit: limits.turns * (1 + calls.length) + 2 };
 }
 
 function bindings(config: Common, production: readonly Handle[]): Grants {
@@ -224,6 +248,48 @@ function launchRule(name: string, world: Handle, input: Port, open: Port): Rule 
   };
 }
 
+function participantControls(
+  name: string,
+  config: ExerciseConfig,
+  bound: (Rule | Reducer)[],
+  ports: { allowed: Map<string, string>; incomplete: Port; target: Port },
+): Pick<Exercise, "rules" | "initial"> {
+  const { world, limits } = config;
+  const { reset, apply } = world.operations;
+  const actions = new Set<string>();
+  const rules: Rule[] = [];
+  const reducers: Reducer[] = [];
+  for (const rule of bound) {
+    if ("intent" in rule) {
+      requested(rule.intent, actions);
+      rules.push(rule);
+    } else {
+      reducers.push(rule);
+    }
+  }
+  if (!(limits && apply && actions.has(`${world.id}.apply`))) {
+    return { rules: bound, initial: {} };
+  }
+  if (!reset) {
+    throw new Error("Interactive participant requires a trusted reset");
+  }
+  const fenced = interactive(
+    name,
+    { ...config, limits, rules },
+    {
+      input: port(`${name}.${config.input.name}`, config.input.schema),
+      result: ports.target,
+      incomplete: ports.incomplete,
+      allowed: ports.allowed,
+      reset,
+      apply,
+      rules,
+      reducers,
+    },
+  );
+  return { rules: [...reducers, ...fenced.actions], initial: fenced.initial };
+}
+
 function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const { result, input, replaces } = config;
   let production: readonly Handle[];
@@ -256,18 +322,23 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
     production,
   });
   const launch = launchRule(name, config.world, input, trial.open);
-  const scope = { locals, allowed, sealed, routes };
+  const scope = { locals, allowed, sealed, routes, participantRoutes: participant.routes ?? [] };
   const bound = scopedRules(scoped, scope);
-  const rules = [launch, ...bound, ...gradingRules];
+  const controls = participantControls(name, config, bound, {
+    allowed,
+    incomplete: trial.incomplete,
+    target,
+  });
+  const rules = [launch, ...controls.rules, ...gradingRules];
   const caps = activeBindings(trial.caps, rules);
   const metadata = inherited(name, scoped, { scope, caps, production, world: config.world });
-  const bounds = config.limits && budget(config.limits);
+  const bounds = config.limits && budget(config.limits, config, bound);
   return {
     ...trial,
     ...metadata,
     specs: [...trial.specs, ...metadata.specs],
     caps,
-    initial: scoped.initial,
+    initial: { ...scoped.initial, ...controls.initial },
     ...(bounds && {
       limit: Math.min(metadata.limit ?? bounds.limit, bounds.limit),
       timeoutMs: Math.min(metadata.timeoutMs ?? bounds.timeoutMs, bounds.timeoutMs),

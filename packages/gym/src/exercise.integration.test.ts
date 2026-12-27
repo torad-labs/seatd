@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { expr } from "@seatd/program/expr";
 import { evalExpr } from "@seatd/program/expr-eval";
 import { advanceMonitors, initialMonitors, uncertifiedMonitors } from "@seatd/program/monitor";
 import { cap, type Effect, type Endpoint } from "@seatd/program/program";
@@ -290,4 +291,79 @@ test("a custom step cannot reapply after termination or dispatch from an expired
   expect(() =>
     authored("episode", "trial", { ...config, rules: [{ ...choose, intent: fabricated }, again] }),
   ).toThrow("sealed port");
+});
+
+test("a rebound interactive participant keeps its reset and revision fences with service work between turns", () => {
+  const observation = { epoch: "string", observationVersion: "string" } as const;
+  const actions = {
+    reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
+    apply: {
+      input: observation,
+      outcomes: { step: { ...observation, ...result.schema, terminal: "boolean" } },
+    },
+  } as const;
+  const replaces = cap.program("remote", { cmd: ["production"], actions });
+  const world = cap.program("local", { cmd: ["fixture"], actions });
+  const service = cap.program("helper", {
+    cmd: ["service"],
+    actions: { plan: { input: {}, outcomes: { planned: observation } } },
+  });
+  const request = (id: string, when: string, action: string) => ({
+    id,
+    when,
+    requests: [action],
+    intent: { kind: "request", action, reads: {} },
+  });
+  const reset = request("start", input.name, "remote.reset");
+  const work = [
+    { ...reset, intent: { ...reset.intent, payload: { subject: expr.event("subject") } } },
+    request("select", "ready", "helper.plan"),
+    request("execute", "planned", "remote.apply"),
+    {
+      ...request("repeat", "step", "helper.plan"),
+      emits: [result.name],
+      ports: { [result.name]: result.schema },
+      intent: {
+        kind: "match",
+        branches: [
+          {
+            guard: expr.event("terminal"),
+            intent: { kind: "emit", port: result.name, payload: { answer: expr.event("answer") } },
+          },
+          { intent: request("plan", "step", "helper.plan").intent },
+        ],
+      },
+    },
+  ];
+  const trial = authored<ReturnType<typeof episode>>("episode", "play", {
+    participant: work,
+    input,
+    result,
+    replaces,
+    world,
+    services: [service],
+    labels,
+    limits: { turns: 2, duration: "1m" },
+  });
+  const ready = { epoch: "epoch", observationVersion: "v0", goalAlreadyMet: false };
+  const rejected = { kind: "emit", port: trial.incomplete.name };
+  expect(transition(trial, trial.initial, "ready", { ...ready, goalAlreadyMet: true }).intent).toMatchObject(
+    rejected,
+  );
+  const first = transition(trial, trial.initial, "ready", ready);
+  expect(first.intent).toMatchObject({ action: "helper.plan" });
+  const applied = transition(trial, first.state, "planned", ready);
+  expect(applied.intent).toMatchObject({ action: "local.apply" });
+  const event = { ...ready, observationVersion: "v1", terminal: false };
+  const second = transition(trial, first.state, "step", event);
+  expect(second.intent).toMatchObject({ action: "helper.plan" });
+  expect(transition(trial, second.state, "planned", ready).intent).toMatchObject(rejected);
+  expect(transition(trial, second.state, "planned", event).intent).toMatchObject({ action: "local.apply" });
+  expect(transition(trial, second.state, "step", event).intent).toMatchObject(rejected);
+  expect(
+    transition(trial, second.state, "step", { ...event, observationVersion: "v2" }).intent,
+  ).toMatchObject(rejected);
+  const resetAndGrade = 2;
+  const requestsPerTurn = 2;
+  expect(trial.limit).toBeGreaterThanOrEqual(resetAndGrade + requestsPerTurn * 2);
 });
