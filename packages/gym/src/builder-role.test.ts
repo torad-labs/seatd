@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Endpoint, type SpecMonitor, spec } from "@seatd/workflow/program";
+import { type Endpoint, type SpecMonitor, spec } from "@seatd/program/program";
 import { environment } from "./gym.ts";
 
 const TIMEOUT_MS = 10_000;

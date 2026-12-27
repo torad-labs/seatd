@@ -1,4 +1,4 @@
-import type { CleanupIntent, Controller, ControllerIntent, Expr } from "@seatd/workflow/program";
+import type { CleanupIntent, Controller, ControllerIntent, Expr } from "@seatd/program/program";
 
 interface BoundaryContext {
   readonly proofEvent: string;

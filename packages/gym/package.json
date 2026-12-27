@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@seatd/signals": "workspace:*",
-    "@seatd/workflow": "workspace:*"
+    "@seatd/program": "workspace:*"
   },
   "exports": {
     ".": "./src/gym.ts",

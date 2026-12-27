@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { type Endpoint, on, type SpecMonitor, spec } from "@seatd/workflow/program";
-import { compileProgram, verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
+import { type Endpoint, on, type SpecMonitor, spec } from "@seatd/program/program";
+import { compileProgram, verifyBatch, verifyReactions } from "@seatd/program/reactions";
 import { capture, type EnvironmentDescriptor, environment, lesson, type Trial, trials } from "./gym.ts";
 
 const TIMEOUT_MS = 10_000;

@@ -1,247 +1,195 @@
 import { expect, test } from "bun:test";
-import { advanceMonitors, initialMonitors, uncertifiedMonitors } from "@seatd/workflow/monitor";
-import {
-  type CheckObjective,
-  type Endpoint,
-  on,
-  program,
-  reduce,
-  type SpecMonitor,
-  spec,
-} from "@seatd/workflow/program";
-import { compileProgram, verifyReactions } from "@seatd/workflow/reactions";
-import {
-  type EnvironmentDescriptor,
-  environment,
-  exercise,
-  prepare,
-  type Receipt,
-  reduceTrials,
-  type Slot,
-  type Trial,
-  trials,
-  wrapExercise,
-} from "./gym.ts";
+import { evalExpr } from "@seatd/program/expr-eval";
+import { expr } from "@seatd/program/expr";
+import { advanceMonitors, initialMonitors, uncertifiedMonitors } from "@seatd/program/monitor";
+import { cap, type Endpoint, port, program } from "@seatd/program/program";
+import { compileProgram, verifyReactions } from "@seatd/program/reactions";
+import type { Rule } from "./binding.ts";
+import { episode, exercise, prepare } from "./gym.ts";
 
-const TIMEOUT_MS = 10_000;
-const CLEANUP_MS = 500;
-const BROWSE_THRESHOLD = 90;
-const GAIN_THRESHOLD = 10;
-const MAX_ROUNDS = 4;
-
-function makeEndpoint(id: string, actions: readonly string[]): Endpoint {
-  return {
-    template: { id, cwd: "/work", workspace: "isolated", argv: [id], adapter: id },
-    catalog: { adapter: id, revision: "v1" },
-    actions,
-    cleanupMs: CLEANUP_MS,
-  };
-}
-
-function makeSealedMonitor(): SpecMonitor {
-  return spec("examiner", {
-    observes: ["program.started", "closed", "unclean", "interrupted"],
-    state: { isVerified: false },
-    initial: "idle",
-    successStates: ["verified"],
-    isSealed: true,
-    states: {
-      idle: { kind: "cold", on: { "program.started": "awaiting" } },
-      awaiting: {
-        kind: "hot",
-        on: {
-          closed: { to: "verified", patch: { isVerified: { op: "lit", value: true } } },
-          unclean: "failed",
-          interrupted: "failed",
-        },
-      },
-      verified: { kind: "cold" },
-      failed: { kind: "cold" },
-    },
-  });
-}
-
-function makeSchoolEnv(): EnvironmentDescriptor {
-  return environment("school-env", {
-    participant: {
-      id: "student",
-      kind: "pipe-agent",
-      endpoint: makeEndpoint("student", ["prompt"]),
-      reads: ["subject", "remaining"],
-    },
-    world: {
-      id: "practice-world",
-      kind: "pipe-tool",
-      mode: "exclusive",
-      endpoint: makeEndpoint("practice-world", ["reset", "step"]),
-      resetAction: "reset",
-    },
-    services: [
-      { id: "trainer-svc", revision: "t1", capacity: 2, queue: 4, actions: ["learn", "seed", "examine"] },
-    ],
-    examiner: {
-      id: "examiner",
-      sealedFields: ["heldOutRows"],
-      sealedActions: ["certify"],
-      monitor: makeSealedMonitor(),
-      routes: [{ action: "seed", intercept: "learn" }],
-    },
-    budget: { maxActions: 16, timeoutMs: TIMEOUT_MS },
-  });
-}
-
-const threeTrials: readonly Trial[] = [
-  { id: "slot-0", caseId: "find-order", attempt: "1", seed: "s0", worldVersion: "w1", evidenceVersion: "e1" },
-  { id: "slot-1", caseId: "edit-field", attempt: "1", seed: "s1", worldVersion: "w1", evidenceVersion: "e1" },
+const input = port("Candidate", { subject: "string" });
+const result = port("Finding", { answer: "boolean" });
+const verified = port("Verified", { reward: "number", evidence: "string", cleaned: "boolean", end: "string" });
+const missing = port("Missing", { reason: "string" });
+const inspect = { input: input.schema, outcomes: { Report: result.schema } };
+const production = cap.program("production", { cmd: ["real-command"], actions: { inspect } });
+const fixture = cap.program("fixture", { cmd: ["isolated"], actions: { inspect } });
+const examiner = cap.program("judge", {
+  cmd: ["check"],
+  actions: { grade: { input: result.schema, outcomes: { Verified: verified.schema, Missing: missing.schema } } },
+});
+const labels = { examiner, verified, missing };
+const review = [
   {
-    id: "slot-2",
-    caseId: "reload-verify",
-    attempt: "1",
-    seed: "s2",
-    worldVersion: "w1",
-    evidenceVersion: "e1",
-  },
-];
-
-function receiptFor(slot: Slot, reward: number): Receipt {
-  return {
-    ...slot,
-    evidence: `trace:${slot.id}`,
-    observationVersion: "2",
-    end: "terminated",
-    cleaned: true,
-    reward,
-  };
-}
-
-const examReports = [
-  {
-    checkpoint: "W2",
-    clean: 79,
-    damaged: 0,
-    transfer: [
-      { student: 62, reference: 60 },
-      { student: 65, reference: 60 },
-    ],
-    expected: "continuing",
+    id: "inspect",
+    when: input.name,
+    requests: [production.actions.inspect.key],
+    intent: {
+      kind: "request",
+      action: production.actions.inspect.key,
+      cap: production.id,
+      reads: {},
+      payload: { subject: expr.event("subject") },
+    },
   },
   {
-    checkpoint: "W3",
-    clean: 93,
-    damaged: 0,
-    transfer: [
-      { student: 64, reference: 60 },
-      { student: 67, reference: 60 },
-    ],
-    expected: "continuing",
-  },
-  {
-    checkpoint: "W4",
-    clean: 94,
-    damaged: 0,
-    transfer: [
-      { student: 73, reference: 60 },
-      { student: 71, reference: 60 },
-    ],
-    expected: "passed",
+    id: "report",
+    when: "Report",
+    emits: [result.name],
+    ports: { Finding: result.schema },
+    intent: { kind: "emit", port: result.name, payload: { answer: expr.event("answer") } },
   },
 ] as const;
+const config = { participant: review, input, result, replaces: production, world: fixture, labels };
+const trial = exercise("sample", config);
 
-test("manifest-order trials reduce 1/0/1 and reject duplicate third receipt", () => {
-  const work = trials("warmups", { trials: threeTrials, concurrency: 2, maxSteps: 3, timeoutMs: TIMEOUT_MS });
-  const [first, second, third] = work.batch.slots;
-  if (!(first && second && third)) {
-    throw new Error("Expected three slots");
-  }
-  const r0 = receiptFor(first, 1);
-  const r1 = receiptFor(second, 0);
-  const r2 = receiptFor(third, 1);
-
-  expect(reduceTrials(work, [r2, r0, r1])).toEqual([r0, r1, r2]);
-  expect(() => reduceTrials(work, [r0, r1, r1])).toThrow("Expected one receipt per trial");
+test("ordinary participant binds to a disposable world and a separate verifier with no production grant", () => {
+  const host: Rule[] = [
+    {
+      id: "start",
+      when: "program.started",
+      emits: [trial.open.name],
+      ports: { [trial.open.name]: trial.open.schema },
+      intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
+    },
+    { id: "good", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
+    { id: "bad", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
+  ];
+  const source = program({
+    name: "campaign",
+    caps: trial.caps,
+    specs: trial.specs,
+    rules: [...host, ...trial.rules],
+  });
+  const plan = compileProgram(source);
+  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+  expect(JSON.stringify(plan)).not.toContain("real-command");
+  expect(JSON.stringify(plan)).not.toContain("production.inspect");
+  expect(plan.caps?.map((entry) => entry.id).toSorted()).toEqual(["fixture", "judge"]);
+  expect(review[0].intent.action).toBe("production.inspect");
 });
 
-test("transfer-gain exercise monitor keeps W3 continuing and certifies W4 graduation", () => {
-  const work = trials("curriculum", {
-    trials: threeTrials,
-    concurrency: 2,
-    maxSteps: 4,
-    timeoutMs: TIMEOUT_MS,
+test("missing fixture action and forged examiner ports are rejected before dispatch", () => {
+  const other = cap.program("sink", { cmd: ["discard"], actions: { publish: inspect } });
+  expect(() => exercise("unsafe", { ...config, world: other })).toThrow("Forbidden");
+  expect(() =>
+    exercise("unsafe", {
+      ...config,
+      participant: [...review, { ...review[1], id: "leak", when: verified.name }],
+    }),
+  ).toThrow("sealed");
+  expect(() => exercise("unsafe", { ...config, services: [production] })).toThrow("Conflicting");
+  expect(() =>
+    exercise("unsafe", {
+      ...config,
+      participant: [{ ...review[0], intent: { kind: "request", action: "judge.grade", reads: {} } }],
+    }),
+  ).toThrow("Forbidden");
+});
+
+test("a combined world substitutes both production bindings even in a choice", () => {
+  const sink = cap.program("sink", { cmd: ["remote-write"], actions: { publish: inspect } });
+  const world = cap.program("local", { cmd: ["fixture"], actions: { inspect, publish: inspect } });
+  const choice = {
+    ...review[0],
+    requests: ["production.inspect", "sink.publish"],
+    intent: {
+      kind: "choose",
+      field: "changed",
+      yes: review[0].intent,
+      no: { ...review[0].intent, action: sink.actions.publish.key, cap: sink.id },
+    },
+  } as const;
+  const wrapped = exercise("choice", {
+    ...config,
+    world,
+    replaces: [production, sink],
+    participant: { name: "participant", initial: { changed: false }, rules: [choice, review[1]], reducers: [] },
   });
-  const campaign = exercise("browser-school", {
-    environment: makeSchoolEnv(),
-    trials: work,
-    minBrowseClean: BROWSE_THRESHOLD,
-    minTransferGain: GAIN_THRESHOLD,
-    maxRounds: MAX_ROUNDS,
+  expect(JSON.stringify(wrapped.rules)).toContain("local.inspect");
+  expect(JSON.stringify(wrapped.rules)).toContain("local.publish");
+  expect(JSON.stringify(wrapped.caps)).not.toContain("remote-write");
+});
+
+test("a valid loss is certified; missing evidence, an unclean world and a late report are not", () => {
+  const monitors = trial.specs;
+  const starting = advanceMonitors(monitors, initialMonitors(monitors), { event: trial.open.name, payload: {} });
+  const checking = advanceMonitors(monitors, starting, { event: "sample.Finding", payload: { answer: false } });
+  const payload = { reward: 0, cleaned: true, end: "terminated", evidence: "receipt" };
+  const accepted = advanceMonitors(monitors, checking, { event: verified.name, payload });
+  expect(uncertifiedMonitors(monitors, accepted)).toEqual([]);
+  for (const change of [{ evidence: "" }, { cleaned: false }, { end: "unknown" }]) {
+    const invalid = advanceMonitors(monitors, checking, { event: verified.name, payload: { ...payload, ...change } });
+    const late = advanceMonitors(monitors, invalid, { event: verified.name, payload });
+    expect(uncertifiedMonitors(monitors, late)).not.toEqual([]);
+  }
+});
+
+test("native and interactive worlds share independent grading and explicit cleanup", () => {
+  const limits = { turns: 3, duration: "2m" };
+  const observation = { epoch: "string", observationVersion: "string" } as const;
+  const cleanup = { input: input.schema, outcomes: { Removed: {} } };
+  const native = cap.program("native", {
+    cmd: ["native"],
+    actions: { episode: { input: input.schema, outcomes: { Finished: result.schema, Lost: {} } }, cleanup },
   });
-
-  const plan = compileProgram(campaign.source, campaign.objective);
-  expect(plan.version).toBe(2);
-  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), campaign.objective)).toEqual(plan);
-
-  const monitors = [campaign.monitor];
-  let state = advanceMonitors(monitors, initialMonitors(monitors), { event: "program.started", payload: {} });
-  expect(state).toMatchObject({ examiner: { state: "checking" } });
-
-  for (const report of examReports) {
-    state = advanceMonitors(monitors, state, {
-      event: "exam.reported",
-      payload: {
-        checkpoint: report.checkpoint,
-        clean: report.clean,
-        damaged: report.damaged,
-        transfer: report.transfer,
+  const world = cap.program("world", {
+    cmd: ["live"],
+    actions: {
+      reset: { input: input.schema, outcomes: { Ready: observation, Failed: {} } },
+      apply: {
+        input: observation,
+        outcomes: { Step: { ...observation, ...result.schema, terminal: "boolean" }, Interrupted: {} },
       },
-    });
-    expect(state).toMatchObject({ examiner: { state: report.expected } });
+      cleanup,
+    },
+  });
+  const opaque = episode("opaque", { world: native, mode: "native", labels, limits });
+  const live = episode("live", { world, labels, limits });
+  expect(live.timeoutMs).toBe(120_000);
+  const step = live.rules.find((rule) => rule.when === "Step");
+  if (!(step && "intent" in step && step.intent.kind === "match")) {
+    throw new Error("Step must have a reset fence and finite turn guard");
   }
-  expect(uncertifiedMonitors(monitors, state)).toEqual([]);
+  const [epoch, limit] = step.intent.branches;
+  if (!(epoch?.guard && limit?.guard)) {
+    throw new Error("Missing episode guards");
+  }
+  const state = { "live.epoch": "fresh", "live.turns": 3 };
+  const event = { epoch: "old", observationVersion: "2", terminal: false };
+  expect(evalExpr(epoch.guard, { state, event })).toBe(true);
+  expect(evalExpr(limit.guard, { state, event: { ...event, epoch: "fresh" } })).toBe(true);
+  expect(evalExpr(limit.guard, { state, event: { ...event, epoch: "fresh", terminal: true } })).toBe(false);
+  expect(live.initial).toMatchObject({ "live.turns": 0, "live.epoch": "" });
+  expect(opaque.rules[0]).toMatchObject({ intent: { onExit: [{ action: "native.cleanup" }] } });
+  expect(live.rules[0]).toMatchObject({ intent: { onExit: [{ action: "world.cleanup" }] } });
+  expect(() => episode("invalid", { world: native, limits, labels })).toThrow("available world mode");
 });
 
-test("prepare mode and wrapExercise compile cleanly as unified v2 plans", () => {
+test("preparation alone publishes an audited manifest without a participant", () => {
+  const endpoint: Endpoint = {
+    template: { id: "prepare", cwd: "/work", workspace: "isolated", argv: ["prepare"], adapter: "prepare" },
+    catalog: { adapter: "prepare", revision: "v1" },
+    actions: ["prepare"],
+    cleanupMs: 500,
+  };
   const prep = prepare("dataset-prep", {
     source: "cases.v1",
     split: "train",
     seed: "master-42",
-    timeoutMs: TIMEOUT_MS,
-    endpoint: makeEndpoint("prep-runner", ["prepare"]),
+    timeoutMs: 10_000,
+    endpoint,
   });
   expect(compileProgram(prep.source, prep.objective).version).toBe(2);
-
-  const reviewFragment = program({
-    name: "review",
-    initial: { subject: "" },
-    reducers: [reduce({ id: "pin", when: "program.started" }, { subject: "subject" })],
-    rules: [
-      on({ id: "run", when: "program.started" }, ({ request }) => request("reset", { subject: "subject" })),
-      on({ id: "done", when: "closed" }, ({ stop }) => stop("success")),
-      on({ id: "bad", when: "unclean" }, ({ stop }) => stop("failure")),
-    ],
+  const generated = prepare("generated", {
+    source: "cases.v1",
+    split: "train",
+    seed: "master-42",
+    generator: "examples.v1",
+    timeoutMs: 10_000,
+    endpoint: { ...endpoint, actions: ["generate", "audit", "publish"] },
   });
-  const wrapped = wrapExercise("review-trial", {
-    participant: reviewFragment,
-    world: {
-      id: "fixture-world",
-      kind: "pipe-tool",
-      mode: "exclusive",
-      endpoint: makeEndpoint("fixture-world", ["reset"]),
-    },
-    examiner: {
-      id: "examiner",
-      sealedFields: ["answerKey"],
-      sealedActions: ["certify"],
-      monitor: makeSealedMonitor(),
-    },
-    proofEvent: "closed",
-    action: "reset",
-    timeoutMs: TIMEOUT_MS,
-    effects: {
-      reset: { cap: "fixture-world", input: { subject: "string" }, outcomes: { closed: {}, unclean: {} } },
-    },
-  });
-  const wrappedObjective: CheckObjective = wrapped.objective;
-  const wrappedPlan = compileProgram(wrapped.source, wrappedObjective);
-  expect(wrappedPlan.version).toBe(2);
-  expect(wrappedPlan.specs?.[0]?.isSealed).toBe(true);
+  const plan = compileProgram(generated.source, generated.objective);
+  expect(plan.objective.contract?.proof).toBe("published");
+  expect(plan.objective.contract?.effects.publish?.input).toEqual({ digest: "string", manifest: "string" });
 });

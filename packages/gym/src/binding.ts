@@ -1,0 +1,145 @@
+import { routeAction } from "@seatd/program/authority";
+import type {
+  Binding,
+  Choice,
+  CleanupIntent,
+  Controller,
+  ControllerIntent,
+  Effect,
+  Exit,
+  Expr,
+  Route,
+  Shape,
+} from "@seatd/program/program";
+import { sameShape } from "@seatd/program/schema-match";
+
+type Handle = Pick<Binding, "id" | "declaration" | "operations">;
+
+interface Rule extends Controller {
+  readonly ports?: Readonly<Record<string, Shape>>;
+}
+
+function compatible(source: Effect, target: Effect): boolean {
+  const entries = Object.entries(source.outcomes);
+  return (
+    sameShape(source.input, target.input) &&
+    entries.length === Object.keys(target.outcomes).length &&
+    entries.every(([key, shape]) => {
+      const outcome = target.outcomes[key];
+      return outcome !== undefined && sameShape(shape, outcome);
+    })
+  );
+}
+
+/** Resolve at expansion time. No production declaration or executable survives in the compiled grant. */
+function substitution(production: readonly Handle[], world: Handle): Route[] {
+  const routes: Route[] = [];
+  for (const binding of production) {
+    for (const [key, operation] of Object.entries(binding.operations)) {
+      const action = `${binding.id}.${key}`;
+      const replacement = world.operations[key];
+      if (replacement && compatible(operation, replacement)) {
+        routes.push({ action, intercept: `${world.id}.${key}` });
+      } else {
+        routes.push({ action, forbid: true });
+      }
+    }
+  }
+  return routes;
+}
+
+interface Scope {
+  readonly routes: readonly Route[];
+  readonly allowed: ReadonlyMap<string, string>;
+  readonly locals: ReadonlyMap<string, string>;
+  readonly sealed: ReadonlySet<string>;
+  readonly fence?: { readonly action: string; readonly epoch: Expr; readonly observationVersion: Expr };
+}
+
+function resolve(action: string, scope: Scope): { action: string; cap: string } {
+  const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, action);
+  const cap = target === undefined ? undefined : scope.allowed.get(target);
+  if (!(target && cap)) {
+    throw new Error(`Forbidden or unbound exercise action: ${action}`);
+  }
+  return { action: target, cap };
+}
+
+function cleanups(entries: readonly CleanupIntent[] | undefined, scope: Scope) {
+  if (!entries) {
+    return {};
+  }
+  return { onExit: entries.map((entry) => ({ ...entry, ...resolve(entry.action, scope) })) };
+}
+
+function bindExit(exit: Exit, scope: Scope): Exit {
+  if (exit.kind === "stop") {
+    throw new Error("The exercise host, not its participant, owns settlement");
+  }
+  const cleanup = cleanups(exit.onExit, scope);
+  if (exit.kind === "request") {
+    const target = resolve(exit.action, scope);
+    if (target.action === scope.fence?.action) {
+      const { epoch, observationVersion } = scope.fence;
+      const reads = Object.fromEntries(Object.entries(exit.reads)
+        .filter(([key]) => key !== "epoch" && key !== "observationVersion"));
+      return {
+        ...exit,
+        ...target,
+        ...cleanup,
+        reads,
+        payload: { ...exit.payload, epoch, observationVersion },
+      };
+    }
+    return { ...exit, ...target, ...cleanup };
+  }
+  if (scope.sealed.has(exit.port)) {
+    throw new Error(`Participant cannot produce sealed port: ${exit.port}`);
+  }
+  const port = scope.locals.get(exit.port) ?? exit.port;
+  if (exit.kind === "awakeable") {
+    return { ...exit, ...cleanup, port, onExpire: bindExit(exit.onExpire, scope) };
+  }
+  return { ...exit, ...cleanup, port };
+}
+
+function bindBranch(intent: Choice | Exit, scope: Scope): Choice | Exit {
+  if (intent.kind !== "choose") {
+    return bindExit(intent, scope);
+  }
+  if ("options" in intent) {
+    const options = Object.entries(intent.options).map(([key, exit]) => [key, bindExit(exit, scope)]);
+    return { ...intent, options: Object.fromEntries(options) };
+  }
+  return { ...intent, yes: bindExit(intent.yes, scope), no: bindExit(intent.no, scope) };
+}
+
+function bindIntent(intent: ControllerIntent, scope: Scope): ControllerIntent {
+  if (intent.kind === "match") {
+    return {
+      ...intent,
+      branches: intent.branches.map((branch) => ({ ...branch, intent: bindBranch(branch.intent, scope) })),
+    };
+  }
+  return bindBranch(intent, scope);
+}
+
+function bindRule(rule: Rule, scope: Scope): Rule {
+  if (scope.sealed.has(rule.when)) {
+    throw new Error(`Participant cannot subscribe to sealed port: ${rule.when}`);
+  }
+  const local = (key: string) => scope.locals.get(key) ?? key;
+  const ports = Object.entries(rule.ports ?? {}).map(([key, shape]) => [local(key), shape]);
+  return {
+    ...rule,
+    when: local(rule.when),
+    intent: bindIntent(rule.intent, scope),
+    ...(rule.requests && { requests: rule.requests.map((action) => resolve(action, scope).action) }),
+    ...(rule.emits && { emits: rule.emits.map(local) }),
+    ...(rule.wakes && { wakes: rule.wakes.map(local) }),
+    ports: Object.fromEntries(ports),
+  };
+}
+
+export type { Handle, Rule, Scope };
+export { bindRule, substitution };
