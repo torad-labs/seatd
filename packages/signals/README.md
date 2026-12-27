@@ -72,3 +72,31 @@ Weights may also be keyed by exact decision IDs. Multiple paths to the same deci
 Both recipients must be present and eligible; otherwise the verified label
 remains but neither recipient earns credit. A changed mapping, policy or
 objective needs a new channel identity.
+
+### When an allocation is admissible
+
+A valid verdict can still have no eligible model decision. The tap must identify
+the decision as model-owned and its authenticated actor must match the role.
+A human override, shadow answer or fixed rule is not a model decision. The
+trusted report needs the same served checkpoint, equal nonempty proposed and
+applied digests, a clean baseline, no assistance and a closed contributor set.
+If any condition fails the label survives, with an exclusion instead of credit.
+
+A `transfer@1` profile evaluates the admitted recipe author, not a player
+score. Its training panel supplies `receipt.fields.comparison` as serialized
+JSON bound to the decision, recipe digest, checkpoint, operation and version.
+Each independent seed compares disjoint authored and control learners with
+matched diagnostics, inputs, sampling and budgets. The value is the mean
+difference of their before-to-after changes in percentage points. At least
+two seeds, complete coverage and the panel's quality decision are required.
+The profile's mapping selects the label, not the magnitude of teaching credit.
+
+### Separate delivery from consumption
+
+Use `store.consumption.plan` on the trusted native manifest before an export.
+Pin the learner lineage, recipe, consumer, batch, slot, physical attempt and
+turn or whole sibling group, plus the allowed use IDs. A snapshot or label
+revision never creates a new scheduled use. Only a `dispatch` response from
+`claim` authorizes that operation. A lost confirmation requires `reconcile`
+against the trainer's durable operation lookup, not another update. Record
+a matching trainer receipt with `confirm`. No store method starts a trainer.

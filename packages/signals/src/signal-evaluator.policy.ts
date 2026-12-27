@@ -113,6 +113,7 @@ function readRecipient(
     id.trim() !== "" &&
     typeof actor === "string" &&
     actor.trim() !== "" &&
+    !["host", "rule", "human"].includes(actor) &&
     role === expected.role &&
     checkpoint === expected.checkpoint
   ) {

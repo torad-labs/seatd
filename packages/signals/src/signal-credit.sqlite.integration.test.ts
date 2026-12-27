@@ -24,8 +24,8 @@ const subscription = bindSignals({
     },
   ],
 });
-const left = { id: "left", actor: "primary", role: "packer", checkpoint: "a" };
-const right = { id: "right", actor: "helper", role: "packer", checkpoint: "b" };
+const left = { id: "left", actor: "packer", role: "packer", mode: "model", checkpoint: "a" };
+const right = { id: "right", actor: "packer", role: "packer", mode: "model", checkpoint: "a" };
 const delta: ReactionTapDelta = {
   source: "reaction",
   seq: 1,
@@ -42,6 +42,12 @@ const delta: ReactionTapDelta = {
     subject: "shipment",
     version: 1,
     code: "approved",
+    "receipt.fields.applied": "sealed",
+    "receipt.fields.proposed": "sealed",
+    "receipt.fields.baselineClean": true,
+    "receipt.fields.unassisted": true,
+    "receipt.fields.completeContributors": true,
+    "receipt.fields.servedCheckpoint": "a",
   },
 };
 

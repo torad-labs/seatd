@@ -58,7 +58,9 @@ import { cap, choose, on, port, program, reduce, stop } from "@seatd/program";
 
 const subject = { subject:"string" };
 const pair = { ...subject, contributor:"string" };
-const report = { ...subject, code:"string", suite:"string", split:"string" };
+const report = { ...subject, code:"string", suite:"string", split:"string",
+  proposed:"string",applied:"string",baselineClean:"boolean",completeContributors:"boolean",
+  unassisted:"boolean",servedCheckpoint:"string" };
 const Ready = port("candidate.ready", { baseline:"string", patch:"string" });
 const Built = port("build.finished", { ...report, next:"string", complete:"boolean", checked:"boolean" });
 const Regression = port("regression.checked", report);
@@ -78,15 +80,16 @@ const workspace = cap.program("workspace", { ...${config}, actions:{
 
 export default program({
   name:"repair", caps:[workspace], timeoutMs:60000, limit:12,
-  policy:{rule:"author",role:"editor",checkpoint:"draft-v1",mode:"rule",visible:["diagnostic"],limit:3},
+  policy:{rule:"author",role:"editor",checkpoint:"draft-v1",mode:"model",visible:["diagnostic"],limit:3},
   initial:{base:"", rejected:"", accepted:"", finalTree:"", diagnostic:""},
   rules:[
     on({when:"program.started",requests:[workspace.actions.open]},()=>workspace.actions.open({})),
     reduce(Ready,(_,candidate)=>({base:candidate.baseline})),
     on({id:"author",when:Ready,reads:["diagnostic"],chooses:[Proposal],requests:[workspace.actions.edit]},
-      candidate=>choose(Proposal,{context:["diagnostic"],defaultOption:"apply",options:{
-        apply:workspace.actions.edit({subject:candidate.baseline,patch:candidate.patch}),
-        replace:workspace.actions.edit({subject:candidate.baseline,patch:"zero"}),
+      candidate=>choose(Proposal,{context:["diagnostic"],options:{
+        text:workspace.actions.edit({subject:candidate.baseline,patch:"text"}),
+        empty:workspace.actions.edit({subject:candidate.baseline,patch:"empty"}),
+        zero:workspace.actions.edit({subject:candidate.baseline,patch:"zero"}),
       }})),
     reduce(Built,(state,result)=>({
       diagnostic:result.code,

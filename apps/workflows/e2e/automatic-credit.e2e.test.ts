@@ -1,22 +1,28 @@
 import { expect, test } from "bun:test";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import type { SignalSubscriber } from "@seatd/signals/subscriber";
 import type { History } from "../src/run/reactions.policy.ts";
 import { repair } from "./_automatic-credit-program.ts";
-import { address, decisions, project, reproduce, stripped } from "./_automatic-credit-projection.ts";
+import { address, chooseAsEditor, decisions, project, reproduce, stripped } from "./_automatic-credit-projection.ts";
 import { layer2SchemaMatches } from "./_signals.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const TIMEOUT = 120_000;
 
-async function runRepair(host: SeatdClient, home: string): Promise<unknown> {
-  const plan = await repair(home);
-  return await host.runProgram(
+async function runRepair(daemon: PlainDaemon): Promise<unknown> {
+  const plan = await repair(daemon.place.home);
+  const start = await daemon.host.runProgram(
     { id: address.run, plan: JSON.parse(JSON.stringify(plan)), subject: "numeric-output" },
     { timeoutMs: plan.objective.timeoutMs },
   );
+  expect(start).toMatchObject({ cut: { phase: "choosing" } });
+  for (const patch of ["text", "empty"]) {
+    const next = await chooseAsEditor(daemon, address.run, patch);
+    expect(next).toMatchObject({ cut: { phase: "choosing" } });
+  }
+  return await chooseAsEditor(daemon, address.run, "zero");
 }
 
 function appliedRepair(history: History, operation: string): unknown {
@@ -66,11 +72,12 @@ test(
     const daemon = await bootPlainDaemon(place, {
       [SEATD_VARIABLE.managedLauncher.current]: PIPE,
       [SEATD_VARIABLE.allowUncapped.current]: "1",
+      [SEATD_VARIABLE.roles.current]: "editor",
     });
     resources.defer(() => daemon.close());
     const { host } = daemon;
     const { run: id } = address;
-    const result = await runRepair(host, place.home);
+    const result = await runRepair(daemon);
     expect(result).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
     const { history }: { history: History } = JSON.parse(JSON.stringify(await host.programs.show({ id })));
     await stripped(place.home, history);

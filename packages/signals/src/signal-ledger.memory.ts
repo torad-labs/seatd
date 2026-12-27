@@ -1,4 +1,4 @@
-import { claimValue, evaluateProfile, memberKey, recordId } from "./signal-credit.policy.ts";
+import { claimValue, evaluateProfile, invalidatesAward, memberKey, recordId } from "./signal-credit.policy.ts";
 import {
   type AnnotationSlot,
   awardBasis,
@@ -80,7 +80,7 @@ function claimAward(
 ): SignalRecordValue {
   const { run, id, rule, award } = scope;
   const basis = awardBasis(rule);
-  if (record.kind === "exclusion" && record.reason === "disputed") {
+  if (invalidatesAward(record)) {
     const prior = awards.get(id);
     if (prior && prior.basis === basis) {
       prior.isActive = false;

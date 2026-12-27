@@ -49,7 +49,7 @@ function binding(signals: readonly Rule[] = [rule, delayed]): SignalSubscription
   return JSON.parse(producer.stdout.toString());
 }
 const subscription = binding();
-const winner = { id: "d2", actor: "worker", role: "editor", checkpoint: "release-2" };
+const winner = { id: "d2", actor: "editor", mode: "model", role: "editor", checkpoint: "release-2" };
 const contributor: SignalRecipient = { ...winner, id: "d3", checkpoint: "release-3" };
 const THIRD = 3;
 const FOURTH = 4;
@@ -74,6 +74,12 @@ function receipt(
       issuer: rule.issuer,
       code: "good",
       split: "train",
+      "receipt.fields.applied": "bytes",
+      "receipt.fields.proposed": "bytes",
+      "receipt.fields.baselineClean": true,
+      "receipt.fields.unassisted": true,
+      "receipt.fields.completeContributors": true,
+      "receipt.fields.servedCheckpoint": causality[0]?.checkpoint ?? "",
       ...fields,
     },
     causality,
@@ -199,10 +205,59 @@ test("path weights follow verified operands, not delivery order or duplicated pr
   } as const;
   store.register(binding([{ ...rule, credit }]));
   const primary = { ...winner, path: "subject" } as const;
-  const secondary = { ...contributor, path: "contributor" } as const;
+  const secondary = { ...contributor, checkpoint: winner.checkpoint, path: "contributor" } as const;
   ingest(store, receipt(1, {}, [secondary, primary, secondary]));
   expect(read(store).changes.filter((item) => item.kind === "allocation")).toMatchObject([
     { recipient: primary, value: 0.75 },
     { recipient: secondary, value: 0.25 },
+  ]);
+});
+
+test("only the authenticated model role with matching applied evidence earns direct credit", () => {
+  for (const edge of [
+    { ...winner, actor: "host" },
+    { ...winner, actor: "rule", mode: "rule" },
+    { ...winner, mode: "human" },
+    { ...winner, mode: "control" },
+    { ...winner, mode: "shadow" },
+    { ...winner, actor: "other" },
+    { ...winner, mode: "" },
+  ]) {
+    const store = new MemorySignalStore();
+    store.register(subscription);
+    ingest(store, receipt(1, {}, [edge]));
+    expect(read(store).changes).toMatchObject([
+      { kind: "label", label: "pass" },
+      { kind: "exclusion", reason: "not-model-owned" },
+    ]);
+  }
+});
+
+test("a valid result remains labelled when attribution is not justified", () => {
+  const cases: readonly [string, string | boolean, string][] = [
+    ["proposed", "other", "changed-effect"],
+    ["applied", "", "changed-effect"],
+    ["servedCheckpoint", "newer", "unverified-checkpoint"],
+    ["baselineClean", false, "unverified-baseline"],
+    ["unassisted", false, "intervention"],
+    ["completeContributors", false, "incomplete-contributors"],
+  ];
+  for (const [field, value, reason] of cases) {
+    const store = new MemorySignalStore();
+    store.register(subscription);
+    ingest(store, receipt(1, { [`receipt.fields.${field}`]: value }));
+    expect(read(store).changes).toMatchObject([{ kind: "label", label: "pass" }, { kind: "exclusion", reason }]);
+  }
+});
+
+test("late evidence of assistance retracts the share without withdrawing the artifact verdict", () => {
+  const store = new MemorySignalStore();
+  store.register(subscription);
+  ingest(store, receipt(1, {}));
+  const prior = read(store);
+  ingest(store, receipt(2, { "receipt.fields.unassisted": false }));
+  expect(read(store, prior.through).changes).toMatchObject([
+    { kind: "allocation", sign: -1 },
+    { kind: "exclusion", reason: "intervention", sign: 1 },
   ]);
 });

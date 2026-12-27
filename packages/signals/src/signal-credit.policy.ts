@@ -1,3 +1,4 @@
+import { transferValue } from "./signal-transfer.policy.ts";
 import { awardIdentity, type EvaluatedEvidence } from "./signal-evaluator.policy.ts";
 import type {
   ReactionTapDelta,
@@ -17,20 +18,30 @@ function exclusion(reason: string): Exclusion {
   return { kind: "exclusion", reason };
 }
 
+function invalidatesAward(record: SignalRecordValue): boolean {
+  return record.kind === "exclusion" &&
+    ["disputed", "intervention", "not-model-owned", "changed-effect", "unverified-baseline"].includes(record.reason);
+}
+
 function recipients(
   credit: Rule["credit"],
   edges: readonly SignalRecipient[],
 ): readonly SignalRecipient[] | Exclusion {
   const unique = new Map<string, SignalRecipient>();
-  for (const { id, actor, role, checkpoint, path } of edges) {
-    if (id.length === 0 || actor.length === 0 || checkpoint.length === 0 || role !== credit.role) {
+  for (const { id, actor, role, checkpoint, path, mode } of edges) {
+    if (mode !== "model" || actor !== role || actor === "host" || actor === "rule") {
+      return exclusion("not-model-owned");
+    }
+    if (id.trim() === "" || actor.trim() === "" || checkpoint.trim() === "" || role !== credit.role) {
       return exclusion("ineligible-decision");
     }
     const prior = unique.get(id);
     if (prior && (prior.actor !== actor || prior.checkpoint !== checkpoint)) {
       return exclusion("conflicting-decision");
     }
-    unique.set(id, { id, actor, role, checkpoint, ...(path !== undefined && { path }) });
+    if (!prior || path === "subject") {
+      unique.set(id, { id, actor, role, checkpoint, mode, ...(path !== undefined && { path }) });
+    }
   }
   if (unique.size === 0) {
     return exclusion("missing-decision");
@@ -65,6 +76,34 @@ function allocate(
   const eligible = recipients(credit, delta.causality ?? []);
   if ("kind" in eligible) {
     return [eligible];
+  }
+  const { fields } = delta;
+  if (eligible.some((edge) => edge.checkpoint !== fields["receipt.fields.servedCheckpoint"])) {
+    return [exclusion("unverified-checkpoint")];
+  }
+  if (fields["receipt.fields.unassisted"] !== true) {
+    return [exclusion("intervention")];
+  }
+  if (fields["receipt.fields.completeContributors"] !== true) {
+    return [exclusion("incomplete-contributors")];
+  }
+  if (credit.policy === "transfer@1") {
+    const [author] = eligible;
+    if (!author) {
+      return [exclusion("missing-decision")];
+    }
+    const value = transferValue(delta, author);
+    if (value === undefined) {
+      return [exclusion("missing-comparison")];
+    }
+    return [{ kind: "allocation", label: mapping.label, recipient: author, value }];
+  }
+  const applied = fields["receipt.fields.applied"];
+  if (typeof applied !== "string" || applied.trim() === "" || applied !== fields["receipt.fields.proposed"]) {
+    return [exclusion("changed-effect")];
+  }
+  if (fields["receipt.fields.baselineClean"] !== true) {
+    return [exclusion("unverified-baseline")];
   }
   const { weights } = credit;
   let total = 1;
@@ -134,10 +173,17 @@ function trainingRecords(
   if (previous && previous.label !== label) {
     return [exclusion("disputed")];
   }
-  if (prior.some((entry) => entry.kind === "allocation")) {
+  if (prior.some(invalidatesAward)) {
     return undefined;
   }
-  return [{ kind: "label", label }, ...allocate(profile.credit, delta, { label, value })];
+  const records = allocate(profile.credit, delta, { label, value });
+  if (prior.some((entry) => entry.kind === "allocation")) {
+    const [first] = records;
+    if (first?.kind !== "exclusion" || first.reason === "missing-decision") {
+      return undefined;
+    }
+  }
+  return [{ kind: "label", label }, ...records];
 }
 
 function trainingSplit(split: unknown): boolean {
@@ -226,4 +272,4 @@ function claimValue(records: readonly SignalRecordValue[], units: string): strin
   return JSON.stringify(allocations);
 }
 
-export { claimValue, evaluateProfile, memberKey, recordId };
+export { claimValue, evaluateProfile, invalidatesAward, memberKey, recordId };

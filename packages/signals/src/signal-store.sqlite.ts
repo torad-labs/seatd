@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { ConsumptionLedger } from "./signal-consumption.sqlite.ts";
 import { extractReceiptFact, projectPageOperations, type ReceiptFact } from "./signal-evaluator.policy.ts";
 import {
   applyProfiles,
@@ -33,6 +34,7 @@ interface ViewRow {
 }
 
 class SqliteSignalStore implements SignalStore, Disposable {
+  readonly consumption: ConsumptionLedger;
   private readonly db: Database;
 
   constructor(path: string) {
@@ -49,6 +51,7 @@ class SqliteSignalStore implements SignalStore, Disposable {
         throw new Error("Unsupported signals database version");
       }
       db.transaction(() => db.run(SCHEMA)).immediate();
+      this.consumption = new ConsumptionLedger(db);
       this.db = db;
     } catch (error) {
       db.close();
@@ -282,4 +285,5 @@ class SqliteSignalStore implements SignalStore, Disposable {
   }
 }
 
+export type { Consumption, NativeSample, SampleDelivery, ScheduledUse, TrainerReceipt, UseSchedule } from "./signal-consumption.sqlite.ts";
 export { SqliteSignalStore };
