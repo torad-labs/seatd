@@ -96,7 +96,21 @@ Budget for the whole path: reset, planning and application for each turn,
 any terminal summary, then the independent grade. Two turns with one plan
 per turn and a final summary need seven requests. Expansion rejects an
 interactive path that exceeds the participant allowance or the program
-maximum of 256 requests; it never silently cuts off the grade.
+maximum of 256 requests.
+
+A failed `apply` does not consume a turn or advance the observation. If a
+typed failure can retry, or a service can call itself again before the next
+turn, give the episode a finite request budget. For example,
+`limits: { turns: 2, duration: "1m", requests: 6 }` covers reset, a rejected
+apply, one replanning request, two successful applies and the independent
+grade. The same option works with world rules and participant rule arrays.
+Without a retry path the request count can still be inferred.
+
+`limits.requests` includes the grade. A participant program's own `limit`
+excludes it, so a participant limit of five covers the same example. When
+both are set, the tighter ceiling wins. Budget for at least one recovery
+and the full successful path. Repeated failures can still exhaust a finite
+allowance; exhaustion is not a verified grade.
 
 A contracted veto becomes a scoped refusal event at the original request.
 It cannot dispatch even if the host uses just the rules, bindings and

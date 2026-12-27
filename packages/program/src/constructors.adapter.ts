@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { capture, sdkCall } from "./constructor-bindings.adapter.ts";
+import { captures, sdkCall } from "./constructor-bindings.adapter.ts";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { fail } from "./lower-expression.adapter.ts";
 
@@ -40,8 +40,12 @@ function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, scope: Co
   const active = new Set<ts.Expression>();
   const checked = new Set<ts.Expression>();
   function inspectCapture(node: ts.Identifier): void {
-    const value = capture(node, scope);
-    if (!value || checked.has(value)) {
+    for (const value of captures(node, scope)) {
+      inspectValue(value, node);
+    }
+  }
+  function inspectValue(value: ts.Expression, node: ts.Identifier): void {
+    if (checked.has(value)) {
       return;
     }
     if (active.has(value)) {

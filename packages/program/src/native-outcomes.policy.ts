@@ -93,7 +93,7 @@ function endpointOutcomes(
   for (const [action, op] of Object.entries(operations)) {
     const names = Object.keys(op.outcomes);
     const success = op.success ?? names[0];
-    const failure = op.failure ?? names[1];
+    const failure = op.failure ?? names.find((name) => name !== success);
     const { exitCodes } = op;
     if (exitCodes !== undefined) {
       if (!isNativeStdio) {
