@@ -258,8 +258,16 @@ same session starts `agy` anew.
 
 A message during work goes to the running process through its next invocation hook. A waiting Stop hook wakes
 for steering even when the task list is empty or late. Stopping a turn cancels its commands and keeps the pipe.
-Settings that need a new process take effect when agy reports idle. The old process must exit before its
-replacement starts. A change of provider carries the conversation across that boundary.
+Send Now and withdrawal follow the message UUID through the adapter until the hook or pipe takes it.
+A failed attachment produces a Desktop warning and leaves the rest of the message intact.
+
+Settings that need a new process take effect when agy reports idle. While work runs, Desktop and script
+clients receive the same AskUserQuestion control. Wait keeps steering available, Switch now interrupts
+the work shown, and Cancel changes drops the pending batch. An unanswered question preserves work.
+The get_settings response lists pending changes separately from the effective model and effort.
+Native connector reconnects reopen the conversation at this same boundary and stay pending until
+a fresh catalog listing arrives. The old process must exit before its replacement starts. A change
+of provider carries the conversation across that boundary.
 
 ### Recovering an interrupted agy turn
 

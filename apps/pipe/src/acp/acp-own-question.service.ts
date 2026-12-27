@@ -16,6 +16,7 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 const TOOL = "AskUserQuestion";
 
 interface OwnQuestion {
+  readonly isPersistent?: boolean;
   readonly question: string;
   readonly choices: readonly { readonly label: string; readonly description: string }[];
   readonly signal: AbortSignal;
@@ -43,7 +44,13 @@ async function askOwnQuestion(state: AcpSessionState, asked: OwnQuestion): Promi
   const session = (): { readonly sessionId: string } =>
     state.live ?? { sessionId: state.resumeSessionId ?? state.earlySessionId };
   const card = { name: TOOL, input: batch.cardInput, title: TOOL, trackedTask: undefined };
-  openCard(state, questionId, { kind: "own_question", batch, toolUseId, resolve: answered.resolve });
+  openCard(state, questionId, {
+    kind: "own_question",
+    isPersistent: asked.isPersistent,
+    batch,
+    toolUseId,
+    resolve: answered.resolve,
+  });
   state.interaction.openPrompt(
     undefined,
     promptAskedOf(card, { prompt: questionId, native: toolUseId, ask: "question", call: toolUseId }),

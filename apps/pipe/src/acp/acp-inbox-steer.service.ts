@@ -1,4 +1,5 @@
 import type { AgentAnswer } from "./acp.types.ts";
+import { hasBlockingCard } from "./acp-card-close.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks, isUndecidedByHooks } from "./acp-hook-admission.policy.ts";
 import { finishInboxPrompt, isInboxEntry, readSettled, stillAdmitted } from "./acp-inbox-cancel.service.ts";
@@ -33,7 +34,7 @@ const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
  */
 function nextRunnableActionIndex(state: AcpSessionState): number {
   const selfTurn = state.wakeup?.isSelfTurnActive() === true;
-  const isCardOpen = state.pendingPermissions.size > 0;
+  const isCardOpen = hasBlockingCard(state);
   let isMessageHeldPast = false;
   let isNowUndecided = false;
   for (const [index, action] of state.queuedActions.entries()) {

@@ -1,0 +1,125 @@
+import { afterAll, expect, test } from "bun:test";
+import { agyFixtureRootOf } from "../adapters/agy-state/_agy-state-fixture.ts";
+import { agysIn } from "./_acp-fake-agy-control.adapter.ts";
+import { endSuite } from "./_acp-job-probe.adapter.ts";
+import { answer, closeSession, control, held, inSession, type Session, userLine } from "./_acp-stop-scene.ts";
+import { promptsOf, toolDone, toolInFlight } from "./_acp-stop-session-scene.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+
+afterAll(endSuite);
+
+function steer(session: Session, id: string, text: string): void {
+  session.world.send({ ...userLine(text), uuid: id, priority: "next" });
+}
+
+function actionOptions(subtype: string): JsonRecord {
+  if (subtype === "update_queued_message") {
+    return { priority: "now" };
+  }
+  return {};
+}
+
+async function action(session: Session, uuid: string, subtype: string): Promise<JsonRecord | undefined> {
+  const request = wireObject([
+    ["subtype", subtype],
+    ["message_uuid", uuid],
+  ]);
+  const frame = await control(session, { ...request, ...actionOptions(subtype) });
+  return recordField(recordField(frame, "response"), "response");
+}
+
+test("withdrawal before the hook leaves an identical steer and the same worker running", async () => {
+  await inSession(async (session) => {
+    const owner = (await session.world.agy()).pid;
+    const step = await toolInFlight(session, "read-notes");
+    const first = crypto.randomUUID();
+    const next = crypto.randomUUID();
+    const text = "Check the other file";
+    steer(session, first, text);
+    steer(session, next, text);
+    await control(session, { subtype: "get_settings" });
+    expect(await action(session, first, "cancel_async_message")).toMatchObject({ cancelled: true });
+    expect(await action(session, first, "cancel_async_message")).toMatchObject({ cancelled: false });
+    await toolDone(session, step);
+    await held(session, text);
+    expect(await action(session, next, "cancel_async_message")).toMatchObject({ cancelled: false });
+    expect((await promptsOf(session)).filter((prompt) => prompt.includes(text))).toEqual([text]);
+    await answer(session, "Done");
+    expect((await session.world.agy()).pid).toBe(owner);
+    expect(await closeSession(session)).toBe(0);
+  });
+});
+
+test("Send Now reclaims an unsent steer once and keeps the owner through interruption", async () => {
+  await inSession(async (session) => {
+    const owner = (await session.world.agy()).pid;
+    const step = await toolInFlight(session, "before-change");
+    const urgent = crypto.randomUUID();
+    steer(session, urgent, "Change course");
+    await control(session, { subtype: "get_settings" });
+    expect(await action(session, urgent, "update_queued_message")).toMatchObject({ outcome: "applied" });
+    await toolDone(session, step);
+    await held(session, "Change course");
+    expect(await action(session, urgent, "update_queued_message")).toMatchObject({ outcome: "too_late" });
+    expect((await promptsOf(session)).filter((prompt) => prompt.includes("Change course"))).toHaveLength(1);
+    expect((await session.world.agy()).pid).toBe(owner);
+    await answer(session, "Changed course");
+    expect(await closeSession(session)).toBe(0);
+  });
+});
+
+test("cancelling a deferred folder addition leaves the current owner and the next turn untouched", async () => {
+  await inSession(async (session) => {
+    const owner = (await session.world.agy()).pid;
+    const folder = `${session.world.root}/jobs`;
+    // The test Desktop chooses the last option, Cancel changes.
+    const reply = await control(
+      session,
+      wireObject([
+        ["subtype", "add_directory"],
+        ["mount_path", folder],
+      ]),
+    );
+    expect(recordField(reply, "response")?.error).toContain("cancelled");
+    await answer(session, "Finished");
+    const rules = await control(session, { subtype: "list_permission_rules" });
+    expect(JSON.stringify(rules)).not.toContain(folder);
+    expect((await session.world.agy()).pid).toBe(owner);
+    expect(await closeSession(session)).toBe(0);
+  });
+});
+
+async function nativeStatus(session: Session): Promise<unknown> {
+  const frame = await control(session, { subtype: "mcp_status" });
+  const body = recordField(recordField(frame, "response"), "response");
+  return arrayField(body, "mcpServers")
+    .filter(isJsonRecord)
+    .find((row) => row.name === "qown")?.status;
+}
+
+test("native Reconnect reopens Gemini and requires a new listing before reporting connected", async () => {
+  await inSession(async (session) => {
+    await answer(session, "Ready");
+    const { world } = session;
+    const original = (await world.agy()).pid;
+    const home = agyFixtureRootOf(`${world.root}/home`);
+    const catalog = `${home}/antigravity-cli/mcp/qown/list.json`;
+    await Bun.write(
+      `${home}/config/mcp_config.json`,
+      JSON.stringify({ mcpServers: { qown: { command: "qown" } } }),
+    );
+    await Bun.write(catalog, "{}");
+    const reply = await control(session, { subtype: "mcp_reconnect", serverName: "qown" });
+    expect(recordField(reply, "response")?.response).toMatchObject({ status: "pending" });
+    await world.until({
+      what: "the new Gemini owner",
+      settled: async () => (await world.agy()).pid !== original,
+    });
+    expect(await nativeStatus(session)).toBe("pending");
+    await Bun.write(catalog, '{"name":"list"}');
+    expect(await nativeStatus(session)).toBe("connected");
+    expect((await agysIn(world.root)).filter((agent) => agent.pid === original)).toHaveLength(0);
+    expect(await closeSession(session)).toBe(0);
+  });
+});

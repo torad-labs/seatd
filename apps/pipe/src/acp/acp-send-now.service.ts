@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { hasBlockingCard } from "./acp-card-close.service.ts";
 import { closeOpenCardsForHuman } from "./acp-card-settle.service.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
@@ -10,6 +11,7 @@ import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
+import { recallWaitingSteer } from "./acp-steer-recall.service.ts";
 import { isMessageAhead, isPersonsMessage, priorityNowPlaceOf } from "./acp-stop-unsent.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
@@ -29,8 +31,8 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * goes and keeps its place among the messages (`revisePriority`). Any other change is refused as one this session does
  * not serve, saying what it serves.
  *
- * A message `agy` was given and has not read yet is answered `too_late`, and nothing is stopped for it: `agy` reads it
- * when the step it is in ends, and nothing makes it read sooner: a stop would end `agy` and every command it runs.
+ * The adapter can give a steer back until the hook or pipe takes it. Once taken, even if its display
+ * echo has yet to arrive, it stays with that owner and a late press never sends another copy.
  * Desktop shows the message as sent until its echo, which comes at `agy`'s read (`acp-steer-read.service.ts`). One a
  * Stop left unread waits in the queue again, and is moved as any other there.
  */
@@ -277,10 +279,10 @@ function sendNowStopOf(
  * turn its card belongs to. False when the cards stay open, as for a message no one typed: it still waits for them.
  */
 function closesCardsFor(state: AcpSessionState, named: QueuedUserAction): boolean {
-  if (state.pendingPermissions.size > 0) {
+  if (hasBlockingCard(state)) {
     closeOpenCardsForHuman(state, { ...named.line, priority: "now" });
   }
-  return state.pendingPermissions.size === 0;
+  return !hasBlockingCard(state);
 }
 
 function handleUpdateQueuedControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
@@ -314,6 +316,9 @@ function handleUpdateQueuedControl(state: AcpSessionState, requestId: string, re
 }
 
 function sendNow(state: AcpSessionState, requestId: string, uuid: string): void {
+  if (!isReached(state, uuid)) {
+    recallWaitingSteer(state, uuid);
+  }
   state.deps.observeSendNow?.(requestId, {
     queue: state.queuedActions.map((action) => {
       if (action.kind === "user") {

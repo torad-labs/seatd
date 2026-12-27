@@ -28,6 +28,7 @@ import {
   writeSkillsDialog,
   writeTaskOutput,
 } from "./acp-session-views.service.ts";
+import { recallWaitingSteer } from "./acp-steer-recall.service.ts";
 import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -89,6 +90,7 @@ async function cancelQueuedMessage(
     state.deps.writeLine(controlError(requestId, "cancel_async_message: message_uuid must be a string"));
     return;
   }
+  recallWaitingSteer(state, messageUuid);
   const matchIndex = state.queuedActions.findIndex(
     (entry) => entry.kind === "user" && entry.uuid === messageUuid,
   );
@@ -116,6 +118,7 @@ async function cancelQueuedMessage(
   }
   if (!state.isClosed) {
     replyWithdrawn(state, requestId, messageUuid);
+    state.wakeup?.onTurnReadyToEnd();
     state.kickActions();
   }
 }

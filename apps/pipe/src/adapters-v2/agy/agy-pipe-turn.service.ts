@@ -23,6 +23,7 @@ class AgyTurn {
    * `idle` while `agy` waits for a message on its pipe, with nothing under way; `saying` while a message is on its way
    * there, which may wait for a process to end and another to start; `busy` from then on.
    */
+  private saying: AgyMessage | undefined;
   readonly waiting = new Set<() => void>();
   #phase: "idle" | "saying" | "busy" = "idle";
 
@@ -33,6 +34,7 @@ class AgyTurn {
   set phase(next: "idle" | "saying" | "busy") {
     this.#phase = next;
     if (next === "idle") {
+      this.saying = undefined;
       for (const apply of this.waiting) {
         apply();
       }
@@ -85,10 +87,18 @@ class AgyTurn {
 
   async say(message: AgyMessage): Promise<void> {
     const { current } = this;
+    this.saying = message;
     this.phase = "saying";
     try {
       await this.runner.current();
     } catch (error: unknown) {
+      if (this.saying !== message) {
+        return;
+      }
+      if (this.current !== current) {
+        await this.sayNext();
+        return;
+      }
       this.phase = "idle";
       const reason = describeError(error);
       if (isUnknownConversation(reason)) {
@@ -103,6 +113,9 @@ class AgyTurn {
       this.finish({ kind: "failed", message: reason, canRetry: this.runner.canRetry });
       return;
     }
+    if (this.saying !== message) {
+      return;
+    }
     if (this.current !== current) {
       // Stopped on its way: the message is not given, and what came after the stop is next.
       await this.sayNext();
@@ -110,6 +123,7 @@ class AgyTurn {
     }
     this.phase = "busy";
     if (this.runner.program?.say(messageLineOf(message)) === true) {
+      this.intake.tellWith(message);
       this.intake.given.add(message);
     } else {
       this.finish({ kind: "lost" });

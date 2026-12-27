@@ -9,7 +9,7 @@ import type { AttachedFile } from "./agy-connection.types.ts";
  */
 
 /** Keeps a file where `agy` can read it, and answers with its path. */
-type SaveAttached = (file: AttachedFile) => string;
+type SaveAttached = (file: AttachedFile) => string | undefined;
 
 const UNNAMED_FILE = "application/octet-stream";
 const UNNAMED_IMAGE = "image/png";

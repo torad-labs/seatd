@@ -1,5 +1,6 @@
 import type { JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { isAgentsOwn } from "./acp-delivery.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import {
@@ -7,6 +8,7 @@ import {
   sessionCardServerNamesOf,
   withLaunchMcpConfigs,
 } from "./acp-mcp.policy.ts";
+import { reconnectNative } from "./acp-mcp-native.service.ts";
 import { rearmServerWatch } from "./acp-mcp-readback.service.ts";
 import { refreshMcpServers } from "./acp-mcp-register.service.ts";
 import { shareWith } from "./acp-mcp-share.policy.ts";
@@ -171,6 +173,10 @@ async function handleMcpReconnectControl(
       return;
     }
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(state.lastParsedMcp, state.ownMcpServers));
+    if (isAgentsOwn(state, serverName)) {
+      reconnectNative(state, live, serverName, requestId);
+      return;
+    }
     if (live.mcpWatches.has(serverName)) {
       rearmServerWatch(live.mcpWatches, serverName, state.deps.now());
     }

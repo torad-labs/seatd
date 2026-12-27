@@ -1,5 +1,5 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
-import { openCard } from "./acp-card-close.service.ts";
+import { hasBlockingCard, openCard } from "./acp-card-close.service.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
@@ -206,7 +206,7 @@ function waitsForCard(
   entry: QueuedUserAction,
   pending: InboxPrompt | undefined,
 ): boolean {
-  if (state.pendingPermissions.size === 0) {
+  if (!hasBlockingCard(state)) {
     return false;
   }
   if (pending !== undefined) {

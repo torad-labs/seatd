@@ -1,5 +1,6 @@
 import type { AgentAnswer, AgyRoster } from "./acp.types.ts";
 import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
+import { atChangeBoundary } from "./acp-change-boundary.service.ts";
 import { CLOSED_BEFORE_ANSWER, unusableReasonOf } from "./acp-control.policy.ts";
 import { askedModelOf, type LiveSession } from "./acp-open.service.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
@@ -23,6 +24,7 @@ const TAKEN: AgentAnswer = { kind: "result", result: {} };
 
 /** A model or effort change: how a running `agy` is asked for it, and what the session holds once `agy` takes it. */
 interface Change {
+  readonly label: string;
   ask(live: LiveSession): Promise<AgentAnswer>;
   take(live: LiveSession): void;
   stage(): StagedChange;
@@ -46,7 +48,6 @@ async function askModel(state: AcpSessionState, live: LiveSession, model: string
   const asked = askedModelOf(state.deps, model);
   if (asked === undefined) {
     // The next `agy` starts on its own default.
-    live.connection.configure({ model: undefined });
     live.pendingModel = model;
     return TAKEN;
   }
@@ -57,7 +58,6 @@ async function askModel(state: AcpSessionState, live: LiveSession, model: string
   if (!isOffered) {
     return { kind: "refused", message: `agy does not offer the model ${upstreamIn(live.roster)}` };
   }
-  live.connection.configure({ model: upstreamIn(live.roster) });
   live.pendingModel = model;
   return TAKEN;
 }
@@ -80,7 +80,6 @@ async function askEffort(state: AcpSessionState, live: LiveSession, effort: stri
       message: `${modelIn(live.roster)} has no "${effort}" effort (${available})`,
     };
   }
-  live.connection.configure({ effort });
   return TAKEN;
 }
 
@@ -107,19 +106,16 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
     return;
   }
   if (answer.kind === "result") {
-    const publish = (): void => {
-      if (!state.isClosed && state.live === live) {
+    atChangeBoundary(state, live, {
+      label: change.label,
+      apply: (): void => {
         change.take(live);
         tellSettings(state);
-      }
-    };
-    if (live.connection.atIdle === undefined) {
-      publish();
-    } else {
-      live.connection.atIdle(publish);
-    }
+        reply.taken();
+      },
+      cancel: (): void => reply.refused("The pending setting was cancelled. The current setting was kept."),
+    });
     releaseServedChange(state, reply.requestId);
-    reply.taken();
     return;
   }
   releaseServedChange(state, reply.requestId);
@@ -153,8 +149,15 @@ async function requestedModelOf(
 
 async function changeModel(state: AcpSessionState, reply: ChangeAnswer, model: string): Promise<void> {
   await makeChange(state, reply, {
+    label: `model ${model}`,
     ask: (live: LiveSession): Promise<AgentAnswer> => askModel(state, live, model),
     take: (live: LiveSession): void => {
+      const asked = askedModelOf(state.deps, model);
+      let upstream: string | undefined;
+      if (asked !== undefined) {
+        upstream = upstreamModelOf(asked, live.roster, state.deps.prefix);
+      }
+      live.connection.configure({ model: upstream });
       state.currentModel = model;
       if (live.pendingModel === model) {
         live.pendingModel = undefined;
@@ -169,8 +172,10 @@ async function changeModel(state: AcpSessionState, reply: ChangeAnswer, model: s
 
 async function changeEffort(state: AcpSessionState, reply: ChangeAnswer, effort: string): Promise<void> {
   await makeChange(state, reply, {
+    label: `effort ${effort}`,
     ask: (live: LiveSession): Promise<AgentAnswer> => askEffort(state, live, effort),
-    take: (): void => {
+    take: (live: LiveSession): void => {
+      live.connection.configure({ effort });
       state.currentEffort = effort;
       state.effortRefusal = undefined;
     },

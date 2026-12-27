@@ -56,6 +56,13 @@ function writableOf(state: Pick<AcpSessionState, "pendingPermissions">): Map<str
   return cards;
 }
 
+/** A session setting can wait beside a turn. Only cards holding a call or a Stop hold input. */
+function hasBlockingCard(state: Pick<AcpSessionState, "pendingPermissions">): boolean {
+  return [...state.pendingPermissions.values()].some(
+    (card) => card.kind !== "own_question" || !card.isPersistent,
+  );
+}
+
 /** Opens the card `questionId`, which then holds the messages waiting behind it until it closes. */
 function openCard(
   state: Pick<AcpSessionState, "pendingPermissions">,
@@ -73,9 +80,9 @@ function closeCard(state: AcpSessionState, questionId: string): PendingPermissio
     return undefined;
   }
   cards.delete(questionId);
-  if (cards.size === 0) {
+  if (!hasBlockingCard(state)) {
     queueMicrotask((): void => {
-      if (cards.size === 0 && !state.isClosed) {
+      if (!(hasBlockingCard(state) || state.isClosed)) {
         state.wakeAfterCards();
       }
     });
@@ -83,4 +90,4 @@ function closeCard(state: AcpSessionState, questionId: string): PendingPermissio
   return pending;
 }
 
-export { closeCard, createOpenCards, openCard };
+export { closeCard, createOpenCards, hasBlockingCard, openCard };

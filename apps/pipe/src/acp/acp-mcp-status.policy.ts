@@ -171,6 +171,12 @@ function readBackOf(
   options: { readonly input: McpStatusInput; readonly watch: McpWatch | undefined },
 ): AppliedMcpServer {
   const { input, watch } = options;
+  if (row.status !== "disabled" && watch?.isNativeReconnect === true) {
+    const catalog = input.catalog?.find((server) => server.name === row.name);
+    const status = statusOf(watch, wasSeenSince(watch, catalog?.writtenAtMs), input.now);
+    const tools = catalog?.tools.map(({ name, description }) => ({ name, description }));
+    return { ...row, ...status, tools };
+  }
   if (row.status !== "disabled" && row.transport === "http") {
     const relayed = input.externalHttpReadbackOf?.(row.name);
     if (relayed !== undefined) {
@@ -218,7 +224,7 @@ function mcpStatusRowsOf(input: McpStatusInput): readonly AppliedMcpServer[] {
     return readBackOf(row, { input, watch: input.watches.get(server.name) });
   });
   for (const row of ownRowsOf(input.desktop, input.own)) {
-    rows.push(readBackOf(row, { input, watch: input.ownWatch }));
+    rows.push(readBackOf(row, { input, watch: input.watches.get(row.name) ?? input.ownWatch }));
   }
   return rows;
 }

@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { pendingChangesOf } from "./acp-change-boundary.service.ts";
 import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { settingsAnswerOf } from "./acp-flag-settings.policy.ts";
@@ -53,9 +54,18 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     // `get_settings`: what the session holds, whether or not an `agy` runs, as the next one starts with it.
     const { currentModel: model, currentEffort: effort, permissionMode, unusableReason } = state;
     // Why no `agy` could be started with them, when one could not.
+    const pending = pendingChangesOf(state.live);
+    let waiting: JsonRecord = {};
+    if (pending.length > 0) {
+      waiting = { pending, cwd: state.cwd };
+    }
     const errors = [unusableReason].filter((reason) => reason !== undefined);
     state.deps.writeLine(
-      controlOk(requestId, { ...settingsAnswerOf({ model, effort, permissionMode }), errors }),
+      controlOk(requestId, {
+        ...settingsAnswerOf({ model, effort, permissionMode }),
+        ...waiting,
+        errors,
+      }),
     );
   }
 }

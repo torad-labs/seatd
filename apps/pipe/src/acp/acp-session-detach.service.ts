@@ -143,6 +143,7 @@ function runDetachStep(log: (line: string) => void, label: string, step: () => v
 /** Clears every live-session cache, closes the drawer and connection, and forgets `live`. */
 function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
   const { log } = state.deps;
+  runDetachStep(log, "cancel pending changes", (): void => live.cancelChanges?.());
   runDetachStep(log, "drop cards", (): void => dropCards(state, "all-over"));
   // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
   runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());

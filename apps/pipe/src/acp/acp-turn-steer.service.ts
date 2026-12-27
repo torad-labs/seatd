@@ -20,6 +20,7 @@ import {
   showUnlessReadWatched,
   watchFinish,
 } from "./acp-steer-read.service.ts";
+import { waitingAgain } from "./acp-steer-recall.service.ts";
 import {
   clearBackgroundTies,
   createBackgroundTies,
@@ -66,14 +67,6 @@ function createTurnSteerState(): TurnSteerState {
   };
 }
 
-/** A message the turn ended before `agy` was given, as it waits again: one shown as it was sent is not shown again. */
-function waitingAgain(state: AcpSessionState, entry: QueuedUserAction): QueuedUserAction {
-  if (takeUnshownSteer(state.steer, entry)) {
-    return entry;
-  }
-  return { ...entry, isQueued: false, isReplayed: true };
-}
-
 /** Never given to `agy`, it waits in its place as one just sent does: it joins the running turn, or is the next. */
 function requeueUngiven(state: AcpSessionState, entry: QueuedUserAction): void {
   requeueUntaken(state, [waitingAgain(state, entry)]);
@@ -116,7 +109,7 @@ function submitSteer(
   }
   const answer = sendUserPrompt(state, live, entry);
   const previous = state.steer.activePrompt;
-  const steered: ActivePrompt = { uuid: entry.uuid, answer, isAnswered: false, previous };
+  const steered: ActivePrompt = { uuid: entry.uuid, answer, isAnswered: false, previous, steer: accepted };
   state.steer.activePrompt = steered;
   watchFinish(state, steered);
   state.steer.unreadPrompts = [
@@ -132,6 +125,9 @@ function submitSteer(
   showUnlessReadWatched(state, [accepted], isWatched);
   void answer.then(
     (settled: AgentAnswer): void => {
+      if (steered.steer === undefined) {
+        return;
+      }
       if (pending !== undefined) {
         settleInboxSteer(state, { live, prompt: steered, entry: accepted, pending }, settled);
       } else if (settled.kind === "refused" && isPromptOfTurn(state.steer, steered)) {

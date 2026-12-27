@@ -43,11 +43,15 @@ type AgyOpened =
 
 interface AgyContext {
   readonly text: string;
+  /** A prompt hook's note belongs to that message, and leaves with it on withdrawal. */
+  readonly isForMessage?: boolean;
   /** Called as `agy` takes it in: before its next model call, which can be a later message's. */
   readonly onTold?: (() => void) | undefined;
 }
 
 interface AgyPrompt {
+  /** Desktop's message identifier, kept until the hook or the pipe takes this input. */
+  readonly uuid?: string;
   /** The person's message, its text blocks joined with nothing between them. */
   readonly blocks: readonly JsonRecord[];
   /** What `agy` is told with it that the person did not say. */
@@ -96,6 +100,15 @@ interface SubagentPlace {
   readonly isParked: boolean;
 }
 
+/** The actual owner and work a setting change would interrupt. Never infer idleness from a task list. */
+interface AgyWork {
+  readonly owner: string | undefined;
+  readonly turn: object | undefined;
+  readonly tasks: readonly string[];
+  readonly calls: readonly string[];
+  readonly steers: readonly object[];
+}
+
 interface AgyConnection {
   open(opening: AgyOpening): Promise<AgyOpened>;
   /** The folder of the files the person attached. */
@@ -104,6 +117,8 @@ interface AgyConnection {
   saveAttached(file: AttachedFile): string;
   /** Settled with the end of the turn the message goes in: a new one, or the one `agy` is in. */
   prompt(prompt: AgyPrompt): Promise<AgentAnswer>;
+  /** Removes only a message still waiting for the next hook. Already given inputs stay with the owner. */
+  recallSteer?(uuid: string): boolean;
   /** Ends the turn `agy` is in, and nothing it left running in the background. */
   stop(): void;
   /**
@@ -125,6 +140,9 @@ interface AgyConnection {
   act(text: string): void;
   /** Publish settings only at the boundary where a new owner can take them up. */
   atIdle?(apply: () => void): void;
+  workAtRisk?(): AgyWork;
+  endForChange?(ended: (task: string) => void): void;
+  reopenNative?(now: () => number): Promise<number>;
   configure(settings: AgySettings): void;
   /** The session's instructions as they are now; `agy` is given what of them it does not hold. */
   instruct(brief: string | undefined): void;
@@ -163,6 +181,7 @@ export type {
   AgyOpening,
   AgyPrompt,
   AgySettings,
+  AgyWork,
   AttachedFile,
   SubagentPlace,
 };

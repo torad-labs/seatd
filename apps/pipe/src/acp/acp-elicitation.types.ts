@@ -68,6 +68,7 @@ interface PendingElicitation {
 
 /** A question of the translator's own, about what the person asked of it (`acp-own-question.service.ts`). */
 interface PendingOwnQuestion {
+  readonly isPersistent?: boolean | undefined;
   readonly kind: "own_question";
   readonly batch: ElicitationBatch;
   readonly toolUseId: string;

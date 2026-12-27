@@ -60,6 +60,8 @@ interface QueuedUserAction {
  * newest steer. Keep even the answered requests linked until their messages are read or the turn ends.
  */
 interface ActivePrompt {
+  /** A steer while this request owns it. Absent on openers and once reclaimed from the adapter. */
+  steer?: QueuedUserAction | undefined;
   /** The message the prompt carries. */
   readonly uuid: string;
   readonly answer: Promise<AgentAnswer>;

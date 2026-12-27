@@ -41,19 +41,24 @@ function outcomesOf(emitted: readonly JsonRecord[]): (string | undefined)[] {
   return turnResults(emitted).map((line) => stringField(line, "subtype"));
 }
 
+const NEON_WITH_MAX: typeof ROSTER = {
+  ...ROSTER,
+  models: ROSTER.models.map((model) => {
+    if (model.id === "gemini-4-neon") {
+      return { ...model, efforts: [...model.efforts, "max"] };
+    }
+    return model;
+  }),
+};
+
 test("a session at an effort the chosen model does not offer opens, takes the switch, runs, and is not asked for that effort again", async () => {
   const first = scriptedAgy({ refuseEffort: refusingMax });
   const second = scriptedAgy();
-  const roster = {
-    ...ROSTER,
-    models: ROSTER.models.map((model) => {
-      if (model.id === "gemini-4-neon") {
-        return { ...model, efforts: [...model.efforts, "max"] };
-      }
-      return model;
-    }),
-  };
-  const harness = createSessionHarness({ argv: [`--model=${ARGON}`, "--effort=max"], agy: first, roster });
+  const harness = createSessionHarness({
+    argv: [`--model=${ARGON}`, "--effort=max"],
+    agy: first,
+    roster: NEON_WITH_MAX,
+  });
   const stdin = createLineStream();
   const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
 
@@ -74,9 +79,14 @@ test("a session at an effort the chosen model does not offer opens, takes the sw
   };
   stdin.push(controlLine("model", { subtype: "set_model", model: NEON }));
   stdin.push(controlLine("effort", EFFORT_MAX));
-  await waitUntil(() => findControlReply(harness.emitted, "effort") !== undefined);
-  expect(findControlReply(harness.emitted, "effort")).toMatchObject(SUCCESS);
-  expect(pending).toHaveLength(2);
+  stdin.push(controlLine("while-busy", { subtype: "get_settings" }));
+  await waitUntil(() => findControlReply(harness.emitted, "while-busy") !== undefined);
+  const waiting = recordField(findControlReply(harness.emitted, "while-busy"), "response");
+  expect(waiting?.response).toMatchObject({
+    effective: { model: ARGON },
+    pending: [`model ${NEON}`, "effort max"],
+  });
+  expect(findControlReply(harness.emitted, "effort")).toBeUndefined();
   for (const apply of pending) {
     apply();
   }
@@ -94,6 +104,7 @@ test("a session at an effort the chosen model does not offer opens, takes the sw
   expect(recordField(settings, "applied")).toMatchObject({ ultracode: false, ultracodeAvailable: false });
   expect(outcomesOf(harness.emitted)).toEqual(["success", "success"]);
   expect(askedOf(first, "effort")).toEqual(["max"]);
+  expect(findControlReply(harness.emitted, "effort")).toMatchObject(SUCCESS);
   expect(askedOf(second, "effort")).toEqual(["max"]);
 });
 
