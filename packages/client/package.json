@@ -5,6 +5,7 @@
   "exports": {
     "./client-failure": "./src/client-failure.ts",
     "./connection-failure": "./src/connection-failure.policy.ts",
+    "./daemon-address": "./src/daemon-address.adapter.ts",
     "./fleet-connection": "./src/fleet-connection.adapter.ts",
     "./fleet-root": "./src/fleet-root.policy.ts",
     "./folder-place": "./src/folder-place.service.ts",
@@ -16,6 +17,8 @@
     "./seat-name": "./src/seat-name.policy.ts",
     "./seat-naming": "./src/seat-naming.service.ts",
     "./seatd-client": "./src/seatd-client.ts",
+    "./program-client": "./src/workflow-client.service.ts",
+    "./program-types": "./src/workflow-client.types.ts",
     "./workflow-client": "./src/workflow-client.service.ts",
     "./workflow-exchange": "./src/workflow-exchange.adapter.ts",
     "./workflow-frames": "./src/workflow-frames.policy.ts",

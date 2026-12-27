@@ -33,7 +33,6 @@ import { signalLeaderVerbsOf } from "./signal-leader-verbs.service.ts";
 import { submitDraftVerbsOf } from "./submit-draft-verbs.service.ts";
 import { subscribeEventsVerbsOf } from "./subscribe-events-verbs.service.ts";
 import { connectWorkflows } from "./workflow-client.service.ts";
-import type { WorkflowCallOptions, WorkflowJsonValue, WorkflowShowRequest } from "./workflow-client.types.ts";
 
 /** The client over a connection: the verbs, what the connection knows about itself, and its capabilities. */
 function clientOver(
@@ -43,17 +42,14 @@ function clientOver(
   const { lifetime } = options;
   const programs = connectWorkflows(
     options.socketPath,
-    { token: options.token },
+    { token: options.token,...(options.role!==undefined && {role:options.role}) },
     { signal: lifetime.signal },
   );
   return {
     programs,
     runProgram: programs.run,
     listPrograms: programs.list,
-    inspectProgram: (
-      { id }: WorkflowShowRequest,
-      callOptions?: WorkflowCallOptions,
-    ): Promise<WorkflowJsonValue> => programs.call("inspect", { id }, callOptions),
+    inspectProgram:programs.inspect,
     stopProgram: programs.cancel,
     replayProgram: programs.replay,
     programMenu: programs.menu,

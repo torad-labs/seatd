@@ -6,6 +6,7 @@ import { ROOT_FILE } from "@seatd/protocol/root-folder";
 
 const MAX_EVENT_SAMPLES = 4;
 const EVENT_WAIT_MS = 150;
+const FIRST_EVENT_MS = 3000;
 
 const [, , root, workspace, marker, siblingSeat, observedSeat, ownedChild, hostMessageId]: string[] =
   process.argv;
@@ -156,6 +157,8 @@ const subConn: RawConn = await connectRaw();
 try {
   const listed = await conn.call("list");
   const subAck = await subConn.call("subscribeEvents", { scope: "all" });
+  await Bun.write(`${marker}.subscribed`, "ready");
+  const childRead = await conn.call("status", { seat: ownedChild });
   const observeRead = await conn.call("status", { seat: observedSeat });
   const observeKill = await conn.call("kill", { seat: observedSeat });
   const siblingRead = await conn.call("status", { seat: siblingSeat });
@@ -183,7 +186,7 @@ try {
 
   const seenEvents: string[] = [];
   for (let i = 0; i < MAX_EVENT_SAMPLES; i += 1) {
-    const ev = await subConn.nextEvent(EVENT_WAIT_MS);
+    const ev = await subConn.nextEvent(i === 0 ? FIRST_EVENT_MS : EVENT_WAIT_MS);
     if (ev === undefined) {
       break;
     }
@@ -195,6 +198,7 @@ try {
     JSON.stringify({
       listed,
       subAck,
+      childRead,
       observeRead,
       observeKill,
       siblingRead,

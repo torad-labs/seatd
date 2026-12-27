@@ -2,6 +2,7 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
+import { type AddressFiles, resolveDaemonSocket, socketPathIn } from "./daemon-address.adapter.ts";
 import { chooseTokenSource, type TokenSource } from "./fleet-root.policy.ts";
 import { fileErrorCause, isMissingFile, placeRoot } from "./root-finder.ts";
 import { createSeatdClient, HANDSHAKE_TIMEOUT_MS, type SeatdClient } from "./seatd-client.ts";
@@ -39,11 +40,6 @@ async function readToken(source: TokenSource): Promise<Result<string | undefined
   return ok(token);
 }
 
-/** The daemon's socket inside its root folder. */
-function socketPathIn(root: string): string {
-  return pathInRoot(root, ROOT_FILE.socket);
-}
-
 /**
  * Finds the daemon the way the daemon finds its own root and connects as the token says: the root, the
  * socket in it, and the seat's token or the host token beside the socket. `seatd` and `seatd-pipe` both connect
@@ -53,6 +49,7 @@ function socketPathIn(root: string): string {
 async function connectToDaemon(input: {
   readonly launcherKey?: string | undefined;
   readonly socketPath?: string;
+  readonly addressFiles?: AddressFiles;
   readonly env: Environment;
   readonly rootFlag: string | undefined;
   /** Optional absolute performance.now() deadline for the command opening this connection. */
@@ -76,13 +73,21 @@ async function connectToDaemon(input: {
   if (token === undefined) {
     return err({ kind: "noToken", tokenPath: missingTokenPath(source, root) });
   }
+  let socketPath = input.socketPath;
+  if (socketPath === undefined) {
+    try {
+      socketPath = input.addressFiles ? resolveDaemonSocket(root, input.addressFiles) : socketPathIn(root);
+    } catch (error) {
+      return err({ kind: "client", failure: { kind: "transport", reason: fileErrorCause(error) } });
+    }
+  }
   let handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS;
   if (input.deadlineMs !== undefined) {
     const remaining = Math.ceil(input.deadlineMs - performance.now());
     handshakeTimeoutMs = Math.min(handshakeTimeoutMs, Math.max(1, remaining));
   }
   const connected = await createSeatdClient({
-    socketPath: input.socketPath ?? socketPathIn(root),
+    socketPath,
     token,
     handshakeTimeoutMs,
     launcherKey: input.launcherKey,

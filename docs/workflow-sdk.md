@@ -86,7 +86,11 @@ const runs = await client.listPrograms();
 const explanation = await client.inspectProgram({ id });
 ```
 
-Use `replayProgram` for recorded decisions and `stopProgram` to withdraw work. A policy role uses `programMenu` and `chooseProgram`; a subscriber uses `programEvents` and `ackProgramEvents`. These operations do not require a second connection or a second daemon.
+Use `replayProgram` for recorded decisions and `stopProgram` to withdraw work. A policy role uses `programMenu` and `chooseProgram`; a subscriber uses `programEvents` and `ackProgramEvents`. These operations use the same client, credentials and socket address. Each program request uses its own short-lived connection to that daemon. For a role, pass both its `role` and its matching `token` to `createSeatdClient`; a name alone confers no authority.
+
+Use `client.programs` for the full interface. Batch controls include `withdraw`, `abandon` (with the original run), `cursors` and `project`. For children, `attach` records a plan; `trigger` starts it. Use `links` to inspect membership, `prepare`, `ready`, `barrier` and `activate` to transfer ownership, and `cancelChild` with the current epoch to stop just that child. `inventory` and `archive` act on the selected store. `inspect` returns causal information; `show` reads the stored run.
+
+A program-only consumer can import `connectWorkflows` from `@seatd/client/program-client` (the older `workflow-client` import still works). Pass the actual socket path. When discovering a nondefault listener from a root, use `resolveDaemonSocket(root, files)` from `@seatd/client/daemon-address` with the host’s file adapter. Only an absent record selects the default. A stale or unsafe record is an error, not permission to try a different listener.
 
 ## Choose a binding
 
@@ -232,7 +236,7 @@ seatd --root "$ROOT" decisions RUN
 ```
 
 Return the menu’s run, decision, revision and checkpoint with one offered option. In attended mode a manual choice without a policy waits for the host. Repeating an accepted answer is idempotent; a conflicting answer cannot overwrite it.
-Only the host receives the outbox: recover the run for a local request. A managed
+Only the host receives the outbox. Use `seatd reconcile RUN` to recover a local request or `seatd reconcile RUN RECEIPT.json` to supply the original operation’s receipt. `seatd recover` starts declared seats and `seatd answer` answers a terminal question; neither command reconciles a program. A managed
 endpoint continues automatically. Replay consumes committed decisions; simulation accepts
 an ordered `selections` array in its fixture. See the [socket example](../apps/workflows/e2e/policy.e2e.test.ts).
 

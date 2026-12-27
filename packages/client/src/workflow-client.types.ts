@@ -172,7 +172,46 @@ interface WorkflowStreamDeltasOptions extends WorkflowCallOptions {
   readonly shouldAck?: boolean;
 }
 
+interface WorkflowSlotRequest {
+ readonly id:string;
+ readonly slotId:string;
+}
+interface WorkflowAbandonRequest extends WorkflowSlotRequest {
+ readonly originalRun:string;
+}
+interface WorkflowProjectRequest extends WorkflowShowRequest {
+ readonly projection:{readonly consumer:string; readonly through:number};
+}
+interface WorkflowLinkRequest {
+ readonly id:string;
+ readonly port:string;
+ readonly trigger:string;
+}
+interface WorkflowAttachRequest extends WorkflowLinkRequest {
+ readonly revision:number;
+ readonly child:WorkflowJsonObject;
+}
+interface WorkflowEpochRequest extends WorkflowLinkRequest {
+ readonly epoch:number;
+}
+
 interface WorkflowProgramClient {
+ inspect(request:WorkflowCancelRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ inventory(options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ archive(request:WorkflowCancelRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ withdraw(request:WorkflowSlotRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ abandon(request:WorkflowAbandonRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ cursors(request:WorkflowShowRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ project(request:WorkflowProjectRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ attach(request:WorkflowAttachRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ links(request:WorkflowCancelRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ prepare(request:WorkflowEpochRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ ready(request:WorkflowEpochRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ barrier(request:WorkflowEpochRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ activate(request:WorkflowEpochRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ trigger(request:WorkflowEpochRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ cancelChild(request:WorkflowEpochRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
+ reconcile(request:WorkflowRecoverRequest,options?:WorkflowCallOptions):Promise<WorkflowJsonValue>;
   readonly socketPath: string;
   call(
     action: string,
@@ -209,6 +248,7 @@ interface WorkflowProgramClient {
 }
 
 export type {
+  WorkflowSlotRequest,WorkflowAbandonRequest,WorkflowProjectRequest,WorkflowLinkRequest,WorkflowAttachRequest,WorkflowEpochRequest,
   WorkflowAckRequest,
   WorkflowAnnotateRequest,
   WorkflowAnswerRequest,

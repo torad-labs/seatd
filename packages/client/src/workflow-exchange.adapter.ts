@@ -1,8 +1,8 @@
-import { PROGRAM_PREFACE } from "@seatd/protocol/limits";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { FRAME_HEADER_BYTES,MAX_FRAME_BYTES,PROGRAM_PREFACE } from "@seatd/protocol/limits";
 import type {
   WorkflowCallOptions,
   WorkflowClientErrorCode,
-  WorkflowJsonObject,
 } from "./workflow-client.types.ts";
 import { encodeWorkflowMessage, WorkflowMessageReader } from "./workflow-frames.policy.ts";
 
@@ -52,8 +52,9 @@ function connectErrorOf(socketPath: string, error: unknown): WorkflowClientError
 interface ExchangeState {
   pending: Uint8Array;
   readonly reader: WorkflowMessageReader;
+  readonly disconnected: WorkflowClientError;
   fail(error: WorkflowClientError): void;
-  succeed(value: unknown): void;
+  succeed(value: JsonValue): void;
 }
 
 function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
@@ -78,8 +79,9 @@ function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
         state.fail(new WorkflowClientError("protocol", reasonOf(error)));
       }
     },
+    end():void {state.fail(state.disconnected);},
     close(): void {
-      state.fail(new WorkflowClientError("disconnected", "workflow service disconnected"));
+      state.fail(state.disconnected);
     },
     error(_connected: Bun.Socket, error: Error): void {
       state.fail(new WorkflowClientError("disconnected", error.message));
@@ -87,7 +89,7 @@ function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
   };
 }
 
-function programRequest(transport: "mux" | "dedicated", request: WorkflowJsonObject): Uint8Array {
+function programRequest(transport: "mux" | "dedicated", request: unknown): Uint8Array {
   const frames = encodeWorkflowMessage(request);
   if (transport === "dedicated") {
     return frames;
@@ -100,15 +102,15 @@ function programRequest(transport: "mux" | "dedicated", request: WorkflowJsonObj
 
 async function exchangeWorkflowFrame(
   socketPath: string,
-  request: WorkflowJsonObject,
+  request: unknown,
   options: WorkflowCallOptions = {},
   transport: "mux" | "dedicated" = "mux",
-): Promise<unknown> {
+): Promise<JsonValue> {
   const { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   if (signal?.aborted === true) {
     throw new WorkflowClientError("aborted", "workflow request aborted");
   }
-  const answer = Promise.withResolvers<unknown>();
+  const answer = Promise.withResolvers<JsonValue>();
   let isSettled = false;
   const fail = (error: WorkflowClientError): void => {
     if (!isSettled) {
@@ -116,7 +118,7 @@ async function exchangeWorkflowFrame(
       answer.reject(error);
     }
   };
-  const succeed = (value: unknown): void => {
+  const succeed = (value: JsonValue): void => {
     if (!isSettled) {
       isSettled = true;
       answer.resolve(value);
@@ -133,8 +135,15 @@ async function exchangeWorkflowFrame(
     socket?.terminate();
   }, timeoutMs);
   try {
+    const pending=programRequest(transport,request);
+    const prefaceBytes=Number(transport==="mux");
+    let reason="workflow service disconnected";
+    if(pending.byteLength>MAX_FRAME_BYTES+FRAME_HEADER_BYTES+prefaceBytes){
+      reason+="; check that the daemon supports multi-frame requests and inspect the run before retrying";
+    }
     const state: ExchangeState = {
-      pending: programRequest(transport, request),
+      pending,
+      disconnected:new WorkflowClientError("disconnected",reason),
       reader: new WorkflowMessageReader(),
       fail,
       succeed,

@@ -3,6 +3,7 @@ import { connectToDaemon as connectFromRoot, readToken } from "@seatd/client/fle
 import type { TokenSource } from "@seatd/client/fleet-root";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { err, type Result } from "@seatd/protocol/protocol-result";
+import { addressFiles } from "../adapters/host-files/daemon-address.adapter.ts";
 import { launchAgentsIn } from "../commands/diagnostics-host.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import type { Environment } from "./cli-environment.types.ts";
@@ -74,7 +75,7 @@ export async function connectToDaemon(input: {
   readonly rootFlag: string | undefined;
   readonly deadlineMs?: number | undefined;
 }): Promise<Result<SeatdClient, CliFailure>> {
-  const connected = await connectFromRoot(input);
+  const connected = await connectFromRoot({ ...input, addressFiles });
   if (connected.ok) {
     return connected;
   }

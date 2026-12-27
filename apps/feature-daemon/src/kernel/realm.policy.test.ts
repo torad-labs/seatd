@@ -69,6 +69,9 @@ describe("K2 monotonic realm intersection (tokenRealm ∩ peerRealm)", () => {
     expect(isSeatVisibleToRealm(ROOT_REALM, "sibling-secret")).toBe(true);
     expect(isSeatVisibleToRealm(BASE_REALM, "sibling-secret")).toBe(false);
     expect(isSeatVisibleToRealm(BASE_REALM, "observer-seat")).toBe(true);
+    expect(isSeatVisibleToRealm(BASE_REALM, "partition-seat")).toBe(false);
+    expect(isSeatVisibleToRealm(BASE_REALM, "partition-seat", "team-b")).toBe(false);
+    expect(isSeatVisibleToRealm(BASE_REALM, "partition-seat", "team-a")).toBe(true);
     expect(normalizeAbsolutePath("/work/tenant-a/logs/../out.log")).toBe("/work/tenant-a/out.log");
     expect(isPathInsideWorkspace("/work/tenant-a/../tenant-b/out.log", "/work/tenant-a")).toBe(false);
     expect(bindingModeAllows("admin", "exclusive")).toBe(true);

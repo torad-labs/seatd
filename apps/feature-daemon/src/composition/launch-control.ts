@@ -19,10 +19,6 @@ export function launchControlOf(base: RootBase): LaunchControl {
   return {
     bindings: base.storage.launchers,
     tokenBinding,
-    isScopedToken(token: string): boolean {
-      const row = tokenBinding(token);
-      return row?.managedSource !== undefined && row.realmPolicy === undefined;
-    },
     resolvePath: resolveExistingAncestor,
     facts,
     ids: base.ids,

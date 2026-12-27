@@ -46,6 +46,8 @@ export type ExtensionAccess =
 export interface ExtensionVerb {
   /** Who may call it. A caller it is closed to hears PRINCIPAL_DENIED before its arguments are parsed. */
   readonly access: ExtensionAccess;
+  /** Operations that additionally require the verified local owner, not just a host credential. */
+  requiresOwner?(args: JsonObject | undefined): boolean;
   /** The seat the call addresses; undefined when it names none. */
   targetOf(caller: Principal, args: JsonObject | undefined): SeatName | undefined;
   /** Parses the arguments. The reason is answered MALFORMED. */

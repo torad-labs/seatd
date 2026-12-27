@@ -16,7 +16,6 @@ interface LaunchControl {
   readonly facts: ProcessFacts;
   readonly ids: IdSource;
   readonly boot: string | null;
-  isScopedToken?(token: string): boolean;
   tokenBinding?(token: string): LauncherBinding | undefined;
   /** Resolves parent-directory symlinks on absolute paths for K2 workspace confinement. */
   resolvePath?(path: string): string | undefined;

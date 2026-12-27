@@ -63,7 +63,7 @@ test("handoff uses the successor credential only for readiness, activation and l
 
 const GONE = /^workflow service disconnected$/u;
 
-test("a coordinator that hangs up on a large plan is said to be too old for it, and on a small one only to be gone", async () => {
+test("a disconnect on a large plan identifies framing compatibility without assuming an old daemon", async () => {
   using dir = replayDirectory();
   const path = `${dir.path}/workflows.sock`;
   // What a coordinator from before requests came in pieces does with the first one.
@@ -78,7 +78,7 @@ test("a coordinator that hangs up on a large plan is said to be too old for it, 
   try {
     const small = { action: "list" };
     const large = { action: "list", pad: "n".repeat(MAX_PLAN_BYTES / 2) };
-    await expect(exchange(path, large)).rejects.toThrow("restart one that was started before the upgrade");
+    await expect(exchange(path, large)).rejects.toThrow("supports multi-frame requests");
     await expect(exchange(path, small)).rejects.toThrow(GONE);
   } finally {
     old.stop(true);
@@ -242,4 +242,19 @@ test("replay rejects TypeScript without executing the declaration", async () => 
   expect(child.exitCode).not.toBe(0);
   expect(child.stderr.toString()).toContain("data-only");
   expect(await Bun.file(marker).exists()).toBe(false);
+});
+
+test("reconcile uses the original operation and does not send the request twice",async()=>{
+ using dir=replayDirectory();
+ using _daemon=standIn(dir.path,[MANAGED_CAPABILITY.peerAuthority],{program:echo});
+ const root=["--root",dir.path];
+ const file=`${dir.path}/receipt.json`;
+ const request={operation:"review:3",action:"check"};
+ const receipt={application:"revision-3",outcome:"Checked"};
+ await Bun.write(file,JSON.stringify({...receipt,request}));
+ const reply=await client([...root,"reconcile","review",file]);
+ expect(reply).toEqual({id:"review",token:HOST_TOKEN,action:"recover",operation:request.operation,
+ requestDigest:Bun.CryptoHasher.hash("sha256",JSON.stringify(request),"hex"),receipt});
+ expect(await client([...root,"recover","review",file])).toEqual(reply);
+ expect(await client([...root,"reconcile","review"])).toEqual({id:"review",token:HOST_TOKEN,action:"recover"});
 });

@@ -6,6 +6,7 @@ import { createSeatdClient } from "@seatd/client/seatd-client";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE, type RootRefusal } from "@seatd/protocol/root-folder";
 import { describeVariableConflict } from "@seatd/protocol/variable-names";
+import { daemonSocket } from "../adapters/host-files/daemon-address.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { CLI_BUILD } from "../cli/cli-version.ts";
 import { type DoctorCheck, type DoctorStatus, missingCapabilities } from "../cli/doctor.policy.ts";
@@ -67,11 +68,22 @@ async function socketAt(socketPath: string): Promise<Result<true, string>> {
  * nothing at it is "no socket"; a path that cannot be looked at says what the system said. A root that
  * cannot be placed fails here, with what to fix.
  */
-async function socketCheck(root: Result<string, string>): Promise<DoctorCheck> {
+function addressFor(root: Result<string, string>): Result<string, string> {
   if (!root.ok) {
-    return check("socket", "fail", root.error);
+    return root;
   }
-  const socketPath = socketPathIn(root.value);
+  const address = daemonSocket(root.value);
+  if (!address.ok) {
+    return err(socketUnreadableReason(address.error, socketPathIn(root.value)));
+  }
+  return address;
+}
+
+async function socketCheck(address: Result<string, string>): Promise<DoctorCheck> {
+  if (!address.ok) {
+    return check("socket", "fail", address.error);
+  }
+  const socketPath = address.value;
   const found = await socketAt(socketPath);
   if (found.ok) {
     return check("socket", "ok", socketPath);
@@ -125,8 +137,12 @@ interface Handshake {
   readonly builds: HeardBuilds | undefined;
 }
 
-async function handshakeChecks(input: { readonly root: string; readonly token: string }): Promise<Handshake> {
-  const socketPath = socketPathIn(input.root);
+async function handshakeChecks(input: {
+  readonly root: string;
+  readonly socketPath: string;
+  readonly token: string;
+}): Promise<Handshake> {
+  const { socketPath } = input;
   const connected = await createSeatdClient({ socketPath, token: input.token });
   if (!connected.ok) {
     const failure = failureOf(connected.error);
@@ -277,7 +293,8 @@ export async function runChecks(input: {
   readonly isReplaced?: boolean | undefined;
 }): Promise<readonly DoctorCheck[]> {
   const root = rootForChecks(await placeRoot({ rootFlag: input.rootFlag, env: input.env }));
-  const socket = await socketCheck(root);
+  const address = addressFor(root);
+  const socket = await socketCheck(address);
   const reading = await readTokenFor(input.env, root);
   const checks: DoctorCheck[] = [socket, reading.check];
   let handshake: Handshake = {
@@ -289,8 +306,8 @@ export async function runChecks(input: {
     isAnswered: false,
     builds: undefined,
   };
-  if (root.ok && socket.status === "ok" && reading.token !== undefined) {
-    handshake = await handshakeChecks({ root: root.value, token: reading.token });
+  if (root.ok && address.ok && socket.status === "ok" && reading.token !== undefined) {
+    handshake = await handshakeChecks({ root: root.value, socketPath: address.value, token: reading.token });
   }
   checks.push(...handshake.checks);
   checks.push(handshake.profiles ?? (await offlineProfilesCheck(root, input.env)));

@@ -1,15 +1,16 @@
 import { placeRoot } from "@seatd/client/root-finder";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import {connectWorkflows} from "@seatd/client/program-client";
+import type {WorkflowProgramClient,WorkflowJsonObject} from "@seatd/client/program-types";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
 import type { Command } from "../composition/programs.ts";
 import { programAddress } from "../run/daemon-address.adapter.ts";
 import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
 import { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest } from "./program.adapter.ts";
-import { exchange } from "./socket.adapter.ts";
+const CLIENT_DEADLINE=180_000;
 
 const USAGE =
-  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | list | show ID [--slot SLOT] | cancel ID | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | list | show ID [--slot SLOT] | cancel ID | seatd reconcile ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -59,34 +60,31 @@ function validateCommand(words: string[], action: string, options: RemoteOptions
   }
 }
 
+async function programsAt(path:string|undefined,role?:string):Promise<WorkflowProgramClient>{
+ const root=await rootOf(path);
+ return connectWorkflows(programAddress(root),await credential(root,role),{timeoutMs:CLIENT_DEADLINE});
+}
+
+// Compiled plans use domain types rather than a JSON index signature.
+function fieldsOf(fields:object):WorkflowJsonObject{
+ return JSON.parse(JSON.stringify(fields));
+}
+
 async function sendProgram(path: string | undefined, command: Command): Promise<unknown> {
-  const root = await rootOf(path);
-  const proof = await credential(root);
-  const objective = command.plan?.objective;
-  let response: Awaited<ReturnType<typeof exchange>>;
-  if (command.receipt) {
-    const { request, ...receipt } = command.receipt;
+  const programs=await programsAt(path);
+  const {id,action,receipt, ...fields}=command;
+  if(receipt){
+    const {request,...result}=receipt;
     const requestDigest = Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex");
-    response = await exchange(programAddress(root), {
-      ...command,
-      ...proof,
-      receipt,
-      requestDigest,
-      operation: request.operation,
-    });
-  } else {
-    response = await exchange(programAddress(root), { ...command, ...proof, objective });
+    const answer={id,receipt:fieldsOf(result),requestDigest,operation:request.operation};
+    if(action==="answer"){return programs.answer(answer);}
+    return programs.reconcile(answer);
   }
-  if (!isJsonObjectValue(response) || response.ok !== true) {
-    if (isJsonObjectValue(response) && typeof response.message === "string") {
-      throw new Error(response.message);
-    }
-    throw new Error("Invalid program response");
+  const reply=await programs.call(action,fieldsOf({id,...fields,objective:command.plan?.objective}));
+  if(action==="run" && typeof reply==="object" && reply!==null && !Array.isArray(reply)){
+    return {...reply,id};
   }
-  if (command.action === "run" && isJsonObjectValue(response.reply)) {
-    return { ...response.reply, id: command.id };
-  }
-  return response.reply;
+  return reply;
 }
 
 function served(words: string[]): boolean {
@@ -125,22 +123,8 @@ async function sendCommand(
   ) {
     throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
   }
-  const root = await rootOf(path);
-  const proof = await credential(root);
-  const response = await exchange(programAddress(root), {
-    ...proof,
-    action,
-    id: id ?? crypto.randomUUID(),
-    argv: command,
-    cwd: process.cwd(),
-  });
-  if (!isJsonObjectValue(response) || response.ok !== true) {
-    if (isJsonObjectValue(response) && typeof response.message === "string") {
-      throw new Error(response.message);
-    }
-    throw new Error("Invalid program response");
-  }
-  return response.reply;
+  const programs=await programsAt(path);
+  return programs.run({id:id??crypto.randomUUID(),argv:command,cwd:process.cwd()});
 }
 
 function needsProgram(words: string[], options: Route): boolean {
@@ -180,6 +164,7 @@ async function client(argv: readonly string[]): Promise<unknown> {
   const modules = flag(args, "--modules");
   const map = flag(args, "--map");
   const words = args.filter((word) => word !== "--json");
+  if(words[0]==="reconcile"){words[0]="recover";}
   const [action] = words;
   if (action === undefined || action === "--help" || action === "-h") {
     return USAGE;
@@ -247,22 +232,16 @@ async function remote(words: string[], options: RemoteOptions): Promise<unknown>
   const [action = "", first] = words;
   const { path, role } = options;
   validateCommand(words, action, options);
-  const root = await rootOf(path);
   let request: Record<string, unknown> = { id: first };
   if (Object.hasOwn(LINK_ARITY, action)) {
     request = await linkRequest(words, role);
   } else if (Object.hasOwn(TAP_ARITY, action)) {
     request = await tapRequest(words, role);
   }
-  const proof = await credential(root, role);
-  const response = await exchange(programAddress(root), { action, ...proof, ...request });
-  if (!isJsonObjectValue(response) || response.ok !== true) {
-    if (isJsonObjectValue(response) && typeof response.message === "string") {
-      throw new Error(response.message);
-    }
-    throw new Error("invalid workflow response");
-  }
-  return response.reply;
+  const programs=await programsAt(path,role);
+  const {action:override,...fields}=request;
+  if(override==="cancel"){return programs.call("cancel",fieldsOf(fields));}
+  return programs.call(action,fieldsOf(fields));
 }
 
 export { client, rootOf, USAGE };

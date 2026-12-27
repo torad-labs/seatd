@@ -3,7 +3,7 @@ import type { WorkflowProgramClient } from "./workflow-client.types.ts";
 export interface ProgramVerbs {
   readonly runProgram: WorkflowProgramClient["run"];
   readonly listPrograms: WorkflowProgramClient["list"];
-  readonly inspectProgram: WorkflowProgramClient["show"];
+  readonly inspectProgram: WorkflowProgramClient["inspect"];
   readonly stopProgram: WorkflowProgramClient["cancel"];
   readonly replayProgram: WorkflowProgramClient["replay"];
   readonly programMenu: WorkflowProgramClient["menu"];

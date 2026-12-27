@@ -1,3 +1,4 @@
+import { createSeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
@@ -9,8 +10,8 @@ import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { platformHost } from "#composition/platform.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { unwrap } from "./_harness.ts";
-import { DEADLINE, peerSupport } from "./_managed-pipe.ts";
+import { refusalOf, unwrap } from "./_harness.ts";
+import { DEADLINE, peer, peerSupport } from "./_managed-pipe.ts";
 import {
   bootPlainDaemon,
   type PlainDaemon,
@@ -18,11 +19,11 @@ import {
   plainPlace,
   removePlace,
 } from "./_plain-daemon.ts";
+import { waitUntil } from "./_real-holder.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
-const SETTLE_MS = 100;
 const settings: Readonly<Record<string, string>> = {
   [SEATD_VARIABLE.allowUncapped.current]: "1",
 };
@@ -121,6 +122,7 @@ function assertProbeResults(raw: JsonValue): void {
 
   expect(raw.subAck).toMatchObject({ ok: true });
   const eventsText = JSON.stringify(raw.seenEvents);
+  expect(eventsText).toContain("observed-worker");
   expect(eventsText).not.toContain("sibling-secret");
 
   expect(raw.observeRead).toMatchObject({ ok: true });
@@ -183,7 +185,7 @@ async function runScopedProbe(
     [
       "/bin/sh",
       "-c",
-      `while [ ! -f "$1" ]; do sleep 0.02; done; exec "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "$10"`,
+      `while [ ! -f "$1" ]; do sleep 0.02; done; shift; exec "$@"`,
       "sh",
       gate,
       process.execPath,
@@ -209,8 +211,9 @@ async function runScopedProbe(
   }
   bindScopedChild(place, { pid: child.pid, start: life.value.start, workspace: options.workspace });
   await Bun.write(gate, "go");
-  await Bun.sleep(SETTLE_MS);
-  await daemon.host.write({ seat: "sibling-secret", bytes: "secret-event\n" });
+  await waitUntil(() => Bun.file(`${marker}.subscribed`).exists(), "realm subscription");
+  unwrap(await daemon.host.write({ seat: "sibling-secret", bytes: "secret-event\n" }));
+  unwrap(await daemon.host.write({ seat: "observed-worker", bytes: "visible-event\n" }));
   const exitCode = await child.exited;
   if (exitCode !== 0) {
     const stderr = await new Response(child.stderr).text();
@@ -219,32 +222,47 @@ async function runScopedProbe(
   return await Bun.file(marker).json();
 }
 
-test(
-  "a scoped child replaying host.token is attenuated across daemon surfaces while Root Realm stays unaffected",
-  async () => {
-    if (peerSupport() !== "live") {
-      return;
-    }
-    const place = await plainPlace("private");
-    cleanups.add(() => removePlace(place));
-    const workspace = `${place.home}/realm-workspace`;
-    await Bun.write(`${workspace}/.keep`, "");
-    await Bun.spawn(["ln", "-s", place.home, `${workspace}/escape-link`]).exited;
-    const daemon = await bootPlainDaemon(place, settings);
-    cleanups.add(() => daemon.close());
-    const hostMessageId = await setupSeats(daemon, place, workspace);
+const support = peerSupport();
 
-    assertProbeResults(await runScopedProbe(daemon, place, { workspace, hostMessageId }));
+if (support === "live") {
+  test(
+    "a scoped child replaying host.token is attenuated while Root Realm stays unaffected",
+    async () => {
+      const place = await plainPlace("private");
+      cleanups.add(() => removePlace(place));
+      const workspace = `${place.home}/realm-workspace`;
+      await Bun.write(`${workspace}/.keep`, "");
+      await Bun.spawn(["ln", "-s", place.home, `${workspace}/escape-link`]).exited;
+      const daemon = await bootPlainDaemon(place, settings);
+      cleanups.add(() => daemon.close());
+      const hostMessageId = await setupSeats(daemon, place, workspace);
 
-    const ownerList = unwrap(await daemon.host.list());
-    expect(ownerList.seats.map((row) => row.seat)).toContain("sibling-secret");
-    const ownerLog = unwrap(
-      await daemon.host.call("logOutput", {
-        args: { seat: "sibling-secret", path: `${place.home}/owner-outside.log` },
-        read: readLogOutputResult,
-      }),
-    );
-    expect(ownerLog.outputLog).toBe(`${place.home}/owner-outside.log`);
-  },
-  DEADLINE,
-);
+      assertProbeResults(await runScopedProbe(daemon, place, { workspace, hostMessageId }));
+
+      const ownerList = unwrap(await daemon.host.list());
+      expect(ownerList.seats.map((row) => row.seat)).toContain("sibling-secret");
+      const ownerLog = unwrap(
+        await daemon.host.call("logOutput", {
+          args: { seat: "sibling-secret", path: `${place.home}/owner-outside.log` },
+          read: readLogOutputResult,
+        }),
+      );
+      expect(ownerLog.outputLog).toBe(`${place.home}/owner-outside.log`);
+    },
+    DEADLINE,
+  );
+} else {
+  test(
+    `${support} peer identification refuses an unresolved connector while a scoped receiver is live`,
+    async () => {
+      const place = await plainPlace("private");
+      cleanups.add(() => removePlace(place));
+      const daemon = await bootPlainDaemon(place, settings);
+      cleanups.add(() => daemon.close());
+      bindScopedChild(place, { ...peer(process.pid), workspace: place.home });
+      const connection = await createSeatdClient({ socketPath: daemon.socketPath, token: daemon.token });
+      expect(refusalOf(connection).error).toBe("PRINCIPAL_DENIED");
+    },
+    DEADLINE,
+  );
+}

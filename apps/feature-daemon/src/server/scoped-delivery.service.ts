@@ -93,7 +93,7 @@ function isExcludedFromStream(
   event: ScopedSeatEvent,
   meta: ScopedMeta,
 ): boolean {
-  if (event.kind !== "diverged" && !isSeatVisibleToRealm(ctx.realm, event.seat)) {
+  if (!isSeatVisibleToRealm(ctx.realm, event.seat, meta.group)) {
     return true;
   }
   if (stream.flavor.scope === "group" && meta.group !== stream.flavor.group) {

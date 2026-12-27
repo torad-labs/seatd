@@ -22,9 +22,6 @@ function reserveLaunch(
 ): Registration | undefined {
   const { owner, deps } = options;
   const { session, launchKey, template, group } = request;
-  if (request.realmPolicy !== undefined && (request.scoped !== true || owner.kind !== "host")) {
-    throw new Error("Delegate managed grants from a scoped launch at the host's parent port");
-  }
   const seat = parseSeatName(request.seat);
   if (!seat.ok || parseSeatId(request.seat) !== undefined || deps.features.seats.isAlive(seat.value)) {
     return;

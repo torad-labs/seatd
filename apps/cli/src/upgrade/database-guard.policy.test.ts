@@ -12,7 +12,7 @@ test("databaseRefusal refuses upgrade when unfenced workflows.sqlite has active 
   });
   expect(refused?.code).toBe("DATABASE_UNKNOWN");
   expect(refused?.reason).toContain("legacy-run-1");
-  expect(refused?.hint).toContain("drain-copy");
+  expect(refused?.hint).toContain("seatd workflow drain-copy SOURCE_ROOT --program-root PRIVATE_EMPTY_ROOT");
   expect(refused?.hint).toContain("--abandon-legacy-workflows");
 });
 

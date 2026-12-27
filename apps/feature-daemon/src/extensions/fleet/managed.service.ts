@@ -199,6 +199,7 @@ function groupProblem(request: ManagedRequest): string | undefined {
 function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promise<Reply>): ExtensionVerb {
   return {
     access: MANAGED_VERB_ACCESS,
+    requiresOwner: (args) => args?.op === "launch" && args.realmPolicy !== undefined,
     targetOf: () => undefined,
     parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
       const parsed = parseManagedRequest(args);

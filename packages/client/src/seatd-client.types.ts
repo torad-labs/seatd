@@ -54,6 +54,8 @@ export interface LocalViewport {
 export type ClientEvent = SeatEventMessage & { readonly localViewport?: LocalViewport };
 
 export interface SeatdClientOptions {
+  /** The role that issued this token, for delegated program operations. */
+  readonly role?: string;
   readonly launcherKey?: string | undefined;
   /** The daemon's unix socket. */
   readonly socketPath: string;

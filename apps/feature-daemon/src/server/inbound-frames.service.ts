@@ -14,7 +14,7 @@ import type { ConnectionContext } from "./connection-context.types.ts";
 import { destroyForLimit } from "./connection-limit.service.ts";
 import { clearTimerNamed } from "./connection-timers.service.ts";
 import { textFieldOf } from "./frame-fields.policy.ts";
-import { effectiveRealmOf, hasZeroSocketGrant } from "./launch-realm.service.ts";
+import { effectiveRealmOf } from "./launch-realm.service.ts";
 import { pump, queueVerbFrame } from "./verb-pump.service.ts";
 
 /**
@@ -78,18 +78,19 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
     return;
   }
   const { launchControl } = ctx.features;
-  if (launchControl !== undefined && hasZeroSocketGrant(launchControl, ctx.transport, token)) {
-    refuseToken(ctx, "invalidToken", "scopedEndpoint");
-    return;
+  let realm = ROOT_REALM;
+  if (launchControl !== undefined) {
+    const resolved = effectiveRealmOf(launchControl, ctx.transport, token);
+    if (resolved === undefined) {
+      refuseToken(ctx, "invalidToken", "scopedEndpoint");
+      return;
+    }
+    realm = resolved;
   }
   const authenticated = ctx.features.access.authenticate(token);
   if (!authenticated.ok) {
     refuseToken(ctx, "invalidToken", authenticated.error.kind);
     return;
-  }
-  let realm = ROOT_REALM;
-  if (launchControl !== undefined) {
-    realm = effectiveRealmOf(launchControl, ctx.transport, token);
   }
   let principal: Principal | undefined = authenticated.value;
   if (realm.kind === "scoped") {

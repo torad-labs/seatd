@@ -1,5 +1,4 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
-import { socketPathIn } from "@seatd/client/fleet-connection";
 import { CLI_VARIABLE, chooseTokenSource } from "@seatd/client/fleet-root";
 import { placeRoot } from "@seatd/client/root-finder";
 import { ERROR_CODE } from "@seatd/protocol/error-codes";
@@ -11,6 +10,7 @@ import {
   type VariableConflict,
   type VariableValue,
 } from "@seatd/protocol/variable-names";
+import { daemonSocket } from "../adapters/host-files/daemon-address.adapter.ts";
 import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
 import type { CliEnvironment, Environment } from "../cli/cli-environment.types.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
@@ -33,7 +33,7 @@ interface AttachSettings {
 
 /** What attach has settled before it connects: where the daemon is, the credential and the settings. */
 interface AttachSetup {
-  readonly root: string;
+  readonly socketPath: string;
   readonly token: string;
   /**
    * Whether the credential can be shown to a daemon again. A minted attach token cannot: the attach it
@@ -122,7 +122,11 @@ export async function settleSetup(run: AttachRun): Promise<Result<AttachSetup, s
   }
   const source = chosen.value;
   const canShowAgain = source.kind !== "env" || !ATTACH_TOKEN_NAMES.has(source.variable);
-  return ok({ root, token: found.value, canShowAgain, settings: settings.value });
+  const socket = daemonSocket(root);
+  if (!socket.ok) {
+    return err(`attach: ${socket.error}`);
+  }
+  return ok({ socketPath: socket.value, token: found.value, canShowAgain, settings: settings.value });
 }
 
 /** The line printed when opening the seat's stream failed, at whichever step it stopped. */
@@ -140,7 +144,7 @@ export function openRunStream(
 ): ReturnType<typeof openStream> {
   const { setup, tty } = connection;
   return openStream({
-    socketPath: socketPathIn(setup.root),
+    socketPath: setup.socketPath,
     token: setup.token,
     choice: { seat: run.seat, ...run.attach },
     tty,

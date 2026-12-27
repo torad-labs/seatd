@@ -13,6 +13,7 @@ import type {
   WorkflowStreamDeltasRequest,
 } from "./workflow-client.types.ts";
 import {
+  buildManagementMethods,
   buildGovernanceMethods,
   buildQueryMethods,
   buildRunMethods,
@@ -220,10 +221,13 @@ function connectWorkflows(
     });
   }
 
+  const runs=buildRunMethods(call);
   return {
     socketPath,
     call,
-    ...buildRunMethods(call),
+    ...runs,
+    reconcile:runs.recover,
+    ...buildManagementMethods(call),
     ...buildQueryMethods(call),
     ...buildGovernanceMethods(call),
     deltas,

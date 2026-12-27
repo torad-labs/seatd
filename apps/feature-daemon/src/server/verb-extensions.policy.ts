@@ -1,6 +1,7 @@
 import { helloCapabilities } from "@seatd/protocol/capabilities";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { isVerbName, VERB_CAPABILITIES } from "@seatd/protocol/verbs";
-import type { ExtensionVerb, VerbExtension } from "./verb-extension.port.ts";
+import type { ExtensionAccess, ExtensionVerb, VerbExtension } from "./verb-extension.port.ts";
 
 /**
  * How the server reads the configured extensions (17-evaluation-layer.md section 6.3). A core verb is
@@ -22,6 +23,14 @@ export function extensionVerbOf(
     }
   }
   return undefined;
+}
+
+/** The principal check and the live owner-peer check must judge the same operation. */
+export function extensionAccessOf(verb: ExtensionVerb, args: JsonObject | undefined): ExtensionAccess {
+  if (verb.requiresOwner?.(args) === true) {
+    return { callers: "hostOnly", attach: "never", mode: "admin", targetRelations: ["host"] };
+  }
+  return verb.access;
 }
 
 /** Whether the frame guard admits the verb: a core verb, or one a running extension serves. */

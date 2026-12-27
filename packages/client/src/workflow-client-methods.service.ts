@@ -180,5 +180,28 @@ function buildGovernanceMethods(
   };
 }
 
+type Management=Pick<WorkflowProgramClient,
+ "inspect"|"inventory"|"archive"|"withdraw"|"abandon"|"cursors"|"project"|"attach"|"links"|
+ "prepare"|"ready"|"barrier"|"activate"|"trigger"|"cancelChild">;
+
+function buildManagementMethods(call:CallFn):Management {
+ return {
+   inspect:({id},options)=>call("inspect",{id},options),
+   inventory:(options)=>call("inventory",{},options),
+   archive:({id},options)=>call("archive",{id},options),
+   withdraw:({id,slotId},options)=>call("withdraw",{id,slotId},options),
+   abandon:({id,slotId,originalRun},options)=>call("abandon",{id,slotId,originalRun},options),
+   cursors:({id,slotId},options)=>call("cursors",{id,slotId},options),
+   project:({id,slotId,projection},options)=>call("project",{id,slotId,projection},options),
+   links:({id},options)=>call("links",{id},options),
+   attach:({id,port,trigger,revision,child},options)=>call("attach",{id,port,trigger,revision,child},options),
+   prepare:(request,options)=>call("prepare",{...request},options),
+   ready:(request,options)=>call("ready",{...request},options),
+   barrier:(request,options)=>call("barrier",{...request},options),
+   activate:(request,options)=>call("activate",{...request},options),
+   trigger:(request,options)=>call("trigger",{...request},options),
+   cancelChild:({id,port,trigger,epoch},options)=>call("cancel",{id,port,trigger,epoch},options),
+ };
+}
 export type { CallFn };
-export { buildGovernanceMethods, buildQueryMethods, buildRunMethods };
+export { buildManagementMethods, buildGovernanceMethods, buildQueryMethods, buildRunMethods };

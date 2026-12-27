@@ -1,14 +1,20 @@
 import type { BindingMode, CallerRealm, RealmTargetGrant, ScopedRealm } from "./realm.types.ts";
 
 /** Whether a seat is visible to the caller's realm in `list` and `subscribeEvents` streams. */
-function isSeatVisibleToRealm(realm: CallerRealm | undefined, seat: string): boolean {
+function isSeatVisibleToRealm(
+  realm: CallerRealm | undefined,
+  seat: string,
+  partition?: string | null,
+): boolean {
   if (realm === undefined || realm.kind === "root") {
     return true;
   }
   return (
     (!realm.explicitOnly && seat === realm.seat) ||
     realm.ownedChildren.includes(seat) ||
-    realm.grants.some((grant) => grant.target === seat)
+    realm.grants.some(
+      (grant) => grant.target === seat && (grant.partition === undefined || grant.partition === partition),
+    )
   );
 }
 

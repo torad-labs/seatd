@@ -123,7 +123,7 @@ export interface SeatListPorts {
  */
 export async function runList(context: VerbContext<SeatListPorts>): Promise<VerbReply> {
   const { seats, status, inboxOf } = context.features;
-  const summaries = seats.list().filter((row) => isSeatVisibleToRealm(context.realm, row.seat));
+  const summaries = seats.list().filter((row) => isSeatVisibleToRealm(context.realm, row.seat, row.group));
   const activities = await status.listedActivitiesOf(summaries.map((row) => row.seat));
   const baseRows = summaries.map((row, index) =>
     listRowBaseOf(row, activities[index] ?? NOT_READ, inboxOf?.(row.name)),

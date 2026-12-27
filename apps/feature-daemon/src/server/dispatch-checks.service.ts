@@ -16,6 +16,7 @@ import type {
   ImmediateExtensionCall,
   WaitingExtensionCall,
 } from "./verb-extension.port.ts";
+import { extensionAccessOf } from "./verb-extensions.policy.ts";
 import { coreAuthorizationOf, needsSeatTarget, seatTextOf, targetOf } from "./verb-targets.policy.ts";
 import { denialFailure } from "./wire-errors.policy.ts";
 
@@ -225,7 +226,7 @@ export function checkExtensionVerb(request: {
   const authorization = features.access.authorize({
     principal,
     verb,
-    access: extensionVerb.access,
+    access: extensionAccessOf(extensionVerb, args),
     target: extensionVerb.targetOf(principal, args),
     ...(resolved.realm !== undefined && { realm: resolved.realm }),
     ...(resolved.outputPath !== undefined && { outputPath: resolved.outputPath }),
