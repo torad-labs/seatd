@@ -44,7 +44,7 @@ function eventDaemon(root: string, events: StreamEvent[], current: () => string)
   });
 }
 
-test("filtered pages advance raw positions without consuming evidence ports, even across a watch reset", async () => {
+test("filtered pages advance raw positions; a watch reset invalidates the remaining evidence", async () => {
   using dir = replayDirectory();
   using db = new WorkflowStore(":memory:");
   const store = new Endpoints(db);
@@ -77,12 +77,15 @@ test("filtered pages advance raw positions without consuming evidence ports, eve
   expect(store.commitStreamBatch(run, { ...capture, ...selected })).toBe(0);
   watch = "second";
   const reset = await pollDaemonStreamBatch(dir.path, options);
-  expect(store.commitStreamBatch(run, { ...capture, ...reset })).toBe(2);
-  expect(store.readStreamCursor(run, capability.id)).toMatchObject({ watch, cursor: 2 });
+  expect(store.commitStreamBatch(run, { ...capture, ...reset })).toBe(1);
+  expect(store.readStreamCursor(run, capability.id)).toMatchObject({ watch, cursor: 0 });
+  expect(journal.read(run).cut).toMatchObject({ phase: "closed", invalidated: "withdrawn" });
+  expect(journal.history(run).entries.at(-1)?.input).toMatchObject({
+    kind: "invalidate",
+    gap: expect.stringContaining("watch reset"),
+  });
   expect(journal.read(run).cut.frontier?.mailbox.map(({ fact }) => fact)).toMatchObject([
     { id: "first", sequence: 1, isPositive: true },
-    { id: "gap", sequence: 2, isPositive: false },
-    { id: "last", sequence: 3, isPositive: true },
   ]);
 });
 

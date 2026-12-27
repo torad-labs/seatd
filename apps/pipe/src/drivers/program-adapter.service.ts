@@ -24,7 +24,16 @@ function programCatalog(io: "stdio" | "jsonl", actions: readonly string[]): Adap
     revision: "1",
     interfaces: ["seatd/program@1"],
     evidenceKinds: ["protocol"],
-    actions: Object.fromEntries(actions.map((name) => [name, actionSchema])),
+    actions: {
+      ...Object.fromEntries(actions.map((name) => [name, actionSchema])),
+      ...(io === "stdio" && {
+        "program.cancel": {
+          type: "object",
+          required: ["target"],
+          properties: { target: { type: "string" } },
+        },
+      }),
+    },
     facts: {
       "process.started": { type: "object", required: ["id", "pid"] },
       "process.exited": { type: "object", required: ["id", "exitCode", "outputDigest"] },
@@ -52,7 +61,9 @@ function receiveReply(
   }
   const facts: AdapterFact[] = [];
   let { outcome } = reply;
-  if (io === "stdio") {
+  if (io === "stdio" && reply.event === "cancelled") {
+    outcome = "process.failed";
+  } else if (io === "stdio") {
     const { exitCode, outputDigest } = reply;
     if (!(Number.isInteger(exitCode) && isName(outputDigest))) {
       return [];
@@ -90,6 +101,16 @@ function programAdapter(io: "stdio" | "jsonl", actions: unknown, mappings?: unkn
     const pending = new Map<string, Fields>();
     return {
       act({ id, name, payload }: DriverAction): DriverResult {
+        if (io === "stdio" && name === "program.cancel") {
+          const { target } = payload;
+          if (!isName(target)) {
+            return refused("Invalid cancellation target");
+          }
+          if (!pending.has(target)) {
+            return accepted();
+          }
+          return accepted([framed({ cancel: target })]);
+        }
         const { request } = payload;
         if (
           id !== payload.id ||

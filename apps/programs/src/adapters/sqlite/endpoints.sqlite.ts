@@ -212,6 +212,26 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.db.run("DELETE FROM service_tickets WHERE service_id=? AND run=?", [serviceId, run]);
   }
 
+  // Admission keeps the logical ticket. Claims pin a physical launch independently.
+  pinServiceLaunch(run: string, operation: string, launch: string): void {
+    this.db.run("INSERT INTO service_dispatches VALUES(?,?,?) ON CONFLICT(run,operation) DO NOTHING", [
+      run,
+      operation,
+      launch,
+    ]);
+    if (this.serviceLaunch(run, operation) !== launch) {
+      throw new Error("Service operation belongs to a retired provider");
+    }
+  }
+
+  serviceLaunch(run: string, operation: string): string | undefined {
+    return this.db
+      .query<{ launch: string }, [string, string]>(
+        "SELECT launch FROM service_dispatches WHERE run=? AND operation=?",
+      )
+      .get(run, operation)?.launch;
+  }
+
   readServiceEndpoint(
     serviceId: string,
   ): { readonly key: string; readonly live: Live; readonly endpointDigest?: string } | undefined {

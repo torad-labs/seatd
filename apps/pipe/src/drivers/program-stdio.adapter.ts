@@ -1,6 +1,7 @@
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { programInput } from "@seatd/protocol/program-stdio";
+import { hostSignals } from "../composition/platform.ts";
 import { framed, Lines, recordOf } from "./pipe-lines.policy.ts";
 
 const CLIENT = "PROGRAM_CLIENT";
@@ -34,15 +35,25 @@ async function readOutput(stream: ReadableStream<Uint8Array>): Promise<{
   return { chunks, size, outputDigest: digest.digest("hex") };
 }
 
-async function runOperation(argv: readonly string[], line: string): Promise<void> {
+interface Invocation {
+  cancelled: boolean;
+  interrupt?: () => void;
+}
+
+async function runOperation(argv: readonly string[], line: string, invocation: Invocation): Promise<void> {
   const input = recordOf(line);
   if (!(input && isName(input.id) && isObject(input.arguments))) {
     throw new Error("Invalid stdio operation");
   }
   const { id, client } = input;
+  if (invocation.cancelled) {
+    await Bun.stdout.write(framed({ id, event: "cancelled", fields: { cancelled: true } }));
+    return;
+  }
   const mapped = programInput(input.mapping ?? {}, input.arguments, []);
   const child = Bun.spawn({
     cmd: [...argv, ...mapped.argv],
+    detached: true,
     stdin: new Blob([mapped.stdin]),
     env: {
       ...process.env,
@@ -55,9 +66,20 @@ async function runOperation(argv: readonly string[], line: string): Promise<void
     stdout: "pipe",
     stderr: "inherit",
   });
+  invocation.interrupt = () => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
+    const group = { pgid: child.pid, leader: { kind: "child", isReaped: false } } as const;
+    const delivery = hostSignals().signalGroup(group, "SIGKILL");
+    if (delivery === "refused" || delivery === "unknown") {
+      throw new Error(`Could not interrupt owned command: ${delivery}`);
+    }
+  };
   await Bun.stdout.write(framed({ id, event: "started", pid: child.pid }));
   const { chunks, size, outputDigest } = await readOutput(child.stdout);
-  const exitCode = await child.exited;
+  await child.exited;
+  const exitCode = child.exitCode ?? -1;
   const truncated = size > MAX_RESULT_BYTES;
   // Leave an incomplete trailing code point buffered rather than inventing
   // a replacement character. A prefix is never a complete JSON response.
@@ -66,7 +88,7 @@ async function runOperation(argv: readonly string[], line: string): Promise<void
   if (!truncated) {
     result = recordOf(stdout);
   }
-  const fields = { ...result, stdout, truncated };
+  const fields = { truncated, ...result, stdout };
   let served: unknown;
   if (isObject(client)) {
     served = result?.served;
@@ -84,9 +106,35 @@ async function runOperation(argv: readonly string[], line: string): Promise<void
 
 /** One scoped launcher owns all invocations. Only its own frames reach the receipt decoder. */
 async function runStdio(argv: readonly string[]): Promise<number> {
-  for await (const line of operations()) {
-    await runOperation(argv, line);
+  const pending = new Map<string, Invocation>();
+  let tail = Promise.resolve();
+  const failed = Promise.withResolvers<never>();
+  async function consume(): Promise<void> {
+    for await (const line of operations()) {
+      const frame = recordOf(line);
+      if (frame && isName(frame.cancel)) {
+        const target = pending.get(frame.cancel);
+        if (target && !target.cancelled) {
+          target.cancelled = true;
+          target.interrupt?.();
+        }
+        continue;
+      }
+      if (!frame || !isName(frame.id)) {
+        throw new Error("Invalid stdio operation");
+      }
+      const { id } = frame;
+      const invocation: Invocation = { cancelled: false };
+      pending.set(id, invocation);
+      tail = tail.then(async () => {
+        await runOperation(argv, line, invocation);
+        pending.delete(id);
+      });
+      void tail.catch(failed.reject);
+    }
+    await tail;
   }
+  await Promise.race([consume(), failed.promise]);
   return 0;
 }
 

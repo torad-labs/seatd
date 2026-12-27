@@ -199,15 +199,15 @@ test(
     }
     using db = new WorkflowStore(path);
     const store = new Endpoints(db);
-    expect(reactions(db).read(run).cut.frontier?.mailbox).toMatchObject([
-      {
-        fact: {
-          producer: second.id,
-          isPositive: false,
-          reference: expect.stringContaining("delivery uncertain"),
-        },
-      },
-    ]);
+    expect(reactions(db).read(run).cut).toMatchObject({
+      phase: "closed",
+      invalidated: "withdrawn",
+      frontier: { mailbox: [], consumed: [] },
+    });
+    expect(reactions(db).history(run).entries.at(-1)?.input).toMatchObject({
+      kind: "invalidate",
+      gap: expect.stringContaining("delivery uncertain"),
+    });
     expect(store.readStreamCursor(run, second.id)?.cursor).toBe(1);
     const next = await pollDaemonStreamBatch(root.path, { ...options, store });
     expect(next.observations).toMatchObject([{ kind: "event", eventKind: "finished", cursor: 2 }]);
