@@ -62,10 +62,12 @@ test("native and interactive worlds share independent grading and explicit clean
   const observation = { epoch: "string", observationVersion: "string" } as const;
   const cleanup: Effect = { input: input.schema, outcomes: { removed: {} } };
   const native = cap.program("native", {
+    io: "jsonl",
     cmd: ["native"],
     actions: { episode: { input: input.schema, outcomes: { finished: result.schema, lost: {} } }, cleanup },
   });
   const world = cap.program("world", {
+    io: "jsonl",
     cmd: ["live"],
     actions: {
       reset: {
@@ -172,6 +174,7 @@ test("a view preserves the binding credit policy and cannot infer lineage withou
 test("a post-injection reset that already satisfies the task never hands control to the player", () => {
   const observation = { epoch: "string", observationVersion: "string" } as const;
   const world = cap.program("local", {
+    io: "jsonl",
     cmd: ["environment"],
     actions: {
       reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
@@ -212,11 +215,13 @@ test("interactive transitions reject any prior revision and stop at the final tu
   } as const;
   const limits = { turns: 2, duration: "1m" };
   const unchecked = cap.program("unchecked", {
+    io: "jsonl",
     cmd: ["fixture"],
     actions: { reset: { input: input.schema, outcomes: { ready: observation } }, apply },
   });
   expect(() => authored("episode", "trial", { world: unchecked, labels, limits })).toThrow("goalAlreadyMet");
   const world = cap.program("world", {
+    io: "jsonl",
     cmd: ["fixture"],
     actions: {
       reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
@@ -262,6 +267,7 @@ test("interactive transitions reject any prior revision and stop at the final tu
 test("a custom step cannot reapply after termination or dispatch from an expired observation", () => {
   const observation = { epoch: "string", observationVersion: "string" } as const;
   const world = cap.program("world", {
+    io: "jsonl",
     cmd: ["fixture"],
     actions: {
       reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
@@ -302,9 +308,10 @@ test("a rebound interactive participant keeps its reset and revision fences with
       outcomes: { step: { ...observation, ...result.schema, terminal: "boolean" } },
     },
   } as const;
-  const replaces = cap.program("remote", { cmd: ["production"], actions });
-  const world = cap.program("local", { cmd: ["fixture"], actions });
+  const replaces = cap.program("remote", { io: "jsonl", cmd: ["production"], actions });
+  const world = cap.program("local", { io: "jsonl", cmd: ["fixture"], actions });
   const service = cap.program("helper", {
+    io: "jsonl",
     cmd: ["service"],
     actions: { plan: { input: {}, outcomes: { planned: observation } } },
   });

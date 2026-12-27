@@ -1,10 +1,10 @@
-import { on, program, reduce, stop, spec } from "@seatd/program";
+import { on, program, reduce, type RequestIntent, spec, stop } from "@seatd/program";
 import { expr } from "@seatd/program/expr";
-import { receipt } from "./checks.ts";
+import { checked, receipt } from "./checks.ts";
 import { study } from "./sessions.ts";
 
 const approvalAndReceipt = spec("approval-and-receipt", {
-  observes: ["program.started", "lock.done", "receipt.checked"],
+  observes: ["program.started", "lock.done", checked],
   state: { isApproved: false },
   initial: "idle",
   successStates: ["passed"],
@@ -34,6 +34,9 @@ const approvalAndReceipt = spec("approval-and-receipt", {
   },
 });
 
+// These are caller-owned effects, not operations on a managed endpoint.
+const draft: RequestIntent = { kind: "request", action: "draft", reads: { topic: "topic" } };
+
 export default program({
   name: "research",
   effects: { ...study, receipt },
@@ -49,31 +52,59 @@ export default program({
     reduce("measure.done", (_, event) => ({ channel: event.channel })),
   ],
   rules: [
-    on({ id: "draft", when: "program.started" }, ({ request }) =>
-      request("draft", { topic: "topic" }),
-    ),
-    on({ id: "review", when: "draft.done" }, ({ request }) =>
-      request("astra.review", { draft: "draft" }),
-    ),
-    on({ id: "after-review", when: "review.done" }, ({ choose, request }) =>
-      choose("hasFindings", {
-        yes: request("draft", { topic: "topic" }),
-        no: request("approval", { draft: "draft" }),
-      }),
-    ),
-    on({ id: "after-approval", when: "approval.done" }, ({ choose, request }) =>
-      choose("approved", {
-        yes: request("lock", { draft: "draft" }),
-        no: request("draft", { topic: "topic" }),
-      }),
-    ),
-    on({ id: "measure", when: "lock.done" }, ({ request }) =>
-      request("measure", { draft: "draft" }),
-    ),
-    on({ id: "verify-receipt", when: "measure.done" }, ({ request }) =>
-      request("receipt", { channel: "channel" }),
-    ),
-    on({ when: "receipt.checked", stops: ["success", "failure"] }, event =>
+    {
+      id: "draft",
+      when: "program.started",
+      reads: ["topic"],
+      requests: ["draft"],
+      intent: draft,
+    },
+    {
+      id: "review",
+      when: "draft.done",
+      reads: ["draft"],
+      requests: ["astra.review"],
+      intent: { kind: "request", action: "astra.review", reads: { draft: "draft" } },
+    },
+    {
+      id: "after-review",
+      when: "review.done",
+      reads: ["hasFindings", "topic", "draft"],
+      requests: ["draft", "approval"],
+      intent: {
+        kind: "choose",
+        field: "hasFindings",
+        yes: draft,
+        no: { kind: "request", action: "approval", reads: { draft: "draft" } },
+      },
+    },
+    {
+      id: "after-approval",
+      when: "approval.done",
+      reads: ["approved", "draft", "topic"],
+      requests: ["lock", "draft"],
+      intent: {
+        kind: "choose",
+        field: "approved",
+        yes: { kind: "request", action: "lock", reads: { draft: "draft" } },
+        no: draft,
+      },
+    },
+    {
+      id: "measure",
+      when: "lock.done",
+      reads: ["draft"],
+      requests: ["measure"],
+      intent: { kind: "request", action: "measure", reads: { draft: "draft" } },
+    },
+    {
+      id: "verify-receipt",
+      when: "measure.done",
+      reads: ["channel"],
+      requests: ["receipt"],
+      intent: { kind: "request", action: "receipt", reads: { channel: "channel" } },
+    },
+    on({ when: checked, stops: ["success", "failure"] }, event =>
       event.ok ? stop("success") : stop("failure"),
     ),
   ],

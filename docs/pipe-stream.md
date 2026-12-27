@@ -72,8 +72,8 @@ A v2 frame has source, child, sequence, time and kind. Sequence is shared by all
 and both output descriptors. Each generation gets its own child number; a candidate
 switch does not advance the committed driver until accepted. A rollback is another child.
 The catalog and each fact carry the revision used for interpretation. See the
-[protocol types](../packages/protocol/src/pipe-stream-v2.types.ts) and use the
-[codec](../packages/protocol/src/pipe-stream-v2.ts) rather than guessing wire spelling.
+[protocol types](../packages/protocol/src/pipe-stream.types.ts) and use the
+[codec](../packages/protocol/src/pipe-stream.ts) rather than guessing wire spelling.
 
 Output includes newlines, bare CR and invalid UTF-8 (base64). Concatenate decoded output
 by child and descriptor. A line of the journal holds at most 4 MiB. Longer output lines and

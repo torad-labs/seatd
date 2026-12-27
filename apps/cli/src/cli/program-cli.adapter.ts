@@ -8,6 +8,7 @@ const PROGRAM_HELP = new Map([
     "run",
     "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--objective FILE]",
   ],
+  ["reset-workspace", "seatd reset-workspace ABSOLUTE_PATH"],
   ["show", "seatd show ID [--slot SLOT]"],
   ["withdraw", "seatd withdraw ID SLOT"],
   ["abandon", "seatd abandon ID SLOT ORIGINAL-RUN"],

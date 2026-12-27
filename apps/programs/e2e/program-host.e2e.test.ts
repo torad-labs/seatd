@@ -6,8 +6,8 @@ import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { admission } from "../src/composition/_inspection.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
+import { exchange } from "../src/control/_socket.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
 import { launch } from "../src/run/program.service.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
 

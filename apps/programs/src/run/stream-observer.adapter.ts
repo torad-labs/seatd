@@ -147,5 +147,5 @@ export type {
   StreamObservation,
   StreamPollBatch,
 } from "./stream-observer.types.ts";
-export { observeDaemonStream, pollDaemonStreamBatch };
 export { releaseDaemonStreams } from "./stream-subscription.adapter.ts";
+export { observeDaemonStream, pollDaemonStreamBatch };

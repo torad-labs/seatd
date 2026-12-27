@@ -22,7 +22,8 @@ import { linkCommand } from "./attachment-selection.ts";
 import { Attachments } from "./attachments.ts";
 import { BatchRunner } from "./batch-runner.ts";
 import { causalInspection } from "./causal-inspection.ts";
-import { type Command, IDENTIFIER, runOrdinary } from "./program-router.ts";
+import { programRoster } from "./prebind-inspection.ts";
+import { type Command, runOrdinary } from "./program-router.ts";
 import { runCoordinator } from "./run-coordinator.ts";
 
 type Journal = ReturnType<typeof reactions>;
@@ -248,8 +249,8 @@ function programHost(
       if ("link" in request) {
         return children.submit(request.link, request.actor);
       }
-      if (request.lifecycleOnly && request.command.action === "list") {
-        return journal.list().filter((id) => IDENTIFIER.test(id));
+      if (request.command.action === "list") {
+        return programRoster(store, Boolean(request.lifecycleOnly));
       }
       const result = await dispatch(request.command);
       if (request.lifecycleOnly) {

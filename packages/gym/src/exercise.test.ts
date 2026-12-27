@@ -36,7 +36,7 @@ test("ordinary participant binds to a disposable world and a separate verifier w
 });
 
 test("missing fixture action and forged examiner ports are rejected before dispatch", () => {
-  const other = cap.program("sink", { cmd: ["discard"], actions: { publish: inspect } });
+  const other = cap.program("sink", { io: "jsonl", cmd: ["discard"], actions: { publish: inspect } });
   expect(() => exercise("unsafe", { ...config, world: other })).toThrow("Forbidden");
   expect(() =>
     exercise("unsafe", {
@@ -54,8 +54,12 @@ test("missing fixture action and forged examiner ports are rejected before dispa
 });
 
 test("a combined world substitutes both production bindings even in a choice", () => {
-  const sink = cap.program("sink", { cmd: ["remote-write"], actions: { publish: inspect } });
-  const world = cap.program("local", { cmd: ["fixture"], actions: { inspect, publish: inspect } });
+  const sink = cap.program("sink", { io: "jsonl", cmd: ["remote-write"], actions: { publish: inspect } });
+  const world = cap.program("local", {
+    io: "jsonl",
+    cmd: ["fixture"],
+    actions: { inspect, publish: inspect },
+  });
   const choice = {
     ...review[0],
     requests: ["production.inspect", "sink.publish"],
@@ -98,8 +102,16 @@ test("a bounded episode accepts the unchanged production participant and isolate
 });
 
 test("participant redirects select the corresponding local operation before substitution", () => {
-  const sender = cap.program("sender", { cmd: ["remote"], actions: { send: inspect, preview: inspect } });
-  const world = cap.program("sandbox", { cmd: ["fixture"], actions: { send: inspect, preview: inspect } });
+  const sender = cap.program("sender", {
+    io: "jsonl",
+    cmd: ["remote"],
+    actions: { send: inspect, preview: inspect },
+  });
+  const world = cap.program("sandbox", {
+    io: "jsonl",
+    cmd: ["fixture"],
+    actions: { send: inspect, preview: inspect },
+  });
   const inspectRule = {
     ...review[0],
     requests: [sender.actions.send.key],

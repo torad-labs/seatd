@@ -14,8 +14,8 @@ import {
   activeBindings,
   bindRule,
   type Handle,
-  requested,
   type Rule,
+  requested,
   type Scope,
   substitution,
 } from "./binding.ts";

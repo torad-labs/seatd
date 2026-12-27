@@ -3,7 +3,7 @@ import { type CheckObjective, compileReactions } from "@seatd/program/reactions"
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
 import { rules } from "../src/composition/_inspection.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchange } from "../src/control/_socket.ts";
 
 const timeoutMs = 30_000;
 const objective: CheckObjective = {

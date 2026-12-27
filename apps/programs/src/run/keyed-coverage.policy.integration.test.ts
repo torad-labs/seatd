@@ -11,8 +11,15 @@ function port(id: string, after: string[] = []): EvidencePort {
 }
 
 function arrive(db: WorkflowStore, id: string): void {
-  const fact = { id, producer: id, generation: 1, subject: admission.input, version: 1,
-    reference: id, isPositive: true };
+  const fact = {
+    id,
+    producer: id,
+    generation: 1,
+    subject: admission.input,
+    version: 1,
+    reference: id,
+    isPositive: true,
+  };
   reactions(db).capture(run, { input: { kind: "observe", fact }, at: 1 });
 }
 
@@ -27,7 +34,9 @@ for (const winner of ["primary", "first", "second"]) {
     using dir = replayDirectory();
     const path = `${dir.path}/work.sqlite`;
     const requires = [
-      port("first"), port("second"), port("gate"),
+      port("first"),
+      port("second"),
+      port("gate"),
       { ...port("primary", ["gate"]), anyOf: ["first", "second"] },
       port("finish", ["primary"]),
     ];
@@ -49,7 +58,9 @@ for (const winner of ["primary", "first", "second"]) {
     step(db, { kind: "reduce" });
     const { cut } = reactions(db).read(run);
     expect(cut.phase).toBe("pending");
-    expect(cut.frontier?.consumed.map(({ fact }) => fact.id).sort()).toEqual([winner, "gate", "finish"].sort());
+    expect(cut.frontier?.consumed.map(({ fact }) => fact.id).sort()).toEqual(
+      [winner, "gate", "finish"].sort(),
+    );
     step(db, { kind: "reduce" });
     expect(reactions(db).read(run).cut.request?.action).toBe("inspect");
   });

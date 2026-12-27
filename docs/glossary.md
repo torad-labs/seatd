@@ -22,7 +22,8 @@ Seatd covers two cooperating layers — **process supervision** (keeping termina
 - **Run** — One admitted execution instance of a `ProgramPlan` against an immutable `subject`, persisted as an append-only journal of transitions, claimed operations and application receipts in `workflows.sqlite`.
 - **Capability** (`cap.program`, `cap.agent`, `cap.service`, `cap.stream`) — A named, typed grant binding a program's abstract actions or observations to a concrete managed process, agent turn driver, shared service or event stream.
 - **Cluster** (`cluster(...)`) — A supervised group of cooperating capabilities with a shared action/wall-clock budget and topological reverse-dependency drain order.
-- **Keyed scope** (`scope.keyed(...)`) — A dynamically attached child-program boundary (`link attach` / `prepare` / `ready` / `barrier` / `activate` / `trigger`) with explicit epoch handoff and resource-lock isolation.
+- **Keyed scope** (`scope.keyed(...)`) — Serializes turns for the same key, such as a repository and branch, while unrelated keys can proceed independently.
+- **Attachment** — A dynamically attached child-program boundary (`link attach` / `prepare` / `ready` / `barrier` / `activate` / `trigger`) with explicit epoch handoff and resource-lock isolation.
 - **Batch** (`BatchRunner`, `seatd batch`) — A bounded worklist of logical trial slots executed with concurrency caps, optional bounded replacements for unissued or quarantined attempts, and explicit `withdraw` / `abandon` / `reconcile` controls.
 - **Tap** (`seatd tap`) — A host-granted, read-only delta projection (`subscribe`, `read`/`deltas`, `ack`, `annotate`, `revoke`) exposing approved fields from a run's journal to external observers without granting control authority.
 

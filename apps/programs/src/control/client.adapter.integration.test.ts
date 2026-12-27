@@ -6,8 +6,8 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
+import { exchangeDedicated as exchange } from "./_socket.ts";
 import { client } from "./client.adapter.ts";
-import { exchangeDedicated as exchange } from "./socket.adapter.ts";
 
 function echo(request: JsonValue): Promise<JsonValue> {
   return Promise.resolve(request);

@@ -9,8 +9,8 @@ import {
 } from "../../daemon/e2e/_plain-daemon.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
+import { exchangeDedicated as exchange } from "../src/control/_socket.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import type { History, Request } from "../src/run/reactions.policy.ts";
 
 const CYLINDER_SERIAL = "private-cylinder-serial";

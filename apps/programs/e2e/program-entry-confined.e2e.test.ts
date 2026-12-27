@@ -37,6 +37,23 @@ test(
         fields: { exitCode: 0, stdout: result.stdout },
       });
       expect(broker.boundArtifact(binding.run, binding.operationId)).toEqual(result.artifact);
+      const limit = 512;
+      const input = '𝄞"'.repeat(60_000);
+      const large = await runConfinedOs(broker, {
+        binding: { ...binding, launchKey: "long", operationId: "long-1", maxArtifactBytes: limit },
+        launch: { ...launch, argv: ["/bin/cat"], stdin: input },
+      });
+      const content = large.artifact?.content ?? "";
+      expect(Buffer.byteLength(content)).toBeLessThanOrEqual(limit);
+      const { fields } = JSON.parse(content);
+      expect(fields).toMatchObject({
+        truncated: true,
+        outputBytes: Buffer.byteLength(input),
+        outputDigest: Bun.CryptoHasher.hash("sha256", input, "hex"),
+      });
+      expect(fields.stdout.length).toBeGreaterThan(0);
+      expect(input.startsWith(fields.stdout)).toBe(true);
+      expect(fields.stdout.isWellFormed()).toBe(true);
       const environment = await runConfinedOs(broker, {
         binding: { ...binding, launchKey: "environment", operationId: "environment-1" },
         launch: { ...launch, argv: ["/usr/bin/env"], stdin: "" },

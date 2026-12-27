@@ -55,4 +55,5 @@ function checkNativeOutcomes(objective: CheckObjective): void {
       endpointFor(cap.endpoint, cap.kind === "service" ? cap.actions : cap.endpoint.actions, cap.id + ".");
   }
 }
+
 export { checkNativeOutcomes, validateCodes };

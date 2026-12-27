@@ -7,8 +7,8 @@ import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
 import { watchEndpoint } from "../src/composition/platform.ts";
+import { exchangeDedicated as exchange } from "../src/control/_socket.ts";
 import { client } from "../src/control/client.adapter.ts";
-import { exchangeDedicated as exchange } from "../src/control/socket.adapter.ts";
 import { PEER } from "./_endpoint-peer.ts";
 import { ENTRY, type Job, type Provider, provider } from "./_preview-provider.ts";
 

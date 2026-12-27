@@ -111,6 +111,14 @@ async function recoverySummary(
     ["upper.convert", "match.find", "server.readScreen", "checker.prompt"],
     "receipt actions",
   );
+  const prompts = recovered.history.entries.filter(
+    ({ input, cut }) => input.kind === "dispatch" && cut.request?.action === "checker.prompt",
+  );
+  verify(
+    prompts.map(({ cut }) => cut.request?.operation),
+    [before.cut.request?.operation],
+    "prompt dispatches",
+  );
   verify(receipts[0]?.fields?.stdout, "ORCHARD", "converted text");
   verify(receipts.at(-1)?.request.operation, before.cut.request?.operation, "prompt operation");
   const summary = receipts.at(-1)?.fields?.summary;

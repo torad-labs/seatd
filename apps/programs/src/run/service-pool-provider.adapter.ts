@@ -65,4 +65,5 @@ async function availableProvider(
   ctx.servicePool.retireGeneration(cap.id, cap.capacity, options.acquiring);
   ctx.rows.deleteServiceEndpoint(cap.id);
 }
+
 export { availableProvider };

@@ -12,7 +12,7 @@ const RECOVERY_MS = 120_000;
 class Interruption {
   private readonly applied = Promise.withResolvers<Frame>();
   private readonly release = Promise.withResolvers<void>();
-  private readonly operations: string[] = [];
+  private readonly operations: Frame[] = [];
   private readonly round: number;
   private count = 0;
 
@@ -26,8 +26,8 @@ class Interruption {
     }
     const frame: Frame = await request.clone().json();
     const response = await fetch(request);
+    this.operations.push(frame);
     if (frame.name === "apply") {
-      this.operations.push(frame.id);
       this.count += 1;
       if (this.count === this.round) {
         this.applied.resolve(frame);
@@ -81,6 +81,16 @@ class Interruption {
       await lost;
       this.release.resolve();
       await daemon.host.programs.recover({ id }, { timeoutMs: RECOVERY_MS });
+      const rejected = await daemon.host.programs
+        .trigger({ id, port: original.port, trigger: original.trigger, epoch: original.epoch })
+        .then(
+          () => false,
+          (error: unknown) => {
+            if (!(error instanceof Error && error.message.includes("continuation"))) throw error;
+            return true;
+          },
+        );
+      if (!rejected) throw new Error("An external trigger reopened the recovered continuation");
       const after = new Endpoints(store).read(child);
       const link = new Links(store).parent(child);
       const returns = journal
@@ -93,7 +103,11 @@ class Interruption {
         !after?.settled ||
         after.live?.source !== live.source ||
         returns.length !== 1 ||
-        this.operations.filter((key) => key === applied.id).length !== 1
+        this.operations.filter((frame) => frame.id === applied.id).length !== 1 ||
+        this.operations
+          .filter((frame) => frame.arguments.unit === applied.arguments.unit)
+          .map((frame) => frame.name)
+          .join(",") !== "reset,apply,recheck"
       ) {
         throw new Error("Interrupted child was replaced, repeated or not returned exactly once");
       }

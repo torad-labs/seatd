@@ -3,7 +3,7 @@ import { on, program, reduce } from "@seatd/program/program";
 import { type CheckObjective, compileProgram } from "@seatd/program/reactions";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchange } from "../src/control/_socket.ts";
 import type { Receipt } from "../src/run/reactions.policy.ts";
 import { PEER } from "./_endpoint-peer.ts";
 

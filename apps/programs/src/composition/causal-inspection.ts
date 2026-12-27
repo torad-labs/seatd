@@ -1,8 +1,11 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { missingPorts } from "../run/keyed-coverage.policy.ts";
 import { programStatus } from "../run/program-status.policy.ts";
 import type { Cut, Entry } from "../run/reactions.types.ts";
+import { pendingDispatches } from "./displaced-requests.ts";
+import { prebindInspection } from "./prebind-inspection.ts";
 import type { SettlementContext } from "./run-settlement.ts";
 
 interface Edge {
@@ -11,6 +14,12 @@ interface Edge {
   kind: string;
 }
 
+function missingPortsFor(cut: Cut): ReturnType<typeof missingPorts> {
+  if (!cut.frontier) {
+    return [];
+  }
+  return missingPorts(cut.frontier);
+}
 function outstanding(cut: Cut): {
   waits: (
     | { port: string; producer: string; generation: number }
@@ -21,8 +30,7 @@ function outstanding(cut: Cut): {
 } {
   const pending = Object.values(cut.awakeables ?? {}).filter((awakeable) => awakeable.status === "pending");
   const cleanup = cut.finalizers?.filter((finalizer) => finalizer.status !== "drained") ?? [];
-  const received = new Set(cut.frontier?.consumed.map(({ fact }) => fact.id));
-  const required = cut.frontier?.ports.filter((port) => !received.has(port.id)) ?? [];
+  const required = missingPortsFor(cut);
   const missing = [
     ...required.map(({ id }) => id),
     ...pending.map(({ port }) => port),
@@ -77,7 +85,7 @@ function journalEdges(entries: readonly Entry[]): Edge[] {
 function causalInspection(store: WorkflowStore, id: string): unknown {
   return store.db.transaction(() => {
     if (!store.db.query("SELECT 1 FROM reaction_runs WHERE run=?").get(id)) {
-      return null;
+      return prebindInspection(store, id);
     }
     const journal = reactions(store);
     const { cut, revision } = journal.read(id);
@@ -141,10 +149,13 @@ function showEndpoint(ctx: SettlementContext, row: Lifetime): unknown {
   }
   const artifact = ctx.rows.broker.artifact(id) ?? ctx.rows.broker.boundArtifact(id);
   const snapshot = ctx.journal.read(id);
+  const history = ctx.journal.history(id);
+  const unresolvedDispatches = [...pendingDispatches(history.entries)];
   const { proofRevision } = ctx.journal.cursors(id);
   return {
     endpoint: row,
-    history: ctx.journal.history(id),
+    history,
+    ...(unresolvedDispatches.length > 0 && { unresolvedDispatches }),
     ...snapshot,
     ...(proofRevision && { proofRevision }),
     ...(row.plan.objective.mode && programStatus(snapshot.cut)),

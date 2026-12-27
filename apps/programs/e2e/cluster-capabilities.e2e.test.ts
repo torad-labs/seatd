@@ -6,7 +6,7 @@ import { startRealHolder } from "../../daemon/e2e/_real-holder.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { exchange } from "../src/control/socket.adapter.ts";
+import { exchange } from "../src/control/_socket.ts";
 import { ServicePool } from "../src/run/service-pool.service.ts";
 import {
   openTerminalEndpoint,

@@ -1,6 +1,7 @@
 import type { Frontier, Observation } from "../../run/evidence.policy.ts";
 import type { Admission } from "../../run/reactions.types.ts";
 import type { StreamObservation } from "../../run/stream-observer.adapter.ts";
+import { routeStream } from "../../run/stream-routing.policy.ts";
 import type { reactions } from "./reactions.sqlite.ts";
 
 function referenceOf(obs: StreamObservation): string {
@@ -52,14 +53,13 @@ function streamMatcher(
     ) {
       throw new Error("Observation outside the declared stream");
     }
-    const direct = ports.find((port) => port.producer === obs.capId && !capturedPorts.has(port.id));
+    const direct = ports.filter((port) => port.producer === obs.capId);
     const unambiguous = !streams.some(
       (cap) => cap.id !== obs.capId && (cap.source === obs.source || cap.id === obs.source),
     );
-    if (direct || !unambiguous) {
-      return direct;
-    }
-    return ports.find((port) => port.producer === obs.source && !capturedPorts.has(port.id));
+    const targets =
+      direct.length || !unambiguous ? direct : ports.filter((port) => port.producer === obs.source);
+    return routeStream(stream, targets, { observation: obs, captured: capturedPorts });
   };
 }
 
@@ -73,11 +73,11 @@ function captureStreamObservations(
     readonly subject: string;
     readonly at: number;
   },
-): { readonly stored: number; readonly lastStoredCursor?: number } {
+): { readonly stored: number; readonly acknowledged: number; readonly lastStoredCursor?: number } {
   const { observations, journal, subject, at } = options;
   const { cut } = journal.read(run);
   if (cut.phase !== "waiting" || cut.frontier === undefined) {
-    return { stored: 0 };
+    return { stored: 0, acknowledged: 0 };
   }
   const { ports, mailbox } = cut.frontier;
   const { version, plan } = journal.admission(run);
@@ -90,6 +90,7 @@ function captureStreamObservations(
     received.set(`${fact.producer}:${fact.generation}`, fact.sequence ?? 0);
   }
   let stored = 0;
+  let acknowledged = 0;
   let lastStoredCursor: number | undefined;
   for (const obs of observations) {
     const reference = referenceOf(obs);
@@ -115,11 +116,12 @@ function captureStreamObservations(
       capturedPorts.add(id);
       references.add(reference);
       received.set(key, sequence);
-      lastStoredCursor = cursorOf(obs);
       stored += 1;
     }
+    acknowledged += 1;
+    lastStoredCursor = cursorOf(obs);
   }
-  return { stored, ...(lastStoredCursor !== undefined && { lastStoredCursor }) };
+  return { stored, acknowledged, ...(lastStoredCursor !== undefined && { lastStoredCursor }) };
 }
 
 export { captureStreamObservations };

@@ -7,8 +7,8 @@ import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { bindDaemonAddress } from "../run/daemon-address.adapter.ts";
+import { exchangeDedicated as exchange, exchange as programExchange, serve } from "./_socket.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
-import { exchangeDedicated as exchange, exchange as programExchange, serve } from "./socket.adapter.ts";
 
 // These cases run both listeners and the peer lookup on the test event loop.
 // Keep the real authentication deadline independent of concurrent fixture teardown.

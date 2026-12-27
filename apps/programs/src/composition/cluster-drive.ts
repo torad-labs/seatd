@@ -2,6 +2,7 @@ import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
+import { nextEvidence } from "../run/evidence.policy.ts";
 import type { Cut } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import type { ContinueRun } from "./run-host.types.ts";
@@ -29,6 +30,21 @@ async function advanceCluster(
     return;
   }
   if (cut.phase === "waiting") {
+    const { cut: latest, revision } = ctx.journal.read(run);
+    if (latest.phase !== "waiting") {
+      return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
+    }
+    const at = Date.now();
+    if (at >= latest.deadline || (latest.frontier && nextEvidence(latest.frontier))) {
+      signal.throwIfAborted();
+      const input = { kind: "reduce" } as const;
+      if (at >= latest.deadline) {
+        ctx.journal.commit(run, revision, { input: { kind: "expire" }, at });
+      } else {
+        ctx.journal.commit(run, revision, { input, at });
+      }
+      return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
+    }
     if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string) => ctx.wake(id) })) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }

@@ -116,6 +116,7 @@ interface KeyedScopeState {
 }
 
 interface ArchivedReply {
+  readonly eventId?: string;
   readonly scope: string;
   readonly key: string;
   readonly event: string;
@@ -152,6 +153,7 @@ type Input =
   | { readonly kind: "awake"; readonly token: string; readonly payload: Fields }
   | {
       readonly kind: "keyed";
+      readonly eventId?: string;
       readonly scope: string;
       readonly key: string;
       readonly event: string;

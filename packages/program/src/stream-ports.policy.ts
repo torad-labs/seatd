@@ -17,4 +17,5 @@ function checkStreamPorts(objective: CheckObjective): void {
       throw new Error(port.id + ": declare a matching event for stream " + stream.id);
   }
 }
+
 export { checkStreamPorts };

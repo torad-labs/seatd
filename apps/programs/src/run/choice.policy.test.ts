@@ -178,13 +178,14 @@ test("a redirected operation proves only the effective action; a forbidden duty 
   expect(end.request).toBeUndefined();
   expect(end.proofs?.map((proof) => proof.receipt.request.action)).toEqual(["inspect"]);
   expect(replay(trace)).toEqual(end);
-  const veto = new Trace({
-    ...redirected,
-    routes: [
-      { action: "measure", redirect: "mirror" },
-      { action: "measure", forbid: true },
-    ],
-  });
-  expect(veto.cut.disposition).toBe("failure");
-  expect(veto.cut.request).toBeUndefined();
+  expect(
+    () =>
+      new Trace({
+        ...redirected,
+        routes: [
+          { action: "measure", redirect: "mirror" },
+          { action: "measure", forbid: true },
+        ],
+      }),
+  ).toThrow("UNREACHABLE_PROOF");
 });

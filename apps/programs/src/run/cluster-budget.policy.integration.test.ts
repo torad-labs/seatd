@@ -230,7 +230,10 @@ test("contracted refusal follows its declared branch without dispatch or applica
   if (!request) {
     throw new Error("Missing independent reconciliation request");
   }
-  step(store, { kind: "receipt", receipt: { request, application: "verified", outcome: reconciled, fields: {} } });
+  step(store, {
+    kind: "receipt",
+    receipt: { request, application: "verified", outcome: reconciled, fields: {} },
+  });
   expect(step(store, { kind: "reduce" }).disposition).toBe("success");
   expect(await replayProgram(journal.history(run))).toMatchObject({
     disposition: "success",
@@ -239,27 +242,47 @@ test("contracted refusal follows its declared branch without dispatch or applica
 });
 
 test("shared siblings debit only the issuing rule; the reserved duty survives both exhausted allowances", async () => {
-  const caps = [cap.service("meter", {
-    mode: "shared-service", actions: ["sample", "release"], capacity: 1, queue: 1, revision: "r1",
-  })];
+  const caps = [
+    cap.service("meter", {
+      mode: "shared-service",
+      actions: ["sample", "release"],
+      capacity: 1,
+      queue: 1,
+      revision: "r1",
+    }),
+  ];
   const members = { caps: ["meter"], wires: [], drainOrder: ["meter"] };
   const clusters: ClusterSpec[] = [
     { ...members, name: "left", ruleIds: ["begin"], budget: { maxActions: 1, timeoutMs: innerMs } },
     { ...members, name: "right", ruleIds: ["again"], budget: { maxActions: 1, timeoutMs: outerMs } },
   ];
-  const plan = compileProgram(program({
-    name: "siblings", initial: {}, reducers: [], clusters, caps,
-    rules: [
-      on({ id: "begin", when: "program.started" }, ({ request }) => request("meter.sample", {})),
-      on({ id: "again", when: retryOutcome }, ({ request }) => request("meter.sample", {})),
-      on({ id: "done", when: measuredOutcome }, ({ stop }) => stop("success")),
-    ],
-  }), {
-    action: "meter.sample", caps, clusters, timeoutMs,
-    duties: [{ id: "cleanup", action: "meter.release", after: [] }],
-    contract: { scope: "trial", limit: 2, proof: measuredOutcome,
-      effects: { "meter.sample": { input: {}, outcomes: { [retryOutcome]: {}, [measuredOutcome]: {} } } } },
-  });
+  const plan = compileProgram(
+    program({
+      name: "siblings",
+      initial: {},
+      reducers: [],
+      clusters,
+      caps,
+      rules: [
+        on({ id: "begin", when: "program.started" }, ({ request }) => request("meter.sample", {})),
+        on({ id: "again", when: retryOutcome }, ({ request }) => request("meter.sample", {})),
+        on({ id: "done", when: measuredOutcome }, ({ stop }) => stop("success")),
+      ],
+    }),
+    {
+      action: "meter.sample",
+      caps,
+      clusters,
+      timeoutMs,
+      duties: [{ id: "cleanup", action: "meter.release", after: [] }],
+      contract: {
+        scope: "trial",
+        limit: 2,
+        proof: measuredOutcome,
+        effects: { "meter.sample": { input: {}, outcomes: { [retryOutcome]: {}, [measuredOutcome]: {} } } },
+      },
+    },
+  );
   const admission = launch({ plan, input: "sample", run }, "reader");
   using dir = replayDirectory();
   const path = `${dir.path}/siblings.sqlite`;
@@ -272,7 +295,10 @@ test("shared siblings debit only the issuing rule; the reserved duty survives bo
     if (!request) {
       throw new Error("Missing first sample");
     }
-    step(db, { kind: "receipt", receipt: { request, application: "left", outcome: retryOutcome, fields: {} } });
+    step(db, {
+      kind: "receipt",
+      receipt: { request, application: "left", outcome: retryOutcome, fields: {} },
+    });
   }
   using db = new WorkflowStore(path);
   const rightAt = started + innerMs;
@@ -283,7 +309,14 @@ test("shared siblings debit only the issuing rule; the reserved duty survives bo
   if (!sample) {
     throw new Error("Missing second sample");
   }
-  step(db, { kind: "receipt", receipt: { request: sample, application: "right", outcome: measuredOutcome, fields: {} } }, rightAt);
+  step(
+    db,
+    {
+      kind: "receipt",
+      receipt: { request: sample, application: "right", outcome: measuredOutcome, fields: {} },
+    },
+    rightAt,
+  );
   const dutyAt = started + outerMs;
   const duty = step(db, { kind: "reduce" }, dutyAt);
   expect(duty.request?.action).toBe("meter.release");
@@ -293,9 +326,14 @@ test("shared siblings debit only the issuing rule; the reserved duty survives bo
   if (!release) {
     throw new Error("Missing reserved release");
   }
-  step(db, { kind: "receipt", receipt: { request: release, application: "release", outcome: "check.passed" } }, dutyAt);
+  step(
+    db,
+    { kind: "receipt", receipt: { request: release, application: "release", outcome: "check.passed" } },
+    dutyAt,
+  );
   expect(step(db, { kind: "reduce" }, dutyAt).disposition).toBe("success");
   expect(await replayProgram(reactions(db).history(run))).toMatchObject({
-    disposition: "success", clusterActions: { left: 1, right: 1 },
+    disposition: "success",
+    clusterActions: { left: 1, right: 1 },
   });
 });

@@ -124,7 +124,7 @@ While developing, you can skip compiling:
 
 ```sh
 bun run build-native                    # the screen library, into packages/screen-engine/native/target/release/
-bun apps/feature-daemon/src/main.ts     # the daemon, in the foreground
+bun apps/daemon/src/main.ts             # the daemon, in the foreground
 ```
 
 A daemon run from source loads the library from `target/release/`.

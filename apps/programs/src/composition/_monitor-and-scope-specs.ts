@@ -23,7 +23,7 @@ interface CompiledPair {
 }
 
 function buildStreamSpec(cwd: string): CompiledPair {
-  const stream = cap.stream("events", { source: "daemon-events", events: ["spawned", "exited"] });
+  const stream = cap.stream("events", { source: "daemon-events", events: ["spawned"] });
   const term = cap.endpoint("term", {
     kind: "terminal",
     mode: "partitioned",

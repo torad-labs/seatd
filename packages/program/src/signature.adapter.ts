@@ -45,4 +45,5 @@ function signatureOf(node: ts.Expression): Map<string, ts.Expression> {
   }
   return signature;
 }
+
 export { signatureOf };

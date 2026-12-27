@@ -791,7 +791,7 @@ seatd --root &quot;$ROOT&quot; inspect proof1
 <h1>Concurrency</h1>
 <p>Use a batch when several subjects need the same managed program but each needs its own result. A batch of three scans with capacity two can finish the second and third scans while the first is still running. It does not wait for a whole group to finish before admitting more work.</p>
 <h2 id="Concurrency-1">Size a worklist</h2>
-<p>Suppose a scanner can request up to two operations per sample and has one settlement duty. Use a managed Program v2 plan and its matching objective. Save this worklist as <code>samples.json</code>:</p>
+<p>Suppose a scanner can request up to two operations per sample and has one settlement duty. Use a managed program plan and its matching objective. Save this worklist as <code>samples.json</code>:</p>
 <pre><code class="language-json">{
   &quot;version&quot;: 1,
   &quot;capacity&quot;: 2,
@@ -898,7 +898,7 @@ const packing: CheckObjective = {
   },
 };
 </code></pre>
-<p>Build the parent against <code>packing</code> (Program v2) and the candidate child against <code>weighing</code>. The parent needs a matching required evidence entry for every port: <code>id</code> and <code>producer</code> both equal the port name, <code>generation</code> is 1. Here <code>after: []</code> means no earlier sibling evidence is required.</p>
+<p>Build the parent against <code>packing</code> and the candidate child against <code>weighing</code>. The parent needs a matching required evidence entry for every port: <code>id</code> and <code>producer</code> both equal the port name, <code>generation</code> is 1. Here <code>after: []</code> means no earlier sibling evidence is required.</p>
 <p>The program service supplies the child with the original parcel subject and its own scoped endpoint. It does not hand over parent control. The action grant must contain every child endpoint action, including duties. Use distinct ordinary actions, not control verbs. Further grants can narrow this set but cannot expand it.</p>
 <h2 id="Delegation-2">Budget for time and descendants</h2>
 <p>At declaration, the child's timeout plus cleanup plus the parent's reserve must fit the parent timeout. Here that is <code>15 + 3 + 8 = 26</code> seconds. The service checks remaining time at admission too. Waiting 25 seconds before proposing the child leaves only 20 seconds, even though the declaration was valid.</p>
@@ -1023,27 +1023,37 @@ seatd --root &quot;$ROOT&quot; events lot42 display 1 7 16 --role viewer
 <p>Use a positive version and scalar fields. A pending dispatch is not an accepted receipt. The first annotation adds an observation. Repeating identical data for the same run, key, version, operation and kind does not add another. Conflicting fields for that identity retract the accepted observation once and record a dispute. Apply negative signs as removals rather than counting every delta as a new sample. Use a new version for an intentionally separate assessment.</p>
 <p>Annotations never replace a verdict or satisfy a mandatory check. For downstream consumers that derive labels or credit allocations from tap streams without touching <code>workflows.sqlite</code>, use <code>@seatd/signals</code> (<code>SignalSubscriber</code> over <code>deltas</code>/<code>ack</code>, handling <code>sign: -1</code> contradiction retractions) or <code>@seatd/gym/views</code> (<code>GymViewProjector</code>). See <a href="#Portability">Portable programs</a> and the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/observer.e2e.test.ts">observer scenarios</a> for conflicting reports, independent readers and permission boundaries.</p>
 <h2 id="Observers-5">Offer a bounded choice</h2>
-<p>Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program using either binary <code>choose(field, { yes, no })</code> or multi-option <code>chooseMenu(port, { context, options, defaultOption? })</code>. For example, let a reducer copy <code>clear</code> from <code>sampled</code> into Boolean state initialized to <code>false</code>. Give the controller two verified requests:</p>
-<pre><code class="language-ts">on({ id: &quot;next&quot;, when: &quot;sampled&quot; }, ({ choose, request }) =&gt;
-  choose(&quot;clear&quot;, {
-    yes: request(&quot;certify&quot;, {}),
-    no: request(&quot;sample&quot;, {}),
+<p>Unlike a subscription, a policy is part of the independent objective. In an attended program, import <code>on</code> and <code>choose</code> from <code>@seatd/program</code>. Suppose the <code>scanner</code> capability declares two actions with empty inputs: <code>sample</code> and <code>certify</code>. Initialize <code>clear</code> to <code>false</code> and have a reducer copy it from each <code>sampled</code> result. Add this controller to <code>rules</code>:</p>
+<pre><code class="language-ts">on(
+  {
+    id: &quot;next&quot;,
+    when: &quot;sampled&quot;,
+    reads: [&quot;clear&quot;],
+    chooses: [&quot;review&quot;],
+    requests: [scanner.actions.certify, scanner.actions.sample],
+  },
+  () =&gt; choose(&quot;review&quot;, {
+    context: [&quot;clear&quot;],
+    options: {
+      yes: scanner.actions.certify({}),
+      no: scanner.actions.sample({}),
+    },
   }),
 )
 </code></pre>
-<p>Declare both effects with empty inputs in this example. The <code>sample</code> result supplies <code>clear</code>; <code>certify</code> must still produce the declared proof. Include this member in the objective:</p>
+<p>The supervisor sees <code>clear</code> and decides whether to certify or sample again. Selecting <code>yes</code> requests certification; it does not supply the required proof. Include this member in the objective:</p>
 <pre><code class="language-json">{
   &quot;policy&quot;: {
     &quot;rule&quot;: &quot;next&quot;,
     &quot;role&quot;: &quot;supervisor&quot;,
-    &quot;checkpoint&quot;: &quot;sampling-v2&quot;,
+    &quot;checkpoint&quot;: &quot;sampling&quot;,
     &quot;visible&quot;: [&quot;clear&quot;],
     &quot;limit&quot;: 1,
     &quot;mode&quot;: &quot;control&quot;
   }
 }
 </code></pre>
-<p><code>rule</code> names the controller, not the event. For binary <code>choose</code>, both branches must request work, not stop; <code>chooseMenu</code> requires at least two named options. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.</p>
+<p><code>rule</code> names the controller, not the event. Declare at least two named options and list each context key in <code>reads</code>. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.</p>
 <p>Supported <code>policy.mode</code> values are <code>&quot;rule&quot;</code>, <code>&quot;control&quot;</code>, <code>&quot;shadow&quot;</code>, <code>&quot;human&quot;</code>, and <code>&quot;model&quot;</code>:</p>
 <ul>
 <li><strong>Control / human / model:</strong> the program pauses at a committed choice after applying the reducer. Only the named role can supply the live selection. A selection can choose any offered branch; it cannot assert the chosen action succeeded.</li>
@@ -1053,12 +1063,12 @@ seatd --root &quot;$ROOT&quot; events lot42 display 1 7 16 --role viewer
 <pre><code class="language-sh">seatd --root &quot;$ROOT&quot; choose lot42 --role supervisor
 </code></pre>
 <p>Copy the live menu identifiers into <code>choice.json</code> and add exactly one offered option, <code>yes</code> or <code>no</code>. If the menu revision is 4:</p>
-<pre><code class="language-json">{&quot;run&quot;:&quot;lot42&quot;,&quot;decision&quot;:&quot;next&quot;,&quot;revision&quot;:4,&quot;checkpoint&quot;:&quot;sampling-v2&quot;,&quot;option&quot;:&quot;yes&quot;}
+<pre><code class="language-json">{&quot;run&quot;:&quot;lot42&quot;,&quot;decision&quot;:&quot;next&quot;,&quot;revision&quot;:4,&quot;checkpoint&quot;:&quot;sampling&quot;,&quot;option&quot;:&quot;yes&quot;}
 </code></pre>
 <pre><code class="language-sh">seatd --root &quot;$ROOT&quot; choose lot42 choice.json --role supervisor
 seatd --root &quot;$ROOT&quot; decisions lot42
 </code></pre>
-<p>The host reads <code>decisions</code>. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses <code>recover lot42</code> to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.</p>
+<p>The host reads <code>decisions</code>. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses <code>seatd --root &quot;$ROOT&quot; reconcile lot42</code> to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.</p>
 <p>Host routes (<code>forbid</code>, <code>redirect</code>, or <code>intercept</code>) can prohibit an action or reroute an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects and intercepts cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.</p>
 <p>Simulation uses an ordered fixture array such as <code>&quot;selections&quot;: [&quot;yes&quot;]</code> for control choices. Replay consumes recorded decisions without contacting a policy. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/policy.e2e.test.ts">policy example</a> for selection across restart, stale revisions and prohibited requests.</p>
 <hr />
@@ -1153,7 +1163,7 @@ for (const sub of subscriptions) {
 <p><code>@seatd/signals</code> separates <strong>delivery</strong> (<code>store.exports</code>) from <strong>optimizer use</strong> (<code>store.consumption</code>) so retries and crashes never double-train on the same episode:</p>
 <ol>
 <li><strong>Publish (<code>store.exports.publish</code>)</strong> — Verifies that the allocation is still active and gap-free. <code>&quot;outcome&quot;</code> exports carry the scalar award; <code>&quot;demonstration&quot;</code> additionally requires a positive award and an exact <code>NativeSpan</code> (<code>prompt</code>, <code>generated</code>, <code>mask</code>); <code>&quot;on-policy&quot;</code> also requires aligned <code>behavior.sampled</code> token IDs and finite <code>behavior.logProbabilities</code> from the same <code>checkpoint</code> and <code>behaviorRevision</code>.</li>
-<li><strong>Schedule, claim and confirm (<code>store.consumption</code>)</strong> — <code>consumption.plan</code> registers the allowed use IDs for a native turn or sibling group (<code>NativeSample</code>). Only the first <code>consumption.claim(operation, delivery)</code> returns <code>status: &quot;dispatch&quot;</code>; a retry after a lost reply returns <code>&quot;reconcile&quot;</code> so the trainer checks its durable operation log and records completion once via <code>consumption.confirm({ operation, receipt })</code>. See <a href="#Observers">Observers and choices</a> and <a href="#Gym-and-Evaluation">Gym and evaluation</a>.</li>
+<li><strong>Schedule, claim and confirm (<code>store.consumption</code>)</strong> — <code>consumption.plan</code> registers the allowed use IDs for a native turn or sibling group (<code>NativeSample</code>). Only the first <code>consumption.claim(operation, delivery)</code> returns <code>status: &quot;dispatch&quot;</code>; a retry after a lost reply returns <code>&quot;reconcile&quot;</code> so the trainer looks up the original operation in its durable log. Pass the resulting proof (<code>{ operation, receipt }</code>) to <code>consumption.confirm(operation, proof)</code>. See <a href="#Observers">Observers and choices</a> and <a href="#Gym-and-Evaluation">Gym and evaluation</a>.</li>
 </ol>
 </article>
 <article id="Portability" data-group="Compose systems" data-title="Portable programs">
@@ -1194,7 +1204,7 @@ seatd replay shipping.plan shipping.history --objective labels.json
 <p>If resolution fails, match the entire import string, including any subpath. Use ABI 1, supply each name once and do not override <code>@seatd/program</code> or its subpaths. Project-relative imports must stay under the entry directory and outside <code>node_modules</code>. Supplied modules should import dependencies by their exact registered names. Dynamic imports and runtime <code>require</code> are not supported. The builder does not install missing packages.</p>
 <p>Build runs trusted source. Keep executable placement and adapter configuration separate: moving the plan does not install programs or make a host-specific endpoint portable.</p>
 <h2 id="Portability-4">Compose capabilities and clusters</h2>
-<p>A <code>ProgramPlan</code> v2 program can declare multiple heterogeneous capabilities (<code>@seatd/program/capabilities</code>) and wire them into a single <code>cluster</code> (<code>@seatd/program</code>) with a shared budget and deterministic reverse-dependency drain order:</p>
+<p>A <code>ProgramPlan</code> can declare multiple heterogeneous capabilities (<code>@seatd/program/capabilities</code>) and wire them into a single <code>cluster</code> (<code>@seatd/program</code>) with a shared budget and deterministic reverse-dependency drain order:</p>
 <table>
 <thead>
 <tr><th>Capability kind</th><th>Constructor</th><th>Purpose</th></tr>
@@ -1229,7 +1239,7 @@ seatd replay shipping.plan shipping.history --objective labels.json
 <li>When <code>hasBrokerFd: true</code>, the host attaches a pre-connected <code>AF_UNIX</code> socketpair as <code>SEATD_BROKER_FD</code> bound to a single-turn <code>(run, realm, launchKey, epoch)</code> grant. Aborting, revoking, or retiring the turn severs the host end immediately.</li>
 </ul>
 <h2 id="Portability-7">Use a confined transform for a bounded text operation</h2>
-<p>When the work itself must travel with the plan, a Program v2 objective can pin a Core WebAssembly module or OS confinement. The host uses <code>confinedEndpoint</code> from the reactions API, not an extra import in the portable entry. Here <code>bytes</code> is a <code>Uint8Array</code> of compiled module bytes:</p>
+<p>When the work itself must travel with the plan, a program objective can pin a Core WebAssembly module or OS confinement. The host uses <code>confinedEndpoint</code> from the reactions API, not an extra import in the portable entry. Here <code>bytes</code> is a <code>Uint8Array</code> of compiled module bytes:</p>
 <pre><code class="language-ts">import { confinedEndpoint } from &quot;@seatd/program/reactions&quot;;
 
 const objective = {

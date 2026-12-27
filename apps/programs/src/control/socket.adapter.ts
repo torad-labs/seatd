@@ -1,4 +1,3 @@
-import { exchangeProgramFrame } from "@seatd/client/program-exchange";
 import {
   MAX_PROGRAM_REQUEST_BYTES as MAX_REQUEST_BYTES,
   ProgramMessageReader as MessageReader,
@@ -7,7 +6,6 @@ import {
 import { capturePeer } from "@seatd/host/control-peer";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
-import { removeSocket, sealSocket } from "../adapters/host-files/program-files.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
 
@@ -16,7 +14,6 @@ type Respond = (
   authenticated: () => AbortSignal,
   matches: OwnerMatch,
 ) => Promise<unknown>;
-const CLIENT_DEADLINE = 180_000;
 
 class Peer {
   readonly closed = new AbortController();
@@ -151,32 +148,5 @@ function handlers(
   };
 }
 
-function serve(path: string, respond: Respond): Disposable {
-  removeSocket(path);
-  const sockets = new Map<Bun.Socket, ControlPeer>();
-  const root = path.slice(0, path.lastIndexOf("/"));
-  const server = Bun.listen({ unix: path, socket: handlers(sockets, respond, root) });
-  try {
-    sealSocket(path);
-  } catch (error) {
-    server.stop(true);
-    throw error;
-  }
-  return {
-    [Symbol.dispose](): void {
-      server.stop(true);
-      removeSocket(path);
-    },
-  };
-}
-
-// Raw-envelope compatibility for protocol fixtures, including standalone servers.
-function exchange(path: string, request: unknown): Promise<JsonValue> {
-  return exchangeProgramFrame(path, request, { timeoutMs: CLIENT_DEADLINE });
-}
-function exchangeDedicated(path: string, request: unknown): Promise<JsonValue> {
-  return exchangeProgramFrame(path, request, { timeoutMs: CLIENT_DEADLINE }, "dedicated");
-}
-
 export type { Respond };
-export { exchange, exchangeDedicated, handlers, serve };
+export { handlers };

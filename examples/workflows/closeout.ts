@@ -1,10 +1,10 @@
-import { on, program, reduce, stop, spec } from "@seatd/program";
+import { on, program, reduce, type RequestIntent, spec, stop } from "@seatd/program";
 import { expr } from "@seatd/program/expr";
-import { receipt } from "./checks.ts";
+import { checked, receipt } from "./checks.ts";
 import { closeout } from "./sessions.ts";
 
 const receiptGate = spec("receipt-gate", {
-  observes: ["program.started", "receipt.checked"],
+  observes: ["program.started", checked],
   state: { isVerified: false },
   initial: "idle",
   successStates: ["passed"],
@@ -29,6 +29,12 @@ const receiptGate = spec("receipt-gate", {
   },
 });
 
+const draft: RequestIntent = {
+  kind: "request",
+  action: "draft",
+  reads: { ideas: "ideas", answers: "answers" },
+};
+
 export default program({
   name: "closeout",
   effects: { ...closeout, receipt },
@@ -44,36 +50,67 @@ export default program({
     reduce("answer.done", (_, event) => ({ answers: event.answers })),
   ],
   rules: [
-    on({ id: "measure", when: "program.started" }, ({ request }) =>
-      request("measure", { study: "study" }),
-    ),
-    on({ id: "verify-receipt", when: "measure.done" }, ({ request }) =>
-      request("receipt", { channel: "channel" }),
-    ),
-    on({ id: "after-receipt", when: "receipt.checked" }, ({ match, request, stop }) =>
-      match([
-        {
-          guard: expr.eq(expr.event("ok"), expr.lit(true)),
-          intent: request("wrapup", { study: "study" }),
-        },
-        { intent: stop("failure") },
-      ]),
-    ),
-    on({ id: "after-wrapup", when: "wrapup.done" }, ({ request }) =>
-      request("brainstorm", { study: "study" }),
-    ),
-    on({ id: "triage-questions", when: "brainstorm.done" }, ({ match, request }) =>
-      match([
-        {
-          guard: expr.eq(expr.state("hasQuestions"), expr.lit(true)),
-          intent: request("answer", { study: "study" }),
-        },
-        { intent: request("draft", { ideas: "ideas", answers: "answers" }) },
-      ]),
-    ),
-    on({ id: "after-answer", when: "answer.done" }, ({ request }) =>
-      request("draft", { ideas: "ideas", answers: "answers" }),
-    ),
+    {
+      id: "measure",
+      when: "program.started",
+      reads: ["study"],
+      requests: ["measure"],
+      intent: { kind: "request", action: "measure", reads: { study: "study" } },
+    },
+    {
+      id: "verify-receipt",
+      when: "measure.done",
+      reads: ["channel"],
+      requests: ["receipt"],
+      intent: { kind: "request", action: "receipt", reads: { channel: "channel" } },
+    },
+    {
+      id: "after-receipt",
+      when: checked.name,
+      reads: ["study"],
+      requests: ["wrapup"],
+      stops: ["failure"],
+      intent: {
+        kind: "match",
+        branches: [
+          {
+            guard: expr.eq(expr.event("ok"), expr.lit(true)),
+            intent: { kind: "request", action: "wrapup", reads: { study: "study" } },
+          },
+          { intent: { kind: "stop", disposition: "failure" } },
+        ],
+      },
+    },
+    {
+      id: "after-wrapup",
+      when: "wrapup.done",
+      reads: ["study"],
+      requests: ["brainstorm"],
+      intent: { kind: "request", action: "brainstorm", reads: { study: "study" } },
+    },
+    {
+      id: "triage-questions",
+      when: "brainstorm.done",
+      reads: ["hasQuestions", "study", "ideas", "answers"],
+      requests: ["answer", "draft"],
+      intent: {
+        kind: "match",
+        branches: [
+          {
+            guard: expr.eq(expr.state("hasQuestions"), expr.lit(true)),
+            intent: { kind: "request", action: "answer", reads: { study: "study" } },
+          },
+          { intent: draft },
+        ],
+      },
+    },
+    {
+      id: "after-answer",
+      when: "answer.done",
+      reads: ["ideas", "answers"],
+      requests: ["draft"],
+      intent: draft,
+    },
     on({ when: "draft.done", stops: ["success"] }, () => stop("success")),
   ],
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { compile } from "./_compiler.ts";
-import { cap, on, program, type EvidencePort, type Source } from "./program.types.ts";
+import { cap, type EvidencePort, on, program, type Source } from "./program.types.ts";
 import { verifyReactions } from "./reactions.policy.ts";
 
 const opened = { id: "first", producer: "events", generation: 1, after: [], event: "opened" };

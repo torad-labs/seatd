@@ -13,6 +13,7 @@ import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.ser
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
+import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import type { Command } from "./program-router.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
@@ -168,6 +169,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
       ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), isRetired, settled: true });
     })
     .immediate();
+  releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);
   ctx.host.changed(run);
@@ -197,6 +199,7 @@ function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command):
         scope: command.keyed.scope,
         key: command.keyed.key,
         event: command.keyed.event,
+        ...(command.keyed.eventId !== undefined && { eventId: command.keyed.eventId }),
         payload: command.keyed.payload,
       },
       at: Date.now(),

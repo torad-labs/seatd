@@ -191,6 +191,7 @@ function buildGovernanceMethods(
           scope: request.scope,
           key: request.key,
           event: request.event,
+          ...(request.eventId !== undefined && { eventId: request.eventId }),
           payload: request.payload,
         },
         options,

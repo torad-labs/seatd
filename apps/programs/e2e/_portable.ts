@@ -167,7 +167,7 @@ async function execute(daemon: PlainDaemon, name: Example): Promise<Recordings> 
   return { subject: history.admission.input, cut: replay(history), receipts };
 }
 
-/** Compile the multi-role @seatd/gym campaign and write standalone ProgramPlan v2 + Batch JSON. */
+/** Compile the multi-role @seatd/gym campaign and write standalone ProgramPlan + Batch JSON. */
 async function compileCampaignBundle(
   home: string,
   options?: { readonly workspace?: "shared" | "isolated"; readonly concurrency?: number },
@@ -249,7 +249,7 @@ async function waitForBatchStarted(daemon: PlainDaemon): Promise<void> {
 
 type ReplayAnswer = { ok: true; reply: Cut } | { ok: false; message: string };
 
-/** Execute a compiled ProgramPlan v2 JSON on an isolated SEATD_ROOT with mid-flight recovery and replay. */
+/** Execute a compiled ProgramPlan JSON on an isolated SEATD_ROOT with mid-flight recovery and replay. */
 async function executeStrippedCampaign(
   daemon: PlainDaemon,
   bundle: StrippedBundle,

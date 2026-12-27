@@ -25,10 +25,11 @@ const verified: Port = port("Verified", {
 const missing: Port = port("Missing", { reason: "string" });
 const inspect: Effect = { input: input.schema, outcomes: { report: result.schema } };
 const production: Binding<{ inspect: Effect }> = cap.program("production", {
+  io: "jsonl",
   cmd: ["real-command"],
   actions: { inspect },
 });
-const fixture = cap.program("fixture", { cmd: ["isolated"], actions: { inspect } });
+const fixture = cap.program("fixture", { io: "jsonl", cmd: ["isolated"], actions: { inspect } });
 const examiner = cap.program("judge", {
   cmd: ["check"],
   actions: {

@@ -24,7 +24,11 @@ async function lookupExit(row: Lifetime, request: Request, ctx: Context): Promis
     return;
   }
   const live = row.capLives?.[cap.id];
-  if (live?.kind !== "terminal" || row.run !== request.run || !Bun.deepEquals(live.binding, request.binding)) {
+  if (
+    live?.kind !== "terminal" ||
+    row.run !== request.run ||
+    !Bun.deepEquals(live.binding, request.binding)
+  ) {
     throw new Error("Terminal finalizer binding changed");
   }
   const { seat, episode } = live;
@@ -48,16 +52,14 @@ async function lookupExit(row: Lifetime, request: Request, ctx: Context): Promis
   });
 }
 
-function terminatingChecker(
-  checker: Checker,
-  row: Lifetime,
-  ctx: Context,
-): Checker {
+function terminatingChecker(checker: Checker, row: Lifetime, ctx: Context): Checker {
   return {
     ...checker,
     async lookup(request, mode) {
-      if (ending.has(bareActionName(request.action)) &&
-          resolveCapabilityAction(row.plan.caps ?? [], request.action)?.capability.kind === "terminal") {
+      if (
+        ending.has(bareActionName(request.action)) &&
+        resolveCapabilityAction(row.plan.caps ?? [], request.action)?.capability.kind === "terminal"
+      ) {
         return await lookupExit(row, request, ctx);
       }
       return await checker.lookup(request, mode);
@@ -66,10 +68,7 @@ function terminatingChecker(
       const capability = resolveCapabilityAction(row.plan.caps ?? [], request.action)?.capability;
       // A terminating finalizer ends the live generation. Release its exact fence
       // after claim but before exit; retirement still owns the reset after proof.
-      if (
-        capability?.kind === "terminal" &&
-        ending.has(bareActionName(request.action))
-      ) {
+      if (capability?.kind === "terminal" && ending.has(bareActionName(request.action))) {
         const lease = row.leaseBindings?.[capability.id];
         if (lease !== undefined) {
           const status = await releaseExclusiveLease(ctx.root, lease, {

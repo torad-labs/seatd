@@ -102,19 +102,10 @@ test("simulation consumes only recorded options, and never invokes a policy", as
   );
 });
 
-test("a forbidden selection terminates simulation with no fabricated application", async () => {
-  const blocked = compileProgram(source, { ...objective, routes: [{ action: "check", forbid: true }] });
-  const history = await simulateProgram(blocked, {
-    subject: CYLINDER_SERIAL,
-    reports: [result],
-    selections: ["yes"],
-  });
-  expect(history.entries.at(-1)?.cut).toMatchObject({
-    phase: "closed",
-    disposition: "failure",
-    forbidden: "check",
-  });
-  expect(history.entries.filter(({ input }) => input.kind === "dispatch")).toHaveLength(1);
+test("a forbidden selection cannot be the sole source of proof", () => {
+  expect(() => compileProgram(source, { ...objective, routes: [{ action: "check", forbid: true }] })).toThrow(
+    "UNREACHABLE_PROOF",
+  );
 });
 
 test(

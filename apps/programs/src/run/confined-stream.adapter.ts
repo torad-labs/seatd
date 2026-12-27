@@ -2,34 +2,36 @@ import type { BrokerChannel } from "@seatd/host/confinement.port";
 
 const MAX_STREAM_CAPTURE_BYTES = 262_144;
 
-function readNextChunk(
+interface Capture {
+  readonly text: string;
+  readonly outputBytes: number;
+  readonly outputDigest: string;
+  readonly truncated: boolean;
+}
+
+async function capture(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  state: { output: string; totalBytes: number; readonly decoder: TextDecoder },
-  stopSignal: AbortSignal,
-): Promise<string> {
-  return reader.read().then(
-    (chunk): Promise<string> | string => {
-      if (chunk.done || chunk.value === undefined) {
-        return state.output + state.decoder.decode();
-      }
-      if (state.totalBytes < MAX_STREAM_CAPTURE_BYTES) {
-        const remaining = MAX_STREAM_CAPTURE_BYTES - state.totalBytes;
-        let slice = chunk.value;
-        if (chunk.value.byteLength > remaining) {
-          slice = chunk.value.subarray(0, remaining);
-        }
-        state.output += state.decoder.decode(slice, { stream: true });
-        state.totalBytes += slice.byteLength;
-      }
-      return readNextChunk(reader, state, stopSignal);
-    },
-    (error: unknown): string => {
-      if (stopSignal.aborted) {
-        return state.output + state.decoder.decode();
-      }
-      throw error;
-    },
-  );
+  signal: AbortSignal,
+): Promise<Capture> {
+  const hash = new Bun.CryptoHasher("sha256");
+  const decoder = new TextDecoder();
+  let text = "";
+  let outputBytes = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const remaining = MAX_STREAM_CAPTURE_BYTES - outputBytes;
+      if (remaining > 0) text += decoder.decode(chunk.value.subarray(0, remaining), { stream: true });
+      hash.update(chunk.value);
+      outputBytes += chunk.value.byteLength;
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+  const truncated = outputBytes > MAX_STREAM_CAPTURE_BYTES;
+  if (!truncated) text += decoder.decode();
+  return { text, outputBytes, outputDigest: hash.digest("hex"), truncated };
 }
 
 /**
@@ -40,9 +42,9 @@ function readNextChunk(
 async function readBoundedStream(
   stream: ReadableStream<Uint8Array>,
   stopSignal: AbortSignal,
-): Promise<string> {
+): Promise<Capture> {
   const reader = stream.getReader();
-  const state = { output: "", totalBytes: 0, decoder: new TextDecoder("utf-8") };
+
   const onStop = (): void => {
     void reader.cancel().catch((cancelError: unknown) => {
       if (!stopSignal.aborted) {
@@ -52,12 +54,10 @@ async function readBoundedStream(
   };
   if (stopSignal.aborted) {
     onStop();
-    reader.releaseLock();
-    return "";
   }
   stopSignal.addEventListener("abort", onStop, { once: true });
   try {
-    return await readNextChunk(reader, state, stopSignal);
+    return await capture(reader, stopSignal);
   } finally {
     stopSignal.removeEventListener("abort", onStop);
     reader.releaseLock();
@@ -81,4 +81,5 @@ function chunksOf(channel: BrokerChannel): AsyncIterable<Uint8Array> {
   };
 }
 
+export type { Capture };
 export { chunksOf, readBoundedStream };

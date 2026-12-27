@@ -76,7 +76,12 @@ function resumeBudget(admission: Admission, cut: Cut, started: number, entries: 
   const clusterActions: Record<string, number> = {};
   for (const entry of entries) {
     const prior = entry.cut;
-    if (prior.phase === "committed" && prior.finish === undefined && prior.cause === entry.seq && prior.request) {
+    if (
+      prior.phase === "committed" &&
+      prior.finish === undefined &&
+      prior.cause === entry.seq &&
+      prior.request
+    ) {
       for (const { name } of clustersForAction(admission.plan, prior.request.action, prior.rule)) {
         clusterActions[name] = actionsUsed(clusterActions, name) + 1;
       }

@@ -89,25 +89,35 @@ Annotations never replace a verdict or satisfy a mandatory check. For downstream
 
 ## Offer a bounded choice
 
-Unlike a subscription, a policy is part of the independent objective. Build a standalone Program v2 program using either binary `choose(field, { yes, no })` or multi-option `chooseMenu(port, { context, options, defaultOption? })`. For example, let a reducer copy `clear` from `sampled` into Boolean state initialized to `false`. Give the controller two verified requests:
+Unlike a subscription, a policy is part of the independent objective. In an attended program, import `on` and `choose` from `@seatd/program`. Suppose the `scanner` capability declares two actions with empty inputs: `sample` and `certify`. Initialize `clear` to `false` and have a reducer copy it from each `sampled` result. Add this controller to `rules`:
 
 ```ts
-on({ id: "next", when: "sampled" }, ({ choose, request }) =>
-  choose("clear", {
-    yes: request("certify", {}),
-    no: request("sample", {}),
+on(
+  {
+    id: "next",
+    when: "sampled",
+    reads: ["clear"],
+    chooses: ["review"],
+    requests: [scanner.actions.certify, scanner.actions.sample],
+  },
+  () => choose("review", {
+    context: ["clear"],
+    options: {
+      yes: scanner.actions.certify({}),
+      no: scanner.actions.sample({}),
+    },
   }),
 )
 ```
 
-Declare both effects with empty inputs in this example. The `sample` result supplies `clear`; `certify` must still produce the declared proof. Include this member in the objective:
+The supervisor sees `clear` and decides whether to certify or sample again. Selecting `yes` requests certification; it does not supply the required proof. Include this member in the objective:
 
 ```json
 {
   "policy": {
     "rule": "next",
     "role": "supervisor",
-    "checkpoint": "sampling-v2",
+    "checkpoint": "sampling",
     "visible": ["clear"],
     "limit": 1,
     "mode": "control"
@@ -115,7 +125,7 @@ Declare both effects with empty inputs in this example. The `sample` result supp
 }
 ```
 
-`rule` names the controller, not the event. For binary `choose`, both branches must request work, not stop; `chooseMenu` requires at least two named options. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.
+`rule` names the controller, not the event. Declare at least two named options and list each context key in `reads`. List at most 64 distinct initial state keys for context. The policy limit is 1–64 and is separate from the contract's request budget.
 
 Supported `policy.mode` values are `"rule"`, `"control"`, `"shadow"`, `"human"`, and `"model"`:
 
@@ -130,7 +140,7 @@ seatd --root "$ROOT" choose lot42 --role supervisor
 Copy the live menu identifiers into `choice.json` and add exactly one offered option, `yes` or `no`. If the menu revision is 4:
 
 ```json
-{"run":"lot42","decision":"next","revision":4,"checkpoint":"sampling-v2","option":"yes"}
+{"run":"lot42","decision":"next","revision":4,"checkpoint":"sampling","option":"yes"}
 ```
 
 ```sh
@@ -138,7 +148,7 @@ seatd --root "$ROOT" choose lot42 choice.json --role supervisor
 seatd --root "$ROOT" decisions lot42
 ```
 
-The host reads `decisions`. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses `recover lot42` to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.
+The host reads `decisions`. The selecting role gets an acknowledgement, not a dispatch. Managed endpoints continue automatically; for a local outbox the host uses `seatd --root "$ROOT" reconcile lot42` to obtain the pending request. Retry an identical selection after a lost reply. A conflicting answer cannot replace it. For a stale revision, fetch the current menu. Cancellation, expiry or an exhausted allowance closes the choice.
 
 Host routes (`forbid`, `redirect`, or `intercept`) can prohibit an action or reroute an intermediate request to a declared binding with identical inputs and outcomes. A prohibition wins. Redirects and intercepts cannot replace proof or settlement, form cycles or offer multiple destinations for one action. A selection cannot bypass these rules.
 

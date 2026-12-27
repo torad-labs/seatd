@@ -85,7 +85,9 @@ async function reconcileRequest(
   const owner = resolveCapabilityAction(plan.caps ?? [], request.action)?.capability;
   const client = owner?.kind === "service" && row.capLives?.[owner.id];
   const withdrawing =
-    (client && client.kind === "service" && (request.ticket === undefined || request.ticket.id === client.ticketId)) ||
+    (client &&
+      client.kind === "service" &&
+      (request.ticket === undefined || request.ticket.id === client.ticketId)) ||
     (row.ticket !== undefined && request.ticket?.id === row.ticket.id && plan.endpoint !== undefined);
   let mode: "recorded" | undefined;
   if (withdrawing) {

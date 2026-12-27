@@ -135,8 +135,18 @@ try {
   assert.equal(before.pending, "framing");
 
   writeFileSync(planSource, plan.replace('id: "inspect"', 'id: "inspect-plan"'));
-  const replay = await tool("replay", { case: "approved" });
-  assert.equal(replay.disposition, "success");
+  for (const [name, disposition] of Object.entries({
+    approved: "success",
+    rejected: "failure",
+    stale: "failure",
+    refused: "failure",
+    "resume-and-retry": "success",
+    "cancel-pause": "failure",
+    "terminal-failure": "failure",
+  })) {
+    const replay = await tool("replay", { case: name });
+    assert.equal(replay.disposition, disposition, name);
+  }
 
   async function rejectReaderChange(action: "apply" | "rollback") {
     const path = repo + "/scripts/research_workflow_facts.py";
@@ -195,7 +205,7 @@ try {
   assert.equal(after.status, ok ? "end" : "abort");
   assert.equal(after.disposition, ok ? "success" : "failure");
   assert.equal((await tool("start", { protocol_path })).status, after.status);
-  console.log("isolated cutover:", after.status, "one approved framing; unified ProgramPlan v2 verified");
+  console.log("isolated cutover:", after.status, "one approved framing; program plan verified");
 } finally {
   for (const child of children.reverse()) {
     if (child.exitCode === null) child.kill();

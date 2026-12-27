@@ -11,7 +11,9 @@ import {
 import type { CapabilityLive, LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
+import { clientKey } from "./service-client-key.policy.ts";
 import type { ServicePool } from "./service-pool.service.ts";
+import { availableProvider } from "./service-pool-provider.adapter.ts";
 import { openTerminalEndpoint, retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
 import { digest } from "./values.policy.ts";
 import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
@@ -42,13 +44,6 @@ async function withServiceGate<T>(serviceId: string, fn: () => Promise<T>): Prom
 
 function provider(client: ServiceCapability): ServiceCapability {
   return { ...client, id: client.serviceId ?? client.id };
-}
-
-function clientKey(row: Lifetime, client: ServiceCapability): string {
-  if (client.serviceId === undefined) {
-    return row.run;
-  }
-  return JSON.stringify([row.run, client.id]);
 }
 
 function serviceEndpointDigest(cap: ServiceCapability): string {
@@ -96,26 +91,25 @@ async function openServiceCap(
     throw new Error(`Shared service ${cap.id} requires a bound endpoint`);
   }
   const expectedDigest = serviceEndpointDigest(cap);
-  const registered = ctx.rows.readServiceEndpoint(cap.id);
-  if (registered?.endpointDigest !== undefined && registered.endpointDigest !== expectedDigest) {
-    throw new Error(`Shared service ${cap.id} has a different admission policy`);
-  }
-  const ticketLive = await ctx.servicePool.acquire(clientKey(row, client), cap, {
+  const gate = JSON.stringify([ctx.root, cap.id]);
+  const keyForClient = clientKey(row, client);
+  await withServiceGate(gate, () => availableProvider(ctx, cap, { deadline, digest: expectedDigest }));
+  const ticketLive = await ctx.servicePool.acquire(keyForClient, cap, {
     signal: ctx.signal,
     deadline,
   });
-  const saved = await withServiceGate(JSON.stringify([ctx.root, cap.id]), async () => {
+  const saved = await withServiceGate(gate, async () => {
     try {
       ctx.signal.throwIfAborted();
-      const existing = ctx.rows.readServiceEndpoint(cap.id);
-      if (existing !== undefined) {
-        if (existing.endpointDigest !== undefined && existing.endpointDigest !== expectedDigest) {
-          throw new Error(
-            `Shared service ${cap.id} is already bound to a different endpoint revision or argv`,
-          );
-        }
-        return existing;
+      const existing = await availableProvider(ctx, cap, {
+        deadline,
+        digest: expectedDigest,
+        acquiring: ticketLive.ticketId,
+      });
+      if (!ctx.servicePool.isTicketActive(cap.id, keyForClient, ticketLive.ticketId)) {
+        throw new Error("Provider generation changed during admission");
       }
+      if (existing) return existing;
       const key = crypto.randomUUID();
       const endpointLive = await openEndpoint(
         ctx.root,
@@ -125,7 +119,9 @@ async function openServiceCap(
       ctx.rows.saveServiceEndpoint(cap.id, key, endpointLive, expectedDigest);
       return { key, live: endpointLive, endpointDigest: expectedDigest };
     } catch (error) {
-      ctx.servicePool.release(cap.id, clientKey(row, client), cap.capacity);
+      if (ctx.servicePool.isTicketActive(cap.id, keyForClient, ticketLive.ticketId)) {
+        ctx.servicePool.release(cap.id, keyForClient, cap.capacity);
+      }
       throw error;
     }
   });
@@ -160,6 +156,9 @@ async function serviceCheckerFor(
   if (endpointLive === undefined || saved === undefined || cap.endpoint === undefined) {
     throw new Error(`Shared service ${cap.id} has no live bound endpoint`);
   }
+  if (saved.live.binding.launch !== capLive.binding.launch) {
+    throw new Error("Shared service ticket belongs to a retired provider");
+  }
   const inner = await endpointChecker(
     ctx.root,
     serviceEndpointSpecFor(cap, { run: row.run, key: saved.key, deadline }),
@@ -180,7 +179,11 @@ async function serviceCheckerFor(
       throw new Error(`Shared service ticket ${capLive.ticketId} is no longer active`);
     }
   };
-  const deliver = async (method: "send" | "lookup", request: Request): Promise<Receipt | undefined> => {
+  const deliver = async (
+    method: "send" | "lookup",
+    request: Request,
+    mode?: "recorded",
+  ): Promise<Receipt | undefined> => {
     verifyTicket();
     const ticket = {
       id: capLive.ticketId,
@@ -195,7 +198,7 @@ async function serviceCheckerFor(
       }
       routed = { ...routed, ticket, fingerprint: digest([request.fingerprint, JSON.stringify(ticket)]) };
     }
-    const receipt = await inner[method](routed);
+    const receipt = await (method === "lookup" ? inner.lookup(routed, mode) : inner.send(routed));
     verifyTicket();
     if (client.serviceId === undefined || !receipt) {
       return receipt;
@@ -208,7 +211,8 @@ async function serviceCheckerFor(
   return {
     current,
     send: (request: Request): Promise<Receipt | undefined> => deliver("send", request),
-    lookup: (request: Request): Promise<Receipt | undefined> => deliver("lookup", request),
+    lookup: (request: Request, mode?: "recorded"): Promise<Receipt | undefined> =>
+      deliver("lookup", request, mode),
   };
 }
 

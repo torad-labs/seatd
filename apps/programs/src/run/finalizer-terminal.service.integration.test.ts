@@ -34,35 +34,66 @@ function commit(store: WorkflowStore, input: Input): void {
 
 function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
   const term = cap.endpoint("term", {
-    kind: "terminal", mode: "exclusive",
+    kind: "terminal",
+    mode: "exclusive",
     endpoint: {
       template: { id: "term", cwd, workspace: "shared", argv: ["worker"], adapter: "terminal" },
-      actions: ["readScreen", action], catalog: { adapter: "terminal", revision: "1" }, cleanupMs: timeoutMs,
+      actions: ["readScreen", action],
+      catalog: { adapter: "terminal", revision: "1" },
+      cleanupMs: timeoutMs,
     },
   });
   const caps = [term];
-  const plan = compileProgram(program({
-    name: "report", initial: {}, reducers: [], caps,
-    rules: [
-      on({ id: "open", when: "program.started" }, ({ request, onExit }) =>
-        request("term.readScreen", {}, { onExit: [onExit(`term.${action}`, { cap: "term" })] })),
-      on({ id: "end", when: "terminal.ok" }, ({ stop }) => stop("success")),
-      on({ id: "fail", when: "terminal.failed" }, ({ stop }) => stop("failure")),
-    ],
-  }), { caps, action: "term.readScreen", timeoutMs,
-    contract: { scope: "read", limit: 1, proof: "terminal.ok",
-      effects: { "term.readScreen": { input: {}, outcomes: { "terminal.ok": {}, "terminal.failed": {} } } } },
-  });
+  const plan = compileProgram(
+    program({
+      name: "report",
+      initial: {},
+      reducers: [],
+      caps,
+      rules: [
+        on({ id: "open", when: "program.started" }, ({ request, onExit }) =>
+          request("term.readScreen", {}, { onExit: [onExit(`term.${action}`, { cap: "term" })] }),
+        ),
+        on({ id: "end", when: "terminal.ok" }, ({ stop }) => stop("success")),
+        on({ id: "fail", when: "terminal.failed" }, ({ stop }) => stop("failure")),
+      ],
+    }),
+    {
+      caps,
+      action: "term.readScreen",
+      timeoutMs,
+      contract: {
+        scope: "read",
+        limit: 1,
+        proof: "terminal.ok",
+        effects: { "term.readScreen": { input: {}, outcomes: { "terminal.ok": {}, "terminal.failed": {} } } },
+      },
+    },
+  );
   const journal = reactions(store);
-  journal.admit({ run, plan, objective: plan.objective, principal: "host", binding, launchKey: binding.launch,
-    input: "report", version: 1 }, 0);
+  journal.admit(
+    {
+      run,
+      plan,
+      objective: plan.objective,
+      principal: "host",
+      binding,
+      launchKey: binding.launch,
+      input: "report",
+      version: 1,
+    },
+    0,
+  );
   commit(store, { kind: "reduce" });
   commit(store, { kind: "dispatch", binding });
   const { request } = journal.read(run).cut;
   if (!request) {
     throw new Error("Missing screen request");
   }
-  commit(store, { kind: "receipt", receipt: { request, application: "read", outcome: "terminal.ok", fields: {} } });
+  commit(store, {
+    kind: "receipt",
+    receipt: { request, application: "read", outcome: "terminal.ok", fields: {} },
+  });
   commit(store, { kind: "reduce" });
   const top = journal.read(run).cut.finalizers?.[0];
   if (!top) {
@@ -70,9 +101,21 @@ function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
   }
   commit(store, { kind: "claimFinalizer", id: top.id, binding });
   const live: TerminalLive = { binding, episode, seat, cwd, kind: "terminal" };
-  const lease = { environmentId: crypto.randomUUID(), leaseId: crypto.randomUUID(), generation: episode, fence: 1 } as const;
-  const row: Lifetime = { run, plan, key: binding.launch, subject: "report", started: 0,
-    capLives: { term: live }, leaseBindings: { term: lease } };
+  const lease = {
+    environmentId: crypto.randomUUID(),
+    leaseId: crypto.randomUUID(),
+    generation: episode,
+    fence: 1,
+  } as const;
+  const row: Lifetime = {
+    run,
+    plan,
+    key: binding.launch,
+    subject: "report",
+    started: 0,
+    capLives: { term: live },
+    leaseBindings: { term: lease },
+  };
   new Endpoints(store).save(row);
   return row;
 }
@@ -93,8 +136,14 @@ for (const verb of ["close", "stop", "kill"]) {
     if (!(row && lease && live?.kind === "terminal" && term?.kind === "terminal")) {
       throw new Error("Lost terminal identity");
     }
-    const inventory = { ...lease, state: "quarantined", endReason: "released", expiresAtMs: Date.now() + timeoutMs,
-      runId: deterministicUuidV4(["run", run]), episodeId: deterministicUuidV4(["episode", run, "term"]) };
+    const inventory = {
+      ...lease,
+      state: "quarantined",
+      endReason: "released",
+      expiresAtMs: Date.now() + timeoutMs,
+      runId: deterministicUuidV4(["run", run]),
+      episodeId: deterministicUuidV4(["episode", run, "term"]),
+    };
     const producerEpoch = crypto.randomUUID();
     let answer = "seat_2";
     let reason = "killed";
@@ -113,11 +162,27 @@ for (const verb of ["close", "stop", "kill"]) {
     const { cut } = journal.read(run);
     expect(cut.disposition).toBe("settling");
     const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
-    const restored = await recoverLeases(row, { root: root.path, limit, terminalReads: terminalRecovery(row, cut) });
+    const restored = await recoverLeases(row, {
+      root: root.path,
+      limit,
+      terminalReads: terminalRecovery(row, cut),
+    });
     expect(restored.leaseBindings?.term).toEqual(lease);
-    const checker = terminatingChecker(terminalChecker(root.path, {
-      run, capId: "term", key: row.key, endpoint: term.endpoint, deadline: limit.deadline,
-    }, { live, signal: limit.signal }), restored, { root: root.path, ...limit });
+    const checker = terminatingChecker(
+      terminalChecker(
+        root.path,
+        {
+          run,
+          capId: "term",
+          key: row.key,
+          endpoint: term.endpoint,
+          deadline: limit.deadline,
+        },
+        { live, signal: limit.signal },
+      ),
+      restored,
+      { root: root.path, ...limit },
+    );
     const opts = { journal, run, checker, bindingFor: () => binding };
     await expect(drainFinalizerStack(opts)).rejects.toThrow("outcome: none");
     expect(journal.read(run).cut).toEqual(cut);
@@ -129,7 +194,10 @@ for (const verb of ["close", "stop", "kill"]) {
     await drainFinalizerStack(opts);
     expect(exitedTerminals(restored, journal.read(run).cut).has("term")).toBe(true);
     commit(db, { kind: "settleCleanup", result: "proven" });
-    expect(replay(journal.history(run))).toMatchObject({ disposition: "success", cleanup: "proven",
-      finalizers: [{ status: "drained", receipt: { fields: { seat, episode, state: "exited" } } }] });
+    expect(replay(journal.history(run))).toMatchObject({
+      disposition: "success",
+      cleanup: "proven",
+      finalizers: [{ status: "drained", receipt: { fields: { seat, episode, state: "exited" } } }],
+    });
   });
 }
