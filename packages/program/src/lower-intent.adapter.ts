@@ -114,7 +114,7 @@ function request({ node, env, arg, second, callee }: Call): string {
     }
   }
   const body = requestFields(arg, env, callee);
-  return `{kind:'request',action:${callee}.key,...(${callee}.caller===true && {caller:true}),...(${callee}.owner!==undefined && {cap:${callee}.owner}),reads:{},${body}${suffix}}`;
+  return `{kind:'request',action:${callee}.key,...(${callee}.isCallerAction===true && {caller:true}),...(${callee}.owner!==undefined && {cap:${callee}.owner}),reads:{},${body}${suffix}}`;
 }
 function dispositionFor(label: string, call: Call): string {
   if (["success", "failure", "graduated", "exhausted"].includes(label)) {

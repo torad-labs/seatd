@@ -77,9 +77,9 @@ function programAction<const S extends Shape>(key: string, input: S): ProgramAct
 function callerAction<const S extends Shape>(
   key: string,
   input: S,
-): ProgramAction<S> & { readonly caller: true } {
+): ProgramAction<S> & { readonly isCallerAction: true } {
   return Object.assign(programAction(key, input), {
-    caller: true as const,
+    isCallerAction: true as const,
     from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
       return { kind: "request", action: key, caller: true, reads };
     },

@@ -140,7 +140,7 @@ for (const label of ["JSONL", "custom adapter"]) {
       ]);
       const next = await session.restart();
       await next.host.programs.keyed(turn(id, "current"));
-      expect(await next.host.replayProgram({ id })).toEqual(cut);
+      expect(await next.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(cut)));
       for (const head of ["old", "current", "sibling"]) {
         expect(await applications(home, head)).toHaveLength(1);
       }

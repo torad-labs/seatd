@@ -117,7 +117,7 @@ test(
     expect(after.cut).toMatchObject({ disposition: "success", cleanup: "proven" });
     await programs.answer({ id, receipt: approved });
     expect((await snapshot(reopened, id)).history).toEqual(after.history);
-    expect(await reopened.host.replayProgram({ id })).toEqual(after.cut);
+    expect(await reopened.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(after.cut)));
     expect(await applications(home, "measure")).toHaveLength(1);
     expect(await applications(home, "review")).toHaveLength(0);
     expect(await applications(home, "approve")).toHaveLength(0);
