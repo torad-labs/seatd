@@ -35,19 +35,20 @@ async function invoke(place: { root: string; home: string }, ...args: string[]):
 
 function dispatch(home: string): string {
   return `
-import {cap,on,port,program,stop} from "@seatd/program";
+import {cap,on,port,program,reduce,stop} from "@seatd/program";
 const upper = cap.program("upper",{
   cmd:["tr","a-z","A-Z"],cwd:${JSON.stringify(home)},
-  actions:{convert:{input:{text:"string"},outcomes:{Converted:{stdout:"string"},Failed:{}}}}
+  actions:{convert:{input:{text:"string"},stdio:{stdin:{field:"text"}},outcomes:{Converted:{stdout:"string"},Failed:{}}}}
 });
 const filter = cap.program("filter",{
-  cmd:["grep","HELLO"],cwd:${JSON.stringify(home)},
-  actions:{match:{input:{text:"string"},outcomes:{Matched:{exitCode:"number"},Missed:{}}}}
+  cmd:["grep","-Fx","--"],cwd:${JSON.stringify(home)},
+  actions:{match:{input:{text:"string",pattern:"string"},stdio:{stdin:{field:"text"},argv:["pattern"]},outcomes:{Matched:{exitCode:"number"},Missed:{}}}}
 });
 const Converted = port<{stdout:string}>("Converted",{stdout:"string"});
-export default program({name:"dispatch",caps:[upper,filter],rules:[
+export default program({name:"dispatch",initial:{converted:""},caps:[upper,filter],rules:[
+  reduce(Converted,(_,data)=>({converted:data.stdout})),
   on({when:"program.started",requests:[upper.actions.convert]},data=>upper.actions.convert({text:data.subject})),
-  on({when:Converted,requests:[filter.actions.match]},data=>filter.actions.match({text:data.stdout})),
+  on({when:Converted,requests:[filter.actions.match]},data=>filter.actions.match({text:data.stdout,pattern:"HELLO"})),
   on({when:"Matched",stops:["success"]},()=>stop("success")),
   on({when:"Failed",stops:["failure"]},()=>stop("failure")),
   on({when:"Missed",stops:["failure"]},()=>stop("failure")),
@@ -64,7 +65,7 @@ test(
       await Bun.write(source, dispatch(place.home));
       await invoke(place, "run", source, "hello", "--id", "match");
       const before = await daemon.host.programs.show({ id: "match" });
-      expect(before).toMatchObject({ cut: { phase: "closed", disposition: "success" } });
+      expect(before).toMatchObject({ cut: { phase: "closed", disposition: "success", values: { converted: "HELLO" } } });
       await invoke(place, "run", source, "bye", "--id", "miss");
       expect(await daemon.host.programs.show({ id: "miss" })).toMatchObject({
         cut: { phase: "closed", disposition: "failure" },

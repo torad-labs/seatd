@@ -5,11 +5,12 @@ seat, assignment, generation and journal. Action IDs are generated from the run
 and operation; the driver never accepts a replacement ID from action arguments.
 
 - **stdio** (default): each action runs the declared argv in the managed
-  workspace. The child reads one JSON object of action arguments and a newline,
-  followed by EOF. Exit zero selects the action's success outcome; any other
-  exit selects failure. For example, an action with argument `text` can send
-  `{"text":"hello"}` to `tr a-z A-Z`, then pass its `stdout` field to a second
-  binding running `grep HELLO`. No shell expansion or adapter script is involved.
+  workspace. By default the child reads one JSON object of action arguments
+  and a newline, followed by EOF. Exit zero selects the action's success
+  outcome; any other exit selects failure. For a text filter, set the action's
+  `stdio: { stdin: { field: "text" } }`. This sends just the UTF-8 bytes of
+  `text`, without quoting, trimming or appending a newline. Pass the resulting
+  `stdout` to the next action. No adapter script is involved.
   A JSON object on stdout contributes result fields. The driver's own fields
   take precedence: `stdout` (UTF-8, including newlines), `pid`, `exitCode`,
   `outputBytes`, and `outputDigest` (SHA-256 hex over the original bytes).
@@ -39,3 +40,35 @@ revision is not proof that the requested snapshot was used.
 Use an explicit executable adapter and pinned catalog only for a protocol
 that needs its own translation. Raw process output and a successful write
 are not independent proof of a domain result.
+
+## Map an action to a command
+
+For a command declared as `cmd: ["grep", "-Fx", "--"]`, this action passes
+the pattern as one argument, even if it contains spaces, and sends only
+the document on stdin:
+
+```ts
+find: {
+  input: { pattern: "string", document: "string", locale: "string" },
+  stdio: {
+    argv: ["pattern"],
+    env: { LC_ALL: "locale" },
+    stdin: { field: "document" },
+  },
+  outcomes: { Matched: { stdout: "string" }, Missing: { exitCode: "number" } },
+}
+```
+
+Each argv entry names one declared string input to append after the fixed
+command words. Each env key is a fixed variable name and its value names
+a string input. The child receives literal values, never shell source.
+Use the command's own end-of-options marker where needed. The executable,
+variable names and mapping cannot be chosen by a request. Null bytes cannot
+be passed in argv or env. The host rejects reserved names and denied
+environment variables. The same mappings work in an isolated OS sandbox
+without inheriting the host environment.
+
+With `stdin: "none"` the child receives immediate EOF. With `stdin: "json"`
+or no stdin mapping, the entire argument object is sent, including fields
+also mapped to argv or env. Arguments and resulting evidence may be
+recorded; do not pass credentials through action fields.

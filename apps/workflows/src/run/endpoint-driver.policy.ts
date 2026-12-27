@@ -8,7 +8,7 @@ function managedTemplate(endpoint: Endpoint, template: Endpoint["template"]): Ma
   const { id, cwd, workspace, argv, io } = template;
   let { adapter } = template;
   if ((io === "stdio" || io === "jsonl") && adapter === io) {
-    adapter = JSON.stringify({ kind: `program-${io}`, actions: endpoint.actions });
+    adapter = JSON.stringify({ kind: `program-${io}`, actions: endpoint.actions, stdio: endpoint.stdio });
   }
   return { id, cwd, workspace, argv, adapter };
 }

@@ -1,5 +1,6 @@
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { programInput } from "@seatd/protocol/program-stdio";
 import { framed, Lines, recordOf } from "./pipe-lines.policy.ts";
 
 const CLIENT = "PROGRAM_CLIENT";
@@ -23,16 +24,18 @@ async function runStdio(argv: readonly string[]): Promise<number> {
       throw new Error("Invalid stdio operation");
     }
     const { id, client } = input;
+    const mapped = programInput(input.mapping ?? {}, input.arguments, []);
     const child = Bun.spawn({
-      cmd: [...argv],
-      stdin: new Blob([framed(input.arguments)]),
-      ...(isObject(client) && {
-        env: {
-          ...process.env,
+      cmd: [...argv, ...mapped.argv],
+      stdin: new Blob([mapped.stdin]),
+      env: {
+        ...process.env,
+        ...mapped.env,
+        ...(isObject(client) && {
           [CLIENT]: String(client.namespace),
           [SNAPSHOT]: String(client.snapshot),
-        },
-      }),
+        }),
+      },
       stdout: "pipe",
       stderr: "inherit",
     });

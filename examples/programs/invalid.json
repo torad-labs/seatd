@@ -1,7 +1,7 @@
 {
   "subject": "ab-12",
   "reports": [
-    { "application": "print-2", "outcome": "label.prepared", "fields": { "LABEL": "AB-12" } },
+    { "application": "print-2", "outcome": "label.prepared", "fields": { "stdout": "AB-12" } },
     { "application": "scan-2", "outcome": "label.invalid", "fields": {} }
   ]
 }

@@ -1,10 +1,13 @@
+import type { Endpoint, Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import type { Endpoint, Fields } from "@seatd/workflow/reactions";
+import { programInput } from "@seatd/protocol/program-stdio";
+import { envDenylistOf } from "@seatd/protocol/seatd-environment";
 import { canonicalWorkspacePath, hostHomeDir } from "../adapters/host-files/confined-path.adapter.ts";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { startConfinedOs } from "./confined-os.adapter.ts";
 import { declaredReceipt } from "./endpoint-driver.policy.ts";
+import { bareActionName } from "./endpoint-evidence.policy.ts";
 import type { IsolateLive } from "./lifetime.types.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { Binding, Receipt, Request } from "./reactions.types.ts";
@@ -143,6 +146,28 @@ function resolveLaunchWorkspace(
   return { workspace: isolatedWorkspace };
 }
 
+function invocation(endpoint: Endpoint, request: Request): {
+  readonly argv: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+  readonly stdin?: string;
+} {
+  const { argv, io } = endpoint.template;
+  if (io !== "stdio") {
+    return { argv };
+  }
+  const deny = envDenylistOf(Bun.env);
+  if (!deny.ok) {
+    throw new Error(deny.error);
+  }
+  const body: JsonValue = JSON.parse(request.payload);
+  if (!isJsonObjectValue(body)) {
+    throw new Error("Expected structured action input");
+  }
+  const mapping = endpoint.stdio?.[bareActionName(request.action)];
+  const input = programInput(mapping ?? {}, body.arguments ?? {}, deny.value);
+  return { ...input, argv: [...argv, ...input.argv] };
+}
+
 async function runIsolatedRequest(
   options: IsolateCheckerOptions,
   receipts: Map<string, Receipt>,
@@ -163,6 +188,7 @@ async function runIsolatedRequest(
   if (signal.aborted || isEpochRevoked(live.launchKey, live.epoch)) {
     return undefined;
   }
+  const command = invocation(endpoint, request);
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
   trackGrantKey(live.launchKey, live.epoch, grantKey);
   const hostHome = hostHomeDir();
@@ -178,10 +204,7 @@ async function runIsolatedRequest(
       deadlineMs: deadline,
     },
     launch: {
-      argv: endpoint.template.argv,
-      ...(endpoint.template.io === "stdio" && {
-        stdin: `${JSON.stringify(JSON.parse(request.payload).arguments ?? {})}\n`,
-      }),
+      ...command,
       ...launchDir,
       deniedPaths: deniedPathsFor(root, endpoint),
       homeDir: hostHome,

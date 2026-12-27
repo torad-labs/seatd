@@ -1,23 +1,22 @@
 import { cap, cluster, on, port, reduce, stop } from "@seatd/program";
 
-// tr uppercases the entire JSON line, including the field name.
-const prepared = port<{ LABEL: string }>("label.prepared", { LABEL: "string" });
+const prepared = port<{ stdout: string }>("label.prepared", { stdout: "string" });
 const printer = cap.program("printer", {
   cmd: ["tr", "a-z", "A-Z"],
-  io: "stdio",
   actions: {
     normalize: {
       input: { label: "string" },
+      stdio: { stdin: { field: "label" } },
       outcomes: { "label.prepared": prepared.schema, "printer.failed": {} },
     },
   },
 });
 const scanner = cap.program("scanner", {
-  cmd: ["grep", "-Ex", '^\\{"LABEL":"[A-Z]{2}-[0-9]{3}"\\}$'],
-  io: "stdio",
+  cmd: ["grep", "-Ex", "[A-Z]{2}-[0-9]{3}"],
   actions: {
     validate: {
-      input: { LABEL: "string" },
+      input: { stdout: "string" },
+      stdio: { stdin: { field: "stdout" } },
       outcomes: { "label.valid": {}, "label.invalid": {} },
     },
   },
@@ -33,9 +32,9 @@ export default cluster("dispatch", {
     on({ when: "program.started", requests: [printer.actions.normalize] }, start =>
       printer.actions.normalize({ label: start.subject }),
     ),
-    reduce(prepared, (_, label) => ({ cleaned: label.LABEL })),
+    reduce(prepared, (_, label) => ({ cleaned: label.stdout })),
     on({ when: prepared, requests: [scanner.actions.validate] }, label =>
-      scanner.actions.validate({ LABEL: label.LABEL }),
+      scanner.actions.validate({ stdout: label.stdout }),
     ),
     on({ when: "printer.failed", stops: ["failure"] }, () => stop("failure")),
     on({ when: "label.valid", stops: ["success"] }, () => stop("success")),
