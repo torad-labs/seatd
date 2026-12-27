@@ -149,6 +149,24 @@ function replaceKeyedScope(
   );
 }
 
+function duplicateTurn(before: Cut, input: Extract<Input, { kind: "keyed" }>, prior?: Entry): boolean {
+  const state = before.keyedScopes?.[input.scope];
+  if (state?.activeKey !== input.key) {
+    // The first stale arrival is diagnostic, not a new turn.
+    return before.archivedReplies?.some((entry) =>
+      entry.scope === input.scope && entry.key === input.key &&
+      entry.event === input.event && Bun.deepEquals(entry.payload, input.payload)
+    ) === true;
+  }
+  if (prior?.input.kind !== "keyed") {
+    return false;
+  }
+  if (!Bun.deepEquals(prior.input.payload, input.payload)) {
+    throw new Error("Conflicting keyed event payload");
+  }
+  return true;
+}
+
 function handleKeyed(
   admission: Admission,
   before: Cut,
@@ -279,4 +297,4 @@ function expireChoice(admission: Admission, before: Cut, seq: number): Cut {
   };
 }
 
-export { expireAwakeable, expireChoice, handleKeyed, resolveAwakeable, waiting };
+export { duplicateTurn, expireAwakeable, expireChoice, handleKeyed, resolveAwakeable, waiting };

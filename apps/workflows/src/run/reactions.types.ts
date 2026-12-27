@@ -169,6 +169,9 @@ interface Proof {
 }
 
 interface Cut {
+  readonly clusterStartedAt?: number;
+  readonly clusterActions?: Readonly<Record<string, number>>;
+  readonly runDeadline?: number;
   readonly cleanup?: "pending" | "proven" | "failed";
   readonly pendingDisposition?: "success" | "graduated";
   readonly returned?: Fields[string];

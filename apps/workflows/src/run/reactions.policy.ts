@@ -2,6 +2,7 @@ import { routeAction } from "@seatd/program/authority";
 import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { resolveChoice } from "./choice.policy.ts";
+import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
@@ -206,7 +207,7 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
   }
   const current = resumeWindow(admission, before, step);
   const next = idleWindow(
-    localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
+    budgeted(admission, localStep(admission, current, { step, apply: () => transition(admission, current, step) }), step),
   );
   if (
     !admission.isLegacyReduction &&
@@ -238,6 +239,7 @@ function transition(admission: Admission, before: Cut, step: StepOptions): Cut {
 
 interface History {
   readonly legacyThrough?: number;
+  readonly clusterThrough?: number;
   readonly admission: Admission;
   readonly started: number;
   readonly entries: readonly Entry[];
@@ -255,7 +257,14 @@ function verifyLateReceipt(admission: Admission, prior: Entry | undefined, recei
 function replay(history: History): Cut {
   const { admission, started, entries } = history;
   let cut = initial(admission, started);
+  if (history.clusterThrough !== undefined) {
+    const { clusterStartedAt: _started, ...original } = cut;
+    cut = original;
+  }
   for (const [index, entry] of entries.entries()) {
+    if (index === history.clusterThrough) {
+      cut = resumeBudget(admission, cut, started, entries.slice(0, index));
+    }
     if (entry.input.kind === "lateReceipt") {
       const prior = entries[entry.input.dispatch - 1];
       if (entry.input.dispatch >= entry.seq) {

@@ -6,6 +6,7 @@ import {
   readProcessEventsReply,
   type ToldProcess,
 } from "@seatd/protocol/process-events";
+import { readWaitForResult } from "@seatd/protocol/verb-channels";
 import type { StreamCapability } from "@seatd/workflow/capabilities";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
@@ -168,6 +169,37 @@ async function pollProcessEvents(root: string, options: ObserveStreamOptions): P
   return { observations, ...(cursorUpdate !== undefined && { cursorUpdate }) };
 }
 
+// Channel notifications are not seat events. Consume only the named channels,
+// leaving unrelated signals queued for their own readers.
+async function pollChannels(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
+  const { run, capability, store, limit, maxEvents = DEFAULT_MAX_EVENTS } = options;
+  const { id: capId, source } = capability;
+  let cursor = store.readStreamCursor(run, capId)?.cursor ?? 0;
+  const observations: StreamObservation[] = [];
+  await withDaemon(root, async (client) => {
+    for (const channel of capability.events) {
+      checkTime(limit);
+      const reply = await client.call("waitFor", { args: { channel, timeoutMs: 0 }, read: readWaitForResult });
+      if (!reply.ok) {
+        observations.push(makeGap(capability, cursor, cursor, "Channel unavailable: " + reply.error.kind));
+        break;
+      }
+      if (reply.value.isSignaled && reply.value.channel === channel) {
+        cursor += 1;
+        observations.push({ kind: "event", capId, source, cursor, eventKind: channel, payload: { channel } });
+      }
+      if (observations.length >= maxEvents) {
+        break;
+      }
+    }
+  }, limit);
+  const cursorUpdate = { run, capId, source, cursor };
+  if (options.shouldAutoSaveCursor !== false) {
+    store.saveStreamCursor(cursorUpdate);
+  }
+  return { observations, cursorUpdate };
+}
+
 async function collectDaemonEvents(options: {
   readonly iterator: AsyncGenerator<ClientEvent, void, void>;
   readonly capability: StreamCapability;
@@ -254,7 +286,7 @@ async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Pr
 }
 
 /**
- * Polls an authenticated daemon stream (`subscribeEvents`, `process-events`, `channels`, or `task-signals`)
+ * Polls an authenticated daemon stream (`subscribeEvents`, `process-events` or `channels`)
  * returning observations and cursor update so callers can commit both atomically.
  */
 async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
@@ -262,11 +294,19 @@ async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions
   if (options.capability.source === "process-events") {
     return await pollProcessEvents(root, options);
   }
-  return await pollDaemonEvents(root, options);
+  const { capability, run, store } = options;
+  if (capability.source === "daemon-events" || capability.source === "subscribeEvents") {
+    return await pollDaemonEvents(root, options);
+  }
+  if (capability.source === "channels") {
+    return await pollChannels(root, options);
+  }
+  const cursor = store.readStreamCursor(run, capability.id)?.cursor ?? 0;
+  return { observations: [makeGap(capability, cursor, cursor, "Missing stream binding: " + capability.source)] };
 }
 
 /**
- * Polls an authenticated daemon stream (`subscribeEvents`, `process-events`, `channels`, or `task-signals`)
+ * Polls an authenticated daemon stream (`subscribeEvents`, `process-events` or `channels`)
  * with durable cursor persistence and explicit gap reporting on reconnect or stream reset.
  */
 async function observeDaemonStream(

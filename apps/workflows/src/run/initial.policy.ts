@@ -42,6 +42,7 @@ function initial(admission: Admission, at: number): Cut {
   const keyedScopes = initialScopes(plan);
   const base: Cut = {
     ...(objective.mode !== undefined && { mode: objective.mode }),
+    ...(plan.clusters?.length && { clusterStartedAt: at }),
     phase: "pending",
     event: "program.started",
     cause: 0,

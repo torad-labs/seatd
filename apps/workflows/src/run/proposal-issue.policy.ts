@@ -1,4 +1,4 @@
-import { governed, routeAction } from "@seatd/workflow/authority";
+import { governed, refusalFor, routeAction } from "@seatd/program/authority";
 import { uncertifiedMonitors } from "@seatd/workflow/monitor";
 import type { Duty, Fields } from "@seatd/workflow/reactions";
 import { choose } from "@seatd/workflow/requirements";
@@ -68,6 +68,21 @@ function bodyOf(before: Cut, options: IssueOptions, input: string): string {
 function forbiddenRequest(admission: Admission, before: Cut, options: IssueOptions): Cut {
   const { id, action: proposed } = options;
   const { request: _prior, ...base } = before;
+  const refusal = refusalFor(admission.plan.objective, proposed);
+  if (refusal) {
+    const { receipt: _receipt, finish: _finish, ...next } = base;
+    return {
+      ...next,
+      ...(next.finalizers && { finalizers: next.finalizers.filter((entry) => entry.seq !== options.seq) }),
+      phase: "answered",
+      event: refusal.event,
+      eventPayload: refusal.payload,
+      rule: id,
+      cause: options.seq,
+      remaining: before.remaining - 1,
+      forbidden: proposed,
+    };
+  }
   const finalizers = drainFinalizers(base.finalizers);
   const awakeables = cancelAllAwakeables(base.awakeables);
   return {
