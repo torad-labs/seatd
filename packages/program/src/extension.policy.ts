@@ -134,6 +134,9 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
   const pinned = checker(goal);
   const actions = new Set(Object.keys(goal.contract?.effects ?? {}));
   actions.add(goal.action);
+  for (const nested of goal.extension?.ports ?? []) {
+    if (!goal.requires?.some((wait) => wait.id === nested.id)) actions.delete(nested.id);
+  }
   const endpoint = endpointFor(goal, actions);
   const caps = capsFor(goal, actions);
   validateClusters(goal.clusters, caps);
@@ -206,18 +209,23 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     throw new Error("Expected finite attachment budgets");
   }
   const waits = parent.requires ?? [];
-  if (!(Array.isArray(ports) && ports.length > 0) || ports.length !== waits.length) {
+  if (!(Array.isArray(ports) && ports.length > 0) || ports.length < waits.length) {
     throw new Error("Every attachment requires a matching evidence port");
   }
   const byId = new Map<string, ExtensionPort>();
   for (const port of ports) {
+    if (byId.has(port.id)) throw new Error(port.id + ": duplicate extension port");
     byId.set(port.id, port);
   }
-  const pinned = waits.map(({ id, producer, generation }): ExtensionPort => {
-    const original = byId.get(id);
-    if (!original || producer !== id || generation !== 1) {
-      throw new Error(`${id}: missing or mismatched attachment producer`);
-    }
+  for (const { id, producer, generation } of waits) {
+    if (!byId.has(id) || producer !== id || generation !== 1)
+      throw new Error(id + ": missing or mismatched attachment producer");
+  }
+  const pinned = ports.map((original): ExtensionPort => {
+    const isWait = waits.some((wait) => wait.id === original.id);
+    const effect = parent.contract?.effects[original.id];
+    if (!isWait && (!effect || Object.keys(effect.outcomes).length !== 2))
+      throw new Error(original.id + ": expected attachment success and refusal outcomes");
     const port = grant(original, inherited);
     requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
     if (

@@ -97,7 +97,27 @@ function checkRequestReads(
   checkBindingMap(undefined, exit.payload, { state, when, label: "request" });
   record(exit.reads);
   const suppliedKeys = new Set([...Object.keys(exit.reads), ...Object.keys(exit.payload ?? {})]);
-  if (suppliedKeys.size !== Object.keys(effect.input).length) {
+  if (exit.reply) {
+    const { field, accepted, wake } = exit.reply;
+    name(field);
+    const outcomes = Object.keys(effect.outcomes);
+    if (
+      suppliedKeys.has(field) ||
+      effect.input[field] !== "string" ||
+      !outcomes.includes(accepted) ||
+      wake.kind !== "awakeable" ||
+      wake.onExit !== undefined ||
+      wake.onExpire.kind === "awakeable" ||
+      (wake.onExpire.kind === "request" && wake.onExpire.reply)
+    )
+      throw new Error(when + ": invalid reply correlation");
+    suppliedKeys.add(field);
+    checkReads(wake, state, options);
+  }
+  if (
+    suppliedKeys.size !== Object.keys(effect.input).length ||
+    [...suppliedKeys].some((key) => !Object.hasOwn(effect.input, key))
+  ) {
     throw new Error("Incomplete effect input");
   }
   for (const [field, key] of Object.entries(exit.reads)) {
@@ -265,7 +285,10 @@ function destinations(exits: readonly Exit[], spec: Contract): string[] {
     if (!effect) {
       throw new Error(`Unknown action ${exit.action}`);
     }
-    return Object.keys(effect.outcomes);
+    const outcomes = Object.keys(effect.outcomes);
+    if (!exit.reply) return outcomes;
+    const { accepted, wake } = exit.reply;
+    return [...outcomes.filter((event) => event !== accepted), ...destinations([wake], spec)];
   });
 }
 

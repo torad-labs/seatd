@@ -5,6 +5,7 @@ import { controlFields } from "./control-fields.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
 import { checkMode, deriveObjective as objectiveFor } from "./objective.policy.ts";
+import { possibleFromIntent } from "./program-checks.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
@@ -70,7 +71,8 @@ function checkStartIntent(start: Controller["intent"] | undefined, action: strin
     (start.kind === "request" && start.action === action) ||
     start.kind === "emit" ||
     start.kind === "match" ||
-    start.kind === "awakeable";
+    start.kind === "awakeable" ||
+    (start.kind === "attach" && start.port === action);
   if (!isAllowed) {
     throw new Error("Unexpected initial action");
   }
@@ -106,8 +108,32 @@ function buildPlanExtras(
 function deriveObjective(source: Source): CheckObjective {
   return objectiveFor(source);
 }
+function checkAttachmentPorts(source: Source, objective: CheckObjective): void {
+  const ports = new Set(objective.extension?.ports.map((port) => port.id));
+  for (const wait of objective.requires ?? []) ports.delete(wait.id);
+  const used = new Set<string>();
+  for (const rule of source.rules) {
+    const reducer = source.reducers.find((item) => item.when === rule.when);
+    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
+      if (exit.kind !== "attach") continue;
+      if (!ports.has(exit.port) || !rule.attaches?.includes(exit.port))
+        throw new Error(rule.id + ": undeclared attachment port " + exit.port);
+      const input = objective.contract?.effects[exit.port]?.input;
+      const keys = new Set([...Object.keys(exit.reads ?? {}), ...Object.keys(exit.payload ?? {})]);
+      if (
+        !input ||
+        keys.size !== Object.keys(input).length ||
+        Object.keys(input).some((key) => !keys.has(key))
+      )
+        throw new Error(rule.id + ": incompatible attachment payload");
+      used.add(exit.port);
+    }
+  }
+  for (const port of ports) if (!used.has(port)) throw new Error(port + ": missing attachment producer");
+}
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   checkMode(source, objective);
+  checkAttachmentPorts(source, objective);
   const { contract, action, timeoutMs } = objective;
   if (
     !(contract && named(action) && Number.isSafeInteger(timeoutMs)) ||

@@ -65,3 +65,46 @@ declared as `resources: [{ id: "checkout", capacity: 1, held: true }]`. A child
 declares the same resource without `held` if it needs to acquire it. A closed
 join reports the resource path. Release it before attachment or give the child
 an independent workspace.
+
+## Collections, helpers and return ports
+
+Use `array.every(x => ...)`, `array.some(x => ...)`, `array.includes(value)`,
+`array.length` and `[...array, item]` in reducers, guards and monitor transitions.
+Predicates can nest and refer to outer items. Arrays have at most 256 entries;
+one evaluation has a shared 65,536-operation budget, including nested predicates.
+A local const arrow or named function can take data, bind constants and return a
+pure expression. Named imports from local TypeScript files work the same way.
+Helpers cannot capture module state, recurse or invoke host APIs. Pass any
+needed state as an argument at the declared read site. The CLI lowers code from
+`--modules` as well as the entry file. Errors retain their source location;
+the plan and replay contain data, not source files or callbacks.
+
+For a delayed result, declare the action’s string return field and acknowledgement
+outcome separately from the eventual wake. The first outcome is the acknowledgement
+unless the binding explicitly names its success outcome. Give every rejection a
+normal controller. For example, with an action accepting `{subject, reply}`:
+
+```ts
+on({
+  when: "program.started", requests: [Queue.actions.submit],
+  wakes: [Finished], stops: ["failure"],
+}, (job, ctx) => {
+  const reply = ctx.awakeable(Finished, {
+    deadline: "2m", onExpire: stop("failure"),
+  });
+  return Queue.actions.submit({ subject: job.subject, reply });
+})
+```
+
+The submission commits one return token with its request. Only its matching
+acknowledgement opens the port. Rejection cancels it. A wake must match the
+run, current scope epoch and declared payload before the deadline. A timeout
+routes to the specified exit and cannot be followed by another resolution.
+An inline `reply: ctx.awakeable(...)` is equivalent. Use `deadlineMs` or an
+integer duration with `ms`, `s`, `m` or `h`. A named timeout route must be
+declared as a no-input request or an emitted event.
+
+A mid-run `attach(Port, proposal)` uses the extension grant of the same name.
+Declare its input and two result shapes (success and refusal) under
+`effects[Port.name]` and list the port in `attaches`. Do not put that port in
+`requires`: those inputs are joined before the first controller runs.

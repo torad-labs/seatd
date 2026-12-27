@@ -68,8 +68,10 @@ function qualifyExpr(expression: Expr, local: (key: string) => string): Expr {
       return expression;
     case "not":
       return { op: "not", arg: qualifyExpr(expression.arg, local) };
+    case "trim":
+    case "integer":
     case "len":
-      return { op: "len", target: qualifyExpr(expression.target, local) };
+      return { op: expression.op, target: qualifyExpr(expression.target, local) };
     case "if":
       return {
         op: "if",
@@ -169,6 +171,12 @@ function scopedExit(exit: Exit, options: ScopeFns): Exit {
   return {
     ...exit,
     reads: reads ?? {},
+    ...(exit.reply && {
+      reply: {
+        ...exit.reply,
+        wake: { ...exit.reply.wake, onExpire: scopedExit(exit.reply.wake.onExpire, options) },
+      },
+    }),
     ...(payload !== undefined && { payload }),
     ...(onExit !== undefined && { onExit }),
   };

@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { helperScope, type HelperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
 import { fail, properties, reference } from "./lower-expression.adapter.ts";
 
@@ -50,6 +51,7 @@ interface Edit {
   value: string;
 }
 interface Context {
+  library: HelperScope;
   helpers: Readonly<Record<string, string>>;
   aliases: Map<string, string>;
   sealed: Set<string>;
@@ -110,7 +112,11 @@ function controller(node: ts.CallExpression, ctx: Context): void {
     constructors(fn, parameter.name);
     return;
   }
-  replace(ctx, fn, lower(fn, { role: "on", helpers: ctx.helpers, signature, sealed: ctx.sealed }));
+  replace(
+    ctx,
+    fn,
+    lower(fn, { role: "on", library: ctx.library, helpers: ctx.helpers, signature, sealed: ctx.sealed }),
+  );
 }
 function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   const name = method(node, ctx);
@@ -119,7 +125,7 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   if (name === "spec" && fn && ts.isObjectLiteralExpression(fn)) {
     function transition(child: ts.Node): void {
       if (ts.isArrowFunction(child)) {
-        replace(ctx, child, lower(child, { role: "spec", helpers }));
+        replace(ctx, child, lower(child, { role: "spec", library: ctx.library, helpers }));
         return;
       }
       ts.forEachChild(child, transition);
@@ -127,8 +133,8 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
     transition(fn);
     return true;
   }
-  if (name === "reduce" && arg && fn && ts.isArrowFunction(fn)) {
-    replace(ctx, fn, lower(fn, { role: "reduce", helpers }));
+  if (name === "reduce" && arg && fn && ts.isArrowFunction(fn) && !ts.isArrowFunction(arg)) {
+    replace(ctx, fn, lower(fn, { role: "reduce", library: ctx.library, helpers }));
     return true;
   }
   if (name === "on" && arg && fn && ts.isObjectLiteralExpression(arg)) {
@@ -137,16 +143,46 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   }
   return false;
 }
+function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, string>): void {
+  const name = method(call, ctx);
+  const [arg] = call.arguments;
+  if (!arg || !["spec", "on", "program", "cluster", "port", "reduce"].includes(name)) return;
+  const source = call.getSourceFile();
+  const at = source.getLineAndCharacterOfPosition(call.getStart());
+  const position = source.fileName + ":" + (at.line + 1) + ":" + (at.character + 1);
+  if (ts.isStringLiteralLike(arg)) locations.set(arg.text, position);
+  if (
+    name === "on" &&
+    ts.isObjectLiteralExpression(arg) &&
+    arg.properties.every((p) => ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p))
+  ) {
+    const when = properties(arg).get("when");
+    if (when) locations.set(ts.isStringLiteralLike(when) ? when.text : when.getText(), position);
+  }
+  if (name === "program" || name === "cluster") locations.set("", position);
+}
 /** Replace executable arrows with data before bundling the local declaration. */
 function lowerSource(
   file: string,
-  options: { text: string; helpers: Readonly<Record<string, string>> },
+  options: {
+    library?: HelperScope;
+    locations?: Map<string, string>;
+    text: string;
+    helpers: Readonly<Record<string, string>>;
+  },
 ): string {
   const { text, helpers } = options;
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const ctx: Context = { helpers, aliases: new Map(), sealed: new Set(), edits: [] };
+  const ctx: Context = {
+    library: options.library ?? helperScope(() => undefined),
+    helpers,
+    aliases: new Map(),
+    sealed: new Set(),
+    edits: [],
+  };
   collect(source, ctx);
   function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && options.locations) locate(node, ctx, options.locations);
     if (ts.isCallExpression(node) && rewrite(node, ctx)) {
       return;
     }

@@ -9,7 +9,11 @@ interface Pending extends Journal {
 function earliestDeadline(cut: Cut): number {
   let earliest = cut.deadline;
   for (const record of Object.values(cut.awakeables ?? {})) {
-    if (record.status === "pending" && record.deadline < earliest) {
+    if (
+      record.status === "pending" &&
+      (!record.submission || cut.phase === "waiting") &&
+      record.deadline < earliest
+    ) {
       earliest = record.deadline;
     }
   }

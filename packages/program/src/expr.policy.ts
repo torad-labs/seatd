@@ -47,6 +47,7 @@ type Expr =
   | { readonly op: "var"; readonly name: string }
   | { readonly op: "get"; readonly target: Expr; readonly key: string | Expr }
   | { readonly op: "len"; readonly target: Expr }
+  | { readonly op: "trim" | "integer"; readonly target: Expr }
   | { readonly op: "add" | "sub" | "mul"; readonly left: Expr; readonly right: Expr }
   | { readonly op: "eq" | "neq" | "gt" | "gte" | "lt" | "lte"; readonly left: Expr; readonly right: Expr }
   | { readonly op: "and" | "or"; readonly args: readonly Expr[] }
@@ -60,6 +61,7 @@ type Expr =
   | { readonly op: "array"; readonly elements: readonly Expr[] };
 
 interface EvalScope {
+  readonly budget?: { remaining: number };
   readonly state: Fields;
   readonly event: Fields;
   readonly bindings?: Readonly<Record<string, StateValue>>;
@@ -87,6 +89,8 @@ function validateCompound(expression: Record<string, unknown>, next: number): vo
         validateExpr(expression.key, next);
       }
       return;
+    case "trim":
+    case "integer":
     case "len":
       validateExpr(expression.target, next);
       return;

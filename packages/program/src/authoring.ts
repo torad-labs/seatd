@@ -16,9 +16,12 @@ interface Signature<T> {
   readonly attaches?: readonly EventRef[];
   readonly stops?: readonly string[];
 }
-interface Context {
-  readonly state: Fields;
-  readonly awakeable: typeof awakeable;
+interface Context<S = Fields> {
+  readonly state: S;
+  awakeable(
+    port: EventRef,
+    options: ({ deadlineMs: number } | { deadline: string }) & { onExpire: Exit | string },
+  ): string;
 }
 interface AuthoredRule extends Controller {
   readonly ports?: Readonly<Record<string, Shape>>;
@@ -228,6 +231,7 @@ function assemble(def: Definition): Source {
   const units = clusters.filter((member): member is Unit => "spec" in member);
   const effects: Record<string, Effect> = {};
   const declarations = caps.map((member) => declareCapability(member, effects));
+  mergeDistinct(effects, def.effects ?? {}, "action");
   const allCaps = [...declarations, ...units.flatMap((unit) => unit.caps ?? [])];
   const allSpecs = [...specs, ...units.flatMap((unit) => unit.specs ?? [])];
   const allScopes = [...scopes, ...units.flatMap((unit) => unit.scopes ?? [])];
