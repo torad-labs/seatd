@@ -136,7 +136,7 @@ async function acquireExclusiveLease(
 
 /** Releases or resets an exclusive lease; revokes/quarantines when `isClean` is false or reset fails. */
 // A successful waitExit can observe a normal process exit before the daemon
-// receives release. Only the exact interrupted fence can then proceed to reset.
+// receives release. Exit proof survives a writer restart; reset still requires the exact fence.
 function interruptedOwner({ environments }: JsonObject, lease: LeaseFenceRecord): boolean {
   return (
     Array.isArray(environments) &&
@@ -144,7 +144,7 @@ function interruptedOwner({ environments }: JsonObject, lease: LeaseFenceRecord)
       (entry) =>
         isJsonObjectValue(entry) &&
         entry.state === "quarantined" &&
-        entry.endReason === "interrupted" &&
+        (entry.endReason === "interrupted" || entry.endReason === "restart") &&
         entry.environmentId === lease.environmentId &&
         entry.leaseId === lease.leaseId &&
         entry.fence === lease.fence &&

@@ -1,4 +1,5 @@
 import { resolveCapabilityAction } from "./cluster-order.policy.ts";
+import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { Lifetime } from "./lifetime.types.ts";
@@ -38,19 +39,46 @@ function terminatingChecker(
   };
 }
 
-function exitedTerminals(cut: Cut): ReadonlySet<string> {
+// An exited member does not need to own a live lease merely because another
+// member still has work. Only a read of the original episode can precede proof.
+function terminalRecovery(row: Lifetime, cut: Cut): ReadonlySet<string> {
+  const candidates = new Set<string>();
+  const mutation = new Set<string>();
+  for (const entry of cut.finalizers ?? []) {
+    const cap = resolveCapabilityAction(row.plan.caps ?? [], finalizerAction(entry))?.capability;
+    if (cap?.kind !== "terminal") {
+      continue;
+    }
+    if (bareActionName(entry.action) === "waitExit") {
+      candidates.add(cap.id);
+    } else if (entry.status === "draining") {
+      mutation.add(cap.id);
+    } else if (entry.status === "drained" && ["kill", "close", "stop"].includes(bareActionName(entry.action))) {
+      candidates.add(cap.id);
+    }
+  }
+  for (const id of mutation) {
+    candidates.delete(id);
+  }
+  return candidates;
+}
+
+function exitedTerminals(row: Lifetime, cut: Cut): ReadonlySet<string> {
   const exited = new Set<string>();
   for (const entry of cut.finalizers ?? []) {
     if (
       entry.status === "drained" &&
-      entry.cap !== undefined &&
+      entry.request !== undefined &&
       bareActionName(entry.action) === "waitExit" &&
       entry.receipt?.fields?.exitCode === 0
     ) {
-      exited.add(entry.cap);
+      const cap = resolveCapabilityAction(row.plan.caps ?? [], entry.request.action)?.capability;
+      if (cap?.kind === "terminal") {
+        exited.add(cap.id);
+      }
     }
   }
   return exited;
 }
 
-export { exitedTerminals, terminatingChecker };
+export { exitedTerminals, terminalRecovery, terminatingChecker };

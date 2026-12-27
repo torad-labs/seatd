@@ -8,6 +8,7 @@ import { ServicePool } from "../run/service-pool.service.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
+import { reconcileDisplaced } from "./displaced-requests.ts";
 import { admit } from "./endpoint-admission.ts";
 import type { ContinueRun, Controller, Host } from "./endpoint-host.types.ts";
 import {
@@ -94,6 +95,9 @@ async function resumeCluster(
     bound = { ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} };
     ctx.rows.save(bound);
   }
+  if (isBackground && bound.live) {
+    await reconcileDisplaced(ctx, bound);
+  }
   await driveCluster(ctx, bound, signal);
 }
 
@@ -125,6 +129,9 @@ async function processLifetime(
     } else if (isMultiCap(row)) {
       await resumeCluster(ctx, row, { isBackground: isBackground || restoring, signal, deadline });
     } else if (plan.endpoint) {
+      if (restoring && row.live) {
+        await reconcileDisplaced(ctx, row);
+      }
       await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
       throw new Error("Missing endpoint declaration");

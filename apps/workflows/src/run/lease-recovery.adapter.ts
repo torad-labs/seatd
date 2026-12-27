@@ -12,7 +12,7 @@ interface Recovery {
   readonly root: string;
   readonly lease: LeaseFenceRecord;
   readonly isRetiring: boolean;
-  readonly hasExitProof: boolean;
+  readonly isTerminalRead: boolean;
   readonly runId: string;
   readonly episodeId: string;
   readonly limit: Limit;
@@ -53,7 +53,8 @@ function recoveryState(
     if (
       row.state === "quarantined" &&
       isRetiring &&
-      (row.endReason === "released" || (options.hasExitProof && row.endReason === "interrupted"))
+      (row.endReason === "released" ||
+        (options.isTerminalRead && (row.endReason === "interrupted" || row.endReason === "restart")))
     ) {
       return "released";
     }
@@ -91,6 +92,8 @@ async function handBack(row: Lifetime, id: string, options: Recovery): Promise<L
       if (state === "reset") {
         return;
       }
+      // No authority is reissued here. A pending waitExit still has to
+      // produce a positive receipt for this exact generation before reset.
       if (state === "released") {
         return lease;
       }
@@ -128,9 +131,6 @@ async function owner(
     throw new Error("Missing lease owner");
   }
   if (live.kind === "terminal") {
-    if (live.episode !== lease.generation) {
-      throw new Error("Terminal lease owner changed");
-    }
     return { seat: live.seat, expectedEpisode: live.episode };
   }
   const cap = row.plan.caps?.find((candidate) => candidate.id === id);
@@ -176,18 +176,22 @@ async function recoverLeases(
     root,
     limit,
     isRetiring = false,
-    exited,
-  }: { root: string; limit: Limit; isRetiring?: boolean; exited?: ReadonlySet<string> },
+    terminalReads,
+  }: { root: string; limit: Limit; isRetiring?: boolean; terminalReads?: ReadonlySet<string> },
 ): Promise<Lifetime> {
   const bindings: Record<string, LeaseFenceRecord> = {};
   await Promise.all(
     Object.entries(row.leaseBindings ?? {}).map(async ([id, lease]) => {
+      const live = row.capLives?.[id];
+      if (live?.kind === "terminal" && live.episode !== lease.generation) {
+        throw new Error("Terminal lease owner changed");
+      }
       const next = await handBack(row, id, {
         root,
         lease,
         limit,
-        isRetiring,
-        hasExitProof: exited?.has(id) === true,
+        isRetiring: isRetiring || terminalReads?.has(id) === true,
+        isTerminalRead: terminalReads?.has(id) === true,
         runId: deterministicUuidV4(["run", row.run]),
         episodeId: deterministicUuidV4(["episode", row.run, id]),
       });

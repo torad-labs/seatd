@@ -1,5 +1,7 @@
 import type { Fields } from "@seatd/program/reactions";
+import { resumeBudget } from "../../run/cluster-budget.policy.ts";
 import { duplicate } from "../../run/evidence.policy.ts";
+import { duplicateTurn } from "../../run/keyed.policy.ts";
 import {
   type Admission,
   advance,
@@ -104,17 +106,42 @@ class ReactionStore {
     return { revision: row.revision, cut: JSON.parse(row.snapshot) };
   }
 
+  // An event is unique within its key, not across all events in that scope.
+  // Superseded arrivals still take the archive path; they cannot open a turn.
+  private repeatedTurn(run: string, cut: Cut, input: Extract<Entry["input"], { kind: "keyed" }>): boolean {
+    if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
+      return duplicateTurn(cut, input);
+    }
+    const prior = this.db
+      .query<{ entry: string }, [string, string, string, string]>(
+        `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
+         AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
+         AND json_extract(entry,'$.input.event')=? ORDER BY seq LIMIT 1`,
+      )
+      .get(run, input.scope, input.key, input.event);
+    if (!prior) {
+      return false;
+    }
+    return duplicateTurn(cut, input, JSON.parse(prior.entry));
+  }
+
   /** The row revision fences every input of this single-scope proposal, including its outbox. */
   commit(run: string, revision: number, { input, at }: CommitOptions): Cut | undefined {
     const row = this.current(run);
     if (row.revision !== revision) {
       return;
     }
-    const before: Cut = JSON.parse(row.snapshot);
+    let before: Cut = JSON.parse(row.snapshot);
+    if (input.kind === "keyed" && this.repeatedTurn(run, before, input)) {
+      return before;
+    }
     if (input.kind === "observe" && duplicate(before.frontier, input.fact)) {
       return before;
     }
     const admission: Admission = JSON.parse(row.admission);
+    if (admission.plan.clusters?.length && before.clusterStartedAt === undefined) {
+      before = resumeBudget(admission, before, row.started, this.history(run).entries);
+    }
     if (before.phase === "closed" && input.kind === "receipt") {
       const sent = this.db
         .query<{ seq: number }, [string, string]>(
@@ -252,6 +279,11 @@ class ReactionStore {
         ...this.db
           .query<{ legacyThrough: number }, [string]>(
             "SELECT through AS legacyThrough FROM reaction_legacy_prefix WHERE run=?",
+          )
+          .get(run),
+        ...this.db
+          .query<{ clusterThrough: number }, [string]>(
+            "SELECT through AS clusterThrough FROM reaction_cluster_prefix WHERE run=?",
           )
           .get(run),
         admission: JSON.parse(admission),
