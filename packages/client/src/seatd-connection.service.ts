@@ -213,6 +213,9 @@ export interface VerbRead<Value> {
 
 /** What the daemon is asked for at connect time: where it listens, the token, and how long each wait may take. */
 export interface ConnectionOptions {
+  /** Ends a dedicated call while its socket is opening or waiting for hello. */
+  readonly signal?: AbortSignal;
+  onClosed?(): void;
   readonly launcherKey?: string | undefined;
   readonly socketPath: string;
   readonly token: string;
@@ -257,13 +260,21 @@ export async function openSeatdConnection(
 ): Promise<Result<SeatdConnection, ClientFailure>> {
   const state: ConnectionState = {
     waitingForReply: [],
+    onClosed: options.onClosed,
     eventQueue: new EventQueue<ClientEvent>(CLIENT_EVENT_LIMITS),
     replyTimeoutMs: options.replyTimeoutMs,
     transport: undefined,
     failure: undefined,
     localViewports: new Map(),
   };
+  const cancelled = closedFailure("the client cancelled the connection before dispatch");
+  if (options.signal?.aborted === true) {
+    return err(cancelled);
+  }
+  const cancel = (): void => abandon(state, cancelled);
+  options.signal?.addEventListener("abort", cancel, { once: true });
   const greeted = await handshakeWithin(state, options);
+  options.signal?.removeEventListener("abort", cancel);
   if (!greeted.ok) {
     // Closes the socket, now or as soon as a connect still under way completes, and answers the token's
     // request if it is still waiting, so nothing the daemon sends later is read.

@@ -81,9 +81,10 @@ async function runDaemon(parts: EntryParts): Promise<never> {
 const USAGE_EXIT = 64;
 const HELP_EXIT = 0;
 const HELP_WORDS: ReadonlySet<string> = new Set(["--help", "-h"]);
-const USAGE = `usage: seatd-daemon [--version]
+const USAGE = `usage: seatd-daemon [--version | --external-workflows]
   the seatd daemon, which the service manager runs: seatd.service on Linux, the launchd job ai.torad.seatd on a Mac. It
-  takes no arguments: its environment configures it, ${SEATD_VARIABLE.root.current} naming its root folder (default: ~/.torad where a daemon
+  uses --external-workflows only while a separate legacy coordinator owns the workflow store. Otherwise,
+  its environment configures it, ${SEATD_VARIABLE.root.current} naming its root folder (default: ~/.torad where a daemon
   has run, else $XDG_STATE_HOME/seatd). Started with no ${SEATD_VARIABLE.root.current} it serves that default root, so a daemon of its own,
   as a test's, is started with ${SEATD_VARIABLE.root.current} set to a folder of its own.
   --version prints its version and which build it is.

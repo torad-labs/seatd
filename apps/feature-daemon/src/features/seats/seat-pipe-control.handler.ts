@@ -6,6 +6,7 @@ import type {
 import { pipeControlResultOf } from "@seatd/protocol/verb-pipe-control-results";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
+import { samePipeTarget } from "#kernel/pipe-target.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatService, SeatSummary } from "./seat.service.ts";
@@ -40,11 +41,15 @@ async function runSetModel(
     return failedSwitch(attempt, { reason: "the caller disconnected before the model was switched" });
   }
   if (target.hostSession !== undefined && inputs.hasCapability(target.seat, "desktop-set-model")) {
-    const outcome = await inputs.offerControl(target.seat, {
-      kind: "desktopSetModel",
-      hostSession: "self",
-      model: options.model,
-    });
+    const outcome = await inputs.offerControl(
+      target.seat,
+      {
+        kind: "desktopSetModel",
+        hostSession: "self",
+        model: options.model,
+      },
+      { connectionLost: context.connectionLost },
+    );
     if (!outcome.ok) {
       return failedSwitch(attempt, outcome);
     }
@@ -56,7 +61,11 @@ async function runSetModel(
       settled: "unsupported",
     });
   }
-  const outcome = await inputs.offerControl(target.seat, { kind: "pipeSetModel", model: options.model });
+  const outcome = await inputs.offerControl(
+    target.seat,
+    { kind: "pipeSetModel", model: options.model },
+    { connectionLost: context.connectionLost },
+  );
   if (!outcome.ok) {
     return failedSwitch(attempt, outcome);
   }
@@ -78,11 +87,15 @@ async function runSetEffort(
     return failedSwitch(attempt, { reason: "the caller disconnected before the effort was set" });
   }
   if (target.hostSession !== undefined && inputs.hasCapability(target.seat, "desktop-set-effort")) {
-    const outcome = await inputs.offerControl(target.seat, {
-      kind: "desktopSetEffort",
-      hostSession: "self",
-      effort: options.effort,
-    });
+    const outcome = await inputs.offerControl(
+      target.seat,
+      {
+        kind: "desktopSetEffort",
+        hostSession: "self",
+        effort: options.effort,
+      },
+      { connectionLost: context.connectionLost },
+    );
     if (!outcome.ok) {
       return failedSwitch(attempt, outcome);
     }
@@ -94,10 +107,11 @@ async function runSetEffort(
       settled: "unsupported",
     });
   }
-  const outcome = await inputs.offerControl(target.seat, {
-    kind: "pipeSetEffort",
-    effort: options.effort,
-  });
+  const outcome = await inputs.offerControl(
+    target.seat,
+    { kind: "pipeSetEffort", effort: options.effort },
+    { connectionLost: context.connectionLost },
+  );
   if (!outcome.ok) {
     return failedSwitch(attempt, outcome);
   }
@@ -125,14 +139,18 @@ async function runAnswerQuestion(
       }),
     };
   }
-  const outcome = await inputs.offerControl(target.seat, {
-    kind: "answerQuestion",
-    ...(action.toolUseId !== undefined && { toolUseId: action.toolUseId }),
-    ...(action.answers !== undefined && { answers: action.answers }),
-    ...(action.annotations !== undefined && { annotations: action.annotations }),
-    ...(action.deny === true && { deny: true }),
-    ...(action.message !== undefined && { message: action.message }),
-  });
+  const outcome = await inputs.offerControl(
+    target.seat,
+    {
+      kind: "answerQuestion",
+      ...(action.toolUseId !== undefined && { toolUseId: action.toolUseId }),
+      ...(action.answers !== undefined && { answers: action.answers }),
+      ...(action.annotations !== undefined && { annotations: action.annotations }),
+      ...(action.deny === true && { deny: true }),
+      ...(action.message !== undefined && { message: action.message }),
+    },
+    { connectionLost: context.connectionLost },
+  );
   if (outcome.ok && outcome.requestId !== undefined && outcome.behavior !== undefined) {
     return {
       kind: "reply",
@@ -169,6 +187,53 @@ async function runAnswerQuestion(
   };
 }
 
+/** Resolve capability only after the original launcher returns. A reply never follows a different question. */
+async function waitForOwner(
+  context: PipeControlContext,
+  target: SeatSummary,
+  args: PipeControlArguments,
+): Promise<VerbReply> {
+  const { seat } = target;
+  const { inputs } = context.features.seats.pipes;
+  const owner = inputs.sessionOf(seat);
+  const before = inputs.targetSnapshot(seat);
+  if (args.action.kind === "answerQuestion" && args.action.toolUseId === undefined) {
+    // Do not await a poll here. Even a microtask could put a different poll in its place.
+    if (inputs.isReady(seat)) {
+      return serveControl(context, target, args);
+    }
+    return {
+      kind: "reply",
+      result: pipeControlResultOf({
+        seat,
+        kind: "answerQuestion",
+        status: "not-pending",
+        reason: `The question may have changed while the launcher reconnected. Answer the current question in Desktop or use seatd answer ${seat} --tool-use <id> with your answer.`,
+      }),
+    };
+  }
+  const ready = await inputs.untilAsking(seat, context.connectionLost);
+  if (inputs.quiesced.aborted) {
+    return { kind: "refused", failure: { code: "BACKEND_DENIED", reason: REFUSAL_REASON.quiesced } };
+  }
+  const after = inputs.targetSnapshot(seat);
+  if (
+    !ready ||
+    owner !== inputs.sessionOf(seat) ||
+    before.generation !== after.generation ||
+    (before.target !== undefined && !samePipeTarget(before.target, after.target))
+  ) {
+    return {
+      kind: "refused",
+      failure: {
+        code: "BACKEND_DENIED",
+        reason: `the wait for pipe seat ${seat}'s original launcher ended, so nothing was sent to it. Check the current session with seatd list.`,
+      },
+    };
+  }
+  return serveControl(context, target, args);
+}
+
 async function runPipeControl(context: PipeControlContext, args: PipeControlArguments): Promise<VerbReply> {
   const parsedSeat = parseSeatName(args.seat);
   if (!parsedSeat.ok) {
@@ -193,20 +258,14 @@ async function runPipeControl(context: PipeControlContext, args: PipeControlArgu
       }),
     };
   }
-  // What the launcher can do is known only once it asks, as one that is starting or reconnecting soon does.
-  const { inputs } = context.features.seats.pipes;
-  if (!(await inputs.untilAsking(seat))) {
-    if (inputs.quiesced.aborted) {
-      return { kind: "refused", failure: { code: "BACKEND_DENIED", reason: REFUSAL_REASON.quiesced } };
-    }
-    return {
-      kind: "refused",
-      failure: {
-        code: "BACKEND_DENIED",
-        reason: `the launcher of pipe seat ${seat} did not ask for input, so nothing was sent to it; try again once the session answers`,
-      },
-    };
-  }
+  return await waitForOwner(context, target, args);
+}
+
+function serveControl(
+  context: PipeControlContext,
+  target: SeatSummary,
+  args: PipeControlArguments,
+): Promise<VerbReply> {
   if (args.action.kind === "setModel") {
     return runSetModel(context, target, {
       model: args.action.model,

@@ -1,4 +1,3 @@
-import type { Clock } from "#kernel/clock.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /*
@@ -7,13 +6,13 @@ import type { SeatName } from "#kernel/seat-name.ts";
  */
 
 interface NextAsk {
-  /** Resolves true once the launcher asks, or false once the seat's process ends, `withinMs` passes or the quiesce comes. */
-  until(seat: SeatName, withinMs: number): Promise<boolean>;
+  /** Resolves true once the launcher asks, false when the owner, caller or daemon leaves. */
+  until(seat: SeatName, connectionLost?: AbortSignal): Promise<boolean>;
   /** Answers everyone waiting on the seat: its launcher asked, or its process ended. */
   settle(seat: SeatName, hasAsked: boolean): void;
 }
 
-function createNextAsk(clock: Pick<Clock, "setTimer" | "clearTimer">, quiesced: AbortSignal): NextAsk {
+function createNextAsk(quiesced: AbortSignal): NextAsk {
   const waiting = new Map<SeatName, Set<(hasAsked: boolean) => void>>();
   const settle = (seat: SeatName, hasAsked: boolean): void => {
     const waiters = waiting.get(seat);
@@ -29,21 +28,25 @@ function createNextAsk(clock: Pick<Clock, "setTimer" | "clearTimer">, quiesced: 
   };
   quiesced.addEventListener("abort", settleAll, { once: true });
   return {
-    until: (seat: SeatName, withinMs: number): Promise<boolean> =>
+    until: (seat: SeatName, connectionLost?: AbortSignal): Promise<boolean> =>
       new Promise((resolve) => {
-        if (quiesced.aborted) {
+        if (quiesced.aborted || connectionLost?.aborted === true) {
           resolve(false);
           return;
         }
         const waiters = waiting.get(seat) ?? new Set();
         waiting.set(seat, waiters);
-        const timer = clock.setTimer(withinMs, () => answer(false));
+        const cancelled = (): void => answer(false);
         const answer = (hasAsked: boolean): void => {
-          clock.clearTimer(timer);
+          connectionLost?.removeEventListener("abort", cancelled);
           waiters.delete(answer);
+          if (waiters.size === 0 && waiting.get(seat) === waiters) {
+            waiting.delete(seat);
+          }
           resolve(hasAsked);
         };
         waiters.add(answer);
+        connectionLost?.addEventListener("abort", cancelled, { once: true });
       }),
     settle,
   };

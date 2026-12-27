@@ -5,6 +5,11 @@ import { programTransport } from "../apps/workflows/src/control/program-mux.adap
 
 /** Both the standalone binary and the multi-call applet compose the same runtime. */
 export async function runDaemonEntry(args: readonly string[]): Promise<void> {
+  // A host draining its legacy workflow service must keep exactly one writer to its store.
+  if (args.length === 1 && args[0] === "--external-workflows") {
+    await daemon([]);
+    return;
+  }
   await daemon(args, {
     programs(root: string): ServerPrograms {
       const { wrap, bind } = programTransport(root);

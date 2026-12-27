@@ -52,6 +52,27 @@ const FLEET_HELLO: JsonValue = {
   },
 };
 
+interface FakeStream {
+  readonly decoder: FrameDecoder;
+  readonly reply: Send;
+  flush(): void;
+  write(bytes: Uint8Array): void;
+}
+
+/** Each accepted stream has its own framing and outbound queue, including independent waits. */
+function streamFor(socket: Bun.Socket<undefined>): FakeStream {
+  const decoder = new FrameDecoder();
+  const pending: Uint8Array[] = [];
+  const flush = (): void => drainOutbound(pending, (bytes) => socket.write(bytes));
+  const write = (bytes: Uint8Array): void => {
+    pending.push(bytes);
+    if (pending.length === 1) {
+      flush();
+    }
+  };
+  return { decoder, flush, write, reply: frameWriterOf(write) };
+}
+
 export const TOKEN: string = "a".repeat(TOKEN_HEX_LENGTH);
 
 export const HELLO: JsonValue = {
@@ -100,60 +121,44 @@ export interface FakeDaemonHooks {
 
 export function startFakeDaemon(script: DaemonScript, hooks?: FakeDaemonHooks): FakeDaemon {
   const socketPath = temporarySocketPath("daemon");
-  const decoder = new FrameDecoder();
-  let writeBytes: ((bytes: Uint8Array) => void) | undefined;
-  let hangUp: (() => void) | undefined;
-
-  // Replies and events share one ordered stream. A short write, common on macOS, must not splice
-  // the next frame into the middle of this one or silently skip a numbered event.
-  const pending: Uint8Array[] = [];
-  const flush = (socket: Bun.Socket<undefined>): void =>
-    drainOutbound(pending, (bytes) => socket.write(bytes));
+  const streams = new Map<Bun.Socket<undefined>, FakeStream>();
   const server = Bun.listen({
     unix: socketPath,
     socket: {
       binaryType: "uint8array",
       open(socket: Bun.Socket<undefined>): void {
-        writeBytes = (bytes: Uint8Array): void => {
-          pending.push(bytes);
-          if (pending.length === 1) {
-            flush(socket);
-          }
-        };
-        hangUp = (): void => {
-          socket.end();
-        };
+        streams.set(socket, streamFor(socket));
       },
-      drain: flush,
-      data(_socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        const reply = frameWriterOf((bytes) => writeBytes?.(bytes));
-        for (const frame of decoder.push(chunk).frames) {
+      drain(socket: Bun.Socket<undefined>): void {
+        streams.get(socket)?.flush();
+      },
+      data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
+        const stream = streams.get(socket);
+        if (stream === undefined) {
+          throw new Error("a frame arrived on a closed connection");
+        }
+        for (const frame of stream.decoder.push(chunk).frames) {
           if (frame.kind === "payload" && isJsonObject(frame.payload)) {
-            script(frame.payload, reply);
+            script(frame.payload, stream.reply);
           }
         }
       },
-      close(): void {
-        pending.length = 0;
-        writeBytes = undefined;
-        hangUp = undefined;
+      close(socket: Bun.Socket<undefined>): void {
+        streams.delete(socket);
         hooks?.closed?.();
       },
     },
   });
-
   return {
     socketPath,
     send(payload: JsonValue): void {
-      if (writeBytes !== undefined) {
-        frameWriterOf(writeBytes)(payload);
-      }
+      streams.values().next().value?.reply(payload);
     },
     sendBytes(bytes: Uint8Array): void {
-      writeBytes?.(bytes);
+      streams.values().next().value?.write(bytes);
     },
     disconnect(): void {
-      hangUp?.();
+      streams.keys().next().value?.end();
     },
     stop(): void {
       server.stop(true);

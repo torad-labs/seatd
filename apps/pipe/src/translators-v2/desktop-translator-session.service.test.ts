@@ -129,7 +129,7 @@ test("initialize, MCP status and SDK traffic belong to the session, not a synthe
     expect(opened?.subtype).toBe("success");
     expect(recordField(opened, "response")?.mcp_servers_applied).toBe(true);
     expect(desktop.shown.find((line) => line.subtype === "init")?.mcp_servers).toEqual([
-      { name: "local", status: "connected" },
+      { name: "local", status: "pending" },
       { name: "desk", status: "pending" },
     ]);
     // agy connects Desktop's own servers with its first message.
@@ -137,7 +137,7 @@ test("initialize, MCP status and SDK traffic belong to the session, not a synthe
     await waitUntil(() => agy.calls.some(({ method }) => method === "prompt"), "the prompt");
     const status = await ask(desktop, "read", { subtype: "mcp_status" });
     expect(recordField(status, "response")?.mcpServers).toMatchObject([
-      { name: "local", status: "connected", config: { type: "stdio" } },
+      { name: "local", status: "pending", config: { type: "stdio" } },
       { name: "desk", status: "connected" },
     ]);
     expect(JSON.stringify(status)).not.toContain("not-for-the-status");

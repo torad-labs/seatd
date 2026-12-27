@@ -185,9 +185,12 @@ test(
         await page.screenshot({ path: `${Bun.env.SEATD_WORKSPACE_SCREENSHOT_PREFIX}-conflict.png` });
       }
       expect(await inspectPhoneDialog(page, { desktop: DESKTOP, phone: PHONE })).toBe(true);
-      await page.locator("#workspace-dialog-close").click();
-      await page.getByRole("button", { name: seat, exact: true }).click();
-      expect(await page.locator("#seat-name").textContent()).toBe(seat);
+      const after = await pidOf(request, seat);
+      await page.getByRole("button", { name: "Check Seats", exact: true }).click();
+      await page.getByRole("button", { name: `Open ${seat}`, exact: true }).click();
+      expect(await pidOf(request, seat)).toBe(after);
+      await page.locator("#seat-name").filter({ hasText: seat }).waitFor();
+      expect(await page.locator("#workspace-dialog").isVisible()).toBe(false);
     } finally {
       await context.close();
       if (hasLaunch) {

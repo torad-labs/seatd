@@ -98,12 +98,16 @@ function isUntypedDraftSubmit(result: Result<DraftSubmitReceipt, DraftSubmitFail
 function submitsMovingWork(gate: SubmitGate, inner: ServerSubmits): ServerSubmits {
   return {
     submit: {
-      submit: async (seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> => {
+      submit: async (
+        seat: SeatName,
+        text: string,
+        options?: { readonly connectionLost: AbortSignal | undefined },
+      ): Promise<Result<SubmitReceipt, SubmitFailure>> => {
         const turn = takeTurn(gate, seat);
         if (turn.kind === "closing") {
           return err(turn.failure);
         }
-        const result = await inner.submit.submit(seat, text);
+        const result = await inner.submit.submit(seat, text, options);
         if (isUntypedSubmit(result)) {
           restoreIfLive(gate, seat, turn.cleared);
         }

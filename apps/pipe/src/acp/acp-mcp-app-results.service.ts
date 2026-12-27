@@ -104,12 +104,14 @@ function chooseResult(
 
 /** ACP and MCP have independent ids. Use the open Desktop invocation, not FIFO or the most recent server reply.
  * Both streams may arrive first. Overlaps with identical inputs need a unique result witness or stay text-only. */
-function createAppResults(): AppResults {
+function createAppResults(witness?: (server: string) => (() => void) | undefined): AppResults {
+  const confirmations = new Map<string, () => void>();
   const cards = new Map<string, ToolCard>();
   const pending = new Set<Pending>();
   return {
     clear(): void {
       cards.clear();
+      confirmations.clear();
       pending.clear();
     },
     open(id: string, card: ToolCard): void {
@@ -117,6 +119,10 @@ function createAppResults(): AppResults {
         return;
       }
       cards.set(id, card);
+      const confirm = witness?.(card.mcpServerName);
+      if (confirm !== undefined) {
+        confirmations.set(id, confirm);
+      }
       for (const entry of pending) {
         if (matches(entry.call, card)) {
           entry.faces.add(id);
@@ -136,6 +142,11 @@ function createAppResults(): AppResults {
     take(id: string, outcome: { text: string; isError: boolean }): AppResult | undefined {
       if (!cards.delete(id)) {
         return undefined;
+      }
+      const confirm = confirmations.get(id);
+      confirmations.delete(id);
+      if (!outcome.isError) {
+        confirm?.();
       }
       const entries = [...pending].filter((entry) => entry.faces.has(id));
       const chosen = chooseResult(entries, outcome);

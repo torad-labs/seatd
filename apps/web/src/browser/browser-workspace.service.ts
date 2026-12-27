@@ -21,6 +21,7 @@ interface WorkspaceOptions {
   readonly lifecycle: BrowserSessionLifecycle;
   readonly initialTarget: BrowserNavigation;
   seats(): readonly SeatRow[];
+  onSeat(seat: string): void;
   onFocus(pane: BrowserPane | undefined): void;
   onModeChange(isWorkspace: boolean): void;
   onRefresh(): void;
@@ -71,6 +72,7 @@ export class BrowserWorkspaces {
     this.#editor = new BrowserWorkspaceEditor({
       lifecycle: options.lifecycle,
       seats: options.seats,
+      onSeat: options.onSeat,
       target: (): BrowserWorkspaceTarget => this.#canvas.target(),
       onResult: (outcome: BrowserWorkspaceOutcome, target: BrowserWorkspaceTarget): void =>
         this.#outcome(outcome, target),

@@ -11,7 +11,7 @@ import { builder, type Harness, harness, host, refusalOf, settle } from "./_disp
  */
 
 const EXIT_SEEN_AFTER_MS = 300;
-/** Longer than a launch waits for a seat it did not end itself. */
+/** Longer than the old timeout for a seat stopped by another caller. */
 const SLOW_EXIT_MS = 35_000;
 const SPAWN: JsonObject = { seat: builder, provider: "claude" };
 const SEAT: JsonObject = { seat: builder };
@@ -42,11 +42,12 @@ test("a seat asked for right after a stop comes up once the stopped one has ende
   expect(world.features.seats.isAlive(builder)).toBe(true);
 });
 
-test("a spawn refuses when the stopped seat never ends, and at once when the seat runs", async () => {
-  const { world } = await stoppedSeat();
-  const stuck = refusalOf(await world.features.drive(world.run("spawn", SPAWN)));
-  expect(stuck.code).toBe("SPAWN_FAILED");
-  expect(stuck.reason).toContain("has not ended yet");
+test("spawn waits through a slow exit without replacing a live owner", async () => {
+  const { world, end } = await stoppedSeat();
+  world.features.clock.setTimer(SLOW_EXIT_MS, end);
+  const started = await world.features.drive(world.run("spawn", SPAWN));
+  expect(started).toMatchObject({ kind: "reply", result: { seat: builder } });
+  expect(world.features.launcher.processes).toHaveLength(2);
 
   const running = harness({ isCapping: true });
   await running.features.spawnSeat(builder);

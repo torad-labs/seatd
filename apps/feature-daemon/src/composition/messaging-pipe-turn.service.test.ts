@@ -5,11 +5,8 @@ import { INPUT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import { createMessagingService } from "#features/messaging/messaging.service.ts";
 import { createTranscriptEdgeMemory } from "#features/messaging/messaging-edges.memory.ts";
-import {
-  createPipeInputs,
-  PIPE_HOLD_MS,
-  PIPE_TAKE_WINDOW_MS,
-} from "#features/seats/seat-pipe-input.service.ts";
+import { createPipeInputs, PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import { PIPE_TAKE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
@@ -137,7 +134,7 @@ test("a turn waits for a launcher that has yet to ask, goes in once, and its tra
   const { seat, clock, messaging } = world;
   const id = enqueue(messaging, { recipient: seat, text: HIS_WORDS, verbatim: true });
   await messaging.pump();
-  clock.advance(INPUT_WAIT_WINDOW_MS - 1);
+  clock.advance(INPUT_WAIT_WINDOW_MS + 1);
   await messaging.pump();
   expect(waitsFor(messaging, id)).toBe("launcher-not-asking");
   expect(messaging.deliveryStatus(id)?.state).toBe("queued");
@@ -147,16 +144,15 @@ test("a turn waits for a launcher that has yet to ask, goes in once, and its tra
   expect(waitsFor(messaging, id)).toBeUndefined();
 });
 
-test("a turn to a launcher that never asks fails once the wait is over, and an ask after it is handed nothing", async () => {
+test("a turn withdrawn after a long silence never goes to the returning launcher", async () => {
   const { seat, clock, inputs, messaging } = rig();
   const id = enqueue(messaging, { recipient: seat, text: HIS_WORDS, verbatim: true });
   await messaging.pump();
   clock.advance(INPUT_WAIT_WINDOW_MS);
   await messaging.pump();
-  const status = messaging.deliveryStatus(id);
-  expect(status?.state).toBe("failed");
-  expect(status?.failureKind).toBe("launcher-not-asking");
-  expect(status?.failureReason).toContain("has never asked for input");
+  expect(messaging.deliveryStatus(id)?.state).toBe("queued");
+  expect(messaging.withdraw(id, "sender")).toBe(true);
+  expect(messaging.withdraw(id, "sender")).toBe(true);
 
   const late = inputs.take(seat, { token: TOKEN, written: undefined });
   await messaging.pump();

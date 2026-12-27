@@ -15,13 +15,8 @@ import type {
 /*
  * The rows of Desktop's Connectors for a session on `agy`, in Claude Code's `mcp_status` shape: Desktop's servers
  * (`scope: "dynamic"`) and `agy`'s own (`scope: "user"`), each with its transport, its tools and a status read back
- * from `agy`'s catalog. `agy` writes a server's catalog folder as it connects it (agy 1.5.15, probed November 24,
- * 2026): its own servers from the process's start, and those of the session's MCP folder as a turn starts, neither
- * waited for. The catalog is one folder for every `agy` on the machine, so a folder written since may be another
- * session's: a server this bridge relays is read back from what this session's `agy` asked of it instead, its
- * `tools/list` on the loopback. Only a server the bridge cannot see (an external one Desktop hands over, or `agy`'s
- * own) is read from the catalog, and another session's `agy` connecting the same server can make it read as
- * connected.
+ * from this session. A shared account catalog supplies descriptions, never proof of a connection. A session
+ * relay witnesses its own tools/list. A direct server can confirm itself by answering this owner's tool call.
  */
 
 /** How long a server `agy` connects without being waited for may take: the slowest seen took 1.5 s. */
@@ -171,13 +166,7 @@ function readBackOf(
   options: { readonly input: McpStatusInput; readonly watch: McpWatch | undefined },
 ): AppliedMcpServer {
   const { input, watch } = options;
-  if (row.status !== "disabled" && watch?.isNativeReconnect === true) {
-    const catalog = input.catalog?.find((server) => server.name === row.name);
-    const status = statusOf(watch, wasSeenSince(watch, catalog?.writtenAtMs), input.now);
-    const tools = catalog?.tools.map(({ name, description }) => ({ name, description }));
-    return { ...row, ...status, tools };
-  }
-  if (row.status !== "disabled" && row.transport === "http") {
+  if (row.status !== "disabled" && watch?.isNativeReconnect !== true && row.transport === "http") {
     const relayed = input.externalHttpReadbackOf?.(row.name);
     if (relayed !== undefined) {
       return {
@@ -199,14 +188,21 @@ function readBackOf(
       tools: row.tools ?? tools,
     };
   }
-  if (input.catalog === undefined) {
-    return { ...row, tools: row.tools ?? tools };
+  const described = { ...row, tools: row.tools ?? tools };
+  if (watch?.confirmedHere?.() === true) {
+    return { ...described, status: "connected" };
   }
-  return {
-    ...row,
-    ...statusOf(watch, wasSeenSince(watch, folder?.writtenAtMs), input.now),
-    tools: row.tools ?? tools,
-  };
+  if (wasSeenSince(watch, folder?.writtenAtMs)) {
+    return {
+      ...described,
+      status: "pending",
+      error: "The shared catalog refreshed. This chat has yet to verify the connection.",
+    };
+  }
+  if (input.catalog === undefined && watch?.isNativeReconnect !== true) {
+    return { ...described, status: "pending", error: "This chat has no connection evidence yet." };
+  }
+  return { ...described, ...statusOf(watch, false, input.now) };
 }
 
 /** Every row Desktop's Connectors show: Desktop's servers, then `agy`'s own that Desktop did not also hand over. */

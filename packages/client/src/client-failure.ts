@@ -4,7 +4,7 @@ import type { SeatEnd } from "@seatd/protocol/seat-end";
 
 /**
  * Why a call did not return a result. A refusal is the daemon answering; the other three are the
- * connection or the protocol failing, and they end the client.
+ * connection or protocol failing. A dedicated wait's failure ends that wait alone.
  */
 export type ClientFailure =
   /**

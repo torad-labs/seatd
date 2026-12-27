@@ -1,4 +1,8 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
+import { failureText } from "./browser-labels.policy.ts";
+import type { BrowserSessionLifecycle } from "./browser-session-lifecycle.service.ts";
+import type { BrowserWire } from "./browser-wire.adapter.ts";
 
 function formText(fields: FormData, name: string): string {
   const value = fields.get(name);
@@ -124,4 +128,72 @@ function readProgramLaunch(fields: FormData): JsonObject | undefined {
   return launch;
 }
 
-export { appendProgramFields, formText, programField, readProgramLaunch };
+interface LaunchLookup {
+  readonly state: HTMLElement;
+  readonly submit: HTMLButtonElement;
+  readonly catalog: BrowserWire;
+  readonly lifecycle: BrowserSessionLifecycle;
+  isCurrent(): boolean;
+  onSeat(seat: string): void;
+}
+
+function liveTerminal(rows: readonly SeatRow[], seat: string): SeatRow | undefined {
+  return rows.find((row) => !(row.hasExited || row.isPipe) && (row.seat === seat || row.launchedAs === seat));
+}
+
+function sameProgram(expected: SeatRow, row: SeatRow): boolean {
+  return expected.id === row.id && expected.pid === row.pid && expected.seat === row.seat;
+}
+
+// The layout and launch have separate acknowledgements. Inspect the roster without repeating either write.
+function offerLaunchLookup(seat: string, options: LaunchLookup): void {
+  const check = document.createElement("button");
+  check.type = "button";
+  check.textContent = "Check Seats";
+  const note = document.createElement("span");
+  const open = document.createElement("button");
+  open.type = "button";
+  open.hidden = true;
+  options.state.append(" ", check, " ", note, open);
+  const inspect = async (expected?: SeatRow): Promise<void> => {
+    check.disabled = true;
+    options.submit.disabled = true;
+    open.hidden = true;
+    try {
+      const result = readListResult(await options.catalog.call("list"));
+      if (!options.isCurrent()) {
+        return;
+      }
+      if (!result.ok) {
+        note.textContent = "The list was incomplete. Check again.";
+        return;
+      }
+      const row = liveTerminal(result.value.seats, seat);
+      if (row === undefined) {
+        note.textContent = "No running terminal found. Check again or edit the launch before resubmitting.";
+        options.submit.textContent = "Retry launch";
+        options.submit.disabled = false;
+        return;
+      }
+      if (expected !== undefined && sameProgram(expected, row)) {
+        options.onSeat(row.seat);
+        return;
+      }
+      let prefix = "Found";
+      if (expected !== undefined) {
+        prefix = "The program changed. Review";
+      }
+      note.textContent = `${prefix} ${row.seat} (PID ${row.pid}) in ${row.workDir ?? "an unknown folder"}. `;
+      open.textContent = `Open ${row.seat}`;
+      open.onclick = (): void => options.lifecycle.run(() => inspect(row));
+      open.hidden = false;
+    } catch (error) {
+      note.textContent = failureText(error);
+    } finally {
+      check.disabled = false;
+    }
+  };
+  check.addEventListener("click", () => options.lifecycle.run(() => inspect()));
+}
+
+export { appendProgramFields, formText, offerLaunchLookup, programField, readProgramLaunch };

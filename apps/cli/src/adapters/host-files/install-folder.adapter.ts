@@ -8,6 +8,7 @@ import {
   readSync,
   realpathSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { causeOf, codeOf, entryAt } from "./folder-entry.adapter.ts";
@@ -188,10 +189,21 @@ function folderOfProgram(path: string): string | undefined {
   }
 }
 
+/** A release swaps the executable by rename. Observe the file on disk before and after
+ * taking the writer lock, even when the program requesting the change is an older build. */
+function installedIdentity(install: OwnInstall): string | undefined {
+  const file = statSync(install.executable, { bigint: true, throwIfNoEntry: false });
+  if (file?.isFile() === true) {
+    return `${file.dev}:${file.ino}:${file.mtimeNs}:${file.size}`;
+  }
+  return undefined;
+}
+
 export type { InstallRefusal, ManagedMarker, OwnInstall };
 export {
   closeStaging,
   folderOfProgram,
+  installedIdentity,
   managedMarker,
   notAnInstall,
   notWritable,

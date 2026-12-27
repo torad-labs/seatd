@@ -1,20 +1,17 @@
-import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
-import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import {
   closeStaging,
-  type OwnInstall,
+  installedIdentity,
   openStaging,
   PREVIOUS_FOLDER,
 } from "../adapters/host-files/install-folder.adapter.ts";
 import { type Recovered, versionAfter } from "../adapters/host-files/swap-recovery.adapter.ts";
 import { JOURNAL_FILE } from "../adapters/host-files/swap-steps.adapter.ts";
-import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
-import type { UpgradeCommand, UpgradeMode } from "../cli/upgrade-command.policy.ts";
+import type { UpgradeCommand } from "../cli/upgrade-command.policy.ts";
 import {
   databasesOf,
   type Installed,
@@ -36,6 +33,7 @@ import { compareReleaseVersions, parseReleaseVersion } from "../upgrade/release-
 import { moveOf, reasonToStay } from "../upgrade/stay-reason.policy.ts";
 import type { Placed } from "../upgrade/swap-journal.policy.ts";
 import { finishChange } from "../upgrade/upgrade-finish.service.ts";
+import { afterWriter, targetOf, type UpgradeContext } from "../upgrade/upgrade-wait.service.ts";
 import {
   checkBlock,
   checkWire,
@@ -53,27 +51,6 @@ import {
  * the seatd running it may no longer be the folder's build. The holder is never restarted: it holds every seat's
  * terminal, so it keeps the build it started with until its owner chooses to restart it.
  */
-
-/**
- * What a test points elsewhere: the installed folder, the machine's archive platform and the one this build is of,
- * where systemctl is and what says systemd booted, and the host's processes and disk.
- */
-interface UpgradeHost {
-  readonly install?: OwnInstall | undefined;
-  readonly platform?: string | undefined;
-  readonly builtPlatform?: string | undefined;
-  readonly systemctlFolders?: readonly string[] | undefined;
-  readonly systemdBooted?: string | undefined;
-  readonly processes?: ProcessFacts | undefined;
-  readonly disk?: DiskFlush | undefined;
-}
-
-interface UpgradeContext {
-  readonly environment: CliEnvironment;
-  readonly rootFlag: string | undefined;
-  readonly report: ReportContext;
-  readonly host?: UpgradeHost | undefined;
-}
 
 /** `--check`: the current version, the latest, and whether the latest is newer. Nothing is downloaded but the answer. */
 async function checkCommand(context: UpgradeContext): Promise<number> {
@@ -154,20 +131,6 @@ function settledInstead(
   });
 }
 
-/** The version a change moves to: the one named, the latest, or undefined for the kept build of a rollback. */
-async function targetOf(
-  mode: UpgradeMode,
-  context: UpgradeContext,
-): Promise<Result<string | undefined, CliFailure>> {
-  if (mode.kind === "to") {
-    return ok(mode.version);
-  }
-  if (mode.kind === "latest") {
-    return await latestVersion(context.environment.env);
-  }
-  return ok(undefined);
-}
-
 /** Replaces the build from a private folder, removed afterwards unless a journal still needs it; or why not. */
 async function replaceBuild(input: {
   readonly installed: Installed;
@@ -212,11 +175,11 @@ async function replaceBuild(input: {
 async function changeLocked(
   command: UpgradeCommand,
   installed: Installed,
-  context: UpgradeContext,
+  context: UpgradeContext & { readonly beforeLock: string | undefined },
 ): Promise<number> {
   const { mode } = command;
-  const { report, rootFlag } = context;
-  const { env } = context.environment;
+  const { report, rootFlag, environment } = context;
+  const { env } = environment;
   const { folder } = installed.install;
   const settled = await settleEarlier(installed, { rootFlag, env });
   if (!settled.ok) {
@@ -224,6 +187,10 @@ async function changeLocked(
   }
   if (settled.value !== undefined) {
     return settledInstead(settled.value, { folder, report, notice: installed.disk?.notice() });
+  }
+  const ready = await afterWriter(command, installed, context);
+  if (ready.kind === "finished") {
+    return ready.exit;
   }
   const target = await targetOf(mode, context);
   if (!target.ok) {
@@ -281,12 +248,21 @@ async function changeCommand(command: UpgradeCommand, context: UpgradeContext): 
   if (!installed.ok) {
     return reportFailure(context.report, { failure: installed.error });
   }
-  const lock = lockOf(installed.value.install.folder);
+  const beforeLock = installedIdentity(installed.value.install);
+  const lock = await lockOf(installed.value.install.folder, () => {
+    if (!context.report.isJson) {
+      context.report.output.err("Waiting for the active seatd upgrade. Ctrl-C cancels this request.");
+    }
+  });
   if (!lock.ok) {
     return reportFailure(context.report, { failure: lock.error });
   }
   try {
-    return await changeLocked(command, installed.value, context);
+    const current = installedOf(context.host ?? {});
+    if (!current.ok) {
+      return reportFailure(context.report, { failure: current.error });
+    }
+    return await changeLocked(command, current.value, { ...context, beforeLock });
   } finally {
     lock.value.release();
   }
@@ -304,5 +280,4 @@ async function upgradeCommand(command: UpgradeCommand, context: UpgradeContext):
   return await changeCommand(command, context);
 }
 
-export type { UpgradeHost };
 export { upgradeCommand };

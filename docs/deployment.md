@@ -1029,7 +1029,7 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_SUBMIT_POLL_MS` | `5` | How often the input box is checked. |
 | `SEATD_PASTE_CONFIRM_WINDOW_MS` | `180000` | Time to confirm a message in the program's transcript. |
 | `SEATD_DIALOG_HOLD_WINDOW_MS` | `20000` | Time a native message the program refused is offered again before it fails. A dialog is waited for without a limit. |
-| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time a message waits for a pipe seat's launcher that asks for no input, or for a surviving launcher to reconnect, before it fails with nothing sent. |
+| `SEATD_INPUT_WAIT_WINDOW_MS` | `60000` | Time to recover a missing pipe session. Messages to a known live session keep waiting for its launcher until pickup or withdrawal. |
 | `SEATD_DRAFT_WAIT_WINDOW_MS` | `20000` | Time a message waits for text on the screen of a program with no known input box or composer before it fails with nothing typed. Text in a known input is waited for without a limit. |
 | `SEATD_WATCHDOG_TIMEOUT_MS` | `15000` | Retry budget for readiness and watchdog notifications (minimum 15000). |
 
@@ -1240,3 +1240,12 @@ Then delete `~/.local/lib/seatd`, the links in `~/.local/bin`, and the `ai.torad
 
 See also: [Troubleshooting](../wiki/Troubleshooting.md), [FAQ](../wiki/FAQ.md),
 [architecture.md](architecture.md).
+
+### Keeping an existing workflow coordinator during a staged rollout
+
+If a separate legacy workflows service still owns this root, start only the feature daemon with
+`seatd-daemon --external-workflows`. It leaves the workflow database and lease alone. Keep the
+matching legacy workflows client and service together. Session commands stay available and the
+terminal holder can keep running. New program commands require the bundled coordinator. Remove
+the flag when the old service has drained and relinquished its lease. The normal upgrade still
+checks for active legacy runs before changing the installation.

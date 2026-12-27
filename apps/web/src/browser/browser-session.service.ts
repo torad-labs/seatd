@@ -29,6 +29,7 @@ export class BrowserSession {
   readonly #workspaces = new BrowserWorkspaces({
     lifecycle: this.#lifecycle,
     initialTarget: this.#navigation,
+    onSeat: (seat: string): void => this.#choose(seat),
     seats: (): readonly SeatRow[] => this.#seats,
     onFocus: (pane: BrowserPane | undefined): void => this.#showFocus(pane),
     onModeChange: (isWorkspace: boolean): void => this.#modeChanged(isWorkspace),

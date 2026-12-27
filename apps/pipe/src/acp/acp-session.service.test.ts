@@ -285,7 +285,7 @@ test("Outcome 2: registers external + sdkMcpServers for agy and relays sdk calls
         subtype: "success",
         response: {
           mcpServers: [
-            { name: "localStdio", status: "connected" },
+            { name: "localStdio", status: "pending", error: "This chat has no connection evidence yet." },
             { name: "ccd_session", status: relayed },
           ],
         },

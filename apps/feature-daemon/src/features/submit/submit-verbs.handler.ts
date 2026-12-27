@@ -20,7 +20,9 @@ async function runSubmit(context: SubmitContext, args: SubmitArguments): Promise
   if (features.seats.isShellSeat(seat.value)) {
     return { kind: "refused", failure: shellSeatFailure() };
   }
-  const receipt = await features.submit.submit(seat.value, args.text);
+  const receipt = await features.submit.submit(seat.value, args.text, {
+    connectionLost: context.connectionLost,
+  });
   if (!receipt.ok) {
     return { kind: "refused", failure: submitFailureOf(receipt.error, args.seat) };
   }
@@ -78,7 +80,13 @@ function shellSeatFailure(): WireFailure {
  */
 interface SubmitVerbPorts {
   readonly seats: { isShellSeat(seat: SeatName): boolean };
-  readonly submit: { submit(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>> };
+  readonly submit: {
+    submit(
+      seat: SeatName,
+      text: string,
+      options?: { readonly connectionLost: AbortSignal | undefined },
+    ): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  };
 }
 
 /** The submit block's verbs, keyed by the protocol table's names. */

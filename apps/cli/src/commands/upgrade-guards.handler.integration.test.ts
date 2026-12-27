@@ -37,30 +37,23 @@ test("after the lock holder dies only one upgrade can take over the folder and f
     systemctl: `${home}/nowhere`,
   } as const;
   const holder = await holdLockInAnotherProcess(`${installed}/.seatd-upgrade.lock`);
-  try {
-    const before = buildPicture(installed);
-    expect(await upgrade(input)).toMatchObject({
-      exitCode: REFUSED_EXIT,
-      reply: { ok: false, error: "UPGRADE_RUNNING" },
-    });
-    expect(buildPicture(installed)).toEqual(before);
-  } finally {
-    await holder.kill();
-  }
-
   const first = upgrade(input);
-  await Promise.race([server.archiveAsked, first]);
-  try {
-    const waiting = buildPicture(installed);
-    expect(await upgrade(input)).toMatchObject({
-      exitCode: REFUSED_EXIT,
-      reply: { ok: false, error: "UPGRADE_RUNNING" },
-    });
-    expect(buildPicture(installed)).toEqual(waiting);
-  } finally {
-    gate.resolve();
-  }
-  expect((await first).exitCode).toBe(0);
+  const second = upgrade(input);
+  await holder.kill();
+  await Promise.race([server.archiveAsked, first, second]);
+  gate.resolve();
+  const results = await Promise.all([first, second]);
+  expect(results.map((result) => result.exitCode)).toEqual([0, 0]);
+  expect(results).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        reply: expect.objectContaining({ result: expect.objectContaining({ changed: true }) }),
+      }),
+      expect.objectContaining({
+        reply: expect.objectContaining({ result: expect.objectContaining({ changed: false }) }),
+      }),
+    ]),
+  );
   expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
 });
 

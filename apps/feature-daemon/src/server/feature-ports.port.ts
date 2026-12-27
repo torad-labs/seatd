@@ -190,7 +190,11 @@ export interface ServerSeatChanges {
 
 /** What the server needs from submit: the closed loop, which answers or fails on its own. */
 export interface ServerSubmit {
-  submit(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>>;
+  submit(
+    seat: SeatName,
+    text: string,
+    options?: { readonly connectionLost: AbortSignal | undefined },
+  ): Promise<Result<SubmitReceipt, SubmitFailure>>;
 }
 
 /** What the server needs from events: subscriptions, drain recovery, and observer counts. */

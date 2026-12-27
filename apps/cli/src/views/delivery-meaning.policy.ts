@@ -103,6 +103,9 @@ function waitingMeaning(row: DeliveryFacts): DeliveryMeaning | undefined {
         `seatd cannot reach the holder of the seat's terminal, or it is behind with its input: ${NOTHING_SENT} once that is over`,
       );
     case "launcher-not-asking":
+      return only(
+        `the launcher has not asked for input: ${NOTHING_SENT} once it reconnects to this session. To cancel, use seatd withdraw-message with the message ID`,
+      );
     case "seat-reconnecting":
       return only(
         "the seat's launcher is not connected or asks for no input: nothing was sent, and the message goes once it asks again, or fails if it does not",

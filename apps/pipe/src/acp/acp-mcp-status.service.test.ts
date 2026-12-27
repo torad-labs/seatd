@@ -166,7 +166,7 @@ const OWN_CONFIG: JsonRecord = {
   },
 };
 
-test("fresh external catalogs connect under Desktop names without exposing credentials or crediting another session's relay", async () => {
+test("fresh catalogs describe unverified servers under Desktop names without exposing credentials or crediting another session's relay", async () => {
   const own = ownMcpServersOf(OWN_CONFIG);
   expect(own).toEqual([
     { name: "qurl", transport: "http", isDisabled: false },
@@ -187,20 +187,22 @@ test("fresh external catalogs connect under Desktop names without exposing crede
     ],
   });
   expect(rowOf(rows, "qdesk")).toMatchObject({ status: "failed", error: "agy did not connect this server" });
-  expect(rowOf(rows, browser)).toMatchObject({ status: "connected", tools: [{ name: "navigate" }] });
+  expect(rowOf(rows, browser)).toMatchObject({ status: "pending", tools: [{ name: "navigate" }] });
   const init = harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
   const shown = JSON.stringify([rows, init?.mcp_servers]);
   expect(shown).not.toContain("qsecret");
   expect(shown).not.toContain("mcp.example.test");
   expect(rowOf(rows, "qhttp")).toEqual({
     name: "qhttp",
-    status: "connected",
+    status: "pending",
+    error: expect.stringContaining("shared catalog"),
     scope: "dynamic",
     config: { type: "http" },
     tools: [{ name: "qtool", description: "qtool does it" }],
   });
   expect(rowOf(rows, "qurl")).toMatchObject({
-    status: "connected",
+    status: "pending",
+    error: expect.stringContaining("shared catalog"),
     scope: "user",
     tools: [{ name: "qtool" }],
   });

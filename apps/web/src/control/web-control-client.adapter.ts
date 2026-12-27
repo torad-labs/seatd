@@ -158,4 +158,14 @@ async function revokeWebAccess(options: WebRevokeOptions): Promise<number> {
   return result.revoked;
 }
 
-export { requestWebLink, revokeWebAccess };
+/** Read the active listener without issuing a credential or disturbing viewers. */
+async function webStatus(rootDir: string): Promise<{ hostname: string; port: number; publicOrigin: string }> {
+  const result = readResult(await requestControl(rootDir, { action: "status" }));
+  const { hostname, port, publicOrigin } = result;
+  if (typeof hostname !== "string" || typeof port !== "number" || typeof publicOrigin !== "string") {
+    throw new Error("Invalid web listener reply");
+  }
+  return { hostname, port, publicOrigin };
+}
+
+export { requestWebLink, revokeWebAccess, webStatus };

@@ -139,6 +139,18 @@ async function exerciseLiteralConflict(
     workDir: "/tmp",
     environment: { name: "WORKSPACE_LITERAL", value: environment },
   });
+  const dialog = page.locator("#workspace-dialog");
+  await dialog.getByRole("button", { name: "Add environment variable", exact: true }).click();
+  await dialog.getByLabel("Variable name", { exact: true }).last().fill("WORKSPACE_LITERAL");
+  await page.locator("#workspace-submit").click();
+  await page.locator("#workspace-form-state").filter({ hasText: "must be present and unique" }).waitFor();
+  await dialog.getByRole("button", { name: "Remove variable" }).last().click();
+  observed.check(
+    (await page.locator("#workspace-submit").isEnabled()) &&
+      (await dialog.getByLabel("Seat name", { exact: true }).inputValue()) === seat &&
+      (await dialog.getByLabel("Value", { exact: true }).inputValue()) === environment,
+    "A local validation error keeps the program editable and ready to submit",
+  );
   await request("workspaceEdit", {
     workspaceId: initial.id,
     expectedRevision: initial.revision,

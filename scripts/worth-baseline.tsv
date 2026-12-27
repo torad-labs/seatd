@@ -13,10 +13,8 @@ echo	apps/pipe/src/check/check-model.policy.test.ts	1
 echo	apps/pipe/src/pipe/pipe-start-launch-with.policy.test.ts	1
 hands-back	apps/cli/src/adapters/host-files/swap-recovery.adapter.ts	1
 hands-back	apps/cli/src/commands/signal.handler.ts	1
-hands-back	apps/cli/src/upgrade/installed-folder.service.ts	1
 hands-back	apps/cli/src/views/delivery-meaning.policy.ts	4
 hands-back	apps/feature-daemon/src/adapters/transcripts/seat-reader.adapter.ts	1
-hands-back	apps/feature-daemon/src/composition/pipe-turn-submit.ts	1
 hands-back	apps/feature-daemon/src/extensions/fleet/fleet.service.ts	1
 hands-back	apps/feature-daemon/src/extensions/message-withdrawal/message-withdrawal.service.ts	1
 hands-back	apps/feature-daemon/src/features/declarations/declarations-failure.service.ts	1

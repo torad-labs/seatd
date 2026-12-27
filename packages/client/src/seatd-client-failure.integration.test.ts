@@ -164,3 +164,29 @@ describe("a reply inside the time", () => {
     daemon.stop();
   });
 });
+
+test("a silent submit expires independently and the same client can still stop its seat", async () => {
+  const daemon = startFakeDaemon(
+    withHello((frame, send) => {
+      if (frame.verb === "stop") {
+        send({ ok: true, result: { killed: true } });
+      }
+    }),
+  );
+  const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN, replyTimeoutMs: 50 });
+  if (!opened.ok) {
+    throw new Error(describeFailure(opened.error));
+  }
+  const client = opened.value;
+  try {
+    expect(await client.submit({ seat: "desk", text: "hello" })).toMatchObject({
+      ok: false,
+      error: { kind: "transport", reason: expect.stringContaining("submit") },
+    });
+    expect(client.isOpen).toBe(true);
+    expect(await client.stop("desk")).toEqual({ ok: true, value: { isKilled: true } });
+  } finally {
+    client.close();
+    daemon.stop();
+  }
+});

@@ -33,6 +33,12 @@ function reasonOf(error: unknown): string {
 }
 
 /** Takes the folder's upgrade lock without waiting, or says another run holds it. */
+/** Delay between lock attempts. Never keep a SQLite handle open during this pause. */
+const NEXT_WRITER_MS = 200;
+async function waitForWriter(): Promise<void> {
+  await Bun.sleep(NEXT_WRITER_MS);
+}
+
 function takeUpgradeLock(folder: string): Result<UpgradeLock, LockRefusal> {
   let database: Database;
   try {
@@ -41,7 +47,7 @@ function takeUpgradeLock(folder: string): Result<UpgradeLock, LockRefusal> {
     return err({ kind: "unavailable", reason: reasonOf(error) });
   }
   try {
-    // No wait: a second run says another holds the lock rather than queueing behind it.
+    // Return to the event loop between attempts so a waiting client can be interrupted.
     database.run("PRAGMA busy_timeout = 0");
     database.run("BEGIN EXCLUSIVE");
   } catch (error: unknown) {
@@ -60,4 +66,4 @@ function takeUpgradeLock(folder: string): Result<UpgradeLock, LockRefusal> {
 }
 
 export type { LockRefusal, UpgradeLock };
-export { LOCK_FILE, takeUpgradeLock };
+export { LOCK_FILE, takeUpgradeLock, waitForWriter };

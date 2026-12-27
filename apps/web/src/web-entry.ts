@@ -1,7 +1,8 @@
 import { isVersionAsked, ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import manifest from "../package.json" with { type: "json" };
 import page from "./browser/terminal.html";
-import { requestWebLink, revokeWebAccess } from "./control/web-control-client.adapter.ts";
+import { requestWebLink, revokeWebAccess, webStatus } from "./control/web-control-client.adapter.ts";
+import { WebAlreadyRunning } from "./control/web-control-server.adapter.ts";
 import { startGateway } from "./server/gateway.adapter.ts";
 import { parseWebOptions, WEB_USAGE } from "./web-options.policy.ts";
 import { webRoot } from "./web-root.adapter.ts";
@@ -23,13 +24,34 @@ async function startWeb(args: readonly string[]): Promise<void> {
     console.log(`Revoked ${count} browser invitation(s) and session(s). Seats keep running.`);
     return;
   }
-  const gateway = await startGateway({
-    rootDir,
-    hostname: options.hostname,
-    port: options.port,
-    publicOrigin: options.publicOrigin,
-    page,
-  });
+  let gateway: Awaited<ReturnType<typeof startGateway>>;
+  try {
+    gateway = await startGateway({
+      rootDir,
+      hostname: options.hostname,
+      port: options.port,
+      publicOrigin: options.publicOrigin,
+      page,
+    });
+  } catch (error) {
+    if (!(error instanceof WebAlreadyRunning)) {
+      throw error;
+    }
+    const active = await webStatus(rootDir);
+    const where = `seatd-web is serving ${active.hostname}:${active.port} at ${active.publicOrigin}. Use seatd-web link --root ${JSON.stringify(rootDir)} for access.`;
+    if (
+      active.hostname !== options.hostname ||
+      active.port !== options.port ||
+      active.publicOrigin !== new URL(options.publicOrigin).origin
+    ) {
+      throw new Error(
+        `${where} To serve a different daemon, select its --root. Existing viewers remain connected.`,
+        { cause: error },
+      );
+    }
+    console.log(where);
+    return;
+  }
   console.log(
     `seatd-web listening at ${options.hostname}:${gateway.port}; public origin ${options.publicOrigin}`,
   );

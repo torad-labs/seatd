@@ -1,75 +1,17 @@
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type {
+  EnqueueControlOptions,
+  PipeControlQueue,
+  QueuedControl,
+  QueueState,
+} from "./seat-pipe-control-queue.types.ts";
 import { controlSpecOf } from "./seat-pipe-control-spec.policy.ts";
 import type {
   PipeControlCapabilityName,
-  PipeControlCommandDraft,
   PipeControlCommandOut,
   PipeControlOutcomeIn,
 } from "./seat-pipe-input.types.ts";
-
-/*
- * Per-seat control command queue, in-flight outcome tracking, and advertised control capabilities for
- * `seat-pipe-input.service.ts`. Keeps control traffic isolated from user-turn lines while sharing the same
- * `pipeInput` poll channel.
- */
-
-interface CapabilityRecord {
-  readonly token: string;
-  readonly capabilities: ReadonlySet<PipeControlCapabilityName>;
-}
-
-interface QueuedControl {
-  readonly token: string;
-  readonly command: PipeControlCommandOut;
-  readonly resultWindowMs: number;
-  readonly timer: TimerId;
-  settle(outcome: PipeControlOutcomeIn): void;
-}
-
-interface InFlightControl {
-  readonly seat: SeatName;
-  readonly token: string;
-  readonly timer: TimerId;
-  settle(outcome: PipeControlOutcomeIn): void;
-}
-
-interface EnqueueControlOptions {
-  readonly token: string;
-  readonly command: PipeControlCommandDraft;
-  readonly takeWindowMs: number;
-  onWake?(): void;
-}
-
-interface PipeControlQueue {
-  recordCapabilities(
-    seat: SeatName,
-    options: {
-      readonly token: string;
-      readonly capabilities: readonly PipeControlCapabilityName[] | undefined;
-    },
-  ): void;
-  hasCapability(
-    seat: SeatName,
-    options: { readonly token: string; readonly capability: PipeControlCapabilityName },
-  ): boolean;
-  enqueue(seat: SeatName, options: EnqueueControlOptions): Promise<PipeControlOutcomeIn>;
-  takeNext(seat: SeatName, token: string): PipeControlCommandOut | undefined;
-  settleOutcome(
-    seat: SeatName,
-    options: { readonly token: string; readonly outcome: PipeControlOutcomeIn },
-  ): void;
-  clearSeat(seat: SeatName, token?: string): void;
-}
-
-interface QueueState {
-  readonly clock: Pick<Clock, "setTimer" | "clearTimer">;
-  readonly generation: string;
-  readonly capabilities: Map<SeatName, CapabilityRecord>;
-  readonly queued: Map<SeatName, QueuedControl[]>;
-  readonly inFlight: Map<string, InFlightControl>;
-  lastId: number;
-}
 
 function transportFailure(id: string, reason: string): PipeControlOutcomeIn {
   return { id, ok: false, reason, errorKind: "transport" };
@@ -96,6 +38,24 @@ function removeQueued(state: QueueState, seat: SeatName, id: string): QueuedCont
   return removed;
 }
 
+/** A connected caller can cancel right up to handoff. Internal commands retain their own take deadline. */
+function waitForTake(
+  state: QueueState,
+  options: EnqueueControlOptions,
+  stop: (reason: string) => void,
+): () => void {
+  const { cancelled, takeWindowMs } = options;
+  if (cancelled === undefined) {
+    const timer = state.clock.setTimer(takeWindowMs, () =>
+      stop(`the seat's launcher did not pick up control command within ${takeWindowMs} ms`),
+    );
+    return (): void => state.clock.clearTimer(timer);
+  }
+  const cancel = (): void => stop("the connection ended before the launcher took the command");
+  cancelled.addEventListener("abort", cancel, { once: true });
+  return (): void => cancelled.removeEventListener("abort", cancel);
+}
+
 function enqueueControl(
   state: QueueState,
   seat: SeatName,
@@ -106,21 +66,40 @@ function enqueueControl(
   const id = `ctrl-${state.generation}-${state.lastId}`;
   const command: PipeControlCommandOut = { ...options.command, id };
   return new Promise((settle) => {
-    const timer = state.clock.setTimer(options.takeWindowMs, () => {
+    if (options.cancelled?.aborted === true) {
+      settle(transportFailure(id, "the connection ended before the launcher took the command"));
+      return;
+    }
+    // A tool id can survive a disconnect. An unaddressed answer belongs only to a poll
+    // we can hand it to synchronously, with no older command ahead of it.
+    if (
+      command.kind === "answerQuestion" &&
+      command.toolUseId === undefined &&
+      (!options.isPollHeld || state.queued.has(seat))
+    ) {
+      settle({
+        id,
+        ok: false,
+        errorKind: "not-pending",
+        reason: `There is no open poll for that question. Answer in Desktop or use seatd answer ${seat} --tool-use <id> with your answer.`,
+      });
+      return;
+    }
+    const stopWaiting = waitForTake(state, options, (reason) => {
       const removed = removeQueued(state, seat, id);
-      if (removed !== undefined) {
-        removed.settle(
-          transportFailure(
-            id,
-            `the seat's launcher did not pick up control command within ${options.takeWindowMs} ms`,
-          ),
-        );
-      }
+      removed?.settle(transportFailure(id, reason));
     });
     const list = state.queued.get(seat) ?? [];
-    list.push({ token: options.token, command, resultWindowMs, timer, settle });
+    list.push({
+      token: options.token,
+      command,
+      resultWindowMs,
+      stopWaiting,
+      settle,
+      ...(options.isCurrent !== undefined && { isCurrent: options.isCurrent }),
+    });
     state.queued.set(seat, list);
-    options.onWake?.();
+    options.onWake();
   });
 }
 
@@ -152,7 +131,7 @@ function untakenReason(
   taking: { readonly entry: QueuedControl; readonly token: string },
 ): string | undefined {
   const { entry, token } = taking;
-  if (entry.token !== token) {
+  if (entry.token !== token || entry.isCurrent?.() === false) {
     return "the seat's session ended before taking the command";
   }
   const { capability } = controlSpecOf(entry.command.kind);
@@ -185,15 +164,24 @@ function takeNextControl(
     if (next === undefined) {
       break;
     }
-    state.clock.clearTimer(next.timer);
-    const refusal = untakenReason(state, seat, { entry: next, token });
-    if (refusal === undefined) {
-      if (list.length === 0) {
-        state.queued.delete(seat);
+    next.stopWaiting();
+    if (next.command.kind === "answerQuestion" && next.isCurrent?.() === false) {
+      next.settle({
+        id: next.command.id,
+        ok: false,
+        errorKind: "not-pending",
+        reason: `The original question may have changed. Answer in Desktop or use seatd answer ${seat} --tool-use <id> with your answer.`,
+      });
+    } else {
+      const refusal = untakenReason(state, seat, { entry: next, token });
+      if (refusal === undefined) {
+        if (list.length === 0) {
+          state.queued.delete(seat);
+        }
+        return startInFlight(state, seat, next);
       }
-      return startInFlight(state, seat, next);
+      next.settle(transportFailure(next.command.id, refusal));
     }
-    next.settle(transportFailure(next.command.id, refusal));
   }
   state.queued.delete(seat);
   return undefined;
@@ -211,7 +199,7 @@ function clearQueuedControls(state: QueueState, seat: SeatName, token?: string):
   const kept: QueuedControl[] = [];
   for (const entry of list) {
     if (matchesToken(entry.token, token)) {
-      state.clock.clearTimer(entry.timer);
+      entry.stopWaiting();
       entry.settle(transportFailure(entry.command.id, "the seat's process ended"));
     } else {
       kept.push(entry);
@@ -292,5 +280,5 @@ function createPipeControlQueue(
   };
 }
 
-export type { PipeControlQueue };
+export type { PipeControlQueue } from "./seat-pipe-control-queue.types.ts";
 export { createPipeControlQueue };

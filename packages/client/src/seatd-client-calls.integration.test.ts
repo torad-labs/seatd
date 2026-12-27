@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { WITHDRAW_MESSAGE_CAPABILITY } from "@seatd/protocol/message-withdrawal";
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import {
   connectTo,
   type FakeDaemon,
+  HELLO,
   startFakeDaemon,
   startRecordingDaemon,
   withHello,
@@ -191,4 +193,73 @@ describe("a request too large for a frame", () => {
     client.close();
     daemon.stop();
   });
+});
+
+test("Stop, send and withdrawal bypass an unanswered submit on the same client", async () => {
+  const submitted = Promise.withResolvers<void>();
+  const daemon = startFakeDaemon((frame, send) => {
+    if (typeof frame.token === "string") {
+      send({
+        ok: true,
+        result: {
+          authenticated: true,
+          protocolVersion: 1,
+          capabilities: ["attach-stream", "write-enc", "seat-messaging", WITHDRAW_MESSAGE_CAPABILITY],
+          writeEnc: ["latin1", "base64"],
+        },
+      });
+    } else if (frame.verb === "submit") {
+      submitted.resolve();
+    } else if (frame.verb === "stop") {
+      send({ ok: true, result: { killed: true } });
+    } else if (frame.verb === "sendMessage") {
+      send({ ok: true, result: { messageId: "m-2", state: "queued" } });
+    } else if (frame.verb === "withdrawMessage") {
+      send({ ok: true, result: { messageId: "m-2" } });
+    }
+  });
+  const client = await connectTo(daemon);
+  try {
+    const pending = client.submit({ seat: "desk", text: "first" });
+    await submitted.promise;
+    expect(await client.sendMessage({ seat: "desk", text: "second" })).toMatchObject({
+      ok: true,
+      value: { messageId: "m-2" },
+    });
+    expect(await client.withdrawMessage("m-2")).toEqual({ ok: true, value: { messageId: "m-2" } });
+    expect(await client.stop("desk")).toEqual({ ok: true, value: { isKilled: true } });
+    client.close();
+    expect(await pending).toMatchObject({ ok: false, error: { kind: "closed" } });
+  } finally {
+    client.close();
+    daemon.stop();
+  }
+});
+
+test("a Stop during a slow launch handshake cancels the pending launch before dispatch", async () => {
+  const connecting = Promise.withResolvers<void>();
+  let greeted = false;
+  const daemon = startFakeDaemon((frame, send) => {
+    if (typeof frame.token === "string") {
+      if (greeted) {
+        connecting.resolve();
+      } else {
+        greeted = true;
+        send(HELLO);
+      }
+    } else if (frame.verb === "stop") {
+      send({ ok: true, result: { killed: true } });
+    }
+  });
+  const client = await connectTo(daemon);
+  try {
+    const launch = client.spawn({ seat: "desk", provider: "claude" });
+    await connecting.promise;
+    expect(await client.stop("desk")).toEqual({ ok: true, value: { isKilled: true } });
+    expect(await launch).toMatchObject({ ok: false, error: { kind: "closed" } });
+    expect(client.isOpen).toBe(true);
+  } finally {
+    client.close();
+    daemon.stop();
+  }
 });

@@ -132,11 +132,17 @@ class WorkspacePaneView implements Disposable {
       return;
     }
     this.generation += 1;
-    const { generation } = this;
+    const { generation, client } = this;
     this.hasCompletePaint = false;
     this.resizeQueue = this.resizeQueue.then(async () => {
-      const { client } = this;
-      if (this.state.isClosed || client === undefined) {
+      // A completed handshake sends the latest rectangle. Never drain a previous connection's
+      // resize queue into the new episode or send dimensions superseded before dispatch.
+      if (
+        this.state.isClosed ||
+        client === undefined ||
+        client !== this.client ||
+        generation !== this.generation
+      ) {
         return;
       }
       const result = await resizeWorkspaceViewport(client, {
@@ -144,7 +150,7 @@ class WorkspacePaneView implements Disposable {
         generation,
         isReadOnly: this.options.isReadOnly,
       });
-      if (!result.ok) {
+      if (!result.ok && client === this.client && generation === this.generation) {
         this.error = describeFailure(result.error);
         await this.options.changed();
       }

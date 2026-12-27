@@ -161,5 +161,9 @@ function releaseLock(root: string, input: { readonly harness: string; readonly m
   }
 }
 
+function checkOwner(root: string, harness: string): string | undefined {
+  return holderOf(lockFileOf(root, harness))?.token;
+}
+
 export type { LockHolder };
-export { isRunning, releaseLock, takeLock };
+export { checkOwner, isRunning, releaseLock, takeLock };

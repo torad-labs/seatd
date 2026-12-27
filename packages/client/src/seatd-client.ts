@@ -28,6 +28,7 @@ import type {
 } from "./seatd-client.types.ts";
 import { verbsOf } from "./seatd-client-verbs.service.ts";
 import { openSeatdConnection, type SeatdConnection } from "./seatd-connection.service.ts";
+import { withWaitingConnections } from "./seatd-waits.service.ts";
 import { signalLeaderVerbsOf } from "./signal-leader-verbs.service.ts";
 import { submitDraftVerbsOf } from "./submit-draft-verbs.service.ts";
 import { subscribeEventsVerbsOf } from "./subscribe-events-verbs.service.ts";
@@ -35,8 +36,11 @@ import { connectWorkflows } from "./workflow-client.service.ts";
 import type { WorkflowCallOptions, WorkflowJsonValue, WorkflowShowRequest } from "./workflow-client.types.ts";
 
 /** The client over a connection: the verbs, what the connection knows about itself, and its capabilities. */
-function clientOver(connection: SeatdConnection, options: SeatdClientOptions): SeatdClient {
-  const lifetime = new AbortController();
+function clientOver(
+  connection: SeatdConnection,
+  options: SeatdClientOptions & { readonly lifetime: AbortController },
+): SeatdClient {
+  const { lifetime } = options;
   const programs = connectWorkflows(
     options.socketPath,
     { token: options.token },
@@ -142,6 +146,7 @@ export type {
   SendMessageRequest,
   SpawnRequest,
   StartRequest,
+  SubmissionReceipt,
   SubmitRequest,
   SubscribeOptions,
   WaitingCallConnection,
@@ -172,17 +177,20 @@ export const REPLY_TIMEOUT_MS: number = AUTHENTICATED_IDLE_TIMEOUT_MS;
 export async function createSeatdClient(
   options: SeatdClientOptions,
 ): Promise<Result<SeatdClient, ClientFailure>> {
-  const opened = await openSeatdConnection({
+  const settings = {
     socketPath: options.socketPath,
     token: options.token,
     launcherKey: options.launcherKey,
     handshakeTimeoutMs: options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
     replyTimeoutMs: options.replyTimeoutMs ?? REPLY_TIMEOUT_MS,
-  });
+  };
+  const lifetime = new AbortController();
+  const opened = await openSeatdConnection({ ...settings, onClosed: (): void => lifetime.abort() });
   if (!opened.ok) {
     return err(opened.error);
   }
-  return ok(clientOver(opened.value, options));
+  const connection = withWaitingConnections(opened.value, { ...settings, lifetime: lifetime.signal });
+  return ok(clientOver(connection, { ...options, lifetime }));
 }
 
 /**
