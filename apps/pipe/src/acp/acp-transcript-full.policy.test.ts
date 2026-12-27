@@ -49,6 +49,7 @@ const full = [
     ["step_index", READ_STEP + 1],
     ["type", "CHECKPOINT"],
     ["content", SUMMARY],
+    ["truncated_fields", ["content"]],
   ]),
 ].join("\n");
 

@@ -166,6 +166,8 @@ type WakeupTranscriptStep =
       readonly stepIndex?: number | undefined;
       readonly thinking: string;
       readonly content: string;
+      /** Only the short transcript preview is available. It cannot complete a streamed reply. */
+      readonly isTruncated?: boolean | undefined;
       readonly toolCalls: readonly WakeupToolCall[];
       readonly usage: TurnUsage | undefined;
       /** True for an attempt `agy` threw away and tries again: it failed, or held nothing. Never its reply. */

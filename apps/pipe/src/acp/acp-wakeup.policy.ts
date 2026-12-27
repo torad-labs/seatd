@@ -107,7 +107,8 @@ function parsePlanner(record: JsonRecord): WakeupTranscriptStep {
   const status = stringField(record, "status")?.toUpperCase();
   const isDiscarded = isBlank || status === "ERROR";
   const step = { kind: "planner", thinking, content, toolCalls, usage } as const;
-  return { ...step, ...(isDiscarded && { isDiscarded }) };
+  const isTruncated = arrayField(record, "truncated_fields").includes("content");
+  return { ...step, ...(isDiscarded && { isDiscarded }), ...(isTruncated && { isTruncated }) };
 }
 
 function timeOf(isoTime: string | undefined): number | undefined {
