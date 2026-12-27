@@ -19,6 +19,7 @@ import { reconcileDisplaced } from "./displaced-requests.ts";
 import type { Command } from "./program-router.ts";
 import { admit } from "./run-admission.ts";
 import type { ContinueRun, Controller, Host } from "./run-host.types.ts";
+import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import { captureObservation, resumeInput } from "./run-input.ts";
 import {
   currentRow,
@@ -103,7 +104,7 @@ async function resumeCluster(
     ctx.rows.save(bound);
   }
   if (isBackground && bound.live) {
-    await reconcileDisplaced(ctx, bound);
+    await reconcileDisplaced(ctx, bound, signal);
   }
   await driveCluster(ctx, bound, signal);
 }
@@ -128,7 +129,7 @@ async function processLifetime(
       await resumeCluster(ctx, row, { isBackground: isBackground || restoring, signal, deadline });
     } else if (plan.endpoint) {
       if (restoring) {
-        await reconcileDisplaced(ctx, row);
+        await reconcileDisplaced(ctx, row, signal);
       }
       await driveSingle(ctx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {
@@ -205,9 +206,6 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (!(row || hasManagedCapabilities(command.plan))) {
     return;
   }
-  if (command.receipt) {
-    throw new Error("Only the bound endpoint can supply application evidence");
-  }
   if (action === "run") {
     row = admit(ctx, command, row);
   }
@@ -227,7 +225,12 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (action === "cancel" && !row.settled) {
     return cancel(ctx, row);
   }
-  return resumeInput(ctx, row, command, (updated) => resume(ctx, updated));
+  if (command.receipt) {
+    acceptCaller(ctx, row, command.receipt);
+  }
+  const submitted = row;
+  return resumeInput(ctx, submitted, command, (updated) => resume(ctx, updated))
+    .then((result) => offerCaller(ctx, submitted, result));
 }
 
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {

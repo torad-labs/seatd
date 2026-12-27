@@ -3,6 +3,7 @@ import { cap } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
 import {
   type ClusterSpec,
+  type Exit,
   compileProgram,
   compileReactions,
   type ProgramPlan,
@@ -43,7 +44,7 @@ function respond(db: WorkflowStore, outcome: string): void {
   step(db, { kind: "receipt", receipt: { request, application: outcome, outcome, fields: {} } });
 }
 
-function monitored(): ProgramPlan {
+function monitored(onExpire: Exit): ProgramPlan {
   const specs: SpecMonitor[] = [
     {
       name: "commit",
@@ -66,9 +67,12 @@ function monitored(): ProgramPlan {
       specs,
       rules: [
         on({ id: "begin", when: "program.started" }, ({ request }) => request("prepare", {})),
-        on({ id: "wait", when: ready }, ({ awakeable, stop }) =>
-          awakeable(saved, { deadlineMs: windowMs, onExpire: stop("failure") }),
+        on({ id: "wait", when: ready }, ({ awakeable }) =>
+          awakeable(saved, { deadlineMs: windowMs, onExpire }),
         ),
+        ...(onExpire.kind === "emit" ? [
+          on({ id: "timeout", when: "expired" }, ({ stop }) => stop("failure")),
+        ] : []),
         on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
       ],
     }),
@@ -81,15 +85,16 @@ function monitored(): ProgramPlan {
         limit: 2,
         proof: saved,
         awakeables: { [saved]: {} },
+        ...(onExpire.kind === "emit" && { emits: { expired: {} } }),
         effects: { prepare: { input: {}, outcomes: { [ready]: {} } } },
       },
     },
   );
 }
 
-function startWait(path: string): Cut {
+function startWait(path: string, onExpire: Exit = { kind: "stop", disposition: "failure" }): Cut {
   using db = new WorkflowStore(path);
-  const plan = monitored();
+  const plan = monitored(onExpire);
   reactions(db).admit(launch({ plan, run, input: "document" }, "writer"), 0);
   step(db, { kind: "reduce" });
   respond(db, ready);
@@ -135,6 +140,60 @@ test("a hot wait closes on bounded failure after reopen", async () => {
   expect(() => step(db, { kind: "awake", token, payload: {} }, deadline + 1)).toThrow();
   expect(journal.read(run).cut).toEqual(failed);
   expect(await replayProgram(journal.history(run))).toEqual(failed);
+});
+
+for (const route of [
+  { intent: { kind: "stop", disposition: "exhausted" }, disposition: "exhausted" },
+  { intent: { kind: "emit", port: "expired" }, disposition: "failure" },
+] as const) {
+  test(`a hot wait expires through ${route.intent.kind} without certifying the missing report`, async () => {
+    using root = replayDirectory();
+    const path = `${root.path}/expiry.sqlite`;
+    startWait(path, route.intent);
+    using db = new WorkflowStore(path);
+    const journal = reactions(db);
+    const { token, deadline } = pendingWake(db);
+    const end = step(db, { kind: "expire" }, deadline);
+    expect(end.disposition).toBe(route.disposition);
+    expect(end.ruleFailure).toBeUndefined();
+    expect(end.proofs).toBeUndefined();
+    expect(end.awakeables?.[token]?.status).toBe("expired");
+    if (route.intent.kind === "emit") {
+      expect(end.microsteps?.at(-1)?.port).toBe("expired");
+    }
+    expect(() => step(db, { kind: "awake", token, payload: {} }, deadline + 1)).toThrow();
+    expect(await replayProgram(journal.history(run))).toEqual(end);
+  });
+}
+
+test("expiry retry consumes its own request and cannot renew the action allowance", async () => {
+  using root = replayDirectory();
+  const path = `${root.path}/retry.sqlite`;
+  const initial = startWait(path, { kind: "request", action: "prepare", reads: {} });
+  using db = new WorkflowStore(path);
+  const journal = reactions(db);
+  const { token, deadline } = pendingWake(db);
+  const retry = step(db, { kind: "expire" }, deadline);
+  expect(retry.phase).toBe("committed");
+  expect(retry.remaining).toBe(0);
+  expect(retry.request?.operation).not.toBe(initial.receipt?.request.operation);
+  const { request } = step(db, { kind: "dispatch", binding: journal.admission(run).binding }, deadline);
+  if (!request) {
+    throw new Error("Missing retry");
+  }
+  step(db, { kind: "receipt", receipt: { request, application: "retry", outcome: ready, fields: {} } }, deadline);
+  const waiting = step(db, { kind: "reduce" }, deadline);
+  const next = Object.values(waiting.awakeables ?? {}).find((wake) => wake.status === "pending");
+  if (!next) {
+    throw new Error("Missing second wait");
+  }
+  expect(next.token).not.toBe(token);
+  expect(() => step(db, { kind: "awake", token, payload: {} }, deadline + 1)).toThrow();
+  const end = step(db, { kind: "expire" }, next.deadline);
+  expect(end.disposition).toBe("exhausted");
+  expect(end.ruleFailure).toBeUndefined();
+  expect(journal.history(run).entries.filter(({ input }) => input.kind === "dispatch")).toHaveLength(2);
+  expect(await replayProgram(journal.history(run))).toEqual(end);
 });
 
 function alternatives(hasPrerequisites: boolean): Admission {

@@ -6,6 +6,7 @@ import { nextEvidence } from "../run/evidence.policy.ts";
 import type { Cut } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import type { ContinueRun } from "./run-host.types.ts";
+import { callerTurn } from "./managed-caller.ts";
 import { clusterContext, currentRow, type SettlementContext, waitClusterFrontier } from "./run-settlement.ts";
 import { guardedJournal } from "./run-single.ts";
 
@@ -26,7 +27,7 @@ async function advanceCluster(
   const { cut } = ctx.journal.read(run);
   const clusterCtx = clusterContext(ctx, signal);
   const activeRow = await drainEpoch(ctx, row, { cut, signal, primary });
-  if (cut.phase === "closed" || cut.phase === "choosing") {
+  if (cut.phase === "closed" || cut.phase === "choosing" || callerTurn(row.plan, cut)) {
     return;
   }
   if (cut.phase === "waiting") {

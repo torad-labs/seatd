@@ -15,6 +15,7 @@ import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
 import type { Admission, Binding, Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
+import { callerTurn } from "./managed-caller.ts";
 import type { ContinueRun } from "./run-host.types.ts";
 
 const SEAT_LENGTH = 16;
@@ -134,6 +135,9 @@ async function advanceSingle(
     if (cut.phase === "waiting") {
       ctx.scheduleWake?.(run, spec.deadline);
     }
+    return;
+  }
+  if (cut.request && callerTurn(ctx.journal.admission(run).plan, cut)) {
     return;
   }
   if (cut.request?.attachment && (cut.phase === "committed" || cut.phase === "sent")) {

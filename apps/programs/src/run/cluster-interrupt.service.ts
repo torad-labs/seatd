@@ -1,9 +1,11 @@
 import { capLaunchKey, resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { inspectEndpoint } from "./endpoint.adapter.ts";
 import { verifyAssignment } from "./endpoint-assignment.adapter.ts";
-import { payloadOf } from "./endpoint-evidence.policy.ts";
+import { isAgentTurnCatalog } from "./endpoint-catalog.policy.ts";
+import { bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
 import type { Spec } from "./endpoint-identity.policy.ts";
-import type { Limit } from "./endpoint-wait.adapter.ts";
+import { catalog, Recording } from "./endpoint-recording.adapter.ts";
+import { changed, type Limit } from "./endpoint-wait.adapter.ts";
 import type { Lifetime, Live } from "./lifetime.types.ts";
 import { command } from "./managed.adapter.ts";
 import type { Request } from "./reactions.policy.ts";
@@ -20,9 +22,9 @@ function ownedInvocation(row: Lifetime, request: Request, deadline: number): Inv
     return;
   }
   const member = resolveCapabilityAction(plan.caps ?? [], request.action)?.capability;
-  if (member?.kind === "pipe-tool") {
+  if (member?.kind === "pipe-tool" || member?.kind === "pipe-agent") {
     const live = row.capLives?.[member.id];
-    if (live?.kind !== "pipe-tool") {
+    if (live?.kind !== member.kind) {
       throw new Error("Missing original command owner");
     }
     return {
@@ -35,9 +37,8 @@ function ownedInvocation(row: Lifetime, request: Request, deadline: number): Inv
   }
 }
 
-// Only the built-in stdio launcher owns an independently stoppable invocation.
-// It keeps the child handle; never signal a PID read from a journal or stop
-// the whole seat. Replaying this control addresses the same old invocation.
+// The receiver owns the process or conversation. Never use a PID or
+// cancel a whole session: the target is the original prompt or command ID.
 async function interruptInvocation(
   root: string,
   row: Lifetime,
@@ -50,10 +51,32 @@ async function interruptInvocation(
   }
   const { spec, live } = invocation;
   const { io, adapter } = spec.endpoint.template;
-  if (io !== "stdio" || adapter !== "stdio" || spec.endpoint.confinement) {
+  const isStdio = io === "stdio" && adapter === "stdio";
+  if (spec.endpoint.confinement || (!isStdio && bareActionName(request.action) !== "prompt")) {
     return;
   }
   const launch = await inspectEndpoint(root, spec, live, limit);
+  if (!isStdio) {
+    const first = await catalog(spec.endpoint, launch);
+    if (!isAgentTurnCatalog(first.frame) || !Object.hasOwn(first.frame.actions, "cancelTurn")) {
+      return;
+    }
+    // A submitted prompt may still be queued. A cancellation before
+    // turn.started would be rejected as stale, leaving the old turn running.
+    const record = new Recording(launch, first, { ...request, binding: live.binding });
+    const running = await changed(launch.directory, limit, async () => {
+      await record.read(limit);
+      if (record.closed || record.evidence.result) {
+        return false;
+      }
+      if (record.evidence.turnFacts.some(({ kind }) => kind === "turn.started")) {
+        return true;
+      }
+    });
+    if (!running) {
+      return;
+    }
+  }
   const { launchKey, episode, assignment, seat, source, child, generation } = launch;
   if (
     episode === undefined ||
@@ -68,7 +91,8 @@ async function interruptInvocation(
   }
   await verifyAssignment(root, launch, assignment, limit);
   const target = payloadOf(request).id;
-  const id = digest(["program.cancel", target]);
+  const kind = isStdio ? "program.cancel" : "cancelTurn";
+  const id = digest([kind, target]);
   const { receipt } = await command(
     root,
     {
@@ -83,9 +107,9 @@ async function interruptInvocation(
         expectedChild: child,
         workId: `${assignment.id}:${assignment.attempt}`,
         class: "ordinary",
-        kind: "program.cancel",
+        kind,
         id,
-        payload: { target },
+        payload: isStdio ? { target } : { turnActionId: target },
       },
     },
     limit,
@@ -95,7 +119,9 @@ async function interruptInvocation(
     receipt.id !== id ||
     receipt.sender !== seat ||
     receipt.generation !== generation ||
-    receipt.outcome === "refused"
+    // A turn can finish between lookup and cancel. Even if the receiver
+    // declines interruption, only its original application can settle it.
+    (isStdio && receipt.outcome === "refused")
   ) {
     throw new Error("Displaced command interruption was not admitted");
   }

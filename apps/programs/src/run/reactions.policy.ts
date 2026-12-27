@@ -3,6 +3,7 @@ import type { Controller } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { expireChoice, resolveChoice } from "./choice.policy.ts";
 import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
+import { resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
@@ -252,8 +253,18 @@ function verifyLateReceipt(admission: Admission, prior: Entry | undefined, recei
   if (prior?.input.kind !== "dispatch" || !matchesReceipt(prior.cut.request, receipt)) {
     throw new Error("Late receipt has no matching dispatch");
   }
-  verifyOutcome(admission, prior.cut, receipt);
   validateFindings(admission, prior.cut, receipt);
+  // The agent protocol records cancellation, not a controller outcome.
+  // It may be archived against a displaced prompt, never used as a proof.
+  if (receipt.outcome === "check.unknown" && receipt.fields?.turnOutcome === "cancelled" &&
+      typeof receipt.fields.turnId === "string" && receipt.fields.turnId.length > 0 &&
+      (receipt.request.action === "prompt" || receipt.request.action.endsWith(".prompt"))) {
+    const member = resolveCapabilityAction(admission.plan.caps ?? [], receipt.request.action)?.capability;
+    if (member?.kind === "pipe-agent" || admission.plan.endpoint?.template.io === "agent") {
+      return;
+    }
+  }
+  verifyOutcome(admission, prior.cut, receipt);
 }
 
 /** Data only. Never accept a dispatcher, database connection or executable plan. */

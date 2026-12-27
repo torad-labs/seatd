@@ -155,7 +155,7 @@ test("a shadow has no vote and cannot halt the program when its allowance runs o
   expect(replay(trace).disposition).toBe("success");
 });
 
-test("a redirected operation proves only the effective action; a forbidden duty never leaves the run", () => {
+test("a forbidden settlement duty is rejected before the first dispatch; an allowed duty still settles", () => {
   const redirected: CheckObjective = {
     ...goal,
     contract: { ...contract, effects: { ...contract.effects, mirror: measure } },
@@ -165,7 +165,8 @@ test("a redirected operation proves only the effective action; a forbidden duty 
       { action: "publish", forbid: true },
     ],
   };
-  const trace = new Trace(redirected);
+  expect(() => new Trace(redirected)).toThrow();
+  const trace = new Trace({ ...redirected, routes: [{ action: "measure", redirect: "mirror" }] });
   const direct = new Trace();
   const { request } = trace.cut;
   expect(request).toMatchObject({ proposed: "measure", action: "mirror", family: "mirror" });
@@ -173,10 +174,16 @@ test("a redirected operation proves only the effective action; a forbidden duty 
   expect(request?.fingerprint).not.toBe(direct.cut.request?.fingerprint);
   trace.report("measured", { hot: true });
   trace.step(trace.answer("yes"));
-  const end = trace.report("verified", {});
-  expect(end).toMatchObject({ phase: "closed", disposition: "failure", forbidden: "publish" });
-  expect(end.request).toBeUndefined();
-  expect(end.proofs?.map((proof) => proof.receipt.request.action)).toEqual(["inspect"]);
+  const settling = trace.report("verified", {});
+  expect(settling.request?.action).toBe("publish");
+  const claimed = trace.step({ kind: "dispatch", binding: trace.admission.binding });
+  if (!claimed.request) {
+    throw new Error("Missing settlement request");
+  }
+  trace.step({ kind: "receipt", receipt: { request: claimed.request, application: "publication", outcome: "check.passed" } });
+  const end = trace.step({ kind: "reduce" });
+  expect(end).toMatchObject({ phase: "closed", disposition: "success" });
+  expect(end.proofs?.map((proof) => proof.receipt.request.action)).toEqual(["inspect", "publish"]);
   expect(replay(trace)).toEqual(end);
   expect(
     () =>
