@@ -62,11 +62,12 @@ test(
 import { cap, callerAction, on, program, stop } from "@seatd/program";
 const tool=cap.program("tool",{io:"jsonl",cwd:${JSON.stringify(home)},
   cmd:${JSON.stringify([process.execPath, peer, home, "none"])},
-  actions:{measure:{input:{},outcomes:{Reviewed:{}}}}});
+  actions:{measure:{input:{},outcomes:{Measured:{}}}}});
 const read=callerAction("measure",{});
 export default program({name:"collision",caps:[tool],effects:{measure:{input:{},outcomes:{Reviewed:{}}}},
   rules:[on({when:"program.started",requests:[read]},()=>read({})),
-    on({when:"Reviewed",stops:["success"]},()=>stop("success"))]});`;
+    on({when:"Reviewed",requests:[tool.actions.measure]},()=>tool.actions.measure({})),
+    on({when:"Measured",stops:["success"]},()=>stop("success"))]});`;
     await Bun.write(path, ambiguous);
     await expect(buildProgram(path)).rejects.toThrow("conflicts with a capability");
     expect(await applications(home, "measure")).toHaveLength(0);
