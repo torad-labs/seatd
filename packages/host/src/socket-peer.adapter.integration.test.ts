@@ -52,7 +52,7 @@ test("a transferred descriptor still names its connector, never its surviving wr
   const script = `
     const peer = await Bun.connect({unix:process.argv[1],socket:{data(){}}});
     const writer = Bun.spawn([process.execPath,"-e",process.argv[2],process.argv[3]],{stdout:peer.fd,stdin:"ignore"});
-    writer.unref();
+    await writer.exited;
   `;
   const child = Bun.spawn([process.execPath, "-e", script, path, writer, controlPath]);
   try {

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { canonicalWorkspacePath } from "../src/adapters/host-files/confined-path.adapter.ts";
 import { pipeline, preview } from "./_program-entry.ts";
 import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
@@ -171,7 +172,11 @@ test(
     const before = await host.result({ seat: "literal" });
     expect(before).toMatchObject({ ok: true, value: { state: "running" } });
     const again = await session.restart();
-    await again.host.runProgram({ id: "literal", argv: [executable, ...args], cwd: place.home });
+    await again.host.runProgram({
+      id: "literal",
+      argv: [executable, ...args],
+      cwd: canonicalWorkspacePath(place.home),
+    });
     expect(await again.host.result({ seat: "literal" })).toEqual(before);
     expect(await Bun.file(`${place.home}/received`).text()).toBe(`${args.join("\n")}\n`);
     expect(
