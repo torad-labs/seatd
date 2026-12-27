@@ -102,6 +102,9 @@ function place(
 ): Endpoint {
   const adapter = "jsonl";
   const argv = [process.execPath, `${EXAMPLES}world.ts`];
+  if (objective.endpoint?.template.argv.includes("--lesson")) {
+    argv.push("--lesson");
+  }
   return {
     template: { id: "bench", workspace, cwd, argv, adapter, io: "jsonl" },
     catalog: { adapter: "seatd:jsonl", revision: "1" },

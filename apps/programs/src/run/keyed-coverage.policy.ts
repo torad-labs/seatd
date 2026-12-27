@@ -20,15 +20,14 @@ function coveredPorts(frontier: Frontier): ReadonlySet<string> {
   return covered;
 }
 
-function missingPorts(frontier: Frontier): readonly EvidencePort[] {
-  const covered = coveredPorts(frontier);
+function obligations(frontier: Frontier): Set<string> {
   const dependencies = new Set(frontier.ports.flatMap((port) => [...port.after, ...(port.anyOf ?? [])]));
   const needed = new Set(frontier.ports.filter((port) => !dependencies.has(port.id)).map((port) => port.id));
   const connected = new Set(needed);
   const byId = new Map(frontier.ports.map((port) => [port.id, port]));
   for (const id of connected) {
     const port = byId.get(id);
-    if (port) {
+    if (port !== undefined) {
       for (const dep of [...port.after, ...(port.anyOf ?? [])]) {
         connected.add(dep);
       }
@@ -39,6 +38,12 @@ function missingPorts(frontier: Frontier): readonly EvidencePort[] {
       needed.add(port.id);
     }
   }
+  return needed;
+}
+
+function missingPorts(frontier: Frontier): readonly EvidencePort[] {
+  const covered = coveredPorts(frontier);
+  const needed = obligations(frontier);
   for (let prior = -1; prior !== needed.size; ) {
     prior = needed.size;
     for (const port of frontier.ports) {

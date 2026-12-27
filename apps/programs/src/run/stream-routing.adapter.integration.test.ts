@@ -247,8 +247,10 @@ test("two channels on one binding fill only matching ports and repeated kinds do
   expect(await capture("ready")).toBe(0);
   expect(store.readStreamCursor(run, combined.id)?.cursor).toBe(2);
   expect(await capture("finished")).toBe(1);
-  expect(journal.read(run).cut.frontier?.mailbox.map(({ fact }) => [fact.id, fact.sequence])).toEqual([
-    ["first", 1],
-    ["last", 2],
+  expect(
+    journal.read(run).cut.frontier?.mailbox.map(({ fact }) => [fact.id, fact.producer, fact.sequence]),
+  ).toEqual([
+    ["first", combined.id, 1],
+    ["last", combined.source, 1],
   ]);
 });

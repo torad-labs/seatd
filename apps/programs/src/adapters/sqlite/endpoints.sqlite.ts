@@ -199,19 +199,12 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
   }
 
   saveServiceTicket(record: ServiceTicketRecord): void {
+    const { serviceId, run, ticketId, revision, state, seq, capacity } = record;
     this.db.run(
       `INSERT INTO service_tickets(service_id, run, ticket_id, revision, state, seq,capacity)
        VALUES(?,?,?,?,?,?,?)
        ON CONFLICT(service_id, run) DO UPDATE SET ticket_id=excluded.ticket_id, revision=excluded.revision, state=excluded.state, seq=excluded.seq,capacity=excluded.capacity`,
-      [
-        record.serviceId,
-        record.run,
-        record.ticketId,
-        record.revision,
-        record.state,
-        record.seq,
-        record.capacity,
-      ],
+      [serviceId, run, ticketId, revision, state, seq, capacity],
     );
   }
 
