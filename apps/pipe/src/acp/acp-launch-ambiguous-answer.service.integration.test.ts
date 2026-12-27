@@ -46,6 +46,7 @@ test(
       { host: process },
     );
     expect(played.running).toBe(BOTH_USES_AND_OTHER);
+    expect(played.closed).toBe(0);
     expect(played.violations).toEqual([]);
   },
   TEST_MS,

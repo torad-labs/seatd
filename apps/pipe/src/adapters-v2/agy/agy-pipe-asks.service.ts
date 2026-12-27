@@ -53,13 +53,9 @@ class AgyAsks {
     }
   }
 
-  /** The process that asked ended, and with it every call but those `isKept` says another process asked. */
-  lost(isKept: (conversation: string) => boolean): void {
-    for (const [call, run] of this.waiting) {
-      if (!isKept(run.conversation)) {
-        this.waiting.delete(call);
-      }
-    }
+  /** No outstanding question belongs to a future process. */
+  lost(): void {
+    this.waiting.clear();
   }
 
   denyAll(text: string): void {

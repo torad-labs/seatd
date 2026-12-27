@@ -254,6 +254,13 @@ file there, since another session may have removed the file in between. The pers
 in, or, when the store never answered, that the store may be locked or busy. The next message in the
 same session starts `agy` anew.
 
+### One agy process per conversation
+
+A message during work goes to the running process through its next invocation hook. A waiting Stop hook wakes
+for steering even when the task list is empty or late. Stopping a turn cancels its commands and keeps the pipe.
+Settings that need a new process take effect when agy reports idle. The old process must exit before its
+replacement starts. A change of provider carries the conversation across that boundary.
+
 ### Recovering an interrupted agy turn
 
 When its backend drops a call, `agy` tries again by itself for some minutes. It then gives the
@@ -522,11 +529,9 @@ Stop that names no row, one of a row that could not be looked up, and one of a c
 errors. Whether a Stop ended its task is in the log's `outcome` alone.
 
 A subagent is told by its hooks to end at its next step, and one in the middle of a long answer or command takes none
-for minutes. So a Stop does not wait for it (`acp-subagent-end.service.ts`, `agy-hand-over.service.ts`). When nothing
-else runs in the subagent's `agy` process and no turn does, the process is ended at once and the conversation goes on
-in the next. Otherwise `agy`'s model is told to kill that one with `manage_subagents`, which leaves the others alone.
+for minutes. So a Stop does not wait for it (`acp-subagent-end.service.ts`, `agy-hand-over.service.ts`). `agy`'s model is told to kill that one with `manage_subagents`, which leaves the others alone.
 Such a kill runs no hook of the subagent's, so the driver reads the end from the call's result. Where the model has not
-done it in 14 s, or the process was parked and has no conversation to be told in, the person is asked whether the work
+done it in 14 s, the person is asked whether the work
 beside the subagent ends with it. Desktop drops a Stop it has no answer to in 20 s and says that the connection failed,
 so a Stop still being carried out is answered within 18 s.
 

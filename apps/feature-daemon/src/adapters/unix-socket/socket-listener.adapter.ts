@@ -41,7 +41,7 @@ function transportOf(peer: OpenPeer, socketPath: string, inspector?: InspectPeer
     write: (bytes: Uint8Array): number => {
       const taken = peer.write(bytes);
       if (taken < 0) {
-        throw new Error(`the socket at ${socketPath} is gone`);
+        throw Object.assign(new Error(`the socket at ${socketPath} is gone`), { code: "EPIPE" });
       }
       return taken;
     },

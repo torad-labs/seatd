@@ -84,6 +84,13 @@ async function writesEach(session: Session, from: number): Promise<void> {
   }
 }
 
+async function bufferedReply(session: Session): Promise<void> {
+  const agy = await session.world.agy();
+  for (const text of PIECES) {
+    await agy.cue({ cue: "write", text });
+  }
+}
+
 for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
   describe(`Desktop on Gemini ${JSON.stringify(route)}`, () => {
     for (const [what, text] of Object.entries(WRITTEN)) {
@@ -113,13 +120,15 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
       }, route);
     });
 
-    test("the same while a command runs in the background, which goes on", async () => {
+    test("a buffered reply arrives once while the same owner runs the command", async () => {
       await inSession(async (session) => {
         const { job } = await startJob(session, { name: "server", command: plainCommand(session.world) });
         await answer(session, "It is running.");
         const from = session.world.frames.length;
+        const owners = session.world.agyCount();
         await say(session, "Tell me a story.");
-        await writesEach(session, from);
+        await bufferedReply(session);
+        expect(session.world.agyCount()).toBe(owners);
         expect(isRunning(job)).toBe(true);
         await answer(session, "The end.");
         expect(shown(session, from)).toBe(`${PIECES.join("")}The end.`);

@@ -140,8 +140,10 @@ test.each(OWN_LAUNCHES)(
         const witness = witnessOf(scene);
         // The hook announced the call and a real shell runs it; the turn then ends over it.
         const own = await firstUseLaunched(witness, started);
+        const owner = (await scene.agy()).pid;
         await turnEnded(scene, stopReason);
         const next = await nextUseLaunched(scene, started);
+        expect((await scene.agy()).pid).toBe(owner);
 
         const desktop = await broughtTo(state, scene, { witness, rows: [open] });
         expect(await stopOf(desktop, { row: open, shell: own, requestId: "own" })).toEqual(STOPPED);

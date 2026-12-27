@@ -34,6 +34,7 @@ interface OpenConnection {
   pending: Uint8Array;
   /** Answers the transport has not taken yet, in order. */
   unsent: Uint8Array;
+  lastDurable: string | undefined;
   isEnded: boolean;
 }
 
@@ -71,7 +72,7 @@ function dropConnection(connection: OpenConnection, follower: InboxFollower): vo
   connection.onEnded?.();
 }
 
-function flush(connection: OpenConnection, follower: InboxFollower): void {
+function flush(connection: OpenConnection, follower: InboxFollower, isFollowUp = false): void {
   if (connection.unsent.byteLength === 0 || connection.isEnded) {
     return;
   }
@@ -79,7 +80,11 @@ function flush(connection: OpenConnection, follower: InboxFollower): void {
   try {
     took = connection.transport.write(connection.unsent);
   } catch (error) {
-    connection.logger?.warn("inbox connection write threw; dropping broken socket", { error });
+    if (isFollowUp && error instanceof Error && "code" in error && error.code === "EPIPE") {
+      connection.logger?.info("sender disconnected after durable acceptance before entering");
+    } else {
+      connection.logger?.warn("inbox connection write threw; dropping broken socket", { error });
+    }
     dropConnection(connection, follower);
     safeDestroy(connection.transport, connection.logger);
     return;
@@ -107,8 +112,14 @@ function send(connection: OpenConnection, answer: InboxAnswer, follower: InboxFo
     safeEnd(connection.transport, connection.logger);
     return;
   }
+  const isEntering = answer.receipt === "entering" && connection.lastDurable === answer.id;
+  const isFollowUp = isEntering && connection.unsent.byteLength === 0;
+  connection.lastDurable = undefined;
   connection.unsent = concat(connection.unsent, encoded);
-  flush(connection, follower);
+  flush(connection, follower, isFollowUp);
+  if (answer.receipt === "accepted" && answer.durable && connection.unsent.byteLength === 0) {
+    connection.lastDurable = answer.id;
+  }
 }
 
 /** A line over the cap is refused with no id and the connection ends: past it the daemon would hold an unbounded line. */
@@ -209,6 +220,7 @@ function createInboxConnection(deps: {
     onEnded: deps.onEnded,
     pending: new Uint8Array(0),
     unsent: new Uint8Array(0),
+    lastDurable: undefined,
     isEnded: false,
   };
   const follower: InboxFollower = {

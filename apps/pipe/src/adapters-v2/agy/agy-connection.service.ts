@@ -25,10 +25,7 @@ type EffortRefusal = Parameters<AgyPipeDeps["onEffortRefused"]>[0];
 
 /** What the connection needs of the machine besides the process itself. */
 interface AgyConnectionEdges
-  extends Pick<
-    AgyPipeDeps,
-    "start" | "retryPasswordStore" | "stopCommands" | "commandEnds" | "unreadWords" | "nextLook" | "log"
-  > {
+  extends Pick<AgyPipeDeps, "start" | "retryPasswordStore" | "stopCommands" | "commandEnds" | "log"> {
   watch(conversation: string, onStep: (step: WakeupTranscriptStep) => void): WakeupWatcher;
   /** The marks of the instructions the conversation holds since `agy` last compacted it. */
   marksHeld(conversation: string): Promise<readonly string[]>;
@@ -126,6 +123,7 @@ function linkAgy(edges: AgyConnectionEdges): AgyLink {
     endSubagentProcess: (conversation: string, ended: (task: string) => void): void =>
       pipe.handOver.endWithProcess(conversation, ended),
     act: (text: string): void => pipe.handOver.act(text),
+    atIdle: (apply: () => void): void => pipe.turn.atIdle(apply),
     configure: (settings: AgySettings): void => pipe.configure(settings),
     instruct: (brief: string | undefined): void => pipe.intake.instruct(brief),
     allow: (ask: string): void => pipe.decide(ask, { kind: "allow" }),

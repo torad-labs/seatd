@@ -123,7 +123,8 @@ interface AgyConnection {
    * of its own when it is in none.
    */
   act(text: string): void;
-  /** Holds from the next message on, whatever `agy` runs. It answers nothing: a change is never refused here. */
+  /** Publish settings only at the boundary where a new owner can take them up. */
+  atIdle?(apply: () => void): void;
   configure(settings: AgySettings): void;
   /** The session's instructions as they are now; `agy` is given what of them it does not hold. */
   instruct(brief: string | undefined): void;

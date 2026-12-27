@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import { wireObject } from "../../acp/acp-json.policy.ts";
 import { CARBON, NEON, programAt, TASK } from "./_agy-hand-over-scene.ts";
-import { CHILD, COMMAND, givenTo, leftRunning, planner, settled } from "./_agy-pipe-records.ts";
-import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
+import { CHILD, COMMAND, leftRunning, planner, settled } from "./_agy-pipe-records.ts";
+import { AgyWorld } from "./_agy-pipe-world.ts";
 
 /*
  * What ends a subagent that takes no step (`agy-hand-over.service.ts`): its process, when that runs nothing else or
@@ -48,19 +48,17 @@ async function helperAtWork(): Promise<{ readonly agy: AgyWorld; readonly held: 
 
 const SPAWN_CANCELLED = expect.objectContaining({ kind: "result", id: SPAWN.id, status: "cancelled" });
 
-test("a subagent that is all its agy runs is stopped at once with the process, and the conversation goes on in the next", async () => {
+test("stopping the last helper leaves the owner available for steering", async () => {
   const { agy } = await helperAtWork();
   expect(agy.pipe.handOver.stopSubagent(CHILD)).toBe(true);
-  expect(programAt(agy, 0).isInterrupted).toBe(true);
-  expect(agy.events).toContainEqual(SPAWN_CANCELLED);
-  await settled();
-  expect(agy.losses).toBe(0);
-
   agy.give("go on without it");
-  await settled();
-  expect(programAt(agy, 1).conversation).toBe(ROOT);
-  expect(givenTo(agy)).toEqual(["ask a helper", "go on without it"]);
-  expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).toContain(CHILD);
+  expect((await agy.hook("PreInvocation")).reply).toEqual({
+    injectSteps: [{ userMessage: "go on without it" }],
+  });
+  await agy.hook("Stop", { conversation: CHILD, isIdle: true });
+  expect(agy.events).toContainEqual(SPAWN_CANCELLED);
+  expect(programAt(agy, 0).isInterrupted).toBe(false);
+  expect(agy.programs).toHaveLength(1);
   expect(agy.pipe.handOver.stopSubagent(CHILD)).toBe(false);
 });
 
@@ -69,6 +67,7 @@ test("a subagent whose call waits for leave is refused it and ends, and nobody i
   const call = await agy.hook("PreToolUse", { conversation: CHILD, call: COMMAND, step: 1 });
   agy.pipe.handOver.stopSubagent(CHILD);
   expect(call.reply?.decision).toBe("deny");
+  await agy.hook("Stop", { conversation: CHILD, isIdle: true });
   expect(agy.events).toContainEqual({ kind: "withdrawn", id: COMMAND.id });
   expect(agy.events).toContainEqual(SPAWN_CANCELLED);
 });
@@ -109,18 +108,16 @@ test("a subagent agy killed with its own tool is over once the call has its resu
   expect(held.reply).toEqual({ decision: "" });
 });
 
-test("a subagent alone in an agy that left the conversation is stopped with that process, and the new one goes on", async () => {
+test("a settings change leaves a busy helper reachable by the same process", async () => {
   const { agy } = await helperAtWork();
   agy.pipe.configure({ model: CARBON });
   agy.give("write a poem");
-  await settled();
+  expect((await agy.hook("PreInvocation")).reply).toEqual({ injectSteps: [{ userMessage: "write a poem" }] });
   expect(agy.pipe.handOver.stopSubagent(CHILD)).toBe(true);
-  expect(programAt(agy, 0).isKilled).toBe(true);
-  expect(programAt(agy, 1).isInterrupted).toBe(false);
-  expect(agy.events).toContainEqual(SPAWN_CANCELLED);
-  await agy.look();
-  // Nobody has to be told that it was lost: the person ended it.
-  expect(givenTo(agy)).toEqual(["ask a helper", "write a poem"]);
+  const stop = await agy.hook("PreInvocation", { conversation: CHILD });
+  expect(stop.reply).toEqual({ terminationBehavior: "terminate" });
+  expect(programAt(agy, 0).isInterrupted).toBe(false);
+  expect(agy.programs).toHaveLength(1);
 });
 
 test("ended with its process as the person chose, it takes the command beside it along, which is told once seen gone", async () => {
