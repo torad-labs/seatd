@@ -1,5 +1,7 @@
 import { type Course, digest, manifest, VALID_LOSS } from "./_curriculum-evidence.ts";
 
+import { demonstrate, select } from "./_curriculum-practice.ts";
+
 interface Frame {
   id: string;
   name: string;
@@ -33,6 +35,7 @@ class World {
   verified = "";
   expected = "";
   private appliedBy = "";
+  private sample = "";
   private readonly saved: string;
   private readonly home: string;
   private readonly config: Course;
@@ -113,7 +116,7 @@ class World {
     return reply("episode.finished", { next: labels.length, label, ref: digest([warmup, labels]) });
   }
 
-  private async apply(operation: string, size: number): Promise<Reply> {
+  private async apply(operation: string, unit: Course["units"][number]): Promise<Reply> {
     const { saved, config, expected } = this;
     const records: RecordRow[] = await Bun.file(saved).json();
     if (config.interact) {
@@ -122,10 +125,13 @@ class World {
         subjects: records.map((row) => row.id),
         operation,
       });
-      if (verifiedRows.length !== size || !verifiedRows.every(Boolean)) {
+      if (verifiedRows.length !== unit.size || !verifiedRows.every(Boolean)) {
         error("Incomplete practice");
       }
     }
+    const practice = await demonstrate(this.home, operation, unit, records.map((record) => record.id));
+    select(practice);
+    this.sample = digest(practice);
     for (const record of records) {
       if (record.value !== "") {
         error("Missing reset");
@@ -148,7 +154,10 @@ class World {
     if (!(appliedBy.length > 0 && Bun.deepEquals(required, applied))) {
       return error("Incomplete applied set");
     }
-    this.verified = digest(applied);
+    if (!this.sample) {
+      return error("Missing practice browser capture");
+    }
+    this.verified = this.sample;
     slots.push(batch.length);
     return reply("change.verified", { verified: this.verified });
   }
@@ -164,6 +173,7 @@ class World {
     switch (frame.name) {
       case "reset":
         this.appliedBy = "";
+        this.sample = "";
         await Bun.write(
           saved,
           JSON.stringify(batch.map((slot) => ({ id: slot.id, value: "", source: slot.subject }))),
@@ -172,7 +182,7 @@ class World {
         return reply("baseline.ready");
 
       case "apply":
-        return this.apply(frame.id, batch.length);
+        return this.apply(frame.id, unit);
       case "recheck":
         return this.recheck(batch);
       default:
