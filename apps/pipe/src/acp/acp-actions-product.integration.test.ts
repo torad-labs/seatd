@@ -73,7 +73,7 @@ test("cancelling a deferred folder addition leaves the current owner and the nex
   await inSession(async (session) => {
     const owner = (await session.world.agy()).pid;
     const folder = `${session.world.root}/jobs`;
-    // The test Desktop chooses the last option, Cancel changes.
+    session.changePick = "Cancel changes";
     const reply = await control(
       session,
       wireObject([
@@ -118,6 +118,10 @@ test("native Reconnect reopens Gemini and requires a new listing before reportin
     });
     expect(await nativeStatus(session)).toBe("pending");
     await Bun.write(catalog, '{"name":"list"}');
+    await world.until({
+      what: "the new owner to complete startup and publish the fresh native listing",
+      settled: async () => (await nativeStatus(session)) !== "pending",
+    });
     expect(await nativeStatus(session)).toBe("connected");
     expect((await agysIn(world.root)).filter((agent) => agent.pid === original)).toHaveLength(0);
     expect(await closeSession(session)).toBe(0);
