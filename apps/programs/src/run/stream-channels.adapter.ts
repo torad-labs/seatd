@@ -10,8 +10,17 @@ function makeGap(
   fromCursor: number,
   toCursor: number,
   reason: string,
+  eventKind?: string,
 ): StreamObservation {
-  return { kind: "gap", capId: capability.id, source: capability.source, fromCursor, toCursor, reason };
+  return {
+    kind: "gap",
+    capId: capability.id,
+    source: capability.source,
+    fromCursor,
+    toCursor,
+    reason,
+    ...(eventKind && { eventKind }),
+  };
 }
 
 // waitFor transfers the signal on socket write. Only a confirmed empty reply
@@ -47,7 +56,7 @@ async function receiveChannels(
             reason = `Channel unavailable: ${reply.error.kind}`;
           }
           ids.push(id);
-          observations.push(makeGap(capability, position - 1, position, reason));
+          observations.push(makeGap(capability, position - 1, position, reason, channel));
           return false;
         }
         if (reply.value.isSignaled) {
@@ -88,6 +97,7 @@ async function pollChannels(root: string, options: ObserveStreamOptions): Promis
       read.cursor - 1,
       read.cursor,
       `Channel ${read.channel}: delivery uncertain after interrupted waitFor`,
+      read.channel,
     ),
   );
   const channelReadIds = pending.map((read) => read.id);

@@ -54,11 +54,14 @@ class ServicePool {
     capability: ServiceCapability,
     options: { readonly signal: AbortSignal; readonly deadline: number },
   ): Promise<ServiceLive> {
-    if (options.signal.aborted) {
-      return Promise.reject(options.signal.reason);
-    }
     const existing = this.store.listServiceTickets(capability.id);
     const mine = existing.find((entry) => entry.run === run && entry.state !== "released");
+    if (options.signal.aborted || options.deadline <= Date.now()) {
+      if (mine?.state === "queued") {
+        this.release(capability.id, run, capability.capacity);
+      }
+      return Promise.reject(options.signal.reason ?? new Error("Shared service admission deadline elapsed"));
+    }
     if (mine?.state === "active") {
       return Promise.resolve(toServiceLive(capability, mine));
     }
@@ -145,6 +148,17 @@ class ServicePool {
     if (waiter !== undefined) {
       this.waiters.delete(key);
       waiter.reject(new Error(`Shared service ${serviceId} ticket withdrawn`));
+    }
+    this.promoteNext(serviceId, capacity);
+  }
+
+  /** A dead provider cannot serve the active tickets. Queued clients have
+   * not dispatched, so they retain their FIFO order for the new generation. */
+  retireGeneration(serviceId: string, capacity: number, acquiring?: string): void {
+    for (const record of this.store.listServiceTickets(serviceId)) {
+      if (record.state === "active" && record.ticketId !== acquiring) {
+        this.store.deleteServiceTicket(serviceId, record.run);
+      }
     }
     this.promoteNext(serviceId, capacity);
   }

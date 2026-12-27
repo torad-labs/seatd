@@ -40,6 +40,7 @@ type StreamObservation =
       readonly kind: "gap";
       readonly capId: string;
       readonly source: string;
+      readonly eventKind?: string;
       readonly fromCursor: number;
       readonly toCursor: number;
       readonly reason: string;

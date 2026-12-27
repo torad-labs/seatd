@@ -26,10 +26,10 @@ async function readOutput(stream: ReadableStream<Uint8Array>): Promise<{
   let size = 0;
   for await (const chunk of stream) {
     digest.update(chunk);
-    size += chunk.byteLength;
-    if (size <= MAX_RESULT_BYTES) {
-      chunks.push(chunk);
+    if (size < MAX_RESULT_BYTES) {
+      chunks.push(chunk.slice(0, MAX_RESULT_BYTES - size));
     }
+    size += chunk.byteLength;
   }
   return { chunks, size, outputDigest: digest.digest("hex") };
 }
@@ -58,15 +58,15 @@ async function runOperation(argv: readonly string[], line: string): Promise<void
   await Bun.stdout.write(framed({ id, event: "started", pid: child.pid }));
   const { chunks, size, outputDigest } = await readOutput(child.stdout);
   const exitCode = await child.exited;
-  let fields: Record<string, unknown> = { truncated: true };
+  const truncated = size > MAX_RESULT_BYTES;
+  // Leave an incomplete trailing code point buffered rather than inventing
+  // a replacement character. A prefix is never a complete JSON response.
+  const stdout = new TextDecoder().decode(Bun.concatArrayBuffers(chunks), { stream: truncated });
+  const result = truncated ? undefined : recordOf(stdout);
+  const fields = { ...result, stdout, truncated };
   let served: unknown;
-  if (size <= MAX_RESULT_BYTES) {
-    const stdout = new TextDecoder().decode(Bun.concatArrayBuffers(chunks));
-    const result = recordOf(stdout);
-    fields = { ...result, stdout };
-    if (isObject(client)) {
-      served = result?.served;
-    }
+  if (isObject(client)) {
+    served = result?.served;
   }
   await Bun.stdout.write(
     framed({

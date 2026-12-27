@@ -23,6 +23,13 @@ function declaredReceipt(endpoint: Endpoint, receipt: Receipt): Receipt {
   if (io === "jsonl" || (io === "stdio" && adapter !== io)) {
     return receipt;
   }
+  const code = receipt.fields?.exitCode;
+  if (io === "stdio" && typeof code === "number" && mapping.exitCodes) {
+    const declared = mapping.exitCodes[String(code)];
+    if (declared !== undefined) {
+      return { ...receipt, outcome: declared };
+    }
+  }
   if (outcome === "process.ok" || outcome === "terminal.ok" || outcome === "turn.completed") {
     return { ...receipt, outcome: mapping.success };
   }

@@ -18,7 +18,7 @@ const timeoutMs = 10_000;
 const first = cap.stream("primary", { source: "channels", events: ["ready"] });
 const second = cap.stream("secondary", { source: "channels", events: ["finished"] });
 
-function admit(store: WorkflowStore): void {
+function admit(store: WorkflowStore, mixed = false): void {
   const tool = cap.endpoint("checker", {
     kind: "pipe-tool",
     mode: "exclusive",
@@ -36,13 +36,19 @@ function admit(store: WorkflowStore): void {
       catalog: { adapter: "seatd:jsonl", revision: "1" },
     },
   });
-  const caps = [tool, first, second];
-  const requires = ["channels", second.id, first.id].map((producer, index) => ({
-    id: `slot${index}`,
-    producer,
-    generation: 1,
-    after: [],
-  }));
+  const combined = cap.stream("combined", { source: "channels", events: ["ready", "finished"] });
+  const caps = mixed ? [tool, combined] : [tool, first, second];
+  const requires = mixed
+    ? [
+        { id: "last", event: "finished", producer: combined.id, generation: 1, after: [] },
+        { id: "first", event: "ready", producer: combined.id, generation: 1, after: [] },
+      ]
+    : [first.id, second.id].map((producer, index) => ({
+        id: `slot${index}`,
+        producer,
+        generation: 1,
+        after: [],
+      }));
   const plan = compileProgram(
     program({
       name: run,
@@ -191,3 +197,29 @@ test(
   },
   timeoutMs,
 );
+
+test("two channels on one binding fill only matching ports and repeated kinds do not steal the next slot", () => {
+  using db = new WorkflowStore(":memory:");
+  admit(db, true);
+  const store = new Endpoints(db);
+  const journal = reactions(db);
+  const capture = (cursor: number, eventKind: string): number => {
+    const capId = "combined";
+    const source = "channels";
+    return store.commitStreamBatch(run, {
+      journal,
+      at: Date.now(),
+      subject: "sample",
+      observations: [{ kind: "event", eventKind, source, capId, cursor, payload: { channel: eventKind } }],
+      cursorUpdate: { run, source, capId, cursor },
+    });
+  };
+  expect(capture(1, "ready")).toBe(1);
+  expect(capture(2, "ready")).toBe(0);
+  expect(store.readStreamCursor(run, "combined")?.cursor).toBe(2);
+  expect(capture(3, "finished")).toBe(1);
+  expect(journal.read(run).cut.frontier?.mailbox.map(({ fact }) => [fact.id, fact.sequence])).toEqual([
+    ["first", 1],
+    ["last", 2],
+  ]);
+});

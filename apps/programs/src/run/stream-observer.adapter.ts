@@ -1,4 +1,3 @@
-import type { ClientEvent } from "@seatd/client/seatd-client";
 import type { StreamCapability } from "@seatd/program/capabilities";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
@@ -17,9 +16,9 @@ import type {
   StreamPollBatch,
 } from "./stream-observer.types.ts";
 
+import { pollDaemonEvents } from "./stream-subscription.adapter.ts";
+
 const PROCESS_POLL_MS = 250;
-const EVENT_POLL_MS = 500;
-const EVENT_DRAIN_MS = 10;
 
 function processPayloadOf(entry: ToldProcess): JsonObject {
   if (entry.kind === "exited") {
@@ -113,91 +112,6 @@ async function pollProcessEvents(root: string, options: ObserveStreamOptions): P
   return { observations, ...(cursorUpdate !== undefined && { cursorUpdate }) };
 }
 
-async function collectDaemonEvents(options: {
-  readonly iterator: AsyncGenerator<ClientEvent, void, void>;
-  readonly capability: StreamCapability;
-  readonly observations: StreamObservation[];
-  readonly maxEvents: number;
-  readonly pollUntil: number;
-  readonly signal: AbortSignal;
-  readonly startCursor: number;
-}): Promise<number> {
-  const { iterator, capability, observations, maxEvents, pollUntil, signal } = options;
-
-  async function nextStep(cursor: number): Promise<number> {
-    if (cursor - options.startCursor >= maxEvents || Date.now() >= pollUntil || signal.aborted) {
-      return cursor;
-    }
-    let maxWait = pollUntil - Date.now();
-    if (cursor > options.startCursor) {
-      maxWait = Math.min(maxWait, EVENT_DRAIN_MS);
-    }
-    const remaining = Math.max(1, maxWait);
-    const nextEvent = await Promise.race([
-      iterator.next(),
-      Bun.sleep(remaining).then(() => ({ done: true as const, value: undefined })),
-    ]);
-    if (nextEvent.done || nextEvent.value === undefined) {
-      return cursor;
-    }
-    const updated = cursor + 1;
-    if (!capability.events.includes(nextEvent.value.kind)) {
-      return await nextStep(updated);
-    }
-    observations.push({
-      kind: "event",
-      capId: capability.id,
-      source: capability.source,
-      cursor: updated,
-      eventKind: nextEvent.value.kind,
-      payload: { event: nextEvent.value.kind, seat: nextEvent.value.seat },
-    });
-    return await nextStep(updated);
-  }
-
-  return await nextStep(options.startCursor);
-}
-
-async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
-  const { run, capability, store, limit, maxEvents = DEFAULT_MAX_EVENTS } = options;
-  const shouldAutoSave = options.shouldAutoSaveCursor ?? true;
-  const saved = store.readStreamCursor(run, capability.id);
-  const observations: StreamObservation[] = [];
-  let cursorUpdate: StreamCursorRecord | undefined;
-
-  await withDaemon(
-    root,
-    async (client) => {
-      const ack = await client.subscribeEvents({ scope: "all" });
-      if (!ack.ok) {
-        const cur = saved?.cursor ?? 0;
-        observations.push(makeGap(capability, cur, cur, `subscribeEvents unavailable: ${ack.error.kind}`));
-        return;
-      }
-      const watch = ack.value.scope;
-      if (saved?.watch !== undefined && saved.watch !== watch) {
-        observations.push(makeGap(capability, saved.cursor, saved.cursor, "daemon event subscription reset"));
-      }
-      const cursor = await collectDaemonEvents({
-        iterator: client.events(),
-        capability,
-        observations,
-        maxEvents,
-        pollUntil: Math.min(limit.deadline, Date.now() + EVENT_POLL_MS),
-        signal: limit.signal,
-        startCursor: saved?.cursor ?? 0,
-      });
-      checkTime(limit);
-      cursorUpdate = { run, capId: capability.id, source: capability.source, watch, cursor };
-      if (shouldAutoSave) {
-        store.saveStreamCursor(cursorUpdate);
-      }
-    },
-    limit,
-  );
-  return { observations, ...(cursorUpdate !== undefined && { cursorUpdate }) };
-}
-
 /** Return observations and their cursor together for an atomic commit. */
 async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
   checkTime(options.limit);
@@ -234,3 +148,4 @@ export type {
   StreamPollBatch,
 } from "./stream-observer.types.ts";
 export { observeDaemonStream, pollDaemonStreamBatch };
+export { releaseDaemonStreams } from "./stream-subscription.adapter.ts";

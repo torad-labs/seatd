@@ -7,15 +7,19 @@ and operation; the driver never accepts a replacement ID from action arguments.
 - **stdio** (default): each action runs the declared argv in the managed
   workspace. By default the child reads one JSON object of action arguments
   and a newline, followed by EOF. Exit zero selects the action's success
-  outcome; any other exit selects failure. For a text filter, set the action's
+  outcome; any other exit selects failure unless the action maps the code
+  explicitly. For example, declare outcomes `Found`, `Failed` and `Absent` and
+  set `exitCodes: { "1": "Absent" }` to distinguish a search miss from an error. For a text filter, set the action's
   `stdio: { stdin: { field: "text" } }`. This sends just the UTF-8 bytes of
   `text`, without quoting, trimming or appending a newline. Pass the resulting
   `stdout` to the next action. No adapter script is involved.
   A JSON object on stdout contributes result fields. The driver's own fields
   take precedence: `stdout` (UTF-8, including newlines), `pid`, `exitCode`,
   `outputBytes`, and `outputDigest` (SHA-256 hex over the original bytes).
-  Above 64 KiB the driver drains and hashes the entire stream but omits its
-  contents and returns `truncated: true`. Separate start and exit facts retain
+  Above 64 KiB, `stdout` contains a UTF-8 prefix and `truncated` is true.
+  Otherwise `truncated` is false. Project that flag whenever completeness
+  matters. The driver hashes and counts all bytes and never interprets a
+  clipped prefix as a JSON result. Separate start and exit facts retain
   protocol evidence even when the action projects only a subset of fields.
 - **jsonl**: one persistent process reads newline-delimited requests, for
   example `{"id":"…","name":"build","arguments":{"target":"docs"},"subject":"preview"}`.
