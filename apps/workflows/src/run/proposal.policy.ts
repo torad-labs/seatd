@@ -255,7 +255,13 @@ function apply(
   if (intent.kind === "attach" || intent.kind === "request") {
     return applyRequest(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
   }
-  return applyStop(admission, next, { seq, id, intent });
+  const returned = intent.evidence === undefined ? undefined :
+    evalExpr(intent.evidence, { state: next.values, event: eventPayload });
+  return applyStop(admission, {
+    ...next,
+    ...(intent.label && { terminalLabel: intent.label }),
+    ...(returned !== undefined && { returned }),
+  }, { seq, id, intent });
 }
 
 function verifyOutcome(admission: Admission, before: Cut, receipt: Receipt): void {
@@ -272,7 +278,7 @@ function verifyOutcome(admission: Admission, before: Cut, receipt: Receipt): voi
   const outcomes = contract.effects[receipt.request.action]?.outcomes;
   if (receipt.request.attachment && receipt.outcome === Object.keys(outcomes ?? {})[0]) {
     const proof = receipt.attachment;
-    if (!proof?.settled || !proof.reference || !proof.digest || proof.epoch !== 1 || proof.child !== receipt.application ||
+    if (!proof?.settled || proof.status !== "success" || !proof.reference || !proof.digest || proof.epoch !== 1 || proof.child !== receipt.application ||
       (receipt.fields?.child !== undefined && receipt.fields.child !== proof.child)) {
       throw new Error("Expected the settled child and proof for this attachment");
     }

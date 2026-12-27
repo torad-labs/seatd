@@ -150,7 +150,7 @@ class World {
     }
     this.verified = digest(applied);
     slots.push(batch.length);
-    return reply("change.verified");
+    return reply("change.verified", { verified: this.verified });
   }
 
   async bench(frame: Frame, generation: number): Promise<Reply> {
