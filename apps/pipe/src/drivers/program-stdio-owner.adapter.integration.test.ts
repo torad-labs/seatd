@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { hostSignals } from "../composition/platform.ts";
 
+const WHITESPACE = /\s+/u;
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 test("cancel after shell exit stops its remaining stdout writer before the next command", async () => {
   const command = `
@@ -30,7 +30,9 @@ test("cancel after shell exit stops its remaining stdout writer before the next 
     expect(started).toMatchObject({ id: "old", event: "started", pid: expect.any(Number) });
     const ready = await child.stderr.getReader().read();
     expect(decoder.decode(ready.value)).toContain("ready");
-    expect(hostSignals().presenceOf({ pid: started.pid })).toBe("gone");
+    const table = Bun.spawnSync(["ps", "-A", "-o", "pid="]);
+    expect(table.exitCode).toBe(0);
+    expect(table.stdout.toString().trim().split(WHITESPACE)).not.toContain(String(started.pid));
     child.stdin.write('{"cancel":"old"}\n{"cancel":"old"}\n');
     await child.stdin.end();
     let output = "";
