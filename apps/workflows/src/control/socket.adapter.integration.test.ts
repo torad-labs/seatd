@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, it } from "bun:test";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { connectWorkflows } from "@seatd/client/workflow-client";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
@@ -10,6 +10,9 @@ import { bindDaemonAddress } from "../run/daemon-address.adapter.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
 import { exchangeDedicated as exchange, exchange as programExchange, serve } from "./socket.adapter.ts";
 
+// These cases run both listeners and the peer lookup on the test event loop.
+// Keep the real authentication deadline independent of concurrent fixture teardown.
+const test: typeof it.serial = it.serial;
 test("a scoped connector cannot use a host or role credential on the workflow socket", async () => {
   using dir = replayDirectory();
   const path = `${dir.path}/workflows.sock`;
@@ -83,7 +86,9 @@ test("both program clients and Wire-1 share a custom socket without filename neg
   } finally {
     linked.value.close();
   }
-  expect(await programExchange(socketPath, { action: "list", token: "wrong" })).toMatchObject({ ok: false });
+  expect(await programExchange(socketPath, { action: "list", token: "wrong" })).toMatchObject({
+    ok: false,
+  });
 });
 
 test("one authenticated client preserves child epochs and distinguishes child cancellation from parent cancellation", async () => {
