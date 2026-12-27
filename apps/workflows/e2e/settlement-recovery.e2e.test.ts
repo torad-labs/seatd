@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { ATTEMPT_LEASES_VERB, readAttemptLeaseReply } from "@seatd/protocol/attempt-leases";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
+import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 import { applications, applied, launch, observation, observed, setup } from "./_settlement.ts";
 
@@ -81,6 +83,92 @@ test(
   },
   LIMIT_MS,
 );
+
+async function stopBeforeRelease(daemon: Parameters<typeof snapshot>[0], id: string): Promise<void> {
+  const { root, home } = daemon.place;
+
+  // Hold the lease writer without changing its data. The independent run
+  // journal can commit the last receipt, but retirement cannot pass release.
+  using lock = new WorkflowStore(":memory:");
+  lock.db.run("ATTACH DATABASE ? AS leases", [`${root}/attempt-leases.sqlite`]);
+  lock.db.run("BEGIN IMMEDIATE");
+  using store = new WorkflowStore(`${root}/workflows.sqlite`);
+  const journal = reactions(store);
+  await Bun.write(`${home}/resume`, "return");
+  await changed(root, { signal: new AbortController().signal, deadline: Date.now() + LIMIT_MS }, () => {
+    const { cut } = journal.read(id);
+    if (cut.cleanup === "pending" && !cut.finalizers?.some((entry) => entry.status === "draining")) {
+      return Promise.resolve(true);
+    }
+    return Promise.resolve(undefined);
+  });
+  await daemon.kill();
+}
+
+for (const scenario of [
+  { gate: "archiveProof", state: "leased", actions: [] },
+  { gate: "no-finalizers", state: "leased", actions: [] },
+  { gate: "archiveProof", state: "released", actions: ["release"] },
+  { gate: "archiveProof", state: "available", actions: ["release", "reset"] },
+]) {
+  test(
+    `pending cleanup after ${scenario.gate} preserves success with a ${scenario.state} fence`,
+    async () => {
+      await using resources = new AsyncDisposableStack();
+      const session = await isolated(resources);
+      const { daemon } = session;
+      const { home } = daemon.place;
+      const id = "before-retirement";
+      const interrupted = Promise.allSettled([
+        daemon.host.programs.run(launch(id, setup(home, scenario.gate))),
+      ]);
+      let last = scenario.gate;
+      let outcomes = ["archiveProof.ok", "release.ok"];
+      if (last === "no-finalizers") {
+        last = "grade";
+        outcomes = [];
+      }
+      await applied(home, last);
+      const lease = (await snapshot(daemon, id)).endpoint.leaseBindings?.tool;
+      if (!lease) {
+        throw new Error("Missing exclusive tool lease");
+      }
+      for (const action of scenario.actions) {
+        expect(
+          await daemon.host.call(ATTEMPT_LEASES_VERB, {
+            args: { action, ...lease },
+            read: readAttemptLeaseReply,
+          }),
+        ).toMatchObject({ ok: true });
+      }
+      await stopBeforeRelease(daemon, id);
+      await interrupted;
+      const reopened = await session.restart();
+      await observed(reopened, id, "proven");
+      const after = await snapshot(reopened, id);
+      expect(after.cut.disposition).toBe("success");
+      expect(after.cut.finalizers?.map((entry) => entry.receipt?.outcome) ?? []).toEqual(outcomes);
+      expect(await applications(home, last)).toHaveLength(1);
+      const inventory = await reopened.host.call(ATTEMPT_LEASES_VERB, {
+        args: { action: "inspect", environmentId: lease.environmentId },
+        read: readAttemptLeaseReply,
+      });
+      expect(inventory).toMatchObject({
+        ok: true,
+        value: {
+          environments: [
+            {
+              state: "available",
+              fence: lease.fence + Number(scenario.actions.length === 0),
+            },
+          ],
+        },
+      });
+      expect(await reopened.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(after.cut)));
+    },
+    LIMIT_MS,
+  );
+}
 
 test(
   "duplicate startup and a durable capture without notification recover one instance and one publication",

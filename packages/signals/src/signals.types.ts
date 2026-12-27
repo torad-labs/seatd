@@ -70,6 +70,8 @@ interface ReactionTapDelta {
 }
 
 interface AnnotationTapDelta {
+  /** Binding labels contradicted by this correction, derived from the admitted translations. */
+  readonly affectedLabels?: readonly string[];
   readonly source: "annotation";
   readonly cursor: number;
   readonly sign: 1 | -1;

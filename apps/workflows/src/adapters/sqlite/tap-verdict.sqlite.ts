@@ -22,7 +22,7 @@ function declarations(admission: Admission, owner: string): readonly BindingRule
 
 // Compare normalized values on the approved channel. A host note about a
 // different subject, suite, version or event never enters this projection.
-function contradiction(db: WorkflowStore["db"], address: Address, wire: string): boolean | undefined {
+function contradiction(db: WorkflowStore["db"], address: Address, wire: string): string[] | undefined {
   const [run, key, version, operation, kind] = address;
   const row = db
     .query<{ entry: string; admission: string }, [string, string]>(
@@ -60,7 +60,6 @@ function contradiction(db: WorkflowStore["db"], address: Address, wire: string):
     return;
   }
   const note: JsonObject = JSON.parse(wire);
-  const { code } = note;
   const original = fields.code;
   if (
     typeof original !== "string" ||
@@ -68,20 +67,23 @@ function contradiction(db: WorkflowStore["db"], address: Address, wire: string):
     (note.issuer !== undefined && note.issuer !== owner) ||
     (note.split !== undefined && note.split !== fields.split)
   ) {
-    return false;
+    return [];
   }
-  if (code === undefined && note.consistent === false) {
-    return profiles.some(({ translate }) => Object.hasOwn(translate, original));
-  }
-  if (typeof code !== "string") {
-    return false;
-  }
-  return profiles.some(
-    ({ translate }) =>
-      Object.hasOwn(translate, code) &&
-      Object.hasOwn(translate, original) &&
-      translate[code] !== translate[original],
-  );
+  return affectedLabels(profiles, original, note);
+}
+
+function affectedLabels(profiles: readonly BindingRule[], original: string, note: JsonObject): string[] {
+  const { code } = note;
+  return profiles
+    .filter(
+      ({ translate }) =>
+        Object.hasOwn(translate, original) &&
+        ((code === undefined && note.consistent === false) ||
+          (typeof code === "string" &&
+            Object.hasOwn(translate, code) &&
+            translate[code] !== translate[original])),
+    )
+    .map(({ label }) => label);
 }
 
 export { contradiction };

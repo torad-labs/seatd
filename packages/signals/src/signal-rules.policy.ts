@@ -235,6 +235,8 @@ function bindSignals(
     "receipt.fields.baselineClean",
     "receipt.fields.unassisted",
     "receipt.fields.completeContributors",
+    // Keep the pinned tap grant byte-compatible. Only causal decisions identify the serving checkpoint.
+    "receipt.fields.servedCheckpoint",
     "receipt.fields.proposed",
   ];
   if (input.signals.some((rule) => rule.credit.policy === "transfer@1")) {

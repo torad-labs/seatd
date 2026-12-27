@@ -54,12 +54,38 @@ function ingest(store: SqliteSignalStore, report: TapDelta): void {
   store.ingestPage(address, {
     through: report.cursor,
     head: report.cursor,
-    acknowledged: 0,
+    acknowledged: store.acknowledged(address),
     deltas: [report],
   });
 }
 
-test("a duplicated path earns one share and both recipients retract exactly once across restart", () => {
+function registerHistorical(store: SqliteSignalStore): void {
+  // The sorted grant persisted before serving identity moved to causal decisions.
+  store.register({
+    ...subscription,
+    fields: [
+      "action",
+      "code",
+      "event",
+      "input.kind",
+      "issuer",
+      "operation",
+      "operation.decision",
+      "receipt.fields.applied",
+      "receipt.fields.baselineClean",
+      "receipt.fields.completeContributors",
+      "receipt.fields.proposed",
+      "receipt.fields.servedCheckpoint",
+      "receipt.fields.unassisted",
+      "split",
+      "subject",
+      "suite",
+      "version",
+    ],
+  });
+}
+
+test("a legacy revision keeps offsets and one share per recipient, retracting each once after upgrade", () => {
   const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-signals.XXXXXX"]).stdout.toString().trim();
   if (!directory) {
     throw new Error("Missing temporary directory");
@@ -69,9 +95,14 @@ test("a duplicated path earns one share and both recipients retract exactly once
     let through = 0;
     {
       using store = new SqliteSignalStore(path);
-      store.register(subscription);
-      ingest(store, delta);
-      ingest(store, { ...delta, cursor: 2 });
+      registerHistorical(store);
+      const report = {
+        ...delta,
+        fields: { ...delta.fields, "receipt.fields.servedCheckpoint": "counterfeit" },
+      };
+      ingest(store, report);
+      ingest(store, { ...report, cursor: 2 });
+      store.markAcknowledged(address, 1);
       const first = store.page({ ...address, limit: 32, after: 0 });
       ({ through } = first);
       expect(first.changes).toMatchObject([
@@ -83,6 +114,9 @@ test("a duplicated path earns one share and both recipients retract exactly once
     }
     using reopened = new SqliteSignalStore(path);
     reopened.register(subscription);
+    expect(reopened.cursor(address)).toBe(2);
+    expect(reopened.acknowledged(address)).toBe(1);
+    expect(reopened.page({ ...address, limit: 32, after: through }).changes).toEqual([]);
     const dispute = {
       source: "annotation",
       sign: -1,

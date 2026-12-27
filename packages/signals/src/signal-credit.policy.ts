@@ -212,6 +212,7 @@ function matches(profile: Rule, delta: TapDelta): boolean {
   }
   return (
     delta.kind === profile.on &&
+    (delta.affectedLabels === undefined || delta.affectedLabels.includes(profile.label)) &&
     (!Object.hasOwn(fields, "issuer") || fields.issuer === profile.issuer) &&
     (!Object.hasOwn(fields, "suite") || fields.suite === profile.suite) &&
     (delta.status === "disputed" || delta.sign === -1) &&

@@ -39,6 +39,18 @@ function patchChecks(): readonly Rule[] {
       values: { equivalent: 1, different: 0 },
       credit: { ...isolated, policy: "weighted@1", weights: { $contributor: 1, $subject: 3 } },
     },
+    {
+      on: "comparison.checked",
+      issuer: "workspace",
+      suite: "pair@1",
+      translate: Object.fromEntries([
+        ["MATCH", "checked"],
+        ["MISMATCH", "checked"],
+      ]),
+      label: "coverage@1",
+      values: { checked: 1 },
+      credit: { ...isolated, policy: "weighted@1", weights: { $contributor: 1, $subject: 3 } },
+    },
   ];
 }
 

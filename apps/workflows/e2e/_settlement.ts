@@ -105,9 +105,13 @@ function reviewRules(gate: string): Controller[] {
 }
 
 function setup(home: string, gate: string, port?: string, child?: ReactionPlan): ReactionPlan {
-  const objective = objectiveFor(home, gate, port, child);
+  let hold = gate;
+  if (gate === "no-finalizers") {
+    hold = "grade";
+  }
+  const objective = objectiveFor(home, hold, port, child);
   const { caps } = objective;
-  const measure = on({ id: "start", when: "program.started" }, ({ request, onExit }) =>
+  const withCleanup = on({ id: "start", when: "program.started" }, ({ request, onExit }) =>
     request(
       "tool.measure",
       {},
@@ -116,6 +120,10 @@ function setup(home: string, gate: string, port?: string, child?: ReactionPlan):
       },
     ),
   );
+  let measure = withCleanup;
+  if (gate === "no-finalizers") {
+    measure = on({ id: "start", when: "program.started" }, ({ request }) => request("tool.measure", {}));
+  }
   return compileProgram(
     program({
       name: "settlement",

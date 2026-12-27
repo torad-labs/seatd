@@ -71,11 +71,12 @@ async function recoverDrainingLeases(
     row.leaseBindings &&
     !row.cancelled &&
     row.fault === undefined &&
-    cut?.cleanup === "pending" &&
-    cut.finalizers?.some((entry) => entry.status === "draining") === true
+    cut?.cleanup === "pending"
   ) {
     const limit = { signal, deadline: Date.now() + cleanupBudgetFor(row) };
-    const recovered = await recoverLeases(row, { root: ctx.root, limit });
+    // Release follows the last receipt, even when the stack started empty.
+    const isRetiring = !cut.finalizers?.some((entry) => entry.status === "draining");
+    const recovered = await recoverLeases(row, { root: ctx.root, limit, isRetiring });
     signal.throwIfAborted();
     ctx.rows.save({ ...currentRow(ctx, row.run), leaseBindings: recovered.leaseBindings ?? {} });
   }
