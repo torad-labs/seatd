@@ -7,12 +7,24 @@ import { recoveryTrial } from "./_episode-recovery.ts";
 import { hosted, transition, verified } from "./_exercise.ts";
 
 const ready = { epoch: "session", observationVersion: "zero", goalAlreadyMet: false };
-const first = { epoch: ready.epoch, observationVersion: "one", terminal: false, answer: false };
-const last = { ...first, observationVersion: "two", terminal: true, answer: true };
+const first: Fields = { epoch: ready.epoch, observationVersion: "one", terminal: false, answer: false };
+const last: Fields = { ...first, observationVersion: "two", terminal: true, answer: true };
 const full = 6;
-const short = full - 1;
+const short: number = full - 1;
 
-function run(form: "world" | "array" | "program", path: "rejection" | "service"): void {
+function run(
+  form: "world" | "array" | "program",
+  path: "rejection" | "service",
+): {
+  trial: ReturnType<typeof recoveryTrial>;
+  sent: string[];
+  versions: unknown[];
+  state: Fields;
+  limit: number | undefined;
+  emissions: unknown[];
+  prefix: string;
+} {
+  const emissions: unknown[] = [];
   const allowance: { participantLimit?: number; requests?: number } = {};
   if (form === "program") {
     allowance.participantLimit = short;
@@ -41,7 +53,7 @@ function run(form: "world" | "array" | "program", path: "rejection" | "service")
   let state = trial.initial;
   for (const [when, event] of events) {
     const next = transition(trial, state, when, event);
-    state = next.state;
+    ({ state } = next);
     const { intent } = next;
     if (intent.kind === "request") {
       sent.push(intent.action);
@@ -49,7 +61,7 @@ function run(form: "world" | "array" | "program", path: "rejection" | "service")
         versions.push(evalExpr(intent.payload.observationVersion, { state, event }));
       }
     } else {
-      expect(intent).toMatchObject({ kind: "emit", port: `${prefix}Finding` });
+      emissions.push(intent);
     }
   }
   const finding = { answer: true };
@@ -58,27 +70,31 @@ function run(form: "world" | "array" | "program", path: "rejection" | "service")
     throw new Error("Missing independent grade");
   }
   sent.push(grade.intent.action);
-  expect(sent.at(-1)).toBe("judge.grade");
-  expect(sent).toHaveLength(full);
-  expect(restored.objective.contract?.limit).toBe(sent.length);
-  if (path === "rejection") {
-    expect(versions).toEqual(["zero", "zero", "one"]);
-  } else {
-    expect(versions).toEqual(["zero", "one"]);
-  }
-  const { specs } = trial;
-  const opened = advanceMonitors(specs, initialMonitors(specs), { event: trial.open.name, payload: {} });
-  const checking = advanceMonitors(specs, opened, { event: `${prefix}Finding`, payload: finding });
-  expect(uncertifiedMonitors(specs, checking)).not.toEqual([]);
-  const payload = { reward: 1, cleaned: true, evidence: "signed", end: "terminated" };
-  const graded = advanceMonitors(specs, checking, { event: verified.name, payload });
-  expect(uncertifiedMonitors(specs, graded)).toEqual([]);
-  expect(transition(trial, state, verified.name, payload).intent).toMatchObject({ port: trial.graded.name });
+  return { trial, sent, versions, state, limit: restored.objective.contract?.limit, emissions, prefix };
 }
 
 for (const path of ["rejection", "service"] as const) {
   for (const form of ["world", "array", "program"] as const) {
-    test(`${form} budgets a ${path} retry, both successful turns and the grade`, () => run(form, path));
+    test(`${form} budgets a ${path} retry, both successful turns and the grade`, () => {
+      const { trial, sent, versions, state, limit, emissions, prefix } = run(form, path);
+      expect(emissions).toMatchObject([{ kind: "emit", port: `${prefix}Finding` }]);
+      expect(sent.at(-1)).toBe("judge.grade");
+      expect(sent).toHaveLength(full);
+      expect(limit).toBe(sent.length);
+      const expected = { rejection: ["zero", "zero", "one"], service: ["zero", "one"] };
+      expect(versions).toEqual(expected[path]);
+      const finding = { answer: true };
+      const { specs } = trial;
+      const opened = advanceMonitors(specs, initialMonitors(specs), { event: trial.open.name, payload: {} });
+      const checking = advanceMonitors(specs, opened, { event: `${prefix}Finding`, payload: finding });
+      expect(uncertifiedMonitors(specs, checking)).not.toEqual([]);
+      const payload = { reward: 1, cleaned: true, evidence: "signed", end: "terminated" };
+      const graded = advanceMonitors(specs, checking, { event: verified.name, payload });
+      expect(uncertifiedMonitors(specs, graded)).toEqual([]);
+      expect(transition(trial, state, verified.name, payload).intent).toMatchObject({
+        port: trial.graded.name,
+      });
+    });
     test(`${form} rejects unbounded or undersized ${path} recovery`, () => {
       expect(() => recoveryTrial({ form, path })).toThrow("limits.requests");
       expect(() => recoveryTrial({ form, path, requests: short })).toThrow("limit");

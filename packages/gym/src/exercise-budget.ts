@@ -170,6 +170,21 @@ function requestLimit(demand: Demand, requests: number | undefined, allowance: A
   const minimum = required + retry;
   // The participant limit has already been extended by one for the host
   // grade. Intersect it with the total ceiling, not the no-retry estimate.
+  const limit = boundedLimit(demand, requests, participantWithGrade);
+  if ((allowance.isInteractive || requests !== undefined) && limit < minimum) {
+    throw new Error(`Request limit cannot complete ${minimum} episode requests including grade`);
+  }
+  if (limit > MAX_REQUESTS) {
+    throw new Error(`Episode needs ${limit} requests including reset and grade; maximum is ${MAX_REQUESTS}`);
+  }
+  return limit;
+}
+
+function boundedLimit(
+  { required, retry }: Demand,
+  requests: number | undefined,
+  participantWithGrade: number | undefined,
+): number {
   let limit = requests ?? required;
   if (participantWithGrade !== undefined) {
     if (!isPositive(participantWithGrade)) {
@@ -180,12 +195,6 @@ function requestLimit(demand: Demand, requests: number | undefined, allowance: A
     } else {
       limit = Math.min(limit, participantWithGrade);
     }
-  }
-  if ((allowance.isInteractive || requests !== undefined) && limit < minimum) {
-    throw new Error(`Request limit cannot complete ${minimum} episode requests including grade`);
-  }
-  if (limit > MAX_REQUESTS) {
-    throw new Error(`Episode needs ${limit} requests including reset and grade; maximum is ${MAX_REQUESTS}`);
   }
   return limit;
 }
