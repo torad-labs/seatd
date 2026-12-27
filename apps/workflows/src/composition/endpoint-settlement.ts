@@ -3,6 +3,7 @@ import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import {
   drainClusterFinalizers,
   fenceSupersededEpoch,
+  pollClusterStreams,
   retireClusterCapabilities,
 } from "../run/cluster-lifecycle.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
@@ -231,6 +232,28 @@ function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command):
   return row;
 }
 
+const STREAM_POLL_INTERVAL_MS = 10;
+async function waitClusterFrontier(
+  ctx: SettlementContext,
+  row: Lifetime,
+  { signal, wake }: { signal: AbortSignal; wake(id: string): void },
+): Promise<boolean> {
+  const hasStreams = (row.plan.caps ?? []).some((cap) => cap.kind === "daemon-stream");
+  const runDeadline = ctx.journal.read(row.run).cut.deadline;
+  if (!hasStreams) {
+    scheduleDeadline(ctx, row.run, runDeadline, wake);
+    return false;
+  }
+  const stored = await pollClusterStreams(clusterContext(ctx, signal), row, ctx.journal);
+  if (stored > 0) {
+    ctx.host.changed(row.run);
+    return true;
+  }
+  const nextPoll = Math.min(runDeadline, Date.now() + STREAM_POLL_INTERVAL_MS);
+  scheduleDeadline(ctx, row.run, nextPoll, wake);
+  return false;
+}
+
 export type { SettlementContext };
 export {
   applyRunInput,
@@ -241,4 +264,5 @@ export {
   scheduleDeadline,
   settleRun,
   startLeaseRenewals,
+  waitClusterFrontier,
 };

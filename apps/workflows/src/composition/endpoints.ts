@@ -1,13 +1,10 @@
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import {
-  drainClusterFinalizers,
-  fenceSupersededEpoch,
-  pollClusterStreams,
-} from "../run/cluster-lifecycle.service.ts";
+import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
+import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
@@ -24,11 +21,10 @@ import {
   scheduleDeadline,
   settleRun,
   startLeaseRenewals,
+  waitClusterFrontier,
 } from "./endpoint-settlement.ts";
 import { driveSingle, guardedJournal } from "./endpoint-single.ts";
 import type { Command } from "./programs.ts";
-
-const STREAM_POLL_INTERVAL_MS = 10;
 
 interface Context extends SettlementContext {
   store: WorkflowStore;
@@ -39,23 +35,6 @@ interface Context extends SettlementContext {
 
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
-}
-
-async function waitClusterFrontier(ctx: Context, row: Lifetime, signal: AbortSignal): Promise<boolean> {
-  const hasStreams = (row.plan.caps ?? []).some((cap) => cap.kind === "daemon-stream");
-  const runDeadline = ctx.journal.read(row.run).cut.deadline;
-  if (!hasStreams) {
-    scheduleDeadline(ctx, row.run, runDeadline, (id) => wake(ctx, id));
-    return false;
-  }
-  const stored = await pollClusterStreams(clusterContext(ctx, signal), row, ctx.journal);
-  if (stored > 0) {
-    ctx.host.changed(row.run);
-    return true;
-  }
-  const nextPoll = Math.min(runDeadline, Date.now() + STREAM_POLL_INTERVAL_MS);
-  scheduleDeadline(ctx, row.run, nextPoll, (id) => wake(ctx, id));
-  return false;
 }
 
 async function advanceCluster(
@@ -85,7 +64,7 @@ async function advanceCluster(
     return;
   }
   if (cut.phase === "waiting") {
-    if (await waitClusterFrontier(ctx, activeRow, signal)) {
+    if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string) => wake(ctx, id) })) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
     return;
@@ -169,7 +148,14 @@ async function processLifetime(
   };
   try {
     if (isMultiCap(row)) {
-      await driveCluster(ctx, row, signal);
+      let bound = row;
+      if (isBackground && row.leaseBindings && row.live && ctx.journal.read(id).cut.phase === "waiting") {
+        const recovered = await recoverLeases(row, { root: ctx.root, limit: { signal, deadline } });
+        signal.throwIfAborted();
+        bound = { ...currentRow(ctx, id), leaseBindings: recovered.leaseBindings ?? {} };
+        ctx.rows.save(bound);
+      }
+      await driveCluster(ctx, bound, signal);
     } else if (plan.endpoint) {
       await driveSingle(singleCtx, { run: id, key, endpoint: plan.endpoint, deadline }, { row, signal });
     } else {

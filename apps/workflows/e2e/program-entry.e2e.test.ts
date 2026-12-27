@@ -160,6 +160,10 @@ test(
     const settled = await snapshot(daemon, "preview");
     const { cut, history } = settled;
     expect(cut.disposition).toBe("success");
+    const oldLease = before.endpoint.leaseBindings?.checker;
+    const newLease = settled.endpoint.leaseBindings?.checker;
+    expect(newLease?.generation).toBe(oldLease?.generation);
+    expect(newLease?.fence ?? 0).toBeGreaterThan(oldLease?.fence ?? 0);
     const drained = history.entries.flatMap(({ input }) => {
       if (input.kind !== "drainFinalizer") {
         return [];
