@@ -2,10 +2,14 @@ import { expect, test } from "bun:test";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type CheckObjective, compileReactions } from "@seatd/workflow/reactions";
-import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import {
+  bootPlainDaemon,
+  type PlainPlace,
+  plainPlace,
+  removePlace,
+} from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { sealSocket } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { rules } from "../src/composition/_inspection.ts";
 import { prepareRuntime } from "../src/composition/program-runtime.ts";
@@ -111,20 +115,23 @@ async function writePreview(home: string, unix: string): Promise<string> {
   return file;
 }
 
-async function waiting(root: string, id: string): Promise<void> {
+async function waiting(place: PlainPlace, id: string): Promise<void> {
+  const { root } = place;
   const path = `${root}/workflows.sqlite`;
   using db = new WorkflowStore(path);
   const batches = new Batches(db);
-  const journal = reactions(db);
   await changed(
     `${path}-wal`,
     { signal: new AbortController().signal, deadline: Date.now() + WAIT_MS },
-    () => {
-      const run = batches.read(id)?.slots[0]?.run;
-      if (run && journal.list().includes(run) && journal.read(run).cut.phase === "waiting") {
-        return Promise.resolve(true);
+    async () => {
+      if (batches.read(id)?.slots[0]?.state !== "active") {
+        return;
       }
-      return Promise.resolve(undefined);
+      // A WAL write can precede commit. The daemon answers after that transaction.
+      const view = await cli(place, "show", id, "--slot", slotId);
+      if (Bun.deepMatch({ cut: { phase: "waiting" } }, view)) {
+        return true;
+      }
     },
   );
 }
@@ -135,7 +142,7 @@ test(
     await using resources = new AsyncDisposableStack();
     const place = await plainPlace("private");
     resources.defer(() => removePlace(place));
-    const { home, root } = place;
+    const { home } = place;
     const settings = {
       [SEATD_VARIABLE.managedLauncher.current]: launcher,
       [SEATD_VARIABLE.allowUncapped.current]: "1",
@@ -167,7 +174,7 @@ test(
       const early = result.then((value): never => {
         throw new Error(`Batch ended before admission: ${JSON.stringify(value)}`);
       });
-      await Promise.race([waiting(root, id), early]);
+      await Promise.race([waiting(place, id), early]);
       await observe(id, 1);
       await Promise.race([printer.arrival(id), early]);
       return { result };

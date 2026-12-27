@@ -18,7 +18,6 @@ const MAX_DELAY = 2_147_483_647;
 const MIN_LEASE_TTL_MS = 1000;
 
 interface SettlementContext {
-  active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
   readonly store: WorkflowStore;
   readonly root: string;
   readonly rows: Endpoints;
@@ -217,9 +216,10 @@ function startLeaseRenewals(
   }, LEASE_RENEW_INTERVAL_MS);
 }
 
+type Observing = SettlementContext & { active: ReadonlyMap<string, { stop: AbortController }> };
 // A replacement must win the journal fence before interrupting its own outstanding delivery.
 // The batch client owns the run, not its provider or any other ticket.
-function captureObservation(ctx: SettlementContext, id: string, fact: Observation): void {
+function captureObservation(ctx: Observing, id: string, fact: Observation): void {
   ctx.journal.capture(id, { input: { kind: "observe", fact }, at: Date.now() });
   if (ctx.journal.read(id).cut.invalidated !== undefined) {
     ctx.active.get(id)?.stop.abort();

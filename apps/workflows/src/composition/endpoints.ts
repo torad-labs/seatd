@@ -25,6 +25,7 @@ import type { Command } from "./programs.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
 interface Context extends SettlementContext {
+  active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
   wake(id: string): void;
   continuation: Promise<ContinueRun>;
   openings: Map<string, PromiseWithResolvers<void>>;
