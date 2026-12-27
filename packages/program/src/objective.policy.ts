@@ -1,4 +1,5 @@
 import type { CheckObjective, Contract, ControllerIntent, RealmPolicy, Source } from "./program.types.ts";
+import { exitsByEvent, firstActions, terminalProofs } from "./startup.policy.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
 
 const defaultTimeoutMs = 60_000;
@@ -27,21 +28,9 @@ function operationalEffects(source: Source): Contract["effects"] {
 
 function objectiveContract(source: Source): { action: string; contract: Contract } {
   const effects = operationalEffects(source);
-  const start = source.rules.find((rule) => rule.when === "program.started")?.intent;
-  let [action] = Object.keys(effects);
-  if (start?.kind === "request") {
-    ({ action } = start);
-  }
-  if (start?.kind === "attach") action = start.port;
-  const proof = source.rules.find((rule) =>
-    possibleFromIntent(
-      rule.intent,
-      source.reducers.find((reducer) => reducer.when === rule.when),
-      rule.id,
-    ).some(
-      (exit) => exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
-    ),
-  )?.when;
+  const index = exitsByEvent(source);
+  const [action] = firstActions(index);
+  const [proof, ...proofAlternatives] = terminalProofs(index);
   if (!(action && proof)) {
     throw new Error(`${source.name}: expected a declared action and reachable successful terminal proof`);
   }
@@ -53,6 +42,7 @@ function objectiveContract(source: Source): { action: string; contract: Contract
       limit: source.limit ?? clusters?.[0]?.budget.maxActions ?? defaultLimit,
       effects,
       proof,
+      ...(proofAlternatives.length > 0 && { proofAlternatives }),
       ...(emits && { emits }),
       ...(awakeables && { awakeables }),
       ...(schemas && { schemas }),

@@ -6,6 +6,9 @@ import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.
 import { cost } from "./extension.policy.ts";
 import { checkMode, deriveObjective as objectiveFor } from "./objective.policy.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
+import { isProofEvent } from "./proof-events.policy.ts";
+import { checkWorkspaceWaits } from "./wait.policy.ts";
+import { exitsByEvent, firstActions, requireInitialEvidence } from "./startup.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
@@ -71,6 +74,7 @@ function checkStartIntent(start: Controller["intent"] | undefined, action: strin
     (start.kind === "request" && start.action === action) ||
     start.kind === "emit" ||
     start.kind === "match" ||
+    start.kind === "choose" ||
     start.kind === "awakeable" ||
     (start.kind === "attach" && start.port === action);
   if (!isAllowed) {
@@ -161,6 +165,11 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
     Object.values(controllers).find((rule) => rule.when === "program.started")?.intent,
     action,
   );
+  const startup = exitsByEvent(source);
+  if (!specs.length) requireInitialEvidence(startup);
+  const entries = firstActions(startup);
+  if (entries.some((entry) => Object.hasOwn(contract.effects, entry)) && !entries.includes(action))
+    throw new Error("Unexpected initial action: " + action + "; expected " + entries.join(" or "));
   if (objective.policy !== undefined) {
     pinned = { ...pinned, policy: policyFor(source, objective.policy) };
   }
@@ -295,6 +304,8 @@ export type {
 } from "./program.types.ts";
 export {
   compileProgram,
+  isProofEvent,
+  checkWorkspaceWaits,
   compileReactions,
   confinedEndpoint,
   deriveObjective,

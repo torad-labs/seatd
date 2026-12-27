@@ -65,11 +65,9 @@ function enqueueDestinations(
   spec: Contract,
   options: { readonly depth: number; readonly queue: { event: string; depth: number }[] },
 ): void {
-  if (options.depth >= spec.limit) {
-    return;
-  }
   for (const next of destinations(exits, spec)) {
     const isMicrostep = exits.some((exit) => exit.kind === "emit" && exit.port === next);
+    if (!isMicrostep && options.depth >= spec.limit) continue;
     let nextDepth = options.depth + 1;
     if (isMicrostep) {
       nextDepth = options.depth;
@@ -85,26 +83,31 @@ function progress(
 ): ReadonlySet<string> {
   const actions = new Set<string>();
   const queue = seedQueue(scopes);
-  const reached = new Set<string>();
-  let hasSuccess = false;
+  const reached = new Map<string, number>();
+  const pendingProofs = new Set([spec.proof, ...(spec.proofAlternatives ?? [])]);
   for (const { event, depth } of queue) {
-    if (!reached.has(event)) {
-      reached.add(event);
+    if (depth < (reached.get(event) ?? Number.POSITIVE_INFINITY)) {
+      reached.set(event, depth);
       const rule = index.controllers[event];
       if (!rule) {
         throw new Error(`Missing resolution for ${event}`);
       }
       const exits = possibleFromIntent(rule.intent, index.reducers[event], rule.id);
       collectActions(exits, actions);
-      hasSuccess ||= exits.some(
-        (exit) =>
-          exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
-      );
+      if (
+        exits.some(
+          (exit) =>
+            exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
+        )
+      )
+        pendingProofs.delete(event);
       enqueueDestinations(exits, spec, { depth, queue });
     }
   }
-  if (!hasSuccess) {
-    throw new Error(`${index.source.name} → program.started: proof unreachable within budget`);
+  if (pendingProofs.size > 0) {
+    throw new Error(
+      `${index.source.name} → program.started: proof unreachable within budget: ${[...pendingProofs].join(", ")}`,
+    );
   }
   for (const event of Object.keys(index.controllers)) {
     if (!reached.has(event)) {

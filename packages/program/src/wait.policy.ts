@@ -1,88 +1,160 @@
-import type { Capability, CheckObjective, ExtensionPort } from "./program-data.types.ts";
+import type { CheckObjective, ExtensionPort } from "./program-data.types.ts";
 import { eligible, named } from "./requirements.policy.ts";
 
-function addExclusive(ids: Set<string>, cap: Capability): void {
-  if (cap.mode !== "exclusive") {
-    return;
-  }
-  if (cap.kind === "service") {
-    if (cap.capacity === 1) {
-      ids.add(`service:${cap.serviceId ?? cap.id}`);
-    }
-  } else if (cap.endpoint.template.workspace === "shared") {
-    ids.add(`workspace:${cap.endpoint.template.cwd}`);
-  }
+type Canonicalize = (absolute: string) => string;
+interface Locks {
+  readonly resources: Set<string>;
+  readonly workspaces: Set<string>;
 }
-function exclusive(goal: CheckObjective, isHolding: boolean): Set<string> {
-  const ids = new Set<string>();
+
+function normalize(path: string): string {
+  if (!path.startsWith("/") || path.includes("\0")) throw new Error("Expected absolute workspace path");
+  const parts: string[] = [];
+  for (const item of path.split("/")) {
+    if (item === "..") parts.pop();
+    else if (item !== "" && item !== ".") parts.push(item);
+  }
+  return "/" + parts.join("/");
+}
+
+function workspace(path: string, canonicalize: Canonicalize): string {
+  return normalize(canonicalize(normalize(path)));
+}
+
+function exclusive(goal: CheckObjective, holding: boolean, canonicalize: Canonicalize): Locks {
+  const resources = new Set<string>();
+  const workspaces = new Set<string>();
   for (const resource of goal.resources ?? []) {
-    if (!(named(resource.id) && Number.isSafeInteger(resource.capacity) && resource.capacity >= 1)) {
+    if (!(named(resource.id) && Number.isSafeInteger(resource.capacity) && resource.capacity >= 1))
       throw new Error("Invalid resource capacity");
-    }
-    if (resource.capacity === 1 && (!isHolding || resource.held)) {
-      ids.add(resource.id);
-    }
+    if (resource.capacity === 1 && (!holding || resource.held)) resources.add(resource.id);
   }
-  // An attached single runs under its parent’s workspace lease, not a second acquisition.
-  if (isHolding && goal.endpoint?.template.workspace === "shared") {
-    ids.add(`workspace:${goal.endpoint.template.cwd}`);
-  }
+  const single = goal.endpoint?.template;
+  if (single?.workspace === "shared") workspaces.add(workspace(single.cwd, canonicalize));
   for (const cap of goal.caps ?? []) {
-    addExclusive(ids, cap);
-  }
-  return ids;
-}
-function blockedPaths(parent: CheckObjective, ports: readonly ExtensionPort[]): Map<string, string[]> {
-  const held = exclusive(parent, true);
-  const blocked = new Map<string, string[]>();
-  if (held.size === 0) {
-    return blocked;
-  }
-  const queue = ports.map((port) => ({ root: port.id, child: port.child, path: [parent.action, port.id] }));
-  for (const { root, child, path } of queue) {
-    if (!blocked.has(root)) {
-      const resource = [...exclusive(child, false)].find((id) => held.has(id));
-      if (resource) {
-        blocked.set(root, [...path, resource, parent.action]);
-      } else {
-        for (const nested of child.extension?.ports ?? []) {
-          queue.push({ root, child: nested.child, path: [...path, nested.id] });
-        }
-      }
+    if (cap.mode !== "exclusive") continue;
+    if (cap.kind === "service") {
+      if (cap.capacity === 1) resources.add("service:" + (cap.serviceId ?? cap.id));
+    } else if (cap.endpoint.template.workspace === "shared") {
+      workspaces.add(workspace(cap.endpoint.template.cwd, canonicalize));
     }
   }
-  return blocked;
+  return { resources, workspaces };
 }
-/** A producer is independent only once all its AND edges and a real OR alternative can progress. */
-function checkWaits(parent: CheckObjective, ports: readonly ExtensionPort[]): void {
-  const blocked = blockedPaths(parent, ports);
-  if (blocked.size === 0) {
-    return;
+
+function contains(parent: string, child: string): boolean {
+  return parent === "/" || parent === child || child.startsWith(parent + "/");
+}
+function conflict(held: Locks, needed: Locks): string | undefined {
+  const conflicts = [...needed.resources].filter((id) => held.resources.has(id));
+  for (const a of held.workspaces) {
+    for (const b of needed.workspaces) {
+      if (contains(a, b) || contains(b, a)) conflicts.push("workspace:" + a);
+    }
   }
+  return conflicts.toSorted().at(0);
+}
+
+function shortest(paths: readonly string[][]): string[] | undefined {
+  return paths
+    .toSorted((a, b) => {
+      if (a.length !== b.length) return a.length - b.length;
+      const left = a.join("\0");
+      const right = b.join("\0");
+      if (left === right) return 0;
+      return left < right ? -1 : 1;
+    })
+    .at(0);
+}
+
+/** Evaluate an OR inside its own parent's dependency graph, not against a global set of names. */
+function unresolved(goal: CheckObjective, blocked: ReadonlyMap<string, string[]>): string[][] {
+  const waits = goal.requires ?? [];
   const done = new Set<string>();
-  const waits = parent.requires ?? [];
   for (let size = -1; size !== done.size; ) {
     ({ size } = done);
     for (const wait of waits) {
-      if (!blocked.has(wait.id) && eligible(wait, done)) {
+      if (eligible(wait, done) && (!blocked.has(wait.id) || wait.anyOf?.some((id) => done.has(id))))
         done.add(wait.id);
-      }
     }
   }
-  const witnesses: string[][] = [];
-  for (const [port, path] of blocked) if (!waits.some((wait) => wait.id === port)) witnesses.push(path);
-  for (const wait of waits) {
-    const path = blocked.get(wait.id);
-    if (path && !wait.anyOf?.some((id) => done.has(id))) {
-      witnesses.push(path);
-    }
-  }
-  const [witness] = witnesses.toSorted((a, b) => a.length - b.length);
-  if (witness) {
-    throw new Error(
-      `WAIT_CYCLE: ${witness.join(" → ")}; release the exclusive resource before attaching or use an independent workspace`,
-    );
-  }
+  // A port outside requires is a dynamic join. It has no pre-start alternative.
+  return [...blocked].filter(([port]) => !done.has(port)).map(([, path]) => path);
 }
 
-export { checkWaits };
+interface Search {
+  readonly held: Locks;
+  readonly canonicalize: Canonicalize;
+}
+function blockedPaths(goal: CheckObjective, ports: readonly ExtensionPort[], search: Search): string[][] {
+  const blocked = new Map<string, string[]>();
+  for (const port of ports) {
+    const { child, id } = port;
+    const needed = exclusive(child, false, search.canonicalize);
+    // A legacy pre-start single is run under its single parent's exact lease.
+    // Dynamic joins and separately owned cluster members must acquire their own.
+    if (
+      !goal.contract &&
+      !child.contract &&
+      goal.endpoint?.template.workspace === "shared" &&
+      child.endpoint?.template.workspace === "shared" &&
+      goal.requires?.some((wait) => wait.id === id)
+    ) {
+      const current = workspace(goal.endpoint.template.cwd, search.canonicalize);
+      if (workspace(child.endpoint.template.cwd, search.canonicalize) === current)
+        needed.workspaces.delete(current);
+    }
+    const lock = conflict(search.held, needed);
+    if (lock !== undefined) {
+      blocked.set(id, [id, lock]);
+    } else if (child.extension) {
+      const nested = shortest(blockedPaths(child, child.extension.ports, search));
+      if (nested) blocked.set(id, [id, ...nested]);
+    }
+  }
+  return unresolved(goal, blocked);
+}
+
+function identity(path: string): string {
+  return path;
+}
+function witness(
+  parent: CheckObjective,
+  ports: readonly ExtensionPort[],
+  canonicalize: Canonicalize,
+): string[] | undefined {
+  const held = exclusive(parent, true, canonicalize);
+  if (held.resources.size === 0 && held.workspaces.size === 0) return;
+  const path = shortest(blockedPaths(parent, ports, { held, canonicalize }));
+  if (path) return [parent.action, ...path, parent.action];
+}
+
+function reject(path: readonly string[] | undefined): void {
+  if (path)
+    throw new Error(
+      "WAIT_CYCLE: " +
+        path.join(" → ") +
+        "; release the exclusive resource before attaching or use an independent workspace",
+    );
+}
+/** Admission supplies its filesystem's alias resolution. Verification and replay stay entirely data-only. */
+function checkWorkspaceWaits(goal: CheckObjective, canonicalize: Canonicalize = identity): void {
+  const cache = new Map<string, string>();
+  function resolve(path: string): string {
+    const prior = cache.get(path);
+    if (prior !== undefined) return prior;
+    const canonical = canonicalize(path);
+    cache.set(path, canonical);
+    return canonical;
+  }
+  const queue = [goal];
+  const paths: string[][] = [];
+  for (const parent of queue) {
+    if (!parent.extension) continue;
+    const path = witness(parent, parent.extension.ports, resolve);
+    if (path) paths.push(path);
+    for (const port of parent.extension.ports) queue.push(port.child);
+  }
+  reject(shortest(paths));
+}
+export { checkWorkspaceWaits };
