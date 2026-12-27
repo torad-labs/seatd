@@ -5,22 +5,19 @@ import { checkTime } from "./endpoint-wait.adapter.ts";
 import type { ObserveStreamOptions, StreamObservation, StreamPollBatch } from "./stream-observer.types.ts";
 
 const DEFAULT_MAX_EVENTS = 16;
+type GapDetail = { reason: string; eventKind: string };
+
 function makeGap(
   capability: StreamCapability,
   fromCursor: number,
   toCursor: number,
-  reason: string,
-  eventKind?: string,
+  detail: string | GapDetail,
 ): StreamObservation {
-  return {
-    kind: "gap",
-    capId: capability.id,
-    source: capability.source,
-    fromCursor,
-    toCursor,
-    reason,
-    ...(eventKind && { eventKind }),
-  };
+  const gap = { kind: "gap", capId: capability.id, source: capability.source, fromCursor, toCursor } as const;
+  if (typeof detail === "string") {
+    return { ...gap, reason: detail };
+  }
+  return { ...gap, ...detail };
 }
 
 // waitFor transfers the signal on socket write. Only a confirmed empty reply
@@ -56,7 +53,7 @@ async function receiveChannels(
             reason = `Channel unavailable: ${reply.error.kind}`;
           }
           ids.push(id);
-          observations.push(makeGap(capability, position - 1, position, reason, channel));
+          observations.push(makeGap(capability, position - 1, position, { reason, eventKind: channel }));
           return false;
         }
         if (reply.value.isSignaled) {
@@ -92,13 +89,10 @@ async function pollChannels(root: string, options: ObserveStreamOptions): Promis
   const cursor = store.readStreamCursor(run, capId)?.cursor ?? 0;
   const pending = store.pendingChannelReads(run, capId);
   const observations = pending.map((read) =>
-    makeGap(
-      capability,
-      read.cursor - 1,
-      read.cursor,
-      `Channel ${read.channel}: delivery uncertain after interrupted waitFor`,
-      read.channel,
-    ),
+    makeGap(capability, read.cursor - 1, read.cursor, {
+      reason: `Channel ${read.channel}: delivery uncertain after interrupted waitFor`,
+      eventKind: read.channel,
+    }),
   );
   const channelReadIds = pending.map((read) => read.id);
   if (pending.length === 0) {

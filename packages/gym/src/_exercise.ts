@@ -116,4 +116,32 @@ function transition(
   throw new Error("No transition");
 }
 
-export { config, input, inspect, labels, production, result, review, transition, verified };
+// Only the expanded data crosses from the authoring process to the host.
+function authored<T>(
+  kind: "episode" | "exercise" | "lesson" | "prepare" | "view",
+  name: string,
+  config: unknown,
+): T {
+  const author = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      "-e",
+      `import { exercise, episode, lesson, prepare, view, capture, labels } from "@seatd/gym";
+      const { kind, name, config } = await Bun.stdin.json();
+      const create = { exercise, episode, lesson, prepare, view }[kind];
+      if (kind === "view") {
+        config.capture = capture(["decisions", "receipts"]);
+        config.rules = labels(config.rules);
+      }
+      console.log(JSON.stringify(create(name, config)));`,
+    ],
+    cwd: import.meta.dir,
+    stdin: new TextEncoder().encode(JSON.stringify({ kind, name, config })),
+  });
+  if (!author.success) {
+    throw new Error(author.stderr.toString());
+  }
+  return JSON.parse(author.stdout.toString());
+}
+
+export { authored, config, input, inspect, labels, production, result, review, transition, verified };

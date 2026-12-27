@@ -63,7 +63,7 @@ interface Reachability {
   readonly hotSteps: Map<string, readonly string[]>;
 }
 const maxPositions = 16_384;
-type Step = Position & { successors: readonly string[]; spends: boolean };
+type Step = Position & { successors: readonly string[]; hasCost: boolean };
 
 function link(graph: Reachability, from: string, to: string): void {
   const prior = graph.predecessors.get(to) ?? new Set<string>();
@@ -89,15 +89,30 @@ function recordTransition(
   if ((state !== target || node.event === "program.started") && !graph.entries.has(reached)) {
     graph.entries.set(reached, path);
   }
-  if (!node.successors.length && monitor.states[target]?.kind === "hot") {
+  const isHot = monitor.states[target]?.kind === "hot";
+  if (node.successors.length === 0 && isHot) {
     graph.hotTerminals.push(node.path.join(" → "));
   }
+  const isUnpaid = !node.hasCost && monitor.states[state]?.kind === "hot";
+  recordSuccessors(graph, node, { target, reached, isHot, isUnpaid });
+  return path;
+}
+function recordSuccessors(
+  graph: Reachability,
+  node: Step,
+  {
+    target,
+    reached,
+    isHot,
+    isUnpaid,
+  }: { target: string; reached: string; isHot: boolean; isUnpaid: boolean },
+): void {
   for (const event of node.successors) {
     const next = JSON.stringify([event, target]);
     link(graph, reached, next);
-    if (monitor.states[target]?.kind === "hot") {
+    if (isHot) {
       graph.hotSteps.set(next, [...node.path, event]);
-      if (!node.spends && monitor.states[state]?.kind === "hot") {
+      if (isUnpaid) {
         const key = JSON.stringify([node.event, state]);
         const successors = graph.unpaid.get(key) ?? new Set<string>();
         successors.add(next);
@@ -105,7 +120,6 @@ function recordTransition(
       }
     }
   }
-  return path;
 }
 
 function follow(
@@ -150,24 +164,33 @@ function hotTrap(monitor: SpecMonitor, graph: Reachability): void {
  * Only requests and attachments spend a non-renewable execution allowance. */
 function checkHotPaths(monitor: SpecMonitor, reach: Reachability): void {
   const [terminal] = reach.hotTerminals;
-  if (terminal !== undefined)
-    throw new Error("HOT_TRAP: " + monitor.name + ": " + terminal + " → unresolved hot branch");
+  if (terminal !== undefined) {
+    throw new Error(`HOT_TRAP: ${monitor.name}: ${terminal} → unresolved hot branch`);
+  }
   const remaining = new Set(reach.hotSteps.keys());
   for (const [node, trace] of reach.hotSteps) {
-    if (!reach.cold.has(node))
-      throw new Error("HOT_TRAP: " + monitor.name + ": " + trace.join(" → ") + " → unresolved hot branch");
+    if (!reach.cold.has(node)) {
+      throw new Error(`HOT_TRAP: ${monitor.name}: ${trace.join(" → ")} → unresolved hot branch`);
+    }
   }
   for (let before = -1; before !== remaining.size; ) {
     before = remaining.size;
     for (const key of remaining) {
       const outgoing = reach.unpaid.get(key);
-      if (!outgoing || ![...outgoing].some((next) => remaining.has(next))) remaining.delete(key);
+      if (!(outgoing && [...outgoing].some((next) => remaining.has(next)))) {
+        remaining.delete(key);
+      }
     }
   }
-  for (const node of remaining)
+  for (const node of remaining) {
     throw new Error(
-      "HOT_TRAP: " + monitor.name + ": " + reach.hotSteps.get(node)?.join(" → ") + " → unbounded hot cycle",
+      `HOT_TRAP: ${monitor.name}: ${reach.hotSteps.get(node)?.join(" → ")} → unbounded hot cycle`,
     );
+  }
+}
+
+function spendsAllowance(exit: Exit): boolean {
+  return exit.kind === "request" || exit.kind === "attach";
 }
 
 function expand(
@@ -188,7 +211,7 @@ function expand(
     }
     const after = follow(
       monitor,
-      { ...node, successors: events, spends: exit.kind === "request" || exit.kind === "attach" },
+      { ...node, successors: events, hasCost: spendsAllowance(exit) },
       facts,
       reach,
     );

@@ -12,11 +12,15 @@ import { DEFAULT_MAX_EVENTS, makeGap, pollChannels } from "./stream-channels.ada
 import type {
   ObserveStreamOptions,
   StreamCursorRecord,
+  StreamCursorStore,
   StreamObservation,
   StreamPollBatch,
 } from "./stream-observer.types.ts";
 
-import { pollDaemonEvents } from "./stream-subscription.adapter.ts";
+import {
+  releaseDaemonStreams as closeSubscriptions,
+  pollDaemonEvents,
+} from "./stream-subscription.adapter.ts";
 
 const PROCESS_POLL_MS = 250;
 
@@ -147,5 +151,9 @@ export type {
   StreamObservation,
   StreamPollBatch,
 } from "./stream-observer.types.ts";
-export { releaseDaemonStreams } from "./stream-subscription.adapter.ts";
-export { observeDaemonStream, pollDaemonStreamBatch };
+
+function releaseDaemonStreams(store: StreamCursorStore, run?: string): void {
+  closeSubscriptions(store, run);
+}
+
+export { observeDaemonStream, pollDaemonStreamBatch, releaseDaemonStreams };

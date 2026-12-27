@@ -53,7 +53,9 @@ function evidence(ports: readonly EvidencePort[]): EvidencePort[] {
       if (!(named(id) && named(producer) && Number.isSafeInteger(generation) && generation > 0)) {
         throw new Error("Expected a named evidence port, producer and generation");
       }
-      if (event !== undefined && !named(event)) throw new Error(id + ": expected a named stream event");
+      if (event !== undefined && !named(event)) {
+        throw new Error(`${id}: expected a named stream event`);
+      }
       const port = {
         id,
         producer,

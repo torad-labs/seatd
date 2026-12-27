@@ -5,12 +5,15 @@ import {
   type Controller,
   type Effect,
   type Fields,
+  type MonitorStateSpec,
   on,
   program,
   type Reducer,
   type Route,
   reduce,
   type Shape,
+  type Source,
+  type SpecMonitor,
   spec,
 } from "@seatd/program/program";
 import { assertParticipantBoundary } from "./boundary.ts";
@@ -37,18 +40,41 @@ function failOn(when: string): Controller {
 const remember: Reducer = reduce({ id: "pin", when: "program.started" }, { subject: "subject" });
 const finish = on({ id: "complete", when: "closed" }, ({ stop }) => stop("success"));
 
+const refused = "lesson.observationRejected";
+
 function stepController(when: "ready" | "advanced" | "closed"): Controller {
-  return on({ id: `act.${when}`, when }, ({ match, request, stop }) => {
-    let intent: ReturnType<typeof request> | ReturnType<typeof stop> = stop("success");
-    if (when !== "closed") {
-      intent = request("step", {
-        subject: "subject",
-        epoch: "epoch",
-        observationVersion: "observationVersion",
-      });
+  return on({ id: `act.${when}`, when, emits: [refused] }, ({ emit, match, request, stop }) => {
+    if (when === "closed") {
+      return match([
+        { guard: expr.state("validObservation"), intent: stop("success") },
+        { intent: emit(refused) },
+      ]);
     }
-    return match([{ guard: expr.state("validObservation"), intent }, { intent: stop("failure") }]);
+    return match([
+      {
+        guard: expr.state("validObservation"),
+        intent: request("step", {
+          subject: "subject",
+          epoch: "epoch",
+          observationVersion: "observationVersion",
+        }),
+      },
+      { intent: emit(refused) },
+    ]);
   });
+}
+
+// The examiner may already have seen "closed" when the revision fence rejects it.
+function withRefusal(monitor: SpecMonitor): SpecMonitor {
+  let failure = refused;
+  while (Object.hasOwn(monitor.states, failure)) {
+    failure += ".failed";
+  }
+  const states: Record<string, MonitorStateSpec> = { [failure]: { kind: "cold" } };
+  for (const [key, state] of Object.entries(monitor.states)) {
+    states[key] = { ...state, on: { ...state.on, [refused]: failure } };
+  }
+  return { ...monitor, observes: [...new Set([...monitor.observes, refused])], states };
 }
 
 function observations(): Reducer[] {
@@ -150,6 +176,7 @@ function buildLessonBody(
       stepController("ready"),
       stepController("advanced"),
       stepController("closed"),
+      failOn(refused),
       failOn("unclean"),
       failOn("interrupted"),
     ],
@@ -172,6 +199,44 @@ function buildLessonBody(
   };
 }
 
+function worldActions(world: LessonConfig["environment"]["world"]): {
+  resetAction: string;
+  cleanup?: CleanupIntent;
+  duties?: CheckObjective["duties"];
+} {
+  const resetAction = world.resetAction ?? "reset";
+  const action = world.cleanupAction;
+  if (action === undefined) {
+    return { resetAction };
+  }
+  return {
+    resetAction,
+    cleanup: { action, cap: world.id, reads: { subject: "subject" } },
+    duties: [{ id: "cleanup.world", action, after: [] }],
+  };
+}
+
+function lessonSource(name: string, config: LessonConfig, body: ReturnType<typeof buildLessonBody>): Source {
+  const { environment: env, participantRules = [] } = config;
+  assertParticipantBoundary(participantRules, {
+    proofEvent: "closed",
+    sealedFields: env.examiner.sealedFields,
+    sealedActions: env.examiner.sealedActions,
+  });
+  let { specs } = env;
+  if (config.mode !== "native") {
+    specs = specs.map(withRefusal);
+  }
+  return program({
+    name,
+    clusters: [env.cluster],
+    specs,
+    initial: body.initial,
+    reducers: body.reducers,
+    rules: [...body.baseRules, ...participantRules],
+  });
+}
+
 /** Compose a multi-role Gym lesson lowering directly to a unified ProgramPlan v2 Source + CheckObjective. */
 function lesson(name: string, config: LessonConfig): LessonPlan {
   if (!isPresent(name)) {
@@ -181,39 +246,24 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   if (mode === "evaluate" && config.views?.some((entry) => entry.purpose === "training")) {
     throw new Error("Evaluation evidence cannot feed training views");
   }
-  const resetAction = env.world.resetAction ?? "reset";
-  let cleanup: CleanupIntent | undefined;
-  let duties:
-    | readonly { readonly id: string; readonly action: string; readonly after: readonly string[] }[]
-    | undefined;
-  if (env.world.cleanupAction !== undefined) {
-    cleanup = { action: env.world.cleanupAction, cap: env.world.id, reads: { subject: "subject" } };
-    duties = [{ id: "cleanup.world", action: env.world.cleanupAction, after: [] }];
-  }
-  const extraRules = config.participantRules ?? [];
-  assertParticipantBoundary(extraRules, {
-    proofEvent: "closed",
-    sealedFields: env.examiner.sealedFields,
-    sealedActions: env.examiner.sealedActions,
-  });
+  const { cleanup, duties, resetAction } = worldActions(env.world);
   const body = buildLessonBody(config, resetAction, cleanup);
   const activeRoutes = activeRoutesFor(body.effects, env.routes);
-  const contract = spec({ scope: name, limit: body.limit, proof: "closed", effects: body.effects });
-  const source = program({
-    name,
-    clusters: [env.cluster],
-    specs: env.specs,
-    initial: body.initial,
-    reducers: body.reducers,
-    rules: [...body.baseRules, ...extraRules],
+  const contract = spec({
+    scope: name,
+    limit: body.limit,
+    proof: "closed",
+    effects: body.effects,
+    ...(mode !== "native" && { emits: { [refused]: {} } }),
   });
+  const source = lessonSource(name, config, body);
   const objective: CheckObjective = {
     action: body.action,
     timeoutMs: trialPlan.timeoutMs,
     endpoint: env.world.endpoint,
     caps: env.caps,
     clusters: [env.cluster],
-    specs: env.specs,
+    ...(source.specs && { specs: source.specs }),
     ...(duties !== undefined && { duties }),
     ...(activeRoutes.length > 0 && { routes: activeRoutes }),
     ...(env.participant.policy !== undefined && { policy: env.participant.policy }),

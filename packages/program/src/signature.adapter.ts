@@ -1,25 +1,37 @@
 import ts from "typescript";
 import { fail, properties, unwrap } from "./lower-expression.adapter.ts";
 
+function lookup(scope: ts.Block | ts.SourceFile, node: ts.Identifier): ts.Expression | undefined {
+  for (const statement of scope.statements) {
+    if (ts.isVariableStatement(statement)) {
+      const declaration = statement.declarationList.declarations.find(
+        (candidate) => ts.isIdentifier(candidate.name) && candidate.name.text === node.text,
+      );
+      if (declaration) {
+        if (
+          !declaration.initializer ||
+          statement.declarationList.getFirstToken()?.kind !== ts.SyntaxKind.ConstKeyword
+        ) {
+          return fail(node, "expected constant signature");
+        }
+        return declaration.initializer;
+      }
+    }
+  }
+}
+
 function initializer(node: ts.Identifier): ts.Expression {
   let scope: ts.Node | undefined = node.parent;
   while (scope) {
     if (ts.isBlock(scope) || ts.isSourceFile(scope)) {
-      for (const statement of scope.statements) {
-        if (!ts.isVariableStatement(statement)) continue;
-        for (const decl of statement.declarationList.declarations) {
-          if (!ts.isIdentifier(decl.name) || decl.name.text !== node.text) continue;
-          if (
-            !decl.initializer ||
-            statement.declarationList.getFirstToken()?.kind !== ts.SyntaxKind.ConstKeyword
-          )
-            return fail(node, "expected constant signature");
-          return decl.initializer;
-        }
+      const value = lookup(scope, node);
+      if (value) {
+        return value;
       }
     }
-    if (ts.isFunctionLike(scope) && scope.parameters.some((param) => param.name.getText() === node.text))
+    if (ts.isFunctionLike(scope) && scope.parameters.some((param) => param.name.getText() === node.text)) {
       break;
+    }
     scope = scope.parent;
   }
   return fail(node, "expected an inline or local constant signature");
@@ -27,10 +39,16 @@ function initializer(node: ts.Identifier): ts.Expression {
 
 function resolve(node: ts.Expression, active: Set<ts.Node>): ts.Expression {
   const value = unwrap(node);
-  if (active.has(value)) return fail(value, "cyclic signature");
+  if (active.has(value)) {
+    return fail(value, "cyclic signature");
+  }
   active.add(value);
-  if (ts.isSatisfiesExpression(value)) return resolve(value.expression, active);
-  if (ts.isIdentifier(value)) return resolve(initializer(value), active);
+  if (ts.isSatisfiesExpression(value)) {
+    return resolve(value.expression, active);
+  }
+  if (ts.isIdentifier(value)) {
+    return resolve(initializer(value), active);
+  }
   return value;
 }
 

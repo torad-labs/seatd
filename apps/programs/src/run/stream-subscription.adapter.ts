@@ -10,6 +10,7 @@ import type {
   StreamPollBatch,
 } from "./stream-observer.types.ts";
 
+const MAX_TIMER_MS = 2_147_483_647;
 const POLL_MS = 500;
 const DRAIN_MS = 10;
 type Next = IteratorResult<ClientEvent, void>;
@@ -19,10 +20,10 @@ interface Subscription {
   readonly watch: string;
   readonly client: SeatdClient;
   readonly iterator: AsyncGenerator<ClientEvent, void, void>;
-  pending?: Promise<Next>;
+  pending?: Promise<Next> | undefined;
   buffered: StreamObservation[];
   cursor: number;
-  ended?: boolean;
+  hasEnded?: boolean;
 }
 
 const subscriptions = new WeakMap<StreamCursorStore, Map<string, Subscription>>();
@@ -30,7 +31,9 @@ const subscriptions = new WeakMap<StreamCursorStore, Map<string, Subscription>>(
 /** The poll deadline is not the subscription lifetime. Close only this run's feeds on settlement. */
 function releaseDaemonStreams(store: StreamCursorStore, run?: string): void {
   const feeds = subscriptions.get(store);
-  if (!feeds) return;
+  if (!feeds) {
+    return;
+  }
   for (const [key, feed] of feeds) {
     if (run === undefined || run === feed.run) {
       feeds.delete(key);
@@ -47,16 +50,20 @@ async function subscribe(root: string, options: ObserveStreamOptions): Promise<S
     env: {},
     deadlineMs: performance.now() + (limit.deadline - Date.now()),
   });
-  if (!connected.ok) throw new Error("Daemon event connection unavailable");
+  if (!connected.ok) {
+    throw new Error("Daemon event connection unavailable");
+  }
   const client = connected.value;
   const close = (): void => client.close();
   limit.signal.addEventListener("abort", close, { once: true });
-  const timer = setTimeout(close, Math.min(limit.deadline - Date.now(), 2_147_483_647));
+  const timer = setTimeout(close, Math.min(limit.deadline - Date.now(), MAX_TIMER_MS));
   try {
     checkTime(limit);
     const ack = await client.subscribeEvents({ scope: "all" });
     checkTime(limit);
-    if (!ack.ok || ack.value.scope !== "all") throw new Error("Daemon event subscription refused");
+    if (!ack.ok || ack.value.scope !== "all") {
+      throw new Error("Daemon event subscription refused");
+    }
     const saved = store.readStreamCursor(run, capability.id);
     const watch = crypto.randomUUID();
     const cursor = saved?.cursor ?? 0;
@@ -92,7 +99,9 @@ async function nextEvent(feed: Subscription, until: number, limit: Limit): Promi
     feed.pending ??= feed.iterator.next();
     const next = await Promise.race([feed.pending, idle.promise]);
     checkTime(limit);
-    if (next !== undefined) delete feed.pending;
+    if (next !== undefined) {
+      feed.pending = undefined;
+    }
     return next;
   } finally {
     clearTimeout(timer);
@@ -104,14 +113,21 @@ async function collect(feed: Subscription, options: ObserveStreamOptions): Promi
   const { capability, limit, maxEvents = DEFAULT_MAX_EVENTS } = options;
   const until = Math.min(limit.deadline, Date.now() + POLL_MS);
   const end = feed.cursor + maxEvents;
-  while (feed.cursor < end && Date.now() < until) {
-    const next = await nextEvent(
-      feed,
-      feed.buffered.length ? Math.min(until, Date.now() + DRAIN_MS) : until,
-      limit,
-    );
-    if (!next) break;
-    if (next.done) return false;
+  async function readNext(): Promise<boolean> {
+    if (feed.cursor >= end || Date.now() >= until) {
+      return true;
+    }
+    let deadline = until;
+    if (feed.buffered.length > 0) {
+      deadline = Math.min(until, Date.now() + DRAIN_MS);
+    }
+    const next = await nextEvent(feed, deadline, limit);
+    if (!next) {
+      return true;
+    }
+    if (next.done === true) {
+      return false;
+    }
     feed.cursor += 1;
     const { kind, seat } = next.value;
     if (capability.events.includes(kind)) {
@@ -125,8 +141,9 @@ async function collect(feed: Subscription, options: ObserveStreamOptions): Promi
         payload: { event: kind, seat },
       });
     }
+    return readNext();
   }
-  return true;
+  return readNext();
 }
 
 async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
@@ -148,22 +165,27 @@ async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Pr
     feeds.set(key, feed);
   }
   if (saved?.watch === feed.watch) {
-    feed.buffered = feed.buffered.filter(
-      (row) => (row.kind === "gap" ? row.toCursor : row.cursor) > saved.cursor,
-    );
+    feed.buffered = feed.buffered.filter((row) => {
+      if (row.kind === "gap") {
+        return row.toCursor > saved.cursor;
+      }
+      return row.cursor > saved.cursor;
+    });
   }
-  if (!feed.buffered.length && (feed.ended || !(await collect(feed, options)))) {
-    feed.ended = true;
+  if (feed.buffered.length === 0 && (feed.hasEnded === true || !(await collect(feed, options)))) {
+    feed.hasEnded = true;
     feed.client.close();
     // Commit outstanding rows first. The next feed emits its reset gap,
     // including if the program exits between these two calls.
-    if (!feed.buffered.length) {
+    if (feed.buffered.length === 0) {
       feeds.delete(key);
       return pollDaemonEvents(root, options);
     }
   }
   const cursorUpdate = { run, capId, source, watch: feed.watch, cursor: feed.cursor };
-  if (options.shouldAutoSaveCursor !== false) store.saveStreamCursor(cursorUpdate);
+  if (options.shouldAutoSaveCursor !== false) {
+    store.saveStreamCursor(cursorUpdate);
+  }
   return { observations: [...feed.buffered], cursorUpdate };
 }
 

@@ -6,6 +6,7 @@ import { verifyReactions } from "./reactions.policy.ts";
 
 const published = "Published";
 const denied = "Denied";
+const recorded = "Recorded";
 const veto: Route = { action: "publish", forbid: true, refusal: denied };
 const source: Source = {
   name: "delivery",
@@ -26,12 +27,12 @@ test("a veto can emit only its declared refusal, never an application receipt", 
   expect(() => compile("program", source)).toThrow("UNREACHABLE_PROOF");
   const recover: Source = {
     ...source,
-    effects: { ...source.effects, archive: { input: {}, outcomes: { Recorded: {} } } },
+    effects: { ...source.effects, archive: { input: {}, outcomes: { [recorded]: {} } } },
     rules: [
       { id: "open", when: "program.started", intent: { kind: "request", action: "publish", reads: {} } },
       { id: "unavailable", when: published, intent: { kind: "stop", disposition: "failure" } },
       { id: "archive", when: denied, intent: { kind: "request", action: "archive", reads: {} } },
-      { id: "recorded", when: "Recorded", intent: { kind: "stop", disposition: "success" } },
+      { id: "recorded", when: recorded, intent: { kind: "stop", disposition: "success" } },
     ],
   };
   const plan = compile("program", recover);

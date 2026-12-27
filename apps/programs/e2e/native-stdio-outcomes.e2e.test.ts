@@ -8,7 +8,7 @@ test(
     const { daemon } = await isolated(resources);
     const { place } = daemon;
     await Bun.write(
-      place.home + "/match.ts",
+      `${place.home}/match.ts`,
       `
 import {cap,on,program,stop} from "@seatd/program";
 const search=cap.program("search",{cmd:["grep","-E","--"],cwd:${JSON.stringify(place.home)},actions:{

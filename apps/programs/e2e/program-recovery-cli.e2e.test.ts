@@ -5,6 +5,7 @@ import { canonicalWorkspace } from "../src/run/workspace-target.service.ts";
 import { CLI, cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 import { applied, setup, subject } from "./_settlement.ts";
 
+const RUN_ID = /Run ID: (?<id>[a-f0-9-]+)/u;
 test(
   "the CLI identifies held work before a disconnect without putting progress in stdout",
   async () => {
@@ -12,13 +13,16 @@ test(
     const session = await isolated(resources);
     const { daemon } = session;
     const { home, root } = daemon.place;
-    const file = home + "/held.json";
+    const file = `${home}/held.json`;
     await Bun.write(file, JSON.stringify(setup(home, "no-finalizers")));
     const child = Bun.spawn(
       [process.execPath, CLI, "--root", root, "--json", "run", "--program", file, subject],
       {
         cwd: home,
-        env: { HOME: home, PATH: Bun.env.PATH },
+        env: Object.fromEntries([
+          ["HOME", home],
+          ["PATH", Bun.env.PATH],
+        ]),
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
@@ -28,16 +32,18 @@ test(
     const reader = child.stderr.getReader();
     const message = new TextDecoder().decode((await reader.read()).value);
     reader.releaseLock();
-    const id = /Run ID: ([a-f0-9-]+)/u.exec(message)?.[1];
-    if (!id) throw new Error(message);
-    expect(message).toContain("seatd inspect " + id);
-    expect(message).toContain("seatd reconcile " + id);
+    const id = RUN_ID.exec(message)?.groups?.id;
+    if (!id) {
+      throw new Error(message);
+    }
+    expect(message).toContain(`seatd inspect ${id}`);
+    expect(message).toContain(`seatd reconcile ${id}`);
     await applied(home, "grade");
     expect((await snapshot(daemon, id)).cut.phase).toBe("sent");
     await session.restart();
     expect(await child.exited).not.toBe(0);
     expect(await new Response(child.stdout).text()).toBe("");
-    await Bun.write(home + "/resume", "finish");
+    await Bun.write(`${home}/resume`, "finish");
     expect(await cli(daemon.place, "reconcile", id)).toMatchObject({ cut: { disposition: "success" } });
   },
   LIMIT_MS,
@@ -49,11 +55,11 @@ test(
     await using resources = new AsyncDisposableStack();
     const { daemon } = await isolated(resources);
     const { place } = daemon;
-    using store = new WorkflowStore(place.root + "/workflows.sqlite");
+    using store = new WorkflowStore(`${place.root}/workflows.sqlite`);
     const rows = new Endpoints(store);
     const { environmentId, workspacePath } = canonicalWorkspace(place.home);
     rows.acquireWorkspaceLock(environmentId, workspacePath, "worker", "tool");
-    const reset = () => cli(place, "reset-workspace", workspacePath);
+    const reset = (): Promise<unknown> => cli(place, "reset-workspace", workspacePath);
     await expect(reset()).rejects.toThrow("currently locked");
     rows.releaseWorkspaceLock(environmentId, "worker", false);
     await expect(cli(place, "reset-workspace", workspacePath, "--role", "operator")).rejects.toThrow("host");

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { expr } from "@seatd/program/expr";
 import { cap, program } from "@seatd/program/program";
 import { compileProgram, verifyReactions } from "@seatd/program/reactions";
-import { config, inspect, production, review, verified } from "./_exercise.ts";
+import { authored, config, inspect, production, review, verified } from "./_exercise.ts";
 import { gymConsumer } from "./_gym-consumer.ts";
 import type { Rule } from "./binding.ts";
 import { episode, exercise } from "./gym.ts";
@@ -117,7 +117,7 @@ test("participant redirects select the corresponding local operation before subs
     requests: [sender.actions.send.key],
     intent: { ...review[0].intent, cap: sender.id, action: sender.actions.send.key },
   };
-  const wrapped = exercise("route", {
+  const wrapped = authored<ReturnType<typeof exercise>>("exercise", "route", {
     ...config,
     replaces: sender,
     world,

@@ -67,8 +67,10 @@ function extractLocations(raw: unknown, locations: Map<string, string>): unknown
 
 function errorLocation(error: Error, locations: ReadonlyMap<string, string>, path: string): string {
   if ("ruleId" in error && typeof error.ruleId === "string") {
-    const position = locations.get("@" + error.ruleId);
-    if (position) return position;
+    const position = locations.get(`@${error.ruleId}`);
+    if (position !== undefined && position !== "") {
+      return position;
+    }
   }
   const tokens = error.message.split(ERROR_SEPARATOR);
   return (

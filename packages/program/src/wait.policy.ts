@@ -1,5 +1,5 @@
 import { compareKey } from "./field-schema.policy.ts";
-import type { CheckObjective, ExtensionPort } from "./program-data.types.ts";
+import type { CheckObjective, EvidencePort, ExtensionPort } from "./program-data.types.ts";
 import { type Pools, poolDemand } from "./provider-contract.policy.ts";
 import { named } from "./requirements.policy.ts";
 
@@ -112,27 +112,44 @@ function unresolved(goal: CheckObjective, blocked: ReadonlyMap<string, string[]>
       }
     }
   }
+  return blockedWaits(waits, done, blocked);
+}
+
+function includeDependencies(
+  ids: Set<string>,
+  byId: ReadonlyMap<string, EvidencePort>,
+  done?: ReadonlySet<string>,
+): void {
+  for (const id of ids) {
+    const wait = byId.get(id);
+    if (wait !== undefined && !done?.has(id)) {
+      for (const predecessor of wait.after) {
+        ids.add(predecessor);
+      }
+      for (const alternate of wait.anyOf ?? []) {
+        ids.add(alternate);
+      }
+    }
+  }
+}
+function blockedWaits(
+  waits: readonly EvidencePort[],
+  done: ReadonlySet<string>,
+  blocked: ReadonlyMap<string, string[]>,
+): string[][] {
   // A port outside requires is a dynamic join. It has no pre-start alternative.
   const referenced = new Set(waits.flatMap((wait) => [...wait.after, ...(wait.anyOf ?? [])]));
   const required = new Set(waits.filter((wait) => !referenced.has(wait.id)).map((wait) => wait.id));
   const byId = new Map(waits.map((wait) => [wait.id, wait]));
   // A closed component without a root cannot discharge its own blocked waits.
   const connected = new Set(required);
-  for (const id of connected) {
-    const wait = byId.get(id);
-    if (wait) {
-      for (const predecessor of wait.after) connected.add(predecessor);
-      for (const alternate of wait.anyOf ?? []) connected.add(alternate);
+  includeDependencies(connected, byId);
+  for (const wait of waits) {
+    if (!connected.has(wait.id)) {
+      required.add(wait.id);
     }
   }
-  for (const wait of waits) if (!connected.has(wait.id)) required.add(wait.id);
-  for (const id of required) {
-    const wait = byId.get(id);
-    if (wait && !done.has(id)) {
-      for (const predecessor of wait.after) required.add(predecessor);
-      for (const alternate of wait.anyOf ?? []) required.add(alternate);
-    }
-  }
+  includeDependencies(required, byId, done);
   return [...blocked]
     .filter(([id]) => !done.has(id) && (!byId.has(id) || required.has(id)))
     .map(([, path]) => path);

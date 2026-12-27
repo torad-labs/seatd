@@ -173,11 +173,13 @@ test("missing, inherited or non-string inputs and invalid OS strings never turn 
 test("oversize stdout keeps a complete UTF-8 prefix and hashes every byte, without parsing clipped JSON", async () => {
   const limit = 65_536;
   const prefix = '{"claimed":true}'.padEnd(limit - 1);
-  const body = prefix + "€tail";
+  const body = `${prefix}€tail`;
   const output = await invokeMapping({ stdin: { field: "body" } }, { body });
   expect(output.code).toBe(0);
   const [, line] = output.stdout.trim().split("\n");
-  if (!line) throw new Error("Missing process result");
+  if (!line) {
+    throw new Error("Missing process result");
+  }
   const result = JSON.parse(line);
   expect(result.fields).toMatchObject({
     exitCode: 0,
@@ -187,7 +189,7 @@ test("oversize stdout keeps a complete UTF-8 prefix and hashes every byte, witho
     outputDigest: Bun.CryptoHasher.hash("sha256", body, "hex"),
   });
   expect(result.fields.claimed).toBeUndefined();
-  const exact = await invokeMapping({ stdin: { field: "body" } }, { body: prefix + " " });
+  const exact = await invokeMapping({ stdin: { field: "body" } }, { body: `${prefix} ` });
   expect(exact.stdout).toContain('"truncated":false');
   expect(exact.stdout).toContain('"claimed":true');
 });

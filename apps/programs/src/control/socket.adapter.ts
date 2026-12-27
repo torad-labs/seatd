@@ -9,6 +9,7 @@ import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protoc
 import { controlInspector } from "../composition/platform.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
 
+const CLIENT_DEADLINE = 180_000;
 type Respond = (
   request: JsonValue,
   authenticated: () => AbortSignal,

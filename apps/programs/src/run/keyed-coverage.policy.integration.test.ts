@@ -4,6 +4,7 @@ import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admission, objective, rules, run } from "../composition/_inspection.ts";
+import { replayProgram } from "./_replay-program.ts";
 import type { Input } from "./reactions.types.ts";
 
 function port(id: string, after: string[] = []): EvidencePort {
@@ -30,7 +31,7 @@ function step(db: WorkflowStore, input: Input): void {
 }
 
 for (const winner of ["primary", "first", "second"]) {
-  test(`evidence from ${winner} unlocks the join without inventing receipts for absent siblings`, () => {
+  test(`evidence from ${winner} unlocks the join without inventing receipts for absent siblings`, async () => {
     using dir = replayDirectory();
     const path = `${dir.path}/work.sqlite`;
     const requires = [
@@ -62,6 +63,8 @@ for (const winner of ["primary", "first", "second"]) {
       [winner, "gate", "finish"].sort(),
     );
     step(db, { kind: "reduce" });
-    expect(reactions(db).read(run).cut.request?.action).toBe("inspect");
+    const dispatched = reactions(db).read(run).cut;
+    expect(dispatched.request?.action).toBe("inspect");
+    expect(await replayProgram(reactions(db).history(run))).toEqual(dispatched);
   });
 }

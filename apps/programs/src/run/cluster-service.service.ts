@@ -11,7 +11,7 @@ import {
 import type { CapabilityLive, LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
-import { clientKey } from "./service-client-key.policy.ts";
+import { clientKey, provider, serviceEndpointDigest } from "./service-client-key.policy.ts";
 import type { ServicePool } from "./service-pool.service.ts";
 import { availableProvider } from "./service-pool-provider.adapter.ts";
 import { openTerminalEndpoint, retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
@@ -40,26 +40,6 @@ async function withServiceGate<T>(serviceId: string, fn: () => Promise<T>): Prom
       serviceGates.delete(serviceId);
     }
   }
-}
-
-function provider(client: ServiceCapability): ServiceCapability {
-  return { ...client, id: client.serviceId ?? client.id };
-}
-
-function serviceEndpointDigest(cap: ServiceCapability): string {
-  const mapped: string[] = [];
-  if (cap.endpoint?.stdio) {
-    mapped.push(JSON.stringify(cap.endpoint.stdio));
-  }
-  return digest([
-    cap.revision,
-    JSON.stringify(cap.endpoint?.template ?? null),
-    ...mapped,
-    JSON.stringify(cap.endpoint?.catalog ?? null),
-    JSON.stringify(cap.endpoint?.actions ?? cap.actions),
-    String(cap.capacity),
-    String(cap.queue),
-  ]);
 }
 
 interface ClusterRuntimeContext {
@@ -109,7 +89,9 @@ async function openServiceCap(
       if (!ctx.servicePool.isTicketActive(cap.id, keyForClient, ticketLive.ticketId)) {
         throw new Error("Provider generation changed during admission");
       }
-      if (existing) return existing;
+      if (existing !== undefined) {
+        return existing;
+      }
       const key = crypto.randomUUID();
       const endpointLive = await openEndpoint(
         ctx.root,
@@ -174,31 +156,41 @@ async function serviceCheckerFor(
     }
     return undefined;
   };
-  const verifyTicket = (): void => {
-    if (current() === undefined) {
-      throw new Error(`Shared service ticket ${capLive.ticketId} is no longer active`);
+  return ticketChecker(inner, current, client, capLive.ticketId);
+}
+
+function ticketChecker(
+  inner: Checker,
+  current: () => Binding | undefined,
+  client: ServiceCapability,
+  ticketId: string,
+): Checker {
+  const verifyTicket = (): Binding => {
+    const binding = current();
+    if (binding === undefined) {
+      throw new Error(`Shared service ticket ${ticketId} is no longer active`);
     }
+    return binding;
   };
   const deliver = async (
-    method: "send" | "lookup",
     request: Request,
-    mode?: "recorded",
+    dispatch: (routed: Request) => Promise<Receipt | undefined>,
   ): Promise<Receipt | undefined> => {
-    verifyTicket();
+    const binding = verifyTicket();
     const ticket = {
-      id: capLive.ticketId,
-      provider: cap.id,
+      id: ticketId,
+      provider: client.serviceId ?? client.id,
       revision: client.snapshot ?? client.revision,
       client: client.namespace ?? client.id,
     };
-    let routed: Request = { ...request, binding: endpointLive.binding };
+    let routed: Request = { ...request, binding };
     if (client.serviceId !== undefined) {
       if (request.ticket && JSON.stringify(request.ticket) !== JSON.stringify(ticket)) {
         throw new Error("Service ticket changed since admission");
       }
       routed = { ...routed, ticket, fingerprint: digest([request.fingerprint, JSON.stringify(ticket)]) };
     }
-    const receipt = await (method === "lookup" ? inner.lookup(routed, mode) : inner.send(routed));
+    const receipt = await dispatch(routed);
     verifyTicket();
     if (client.serviceId === undefined || !receipt) {
       return receipt;
@@ -210,9 +202,10 @@ async function serviceCheckerFor(
   };
   return {
     current,
-    send: (request: Request): Promise<Receipt | undefined> => deliver("send", request),
+    send: (request: Request): Promise<Receipt | undefined> =>
+      deliver(request, (routed) => inner.send(routed)),
     lookup: (request: Request, mode?: "recorded"): Promise<Receipt | undefined> =>
-      deliver("lookup", request, mode),
+      deliver(request, (routed) => inner.lookup(routed, mode)),
   };
 }
 

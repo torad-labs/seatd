@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { cap } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
-import { compileProgram } from "@seatd/program/reactions";
+import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { ATTEMPT_LEASES_CAPABILITY } from "@seatd/protocol/attempt-leases";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
@@ -13,8 +14,8 @@ import { deterministicUuidV4 } from "./cluster-order.policy.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
 import { exitedTerminals, terminalRecovery, terminatingChecker } from "./finalizer-terminal.service.ts";
 import { recoverLeases } from "./lease-recovery.adapter.ts";
-import type { Lifetime, TerminalLive } from "./lifetime.types.ts";
-import { replay } from "./reactions.policy.ts";
+import type { LeaseFenceRecord, Lifetime, TerminalLive } from "./lifetime.types.ts";
+import { type Binding, replay } from "./reactions.policy.ts";
 import type { Input } from "./reactions.types.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
 
@@ -22,7 +23,12 @@ const timeoutMs = 10_000;
 const run = "report";
 const seat = "worker";
 const episode = "seat_1";
-const binding = { launch: "launch", realm: { run, id: "term", revision: 1 }, child: seat, generation: 1 };
+const binding: Binding = {
+  launch: "launch",
+  realm: { run, id: "term", revision: 1 },
+  child: seat,
+  generation: 1,
+};
 
 function commit(store: WorkflowStore, input: Input): void {
   const journal = reactions(store);
@@ -32,7 +38,7 @@ function commit(store: WorkflowStore, input: Input): void {
   }
 }
 
-function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
+function terminalPlan(cwd: string, action: string): ProgramPlan {
   const term = cap.endpoint("term", {
     kind: "terminal",
     mode: "exclusive",
@@ -44,7 +50,7 @@ function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
     },
   });
   const caps = [term];
-  const plan = compileProgram(
+  return compileProgram(
     program({
       name: "report",
       initial: {},
@@ -70,6 +76,10 @@ function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
       },
     },
   );
+}
+
+function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
+  const plan = terminalPlan(cwd, action);
   const journal = reactions(store);
   journal.admit(
     {
@@ -120,6 +130,36 @@ function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
   return row;
 }
 
+function terminalDaemon(
+  root: string,
+  lease: LeaseFenceRecord,
+  exit: { answer: string; reason: string },
+): Disposable {
+  const inventory = {
+    ...lease,
+    state: "quarantined",
+    endReason: "released",
+    expiresAtMs: Date.now() + timeoutMs,
+    runId: deterministicUuidV4(["run", run]),
+    episodeId: deterministicUuidV4(["episode", run, "term"]),
+  };
+  const producerEpoch = crypto.randomUUID();
+  return standIn(root, [SEAT_DONE_CAPABILITY, ATTEMPT_LEASES_CAPABILITY], {
+    undefined: (args: JsonObject) => {
+      if (args.action === "inspect") {
+        return { ok: true, result: { producerEpoch, environments: [inventory], hasMore: false } };
+      }
+      if (args.seat === seat && args.episode === episode) {
+        return {
+          ok: true,
+          result: { seat, episode: exit.answer, state: "exited", end: { reason: exit.reason } },
+        };
+      }
+      return { ok: false, error: "BACKEND_DENIED", reason: "Not the original episode" };
+    },
+  });
+}
+
 for (const verb of ["close", "stop", "kill"]) {
   test(`a released ${verb} claim needs the exit of the original episode across reopen`, async () => {
     using root = replayDirectory();
@@ -136,28 +176,8 @@ for (const verb of ["close", "stop", "kill"]) {
     if (!(row && lease && live?.kind === "terminal" && term?.kind === "terminal")) {
       throw new Error("Lost terminal identity");
     }
-    const inventory = {
-      ...lease,
-      state: "quarantined",
-      endReason: "released",
-      expiresAtMs: Date.now() + timeoutMs,
-      runId: deterministicUuidV4(["run", run]),
-      episodeId: deterministicUuidV4(["episode", run, "term"]),
-    };
-    const producerEpoch = crypto.randomUUID();
-    let answer = "seat_2";
-    let reason = "killed";
-    using _edge = standIn(root.path, [SEAT_DONE_CAPABILITY, ATTEMPT_LEASES_CAPABILITY], {
-      undefined: (args) => {
-        if (args.action === "inspect") {
-          return { ok: true, result: { producerEpoch, environments: [inventory], hasMore: false } };
-        }
-        if (args.seat === seat && args.episode === episode) {
-          return { ok: true, result: { seat, episode: answer, state: "exited", end: { reason } } };
-        }
-        return { ok: false, error: "BACKEND_DENIED", reason: "Not the original episode" };
-      },
-    });
+    const exit = { answer: "seat_2", reason: "killed" };
+    using _edge = terminalDaemon(root.path, lease, exit);
     const journal = reactions(db);
     const { cut } = journal.read(run);
     expect(cut.disposition).toBe("settling");
@@ -186,10 +206,10 @@ for (const verb of ["close", "stop", "kill"]) {
     const opts = { journal, run, checker, bindingFor: () => binding };
     await expect(drainFinalizerStack(opts)).rejects.toThrow("outcome: none");
     expect(journal.read(run).cut).toEqual(cut);
-    answer = episode;
-    reason = "daemonShutdown";
+    exit.answer = episode;
+    exit.reason = "daemonShutdown";
     await expect(drainFinalizerStack(opts)).rejects.toThrow("outcome: none");
-    reason = "killed";
+    exit.reason = "killed";
     await drainFinalizerStack(opts);
     await drainFinalizerStack(opts);
     expect(exitedTerminals(restored, journal.read(run).cut).has("term")).toBe(true);

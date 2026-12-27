@@ -10,7 +10,7 @@ import {
   type Shape,
 } from "@seatd/program/program";
 import type { Rule } from "./binding.ts";
-import type { Common, Limits } from "./exercise.ts";
+import type { Common, Limits } from "./exercise-budget.ts";
 import { project } from "./grading.ts";
 
 type Operation = NonNullable<Common["world"]["operations"][string]>;

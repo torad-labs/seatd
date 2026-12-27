@@ -21,23 +21,11 @@ import {
 } from "./binding.ts";
 import { capture } from "./dialect.ts";
 import { interactive } from "./episode-controls.ts";
+import { budget, type Common, type Limits } from "./exercise-budget.ts";
 import { type Inherited, inherited } from "./exercise-contract.ts";
-import { type Assessment, type GradingSuite, grading, project } from "./grading.ts";
-import type { CaptureClass, CaptureSpec } from "./gym.types.ts";
-import { isPositive, isPresent } from "./roles.ts";
-
-interface Limits {
-  readonly turns: number;
-  readonly duration: string;
-}
-
-interface Common {
-  readonly world: Handle;
-  readonly builder?: Handle;
-  readonly services?: readonly Handle[];
-  readonly labels: GradingSuite;
-  readonly capture?: CaptureSpec | readonly CaptureClass[];
-}
+import { type Assessment, grading, project } from "./grading.ts";
+import type { CaptureSpec } from "./gym.types.ts";
+import { isPresent } from "./roles.ts";
 
 interface ExerciseConfig<T = unknown> extends Common {
   readonly participant: readonly (Rule | Reducer)[] | Fragment | Source;
@@ -45,11 +33,6 @@ interface ExerciseConfig<T = unknown> extends Common {
   readonly result: Port;
   readonly replaces: Handle | readonly Handle[];
   readonly limits?: Limits;
-}
-
-interface Budget {
-  timeoutMs: number;
-  limit: number;
 }
 
 interface Grants {
@@ -73,41 +56,6 @@ interface Expansion<T> extends Trial<T>, Grants {
 interface Exercise<T = unknown> extends Trial<T>, Inherited {
   initial: Fields;
   rules: (Rule | Reducer)[];
-}
-
-const SECOND = 1000;
-const MINUTE = 60_000;
-const HOUR = 3_600_000;
-const milliseconds = new Map([
-  ["ms", 1],
-  ["s", SECOND],
-  ["m", MINUTE],
-  ["h", HOUR],
-]);
-const durationPattern = /^(?<amount>[1-9]\d*)(?<unit>ms|s|m|h)$/u;
-
-function budget(limits: Limits, config?: Common, rules: readonly (Rule | Reducer)[] = []): Budget {
-  const groups = durationPattern.exec(limits.duration)?.groups;
-  const timeoutMs = Number(groups?.amount) * (milliseconds.get(groups?.unit ?? "") ?? 0);
-  if (!(isPositive(timeoutMs) && isPositive(limits.turns))) {
-    throw new Error("Expected positive turn and duration bounds");
-  }
-  // The engine charges requests, not turns. Allow each service call site
-  // per turn, separately from reset, apply and the independent grade.
-  const services = new Set(
-    (config?.services ?? []).flatMap(({ id, operations }) =>
-      Object.keys(operations).map((key) => `${id}.${key}`),
-    ),
-  );
-  const calls = rules.filter((rule) => {
-    if (!("intent" in rule)) {
-      return false;
-    }
-    const actions = new Set<string>();
-    requested(rule.intent, actions);
-    return [...actions].some((action) => services.has(action));
-  });
-  return { timeoutMs, limit: limits.turns * (1 + calls.length) + 2 };
 }
 
 function bindings(config: Common, production: readonly Handle[]): Grants {
@@ -255,7 +203,8 @@ function participantControls(
   ports: { allowed: Map<string, string>; incomplete: Port; target: Port },
 ): Pick<Exercise, "rules" | "initial"> {
   const { world, limits } = config;
-  const { reset, apply } = world.operations;
+  const operations = new Map(Object.entries(world.operations));
+  const apply = operations.get("apply");
   const actions = new Set<string>();
   const rules: Rule[] = [];
   const reducers: Reducer[] = [];
@@ -267,10 +216,11 @@ function participantControls(
       reducers.push(rule);
     }
   }
-  if (!(limits && apply && actions.has(`${world.id}.apply`))) {
+  if (limits === undefined || apply === undefined || !actions.has(`${world.id}.apply`)) {
     return { rules: bound, initial: {} };
   }
-  if (!reset) {
+  const reset = operations.get("reset");
+  if (reset === undefined) {
     throw new Error("Interactive participant requires a trusted reset");
   }
   const fenced = interactive(
@@ -347,5 +297,5 @@ function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   };
 }
 
-export type { Budget, Common, Exercise, ExerciseConfig, Limits };
-export { budget, cleanup, exercise, expansion };
+export type { Exercise, ExerciseConfig };
+export { cleanup, exercise, expansion };

@@ -117,7 +117,10 @@ class ReactionStore {
            AND json_extract(entry,'$.input.eventId')=? ORDER BY seq LIMIT 1`,
         )
         .get(run, input.scope, input.key, input.eventId);
-      return duplicateTurn(cut, input, prior ? JSON.parse(prior.entry) : undefined);
+      if (!prior) {
+        return duplicateTurn(cut, input);
+      }
+      return duplicateTurn(cut, input, JSON.parse(prior.entry));
     }
     if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
       return duplicateTurn(cut, input);

@@ -180,8 +180,9 @@ function validateExpr(expression: unknown, depth = 0): void {
   const { op } = expression;
   const next = depth + 1;
   if (BINARY_OPS.has(op)) {
-    if (expression.scalar !== undefined && expression.scalar !== true)
+    if (expression.scalar !== undefined && expression.scalar !== true) {
       throw new Error("Invalid scalar operator mode");
+    }
     validateExpr(expression.left, next);
     validateExpr(expression.right, next);
     return;

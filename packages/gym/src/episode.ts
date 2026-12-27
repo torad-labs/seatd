@@ -2,16 +2,8 @@ import { type Fields, type Port, port, type Reducer } from "@seatd/program/progr
 import { activeBindings, bindRule, type Rule } from "./binding.ts";
 import { interactive } from "./episode-controls.ts";
 import { type Operation, onFailure, outcome, request, type WorldEpisode } from "./episode-rules.ts";
-import {
-  type Budget,
-  budget,
-  cleanup,
-  type Exercise,
-  type ExerciseConfig,
-  exercise,
-  expansion,
-  type Limits,
-} from "./exercise.ts";
+import { cleanup, type Exercise, type ExerciseConfig, exercise, expansion } from "./exercise.ts";
+import { type Budget, budget, type Limits } from "./exercise-budget.ts";
 import { project } from "./grading.ts";
 
 interface ParticipantEpisode extends ExerciseConfig {

@@ -129,21 +129,23 @@ function processArtifact(
   if (exitCode === 0) {
     outcome = "process.ok";
   }
-  const { text, outputDigest, outputBytes, truncated } = stdout;
+  const { text, outputDigest, outputBytes, isTruncated } = stdout;
   const limit = binding.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES;
-  const encode = (prefix: string, clipped: boolean): string =>
+  const encode = (prefix: string, isClipped: boolean): string =>
     JSON.stringify({
       outcome,
-      fields: { stdout: prefix, exitCode, outputDigest, outputBytes, truncated: clipped },
+      fields: { stdout: prefix, exitCode, outputDigest, outputBytes, truncated: isClipped },
     });
-  let content = encode(text, truncated);
+  let content = encode(text, isTruncated);
   // JSON escaping can expand even a short, complete capture beyond the grant.
-  if (Buffer.byteLength(content) > limit) {
-    let available = limit - Buffer.byteLength(encode("", true));
+  if (byteLength(content) > limit) {
+    let available = limit - byteLength(encode("", true));
     let end = 0;
     for (const character of text) {
-      available -= Buffer.byteLength(JSON.stringify(character)) - 2;
-      if (available < 0) break;
+      available -= byteLength(JSON.stringify(character)) - 2;
+      if (available < 0) {
+        break;
+      }
       end += character.length;
     }
     content = encode(text.slice(0, end), true);
@@ -301,3 +303,7 @@ async function runConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise<C
 
 export type { ConfinedOsRunResult, ConfinedOsRunSpec, ConfinedOsSession };
 export { runConfinedOs, startConfinedOs };
+
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}

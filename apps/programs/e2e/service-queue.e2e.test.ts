@@ -33,7 +33,7 @@ async function start(place: Place, id: string): Promise<unknown> {
   return cli(place, "run", `${id}.ts`, "--id", id);
 }
 
-async function queued(place: Place, id: string): Promise<unknown> {
+function queued(place: Place, id: string): Promise<unknown> {
   return becomes(`${id} waiting for service capacity`, async () => {
     const ps = await cli(place, "ps");
     const roster: { result: { programs: string[] } } = JSON.parse(JSON.stringify(ps));
@@ -41,7 +41,7 @@ async function queued(place: Place, id: string): Promise<unknown> {
       return;
     }
     const view = await cli(place, "inspect", id);
-    if (view && typeof view === "object" && "status" in view && view.status === "queued") {
+    if (view !== null && typeof view === "object" && "status" in view && view.status === "queued") {
       return view;
     }
   });

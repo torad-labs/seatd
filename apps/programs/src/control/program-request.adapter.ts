@@ -100,7 +100,7 @@ function parseAwakeableOrKeyed(id: string, payload: JsonObject): Command | undef
     const { eventId } = payload;
     if (
       eventId !== undefined &&
-      (typeof eventId !== "string" || eventId.trim().length === 0 || eventId.includes("\0"))
+      (typeof eventId !== "string" || eventId.trim().length === 0 || eventId.indexOf("\0") >= 0)
     ) {
       throw new Error("Expected a nonempty source event ID");
     }

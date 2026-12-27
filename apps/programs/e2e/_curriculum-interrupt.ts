@@ -1,6 +1,6 @@
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
-import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
+import { type Link, Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { digest } from "./_curriculum-evidence.ts";
@@ -81,16 +81,7 @@ class Interruption {
       await lost;
       this.release.resolve();
       await daemon.host.programs.recover({ id }, { timeoutMs: RECOVERY_MS });
-      const rejected = await daemon.host.programs
-        .trigger({ id, port: original.port, trigger: original.trigger, epoch: original.epoch })
-        .then(
-          () => false,
-          (error: unknown) => {
-            if (!(error instanceof Error && error.message.includes("continuation"))) throw error;
-            return true;
-          },
-        );
-      if (!rejected) throw new Error("An external trigger reopened the recovered continuation");
+      await rejectRetrigger(daemon, original);
       const after = new Endpoints(store).read(child);
       const link = new Links(store).parent(child);
       const returns = journal
@@ -118,3 +109,16 @@ class Interruption {
 }
 
 export { Interruption };
+
+async function rejectRetrigger(daemon: PlainDaemon, original: Link): Promise<void> {
+  const { id, port, trigger, epoch } = original;
+  try {
+    await daemon.host.programs.trigger({ id, port, trigger, epoch });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("continuation")) {
+      return;
+    }
+    throw error;
+  }
+  throw new Error("An external trigger reopened the recovered continuation");
+}

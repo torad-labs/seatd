@@ -6,7 +6,7 @@ interface Capture {
   readonly text: string;
   readonly outputBytes: number;
   readonly outputDigest: string;
-  readonly truncated: boolean;
+  readonly isTruncated: boolean;
 }
 
 async function capture(
@@ -17,21 +17,31 @@ async function capture(
   const decoder = new TextDecoder();
   let text = "";
   let outputBytes = 0;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      const remaining = MAX_STREAM_CAPTURE_BYTES - outputBytes;
-      if (remaining > 0) text += decoder.decode(chunk.value.subarray(0, remaining), { stream: true });
-      hash.update(chunk.value);
-      outputBytes += chunk.value.byteLength;
+  async function drain(): Promise<void> {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      return;
     }
+    const remaining = MAX_STREAM_CAPTURE_BYTES - outputBytes;
+    if (remaining > 0) {
+      text += decoder.decode(chunk.value.subarray(0, remaining), { stream: true });
+    }
+    hash.update(chunk.value);
+    outputBytes += chunk.value.byteLength;
+    return drain();
+  }
+  try {
+    await drain();
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (!signal.aborted) {
+      throw error;
+    }
   }
   const truncated = outputBytes > MAX_STREAM_CAPTURE_BYTES;
-  if (!truncated) text += decoder.decode();
-  return { text, outputBytes, outputDigest: hash.digest("hex"), truncated };
+  if (!truncated) {
+    text += decoder.decode();
+  }
+  return { text, outputBytes, outputDigest: hash.digest("hex"), isTruncated: truncated };
 }
 
 /**

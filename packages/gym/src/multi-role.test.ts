@@ -1,99 +1,16 @@
 import { expect, test } from "bun:test";
-import { type Endpoint, on, type SpecMonitor, spec } from "@seatd/program/program";
+import { advanceMonitors, initialMonitors, uncertifiedMonitors } from "@seatd/program/monitor";
+import { on, spec } from "@seatd/program/program";
 import { compileProgram, verifyBatch, verifyReactions } from "@seatd/program/reactions";
-import { transition } from "./_exercise.ts";
-import { capture, type EnvironmentDescriptor, environment, lesson, type Trial, trials } from "./gym.ts";
-
-const TIMEOUT_MS = 10_000;
-const CLEANUP_MS = 500;
-
-function makeEndpoint(
-  id: string,
-  actions: readonly string[],
-  confinement?: Endpoint["confinement"],
-): Endpoint {
-  return {
-    ...(confinement !== undefined && { confinement }),
-    template: { id, cwd: "/work", workspace: "isolated", argv: [id], adapter: id },
-    catalog: { adapter: id, revision: "v1" },
-    actions,
-    cleanupMs: CLEANUP_MS,
-  };
-}
-
-function makeSealedMonitor(): SpecMonitor {
-  return spec("examiner", {
-    observes: ["program.started", "closed", "unclean", "interrupted"],
-    state: { isVerified: false },
-    initial: "idle",
-    successStates: ["verified"],
-    isSealed: true,
-    states: {
-      idle: { kind: "cold", on: { "program.started": "awaiting" } },
-      awaiting: {
-        kind: "hot",
-        on: {
-          closed: { to: "verified", patch: { isVerified: { op: "lit", value: true } } },
-          unclean: "failed",
-          interrupted: "failed",
-        },
-      },
-      verified: { kind: "cold" },
-      failed: { kind: "cold" },
-    },
-  });
-}
-
-function makeFourRoleEnvironment(options?: {
-  readonly shouldIncludeExamine?: boolean;
-}): EnvironmentDescriptor {
-  let serviceActions: readonly string[] = ["learn", "seed"];
-  if (options?.shouldIncludeExamine === true) {
-    serviceActions = ["learn", "seed", "examine"];
-  }
-  return environment("school-env", {
-    participant: {
-      id: "student",
-      kind: "pipe-agent",
-      endpoint: makeEndpoint("student", ["prompt"]),
-      reads: ["subject", "remaining"],
-    },
-    world: {
-      id: "practice-world",
-      kind: "pipe-tool",
-      mode: "exclusive",
-      endpoint: makeEndpoint("practice-world", ["reset", "step", "cleanup"], {
-        provider: "isolate",
-        profile: "sandbox-v1",
-        hasBrokerFd: true,
-      }),
-      resetAction: "reset",
-      cleanupAction: "cleanup",
-    },
-    services: [{ id: "trainer-svc", revision: "t1", capacity: 2, queue: 4, actions: serviceActions }],
-    examiner: {
-      id: "examiner",
-      sealedFields: ["heldOutRows", "examRubric"],
-      sealedActions: ["certify"],
-      monitor: makeSealedMonitor(),
-      routes: [{ action: "seed", intercept: "learn" }],
-    },
-    budget: { maxActions: 16, timeoutMs: TIMEOUT_MS },
-  });
-}
-
-const threeTrials: readonly Trial[] = [
-  { id: "slot-0", caseId: "find-order", attempt: "1", seed: "s0", worldVersion: "w1", evidenceVersion: "e1" },
-  { id: "slot-1", caseId: "edit-field", attempt: "1", seed: "s1", worldVersion: "w1", evidenceVersion: "e1" },
-  {
-    id: "slot-2",
-    caseId: "reload-verify",
-    attempt: "1",
-    seed: "s2",
-    worldVersion: "w1",
-    evidenceVersion: "e1",
-  },
-];
+import { authored, transition } from "./_exercise.ts";
+import {
+  makeEndpoint,
+  makeFourRoleEnvironment,
+  makeSealedMonitor,
+  TIMEOUT_MS,
+  threeTrials,
+} from "./_lesson.ts";
+import { capture, environment, lesson, trials } from "./gym.ts";
 
 test("four-role environment lowers to unified ProgramPlan v2 with K3 world, shared service, and sealed examiner", () => {
   const env = makeFourRoleEnvironment();
@@ -270,7 +187,7 @@ test("rejects unsealed examiner monitors", () => {
 });
 
 test("a lesson accepts only new observations from its own unsolved reset, including the closing step", () => {
-  const { source, objective } = lesson("guarded", {
+  const { source, objective } = authored<ReturnType<typeof lesson>>("lesson", "guarded", {
     mode: "interactive",
     environment: makeFourRoleEnvironment(),
     trials: trials("steps", { trials: threeTrials, concurrency: 1, maxSteps: 3, timeoutMs: TIMEOUT_MS }),
@@ -278,7 +195,23 @@ test("a lesson accepts only new observations from its own unsolved reset, includ
   const plan = compileProgram(source, objective);
   const trial = { rules: [...source.reducers, ...source.rules] };
   const start = { epoch: "first", observationVersion: "zero", goalAlreadyMet: false };
-  const failed = { kind: "stop", disposition: "failure" };
+  const failed = { kind: "emit", port: "lesson.observationRejected" };
+  expect(source.rules.find((rule) => rule.when === failed.port)?.intent).toEqual({
+    kind: "stop",
+    disposition: "failure",
+  });
+  const monitors = plan.specs ?? [];
+  const waiting = advanceMonitors(monitors, initialMonitors(monitors), {
+    event: "program.started",
+    payload: {},
+  });
+  const reported = advanceMonitors(monitors, waiting, { event: "closed", payload: {} });
+  expect(uncertifiedMonitors(monitors, reported)).toEqual([]);
+  for (const state of [waiting, reported]) {
+    const denied = advanceMonitors(monitors, state, { event: failed.port, payload: {} });
+    expect(denied.examiner?.kind).toBe("cold");
+    expect(uncertifiedMonitors(monitors, denied)).not.toEqual([]);
+  }
   for (const change of [{ epoch: "" }, { observationVersion: "" }, { goalAlreadyMet: true }]) {
     expect(transition(trial, source.initial, "ready", { ...start, ...change }).intent).toMatchObject(failed);
   }

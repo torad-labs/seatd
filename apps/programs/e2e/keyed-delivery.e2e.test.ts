@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cap, scope } from "@seatd/program/capabilities";
+import { cap, type ServiceCapability, scope } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
@@ -12,6 +12,8 @@ import { applications, applied, launch, setup } from "./_settlement.ts";
 
 const timeoutMs = 60_000;
 const cleanupMs = 30_000;
+const expectedMeasurements = 4;
+const graded = "Graded";
 const provider = "reviews";
 
 function preview(home: string): ProgramPlan {
@@ -88,16 +90,16 @@ test(
     const finish = { ...second, event: "finish", eventId: "source-4" };
     await client.keyed(finish);
     await client.keyed(finish);
-    expect(await applications(home, "measure")).toHaveLength(4);
+    expect(await applications(home, "measure")).toHaveLength(expectedMeasurements);
     expect(await applications(home, "grade")).toHaveLength(1);
     const { cut } = await snapshot(writer, id);
     expect(cut.disposition).toBe("success");
-    expect(await writer.host.replayProgram({ id })).toEqual(cut);
+    expect(await writer.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(cut)));
   },
   LIMIT_MS,
 );
 
-function heldClient(home: string) {
+function heldClient(home: string): ServiceCapability {
   return cap.service("client", {
     serviceId: provider,
     mode: "shared-service",
@@ -133,7 +135,7 @@ function shared(home: string): ProgramPlan {
       reducers: [],
       rules: [
         on({ id: "begin", when: "program.started" }, ({ request }) => request("client.grade", {})),
-        on({ id: "finish", when: "Graded" }, ({ stop }) => stop("success")),
+        on({ id: "finish", when: graded }, ({ stop }) => stop("success")),
       ],
     }),
     {
@@ -143,8 +145,8 @@ function shared(home: string): ProgramPlan {
       contract: {
         scope: "review",
         limit: 1,
-        proof: "Graded",
-        effects: { "client.grade": { input: {}, outcomes: { Graded: {} } } },
+        proof: graded,
+        effects: { "client.grade": { input: {}, outcomes: { [graded]: {} } } },
       },
     },
   );
@@ -166,14 +168,8 @@ test(
     const rows = new Endpoints(store);
     const saved = rows.readServiceEndpoint(provider);
     const queued = Promise.allSettled([programs.run(launch("queued", plan), { timeoutMs: LIMIT_MS })]);
-    await changed(
-      root,
-      { deadline: Date.now() + timeoutMs, signal: new AbortController().signal },
-      async () => {
-        if (rows.listServiceTickets(provider).some((ticket) => ticket.state === "queued")) {
-          return true;
-        }
-      },
+    await changed(root, { deadline: Date.now() + timeoutMs, signal: new AbortController().signal }, () =>
+      Promise.resolve(rows.listServiceTickets(provider).find((ticket) => ticket.state === "queued")),
     );
     await programs.cancel({ id: "queued" });
     await queued;
@@ -191,7 +187,7 @@ test(
     expect(rows.readServiceEndpoint(provider)).toEqual(saved);
     expect(await applications(home, "grade")).toHaveLength(2);
     const writer = await session.restart();
-    expect(await writer.host.replayProgram({ id })).toEqual(cut);
+    expect(await writer.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(cut)));
     expect(await applications(home, "grade")).toHaveLength(2);
   },
   LIMIT_MS,
@@ -215,7 +211,7 @@ function replaceable(home: string): ProgramPlan {
           awakeable("review", { deadlineMs: timeoutMs, onExpire: stop("failure") }),
         ),
         on({ id: "old", when: "review" }, ({ request }) => request("client.grade", {})),
-        on({ id: "obsolete", when: "Graded" }, ({ stop }) => stop("failure")),
+        on({ id: "obsolete", when: graded }, ({ stop }) => stop("failure")),
         on({ id: "new", when: "finish" }, ({ request }) => request("tool.grade", {})),
         on({ id: "done", when: "grade.ok" }, ({ stop }) => stop("success")),
       ],
@@ -232,7 +228,7 @@ function replaceable(home: string): ProgramPlan {
         emits: { finish: { branch: "string" } },
         effects: {
           "tool.measure": { input: {}, outcomes: { "measure.ok": {} } },
-          "client.grade": { input: {}, outcomes: { Graded: {} } },
+          "client.grade": { input: {}, outcomes: { [graded]: {} } },
           "tool.grade": { input: {}, outcomes: { "grade.ok": {} } },
         },
       },
@@ -266,7 +262,7 @@ test(
       await programs.keyed({ ...old, event: "finish", key: "two", payload: { branch: "two" } });
       expect((await snapshot(daemon, id)).history).toEqual(result.history);
     } finally {
-      await Bun.write(home + "/resume", "release");
+      await Bun.write(`${home}/resume`, "release");
     }
   },
   LIMIT_MS,

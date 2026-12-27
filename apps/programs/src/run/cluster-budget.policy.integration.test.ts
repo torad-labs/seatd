@@ -5,8 +5,9 @@ import { type ClusterSpec, compileProgram, type ProgramPlan } from "@seatd/progr
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { replayProgram } from "./_replay-program.ts";
+import { siblingPlan } from "./_sibling-plan.ts";
 import { launch } from "./program.service.ts";
-import type { History } from "./reactions.policy.ts";
 import type { Cut, Input } from "./reactions.types.ts";
 
 const retryOutcome = "Retry";
@@ -71,20 +72,6 @@ function planFor(inner: number, outer: number): ProgramPlan {
       },
     },
   );
-}
-
-async function replayProgram(history: History): Promise<Cut> {
-  using root = replayDirectory();
-  const plan = `${root.path}/plan.json`;
-  const trace = `${root.path}/history.json`;
-  await Bun.write(plan, JSON.stringify(history.admission.plan));
-  await Bun.write(trace, JSON.stringify(history));
-  const entry = `${import.meta.dir}/../main.ts`;
-  const result = Bun.spawnSync([process.execPath, "--no-install", entry, "client", "replay", plan, trace]);
-  if (!result.success || result.stderr.length > 0) {
-    throw new Error(`Replay exited ${result.exitCode}: ${result.stderr.toString()}`);
-  }
-  return JSON.parse(result.stdout.toString());
 }
 
 function step(store: WorkflowStore, input: Input, at = started): Cut {
@@ -226,13 +213,16 @@ test("contracted refusal follows its declared branch without dispatch or applica
   expect(refused.request).toBeUndefined();
   expect(refused.receipt).toBeUndefined();
   expect(step(store, { kind: "reduce" }).request?.action).toBe("reconcile");
-  const { request } = step(store, { kind: "dispatch", binding: journal.admission(run).binding });
-  if (!request) {
+  const { request: reconciliation } = step(store, {
+    kind: "dispatch",
+    binding: journal.admission(run).binding,
+  });
+  if (!reconciliation) {
     throw new Error("Missing independent reconciliation request");
   }
   step(store, {
     kind: "receipt",
-    receipt: { request, application: "verified", outcome: reconciled, fields: {} },
+    receipt: { request: reconciliation, application: "verified", outcome: reconciled, fields: {} },
   });
   expect(step(store, { kind: "reduce" }).disposition).toBe("success");
   expect(await replayProgram(journal.history(run))).toMatchObject({
@@ -242,47 +232,7 @@ test("contracted refusal follows its declared branch without dispatch or applica
 });
 
 test("shared siblings debit only the issuing rule; the reserved duty survives both exhausted allowances", async () => {
-  const caps = [
-    cap.service("meter", {
-      mode: "shared-service",
-      actions: ["sample", "release"],
-      capacity: 1,
-      queue: 1,
-      revision: "r1",
-    }),
-  ];
-  const members = { caps: ["meter"], wires: [], drainOrder: ["meter"] };
-  const clusters: ClusterSpec[] = [
-    { ...members, name: "left", ruleIds: ["begin"], budget: { maxActions: 1, timeoutMs: innerMs } },
-    { ...members, name: "right", ruleIds: ["again"], budget: { maxActions: 1, timeoutMs: outerMs } },
-  ];
-  const plan = compileProgram(
-    program({
-      name: "siblings",
-      initial: {},
-      reducers: [],
-      clusters,
-      caps,
-      rules: [
-        on({ id: "begin", when: "program.started" }, ({ request }) => request("meter.sample", {})),
-        on({ id: "again", when: retryOutcome }, ({ request }) => request("meter.sample", {})),
-        on({ id: "done", when: measuredOutcome }, ({ stop }) => stop("success")),
-      ],
-    }),
-    {
-      action: "meter.sample",
-      caps,
-      clusters,
-      timeoutMs,
-      duties: [{ id: "cleanup", action: "meter.release", after: [] }],
-      contract: {
-        scope: "trial",
-        limit: 2,
-        proof: measuredOutcome,
-        effects: { "meter.sample": { input: {}, outcomes: { [retryOutcome]: {}, [measuredOutcome]: {} } } },
-      },
-    },
-  );
+  const plan = siblingPlan(innerMs, outerMs, timeoutMs);
   const admission = launch({ plan, input: "sample", run }, "reader");
   using dir = replayDirectory();
   const path = `${dir.path}/siblings.sqlite`;

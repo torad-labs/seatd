@@ -149,7 +149,7 @@ function nextEvidence(frontier: Frontier): Captured | undefined {
     const source = `${fact.producer}:${fact.generation}`;
     if (!(done.has(fact.id) || blocked.has(source))) {
       const port = frontier.ports.find((candidate) => candidate.id === fact.id);
-      if (port && port.after.every((id) => done.has(id))) {
+      if (port?.after.every((id) => done.has(id))) {
         return record;
       }
       if (fact.sequence !== undefined) {

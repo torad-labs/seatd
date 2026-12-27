@@ -103,6 +103,7 @@ test("cyclic membership and a forged child reference fail before issuing work", 
 });
 
 test("sibling rules borrow one service without consuming each other's action budgets", () => {
+  const longestWallMs = 200;
   const service = cap.service("render", {
     access: "shared",
     revision: "v1",
@@ -110,13 +111,16 @@ test("sibling rules borrow one service without consuming each other's action bud
     queue: 1,
     io: "jsonl",
     cmd: ["render"],
-    actions: { load: { input: {}, outcomes: { Parsed: {} } }, store: { input: {}, outcomes: { Saved: {} } } },
+    actions: {
+      load: { input: {}, outcomes: { [parsed]: {} } },
+      store: { input: {}, outcomes: { [saved]: {} } },
+    },
   });
   const shared = service.client("shared", { use: ["load", "store"] });
   const first = cluster("first", {
     seats: {},
     clients: { shared },
-    budget: { maxActions: 1, maxWallMs: 200 },
+    budget: { maxActions: 1, maxWallMs: longestWallMs },
     rules: [on({ id: "begin", when: "program.started" }, ({ request }) => request("shared.load", {}))],
   });
   const second = cluster("second", {
@@ -144,7 +148,7 @@ test("sibling rules borrow one service without consuming each other's action bud
     "second",
   ]);
   const siblings = compile("program", program({ name: "sibling", clusters: [second, first], rules: [] }));
-  expect(siblings.objective.timeoutMs).toBe(200);
+  expect(siblings.objective.timeoutMs).toBe(longestWallMs);
 });
 
 test("a separately reserved settlement duty is not another member work request", () => {

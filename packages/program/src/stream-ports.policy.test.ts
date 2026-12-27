@@ -3,13 +3,14 @@ import { compile } from "./_compiler.ts";
 import { cap, type EvidencePort, on, program, type Source } from "./program.types.ts";
 import { verifyReactions } from "./reactions.policy.ts";
 
+const done = "Done";
 const opened = { id: "first", producer: "events", generation: 1, after: [], event: "opened" };
 const closed = { id: "last", producer: "events", generation: 1, after: [], event: "closed" };
 function source(requires: readonly EvidencePort[]): Source {
   const tool = cap.program("tool", {
     cmd: ["client"],
     io: "jsonl",
-    actions: { finish: { input: {}, outcomes: { Done: {} } } },
+    actions: { finish: { input: {}, outcomes: { [done]: {} } } },
   });
   const events = cap.stream("events", { source: "process-events", events: ["opened", "closed"] });
   return program({
@@ -18,7 +19,7 @@ function source(requires: readonly EvidencePort[]): Source {
     requires,
     rules: [
       on({ id: "start", when: "program.started" }, ({ request }) => request("tool.finish", {})),
-      on({ id: "finish", when: "Done" }, ({ stop }) => stop("success")),
+      on({ id: "finish", when: done }, ({ stop }) => stop("success")),
     ],
   });
 }

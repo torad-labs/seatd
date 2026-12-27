@@ -22,11 +22,17 @@ test("retiring a provider fences active work but preserves FIFO and drops only t
   const options = { deadline, signal: new AbortController().signal };
   const active = await pool.acquire("original", service, options);
   const stop = new AbortController();
-  const queued = pool.acquire("leaving", service, { deadline, signal: stop.signal });
+  const leaving = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], {
+    stdin: "pipe",
+    onExit(): void {
+      stop.abort(new Error("withdrew"));
+    },
+  });
+  const queued = pool.acquire(String(leaving.pid), service, { deadline, signal: stop.signal });
   const next = pool.acquire("next", service, options);
   expect(rows.listServiceTickets(service.id).map((row) => row.state)).toEqual(["active", "queued", "queued"]);
-  stop.abort(new Error("withdrew"));
-  await expect(queued).rejects.toThrow("withdrew");
+  await Promise.all([expect(queued).rejects.toThrow("withdrew"), leaving.stdin.end()]);
+  expect(await leaving.exited).toBe(0);
   expect(pool.isTicketActive(service.id, "original", active.ticketId)).toBe(true);
   pool.retireGeneration(service.id, capacity);
   const current = await next;

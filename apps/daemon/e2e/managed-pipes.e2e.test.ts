@@ -1,3 +1,4 @@
+import type { ClientFailure } from "@seatd/client/client-failure";
 import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
@@ -5,8 +6,10 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
   MANAGED_UNKNOWN_LAUNCH,
+  type ManagedLaunch,
   readManagedReply,
 } from "@seatd/protocol/managed-pipes";
+import type { Result } from "@seatd/protocol/protocol-result";
 import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { sqliteLaunchers } from "#adapters/sqlite/launcher.sqlite.ts";
@@ -30,6 +33,7 @@ import {
   settle,
   task,
 } from "./_managed-pipe.ts";
+import type { PlainDaemon, PlainPlace } from "./_plain-daemon.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -37,24 +41,34 @@ const { home, boot } = managedFixture(cleanups);
 
 const support = peerSupport();
 
-test(
-  support === "live"
-    ? "a scoped admission survives adoption, refuses its seat credential and never downgrades a retry"
-    : `${support} peers reject scoped admission without reserving the key for an ordinary launch`,
-  async () => {
-    const place = await home();
-    const first = await boot(place);
-    const { host } = first;
-    const plain = request(place);
-    const asked = { ...plain, scoped: true } as const;
-    const numeric = { ...peer(process.pid), numeric: true } as const;
-    expect(host.hasCapability(MANAGED_LAUNCH_SCOPED_CAPABILITY)).toBe(support === "live");
-    expect(unwrap(await managed(host, numeric)).isAllowed).toBe(support === "legacy");
-    const raw = await host.call("managedPipe", {
-      args: asked,
-      read: (value: JsonValue) => readManagedReply("launch", value),
-    });
-    if (support === "live") {
+async function scopedAdmission(): Promise<{
+  first: PlainDaemon;
+  place: PlainPlace;
+  plain: ReturnType<typeof request>;
+  asked: ReturnType<typeof request>;
+  numeric: ReturnType<typeof peer>;
+  raw: Result<ManagedLaunch, ClientFailure>;
+}> {
+  const place = await home();
+  const first = await boot(place);
+  const { host } = first;
+  const plain = request(place);
+  const asked = { ...plain, scoped: true } as const;
+  const numeric = { ...peer(process.pid), numeric: true } as const;
+  expect(host.hasCapability(MANAGED_LAUNCH_SCOPED_CAPABILITY)).toBe(support === "live");
+  expect(unwrap(await managed(host, numeric)).isAllowed).toBe(support === "legacy");
+  const raw = await host.call("managedPipe", {
+    args: asked,
+    read: (value: JsonValue) => readManagedReply("launch", value),
+  });
+  return { first, place, plain, asked, numeric, raw };
+}
+
+if (support === "live") {
+  test(
+    "a scoped admission survives adoption, refuses its seat credential and never downgrades a retry",
+    async () => {
+      const { first, place, plain, asked, numeric, raw } = await scopedAdmission();
       expect(unwrap(raw)).toMatchObject({ scoped: true });
       unwrap(await managed(first.host, asked));
       const origin = await ready(first.host);
@@ -94,7 +108,15 @@ test(
       expect(unwrap(await managed(second.host, input(next))).receipt?.outcome).toBe("applied");
       await settle(second.host, next.episode);
       expect(unwrap(await managed(second.host, child)).isAllowed).toBe(false);
-    } else {
+    },
+    DEADLINE,
+  );
+} else {
+  test(
+    `${support} peers reject scoped admission without reserving the key for an ordinary launch`,
+    async () => {
+      const { first, plain, raw } = await scopedAdmission();
+      const { host } = first;
       expect(refusalOf(raw)).toEqual({
         error: "BACKEND_DENIED",
         reason: "scoped launch requires live socket peer identification",
@@ -105,10 +127,10 @@ test(
       const origin = await ready(host);
       expect(origin.directory).toBe(receipt.directory);
       expect(origin.binding).toBeUndefined();
-    }
-  },
-  DEADLINE,
-);
+    },
+    DEADLINE,
+  );
+}
 
 test(
   "managed input is exact, adopted after SIGKILL, and reportable after settlement",

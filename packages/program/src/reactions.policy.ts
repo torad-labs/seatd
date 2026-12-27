@@ -21,10 +21,10 @@ import {
   checkStartup,
   deriveObjective as objectiveFor,
 } from "./objective.policy.ts";
+import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
-  Contract,
   Controller,
   Endpoint,
   ProgramPlan,
@@ -84,38 +84,6 @@ function compileReactions(
 function deriveObjective(source: Source): CheckObjective {
   return objectiveFor(source);
 }
-function pinRoutes(source: Source, objective: CheckObjective, contract: Contract): CheckObjective {
-  const ids = new Set([...source.rules, ...source.reducers].map((rule) => rule.id));
-  let pinned: CheckObjective = { ...ordered(objective, ids), contract };
-  if (objective.routes !== undefined || source.routes !== undefined) {
-    const routes = objective.routes ?? [];
-    for (const route of source.routes ?? []) {
-      const target = route.redirect ?? route.intercept;
-      if (
-        target !== undefined &&
-        !routes.some(
-          (candidate) =>
-            candidate.action === route.action && (candidate.redirect ?? candidate.intercept) === target,
-        )
-      ) {
-        throw new Error(route.action + ": caller objective omits declared redirect to " + target);
-      }
-      if (
-        route.forbid &&
-        !routes.some(
-          (candidate) =>
-            candidate.action === route.action && candidate.forbid && candidate.refusal === route.refusal,
-        )
-      ) {
-        throw new Error(`${route.action}: caller objective omits declared prohibition`);
-      }
-    }
-    pinned = { ...pinned, routes: routesFor({ ...objective, contract }, routes) };
-  }
-  return pinned;
-}
-
-type Purpose = "admission" | "historical-prefix";
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   return buildProgramPlan(source, objective, "admission");
 }

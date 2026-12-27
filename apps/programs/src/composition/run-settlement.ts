@@ -145,30 +145,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     }
     cleanupError = error;
   }
-  ctx.store.db
-    .transaction(() => {
-      const finalRow = currentRow(ctx, run);
-      let { fault } = finalRow;
-      if (cleanupError !== undefined) {
-        fault = String(cleanupError);
-      }
-      if (finalRow.live) {
-        const { revision } = ctx.journal.read(run);
-        let result: "proven" | "failed" = "proven";
-        if (fault !== undefined) {
-          result = "failed";
-        }
-        const settled = ctx.journal.commit(run, revision, {
-          input: { kind: "settleCleanup", result },
-          at: Date.now(),
-        });
-        if (!settled) {
-          throw new Error("Endpoint changed during cleanup");
-        }
-      }
-      ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), isRetired, settled: true });
-    })
-    .immediate();
+  persistSettlement(ctx, run, isRetired, cleanupError);
   releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);
@@ -249,3 +226,35 @@ export {
   settleRun,
   waitClusterFrontier,
 };
+
+function persistSettlement(
+  ctx: SettlementContext,
+  run: string,
+  isRetired: boolean,
+  cleanupError: unknown,
+): void {
+  ctx.store.db
+    .transaction(() => {
+      const finalRow = currentRow(ctx, run);
+      let { fault } = finalRow;
+      if (cleanupError !== undefined) {
+        fault = String(cleanupError);
+      }
+      if (finalRow.live) {
+        const { revision } = ctx.journal.read(run);
+        let result: "proven" | "failed" = "proven";
+        if (fault !== undefined) {
+          result = "failed";
+        }
+        const settled = ctx.journal.commit(run, revision, {
+          input: { kind: "settleCleanup", result },
+          at: Date.now(),
+        });
+        if (!settled) {
+          throw new Error("Endpoint changed during cleanup");
+        }
+      }
+      ctx.rows.save({ ...finalRow, ...(fault !== undefined && { fault }), isRetired, settled: true });
+    })
+    .immediate();
+}

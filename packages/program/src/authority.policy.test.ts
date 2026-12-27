@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { compile } from "./_compiler.ts";
 import { routeAction } from "./authority.policy.ts";
 import { type Effect, on, program, type Route, reduce, spec } from "./program.types.ts";
 import {
@@ -163,16 +164,16 @@ test("a caller cannot omit or retarget a declared redirect, even when both desti
   const [redirect] = routed.routes;
   const declared = { ...source, routes: [redirect] };
   const missing = { ...routed, routes: [] };
-  expect(() => compileProgram(declared, missing)).toThrow("omits declared redirect");
+  expect(() => compile("program", declared, missing)).toThrow("omits declared redirect");
   expect(() =>
-    compileProgram(declared, { ...routed, routes: [{ action: "fold", intercept: "other" }] }),
+    compile("program", declared, { ...routed, routes: [{ action: "fold", intercept: "other" }] }),
   ).toThrow("omits declared redirect");
-  const matching = compileProgram(declared, {
+  const matching = compile("program", declared, {
     ...routed,
     routes: [{ action: "fold", intercept: "preview" }],
   });
   expect(routeAction(matching.objective, "fold")).toBe("preview");
   expect(() =>
-    compileProgram({ ...source, routes: [{ action: "fold", intercept: "preview" }] }, missing),
+    compile("program", { ...source, routes: [{ action: "fold", intercept: "preview" }] }, missing),
   ).toThrow("omits declared redirect");
 });

@@ -62,7 +62,10 @@ async function runOperation(argv: readonly string[], line: string): Promise<void
   // Leave an incomplete trailing code point buffered rather than inventing
   // a replacement character. A prefix is never a complete JSON response.
   const stdout = new TextDecoder().decode(Bun.concatArrayBuffers(chunks), { stream: truncated });
-  const result = truncated ? undefined : recordOf(stdout);
+  let result: ReturnType<typeof recordOf>;
+  if (!truncated) {
+    result = recordOf(stdout);
+  }
   const fields = { ...result, stdout, truncated };
   let served: unknown;
   if (isObject(client)) {

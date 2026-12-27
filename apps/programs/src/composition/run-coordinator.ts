@@ -19,8 +19,8 @@ import { reconcileDisplaced } from "./displaced-requests.ts";
 import type { Command } from "./program-router.ts";
 import { admit } from "./run-admission.ts";
 import type { ContinueRun, Controller, Host } from "./run-host.types.ts";
+import { captureObservation, resumeInput } from "./run-input.ts";
 import {
-  applyRunInput,
   currentRow,
   isMultiCap,
   recoverDrainingLeases,
@@ -195,30 +195,6 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
   return result;
 }
 
-// A replacement must win the journal fence before interrupting its own outstanding delivery.
-// The batch client owns the run, not its provider or any other ticket.
-function captureObservation(ctx: Context, id: string, fact: Observation): void {
-  ctx.journal.capture(id, { input: { kind: "observe", fact }, at: Date.now() });
-  if (ctx.journal.read(id).cut.invalidated !== undefined) {
-    ctx.active.get(id)?.stop.abort();
-  }
-}
-
-async function replaceActive(
-  ctx: Context,
-  id: string,
-  prior: { stop: AbortController; result: Promise<unknown> },
-): Promise<unknown> {
-  prior.stop.abort();
-  await prior.result;
-  ctx.host.signal.throwIfAborted();
-  const latest = currentRow(ctx, id);
-  if (!latest.cancelled && !latest.settled && !ctx.active.has(id)) {
-    ctx.recovering.add(id);
-  }
-  return resume(ctx, latest);
-}
-
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   ctx.host.signal.throwIfAborted();
   const { id, action } = command;
@@ -251,15 +227,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (action === "cancel" && !row.settled) {
     return cancel(ctx, row);
   }
-  if (command.observation) {
-    captureObservation(ctx, id, command.observation);
-  }
-  const updated = applyRunInput(ctx, row, command);
-  const prior = ctx.active.get(id);
-  if (prior && updated.activeEpoch !== row.activeEpoch) {
-    return replaceActive(ctx, id, prior);
-  }
-  return resume(ctx, updated);
+  return resumeInput(ctx, row, command, (updated) => resume(ctx, updated));
 }
 
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {

@@ -309,56 +309,64 @@ export default compose("outer",[fragment("writer",work)],{terminals:["writer"]})
   });
 });
 
-const variableSignature = `
+function variableSignature(handler: string): string {
+  return `
 import { on, program, stop } from "@seatd/program";
 const start = { id: "begin", when: "program.started" } as const;
 const labels = ["success","failure"] as const;
 const sig = { id:"judge", when:"reported", stops:labels } as const;
 const rules=[
   on(start,({request})=>request("inspect",{})),
-  on(sig,row=>row.expiresAt < row.now ? stop("failure") : stop("success")),
+  on(sig,${handler}),
 ];
 export default program({name:"clock",rules,effects:{
   inspect:{input:{},outcomes:{reported:{expiresAt:"string",now:"string"}}}
 }});
 `;
-const judgment = 'row=>row.expiresAt < row.now ? stop("failure") : stop("success")';
+}
+const judgment = `row => row.expiresAt < row.now
+  ? stop("failure")
+  : stop("success")`;
 const variablePosition = /plan\.ts:\d+:\d+:/u;
 
 test("local constant signatures are lowered, and constructor callbacks are inspected before invocation", async () => {
-  const plan = await withTree({ "plan.ts": variableSignature }, (dir) => buildProgram(dir + "/plan.ts"));
+  const plan = await withTree({ "plan.ts": variableSignature(judgment) }, (dir) =>
+    buildProgram(`${dir}/plan.ts`),
+  );
   expect(plan.bank.reported?.intent).toMatchObject({ kind: "match" });
   for (const body of [
-    '({stop})=>Math.random()>0.5?stop("success"):stop("failure")',
-    '({stop})=>stop(Date.now()?"success":"failure")',
+    '({ stop }) => Math.random() > 0.5 ? stop("success") : stop("failure")',
+    '({ stop }) => stop(Date.now() ? "success" : "failure")',
     '({stop})=>{ globalThis.sideEffect=1;return stop("success") }',
     "row=>globalThis.fetch(row.now)",
-    '({[Date.now()]:stop})=>stop("success")',
-    '({stop})=>stop(delete start.id?"success":"failure")',
+    '({ [Date.now()]: stop }) => stop("success")',
+    '({ stop }) => stop(delete start.id ? "success" : "failure")',
   ]) {
-    const text = variableSignature.replace(judgment, body);
+    const text = variableSignature(body);
     await withTree({ "plan.ts": text }, async (dir) => {
-      await expect(buildProgram(dir + "/plan.ts")).rejects.toThrow(variablePosition);
+      await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow(variablePosition);
     });
   }
 });
 
 test("indirect SDK invocation cannot execute callbacks missed by syntax lowering", async () => {
-  const text = variableSignature
+  const text = variableSignature(`({ stop }) => {
+    throw Error("must not execute");
+  }`)
     .replace("const rules=", "const indirect = on; const rules=")
-    .replace("on(sig,", "indirect(sig,")
-    .replace(judgment, '({stop})=>{throw Error("must not execute")}');
+    .replace("on(sig,", "indirect(sig,");
   await withTree({ "plan.ts": text }, async (dir) => {
-    await expect(buildProgram(dir + "/plan.ts")).rejects.toThrow("Unchecked program handler");
+    await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow("Unchecked program handler");
   });
 });
 
 test("module constructor callbacks get the same purity rules as local declarations", async () => {
-  const code = variableSignature.replace(judgment, '({stop})=>stop(Math.random()?"success":"failure")');
+  const code = variableSignature(`({ stop }) =>
+    stop(Math.random() ? "success" : "failure")`);
   const lib = { ...LIBRARY, source: code };
   const entry = 'export {default} from "@local/tiles";';
   await withTree({ "plan.ts": entry }, async (dir) => {
-    await expect(buildProgram(dir + "/plan.ts", undefined, { modules: [lib] })).rejects.toThrow("impure");
+    await expect(buildProgram(`${dir}/plan.ts`, undefined, { modules: [lib] })).rejects.toThrow("impure");
   });
 });
 
@@ -375,6 +383,6 @@ rules:[
   on({when:Finish,stops:["success"]},()=>stop("success")),
 ]});`;
   await withTree({ "plan.ts": source }, async (dir) => {
-    await expect(buildProgram(dir + "/plan.ts")).rejects.toThrow("plan.ts:8:3: MISSING_RECEIPT:");
+    await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow("plan.ts:8:3: MISSING_RECEIPT:");
   });
 });

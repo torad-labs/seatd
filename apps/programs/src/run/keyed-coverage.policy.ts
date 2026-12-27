@@ -1,5 +1,9 @@
 import type { EvidencePort } from "@seatd/program/reactions";
-import type { Frontier } from "./evidence.policy.ts";
+
+interface Frontier {
+  readonly ports: readonly EvidencePort[];
+  readonly consumed: readonly { readonly fact: { readonly id: string } }[];
+}
 
 // A winning producer can unlock an alternative without fabricating a second
 // observation. Hard predecessors still have to finish, including on a chain.

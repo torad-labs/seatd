@@ -5,14 +5,14 @@ import { compileProgram, type Fields } from "@seatd/program/reactions";
 import { bindSignals } from "@seatd/signals";
 import { SqliteSignalStore } from "@seatd/signals/sqlite";
 import type { TapDeltaPage } from "@seatd/signals/types";
-import type { Cut, Input } from "../../run/reactions.types.ts";
+import type { Binding, Cut, Input } from "../../run/reactions.types.ts";
 import { storeDirectory } from "./_tap.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const run = "countercheck";
-const binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
+const binding: Binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
 const signal = {
   issuer: "reviewer",
   on: "checked",
@@ -109,7 +109,7 @@ function begin(store: WorkflowStore): (input: Input) => Cut {
     },
     0,
   );
-  return (input) => {
+  return (input: Input) => {
     const { revision } = journal.read(run);
     const cut = journal.commit(run, revision, { input, at: revision + 1 });
     if (!cut) {
@@ -157,6 +157,16 @@ const approved = {
   completeContributors: true,
 };
 
+function cancelBeforeReceipt(step: Step, fields: Fields): void {
+  const { request } = step({ kind: "dispatch", binding });
+  if (!request) {
+    throw new Error("Missing dispatch");
+  }
+  const closed = step({ kind: "invalidate", reason: "cancelled", version: 1 });
+  const receipt = { request, application: request.operation, outcome: "checked", fields };
+  expect(step({ kind: "receipt", receipt })).toEqual(closed);
+}
+
 function ingest(taps: Taps, store: SqliteSignalStore): TapDeltaPage {
   const after = store.cursor(subscription);
   const reply = taps.submit(
@@ -166,6 +176,20 @@ function ingest(taps: Taps, store: SqliteSignalStore): TapDeltaPage {
   const page: TapDeltaPage = JSON.parse(JSON.stringify(reply));
   store.ingestPage(subscription, page);
   return page;
+}
+
+type Changes = ReturnType<SqliteSignalStore["page"]>["changes"];
+
+function expectPrivateExam(page: TapDeltaPage, changes: Changes): void {
+  expect(changes.filter(({ sign }) => sign < 0)).toEqual([]);
+  expect(JSON.stringify(page)).not.toContain("bad");
+  expect(JSON.stringify(page)).not.toContain("affectedLabels");
+}
+
+function expectDispute(changes: Changes): void {
+  const withdrawals = changes.filter(({ sign }) => sign < 0);
+  expect(withdrawals).toMatchObject([{ kind: "allocation" }, { kind: "label" }]);
+  expect(changes.at(-1)).toMatchObject({ kind: "exclusion", reason: "disputed" });
 }
 
 for (const mode of ["denied", "late", "later", "exam"] as const) {
@@ -197,13 +221,7 @@ for (const mode of ["denied", "late", "later", "exam"] as const) {
     if (mode === "late") {
       accept(step, "checked", { ...approved, code: "equal" });
       step({ kind: "reduce" });
-      const { request } = step({ kind: "dispatch", binding });
-      if (!request) {
-        throw new Error("Missing dispatch");
-      }
-      const closed = step({ kind: "invalidate", reason: "cancelled", version: 1 });
-      const receipt = { request, application: request.operation, outcome: "checked", fields: contrary };
-      expect(step({ kind: "receipt", receipt })).toEqual(closed);
+      cancelBeforeReceipt(step, contrary);
     } else if (mode === "later") {
       accept(step, "checked", { ...approved, code: "equal" });
       step({ kind: "reduce" });
@@ -217,15 +235,11 @@ for (const mode of ["denied", "late", "later", "exam"] as const) {
     const page = ingest(taps, reopened);
     reopened.ingestPage(subscription, page);
     const { changes } = reopened.page({ ...subscription, after, limit: 64 });
-    const withdrawals = changes.filter(({ sign }) => sign < 0);
     expect(JSON.stringify(page)).not.toContain("withheld");
     if (mode === "exam") {
-      expect(withdrawals).toEqual([]);
-      expect(JSON.stringify(page)).not.toContain("bad");
-      expect(JSON.stringify(page)).not.toContain("affectedLabels");
+      expectPrivateExam(page, changes);
     } else {
-      expect(withdrawals).toMatchObject([{ kind: "allocation" }, { kind: "label" }]);
-      expect(changes.at(-1)).toMatchObject({ kind: "exclusion", reason: "disputed" });
+      expectDispute(changes);
     }
   });
 }

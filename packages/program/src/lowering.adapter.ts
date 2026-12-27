@@ -1,61 +1,11 @@
 import ts from "typescript";
+import { constructors } from "./constructors.adapter.ts";
 import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
-import { fail, properties, reference } from "./lower-expression.adapter.ts";
+import { fail, properties } from "./lower-expression.adapter.ts";
 import { signatureOf } from "./signature.adapter.ts";
 import { eventKey } from "./source-locations.adapter.ts";
 
-function forbidden(node: ts.Node): boolean {
-  return (
-    ts.isAwaitExpression(node) ||
-    ts.isDeleteExpression(node) ||
-    ts.isTaggedTemplateExpression(node) ||
-    ts.isComputedPropertyName(node) ||
-    ts.isNewExpression(node) ||
-    (ts.isBinaryExpression(node) &&
-      node.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken &&
-      node.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) ||
-    ts.isPostfixUnaryExpression(node) ||
-    ts.isPrefixUnaryExpression(node) ||
-    ts.isFunctionLike(node)
-  );
-}
-// Constructor callbacks are declaration code, not an escape hatch for side effects.
-function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): void {
-  const names = new Set<string>();
-  for (const entry of pattern.elements) {
-    if (!(ts.isIdentifier(entry.name) && !entry.initializer && !entry.dotDotDotToken)) {
-      fail(entry);
-    }
-    if (entry.propertyName && ts.isComputedPropertyName(entry.propertyName)) fail(entry);
-    names.add(entry.name.text);
-  }
-  if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length !== 1 || fn.parameters[0]?.initializer) {
-    fail(fn);
-  }
-  function inspect(node: ts.Node): void {
-    if (ts.isCallExpression(node)) {
-      const callee = reference(node.expression);
-      if (!(names.has(callee) || callee.startsWith("expr."))) {
-        fail(node);
-      }
-    } else if (
-      ts.isIdentifier(node) &&
-      ["Date", "Math", "process", "Bun", "globalThis", "fetch"].includes(node.text)
-    ) {
-      fail(node);
-    } else if (
-      ts.isStatement(node) &&
-      !(ts.isReturnStatement(node) || ts.isBlock(node) || ts.isIfStatement(node))
-    ) {
-      fail(node);
-    } else if (forbidden(node)) {
-      fail(node);
-    }
-    ts.forEachChild(node, inspect);
-  }
-  inspect(fn.body);
-}
 interface Edit {
   start: number;
   end: number;
@@ -162,7 +112,9 @@ function validateSuccessStops(signature: ReadonlyMap<string, ts.Expression>): vo
 }
 function controller(node: ts.CallExpression, ctx: Context): void {
   const [arg, fn] = node.arguments;
-  if (!(arg && fn)) return fail(node, "expected a signature and handler");
+  if (!(arg && fn)) {
+    fail(node, "expected a signature and handler");
+  }
   const signature = signatureOf(arg);
   validateSuccessStops(signature);
   if (!ts.isArrowFunction(fn)) {
@@ -171,8 +123,9 @@ function controller(node: ts.CallExpression, ctx: Context): void {
   const [parameter] = fn.parameters;
   if (parameter && ts.isObjectBindingPattern(parameter.name) && signature.has("id")) {
     constructors(fn, parameter.name);
-    if (ctx.marker)
-      replace(ctx, fn, "Object.assign((" + fn.getText() + "),{" + JSON.stringify(ctx.marker) + ":true})");
+    if (ctx.marker !== undefined) {
+      replace(ctx, fn, `Object.assign((${fn.getText()}),{${JSON.stringify(ctx.marker)}:true})`);
+    }
     return;
   }
   replace(

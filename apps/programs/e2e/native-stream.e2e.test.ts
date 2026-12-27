@@ -3,7 +3,11 @@ import { cap } from "@seatd/program/capabilities";
 import { becomes } from "../../daemon/e2e/_real-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { pollDaemonStreamBatch, releaseDaemonStreams } from "../src/run/stream-observer.adapter.ts";
+import {
+  pollDaemonStreamBatch,
+  releaseDaemonStreams,
+  type StreamPollBatch,
+} from "../src/run/stream-observer.adapter.ts";
 import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
 test(
@@ -18,7 +22,7 @@ test(
     resources.defer(() => releaseDaemonStreams(store));
     const capability = cap.stream("jobs", { source: "daemon-events", events: ["spawned"] });
     const limit = { deadline: Date.now() + LIMIT_MS, signal: new AbortController().signal };
-    const poll = () =>
+    const poll = (): Promise<StreamPollBatch> =>
       pollDaemonStreamBatch(root, { run: "reader", capability, store, limit, shouldAutoSaveCursor: false });
     const idle = await poll();
     expect(idle.observations).toEqual([]);
@@ -29,7 +33,9 @@ test(
     ]);
     expect(delivery.cursorUpdate?.watch).toBe(idle.cursorUpdate?.watch);
     expect(await poll()).toEqual(delivery);
-    if (!delivery.cursorUpdate) throw new Error("Missing subscription cursor");
+    if (!delivery.cursorUpdate) {
+      throw new Error("Missing subscription cursor");
+    }
     store.saveStreamCursor(delivery.cursorUpdate);
     await session.restart();
     const reset = await poll();
@@ -47,7 +53,7 @@ test(
     const { daemon } = await isolated(resources);
     const { place } = daemon;
     const id = "timeline";
-    const path = place.home + "/timeline.ts";
+    const path = `${place.home}/timeline.ts`;
     await Bun.write(
       path,
       `
@@ -71,8 +77,9 @@ export default program({name:"timeline",caps:[feed,tail],requires:[
     expect((await daemon.host.kill("producer")).ok).toBe(true);
     const result = await becomes("program consumption of both events", async () => {
       const state = await snapshot(daemon, id);
-      if (state.cut.phase === "closed" || state.endpoint.fault) return state;
-      return undefined;
+      if (state.cut.phase === "closed" || state.endpoint.fault !== undefined) {
+        return state;
+      }
     });
     expect(result.endpoint.fault).toBeUndefined();
     expect(result.cut.disposition).toBe("success");

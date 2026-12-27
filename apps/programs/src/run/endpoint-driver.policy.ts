@@ -25,7 +25,7 @@ function declaredReceipt(endpoint: Endpoint, receipt: Receipt): Receipt {
   }
   const code = receipt.fields?.exitCode;
   if (io === "stdio" && typeof code === "number" && mapping.exitCodes) {
-    const declared = mapping.exitCodes[String(code)];
+    const declared = mapping.exitCodes[code];
     if (declared !== undefined) {
       return { ...receipt, outcome: declared };
     }

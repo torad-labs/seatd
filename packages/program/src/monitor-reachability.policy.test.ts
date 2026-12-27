@@ -113,20 +113,21 @@ test("a same-event failure branch cannot stop hot behind a cooling guard", () =>
   const branching: Source = {
     ...source,
     specs: [monitor],
-    rules: source.rules.map((rule) =>
-      rule.when !== saved
-        ? rule
-        : {
-            ...rule,
-            intent: {
-              kind: "match",
-              branches: [
-                { guard, intent: { kind: "stop", disposition: "success" } },
-                { intent: { kind: "stop", disposition: "failure" } },
-              ],
-            },
-          },
-    ),
+    rules: source.rules.map((rule) => {
+      if (rule.when !== saved) {
+        return rule;
+      }
+      return {
+        ...rule,
+        intent: {
+          kind: "match",
+          branches: [
+            { guard, intent: { kind: "stop", disposition: "success" } },
+            { intent: { kind: "stop", disposition: "failure" } },
+          ],
+        },
+      };
+    }),
   };
   expect(() => compile("program", branching)).toThrow("HOT_TRAP");
 });

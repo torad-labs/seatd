@@ -5,13 +5,14 @@ import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
+const conflict = /different|policy/iu;
 const PEER = Bun.fileURLToPath(new URL("./_native-short-provider.ts", import.meta.url));
 
 function program(home: string, revision: string): string {
   return `
 import {cap,on,program,stop} from "@seatd/program";
 const pool=cap.service("pool",{
-  cmd:${JSON.stringify([process.execPath, PEER, revision, home + "/builds"])},
+  cmd:${JSON.stringify([process.execPath, PEER, revision, `${home}/builds`])},
   cwd:${JSON.stringify(home)},io:"jsonl",access:"shared",revision:${JSON.stringify(revision)},capacity:1,queue:1,
   actions:{build:{input:{},outcomes:{Built:{},Failed:{}}}}
 });
@@ -30,11 +31,11 @@ test(
     const { daemon } = await isolated(resources);
     const { place } = daemon;
     const { home, root } = place;
-    const log = home + "/builds";
+    const log = `${home}/builds`;
     await Bun.write(log, "");
     let ready = Promise.withResolvers<Bun.Socket<undefined>>();
     const gate = Bun.listen<undefined>({
-      unix: log + ".gate",
+      unix: `${log}.gate`,
       socket: {
         data(socket: Bun.Socket<undefined>): void {
           ready.resolve(socket);
@@ -42,29 +43,34 @@ test(
       },
     });
     resources.defer(() => gate.stop(true));
-    using db = new WorkflowStore(root + "/workflows.sqlite");
+    using db = new WorkflowStore(`${root}/workflows.sqlite`);
     const rows = new Endpoints(db);
     const execute = async (id: string, revision: string): Promise<unknown> => {
-      const path = home + "/" + id + ".ts";
+      const path = `${home}/${id}.ts`;
       await Bun.write(path, program(home, revision));
       return cli(place, "run", path, "build", "--id", id);
     };
     expect(await execute("original", "first")).toMatchObject({ cut: { disposition: "success" } });
     const first = rows.readServiceEndpoint("pool");
-    if (!first) throw new Error("No original provider");
-    await expect(execute("conflict", "second")).rejects.toThrow(/different|policy/iu);
+    if (!first) {
+      throw new Error("No original provider");
+    }
+    await expect(execute("conflict", "second")).rejects.toThrow(conflict);
     expect(rows.readServiceEndpoint("pool")?.key).toBe(first.key);
     const original = await ready.promise;
     ready = Promise.withResolvers<Bun.Socket<undefined>>();
     original.write("end");
     await becomes("independent proof of provider exit", async () => {
       const found = await managed(daemon.host, { op: "inspect", launchKey: first.key });
-      if (found.ok && ["exited", "settled"].includes(found.value.status)) return found.value;
-      return undefined;
+      if (found.ok && ["exited", "settled"].includes(found.value.status)) {
+        return found.value;
+      }
     });
     expect(await execute("replacement", "second")).toMatchObject({ cut: { disposition: "success" } });
     const replacement = rows.readServiceEndpoint("pool");
-    if (!replacement) throw new Error("Missing new provider");
+    if (!replacement) {
+      throw new Error("Missing new provider");
+    }
     expect(replacement.key).not.toBe(first.key);
     expect(replacement.live.binding.launch).not.toBe(first.live.binding.launch);
     expect((await snapshot(daemon, "original")).cut.disposition).toBe("success");

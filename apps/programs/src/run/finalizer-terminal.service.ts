@@ -55,7 +55,7 @@ async function lookupExit(row: Lifetime, request: Request, ctx: Context): Promis
 function terminatingChecker(checker: Checker, row: Lifetime, ctx: Context): Checker {
   return {
     ...checker,
-    async lookup(request, mode) {
+    async lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined> {
       if (
         ending.has(bareActionName(request.action)) &&
         resolveCapabilityAction(row.plan.caps ?? [], request.action)?.capability.kind === "terminal"

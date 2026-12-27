@@ -5,7 +5,7 @@ import { IDENTIFIER } from "./program-router.ts";
 
 // Binding writes the journal and the live endpoint together. Keep journal history, adding only
 // independently addressable admissions that have not reached that transaction.
-function programRoster(store: WorkflowStore, lifecycleOnly: boolean): string[] {
+function programRoster(store: WorkflowStore, isLifecycleOnly: boolean): string[] {
   return store.db
     .query<{ run: string; admitted: number }, []>(
       `SELECT run, started, 1 AS admitted FROM reaction_runs
@@ -15,7 +15,7 @@ function programRoster(store: WorkflowStore, lifecycleOnly: boolean): string[] {
        ORDER BY started, run`,
     )
     .all()
-    .filter(({ run, admitted }) => (!lifecycleOnly && admitted === 1) || IDENTIFIER.test(run))
+    .filter(({ run, admitted }) => (!isLifecycleOnly && admitted === 1) || IDENTIFIER.test(run))
     .map(({ run }) => run);
 }
 
@@ -23,7 +23,7 @@ function capacityWaits(store: WorkflowStore, row: Lifetime): { kind: string; cli
   const queued = store.db.query(
     "SELECT 1 FROM service_tickets WHERE service_id = ? AND run = ? AND state = 'queued'",
   );
-  const waits = [];
+  const waits: { kind: string; client: string }[] = [];
   for (const cap of row.plan.caps ?? []) {
     if (cap.kind === "service" && queued.get(cap.serviceId ?? cap.id, clientKey(row, cap))) {
       waits.push({ kind: "service-capacity", client: cap.id });
@@ -50,11 +50,17 @@ function prebindInspection(store: WorkflowStore, id: string): unknown {
     } else if (row.fault !== undefined) {
       disposition = "failure";
     }
-    const status = row.settled ? "closed" : "settling";
+    let status = "settling";
+    if (row.settled) {
+      status = "closed";
+    }
     return { id, phase: status, status, disposition, deadline, waits: [] };
   }
   const waits = capacityWaits(store, row);
-  const status = waits.length > 0 ? "queued" : "starting";
+  let status = "starting";
+  if (waits.length > 0) {
+    status = "queued";
+  }
   return { id, phase: "admitting", status, deadline, waits, cancel: true };
 }
 

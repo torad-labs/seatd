@@ -304,24 +304,19 @@ export default program({name:"fresh",initial:{message:"",total:0,valid:false},ef
   const plan = await build(source);
   const compute = plan.reducers?.reported?.compute;
   const intent = plan.bank.reported?.intent;
-  if (
-    !compute?.message ||
-    !compute.total ||
-    !compute.valid ||
-    typeof intent === "string" ||
-    intent?.kind !== "match" ||
-    !intent.branches[0]?.guard
-  )
+  if (!(compute && typeof intent !== "string" && intent?.kind === "match" && intent.branches[0]?.guard)) {
     throw new Error("Missing scalar operators");
+  }
   const start = "2026-04-17T09:00:00Z";
   const finish = "2026-04-18T09:00:00Z";
   const scope = { state: {}, event: { start, finish, count: 2 } };
-  expect(evalExpr(compute.message, scope)).toBe(start + ":2");
-  expect(evalExpr(compute.total, scope)).toBe(3);
-  expect(evalExpr(compute.valid, scope)).toBe(true);
+  const expectedTotal = 3;
+  expect(evalExpr(computed(compute.message), scope)).toBe(`${start}:2`);
+  expect(evalExpr(computed(compute.total), scope)).toBe(expectedTotal);
+  expect(evalExpr(computed(compute.valid), scope)).toBe(true);
   expect(evalExpr(intent.branches[0].guard, scope)).toBe(true);
   expect(evalExpr(intent.branches[0].guard, { ...scope, event: { start: finish, finish: start } })).toBe(
     false,
   );
-  expect(evalExpr(compute.valid, { ...scope, event: { start, finish: start } })).toBe(true);
+  expect(evalExpr(computed(compute.valid), { ...scope, event: { start, finish: start } })).toBe(true);
 });

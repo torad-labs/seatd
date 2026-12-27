@@ -57,7 +57,9 @@ function budgetOwners(plan: Membership, action: string, ruleId?: string): readon
   }
   if (ruleId !== undefined) {
     const declared = plan.clusters.filter((unit) => unit.ruleIds?.includes(ruleId));
-    if (declared.length > 0) return declared.toSorted((a, b) => compareKey(a.name, b.name));
+    if (declared.length > 0) {
+      return declared.toSorted((a, b) => compareKey(a.name, b.name));
+    }
   }
   const owners = new Set((plan.caps ?? []).filter((cap) => owns(cap, action)).map((cap) => cap.id));
   const explicit = plan.objective.contract?.effects[action]?.cap;
@@ -71,8 +73,9 @@ function clustersForAction(plan: ProgramPlan, action: string, ruleId?: string): 
   if (
     ruleId !== undefined &&
     plan.objective.duties?.some((duty) => duty.id === ruleId && duty.action === action)
-  )
+  ) {
     return [];
+  }
   return budgetOwners(plan, action, ruleId);
 }
 

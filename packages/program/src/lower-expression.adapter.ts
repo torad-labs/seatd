@@ -173,8 +173,9 @@ function operation(node: ts.BinaryExpression, env: Environment): Expr {
   }
   const op = binary.get(operator);
   if (op) {
-    if (op === "add" || op === "lt" || op === "lte" || op === "gt" || op === "gte")
+    if (op === "add" || op === "lt" || op === "lte" || op === "gt" || op === "gte") {
       return { op, left, right, scalar: true };
+    }
     return { op, left, right };
   }
 

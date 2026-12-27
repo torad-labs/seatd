@@ -57,8 +57,10 @@ function streamMatcher(
     const unambiguous = !streams.some(
       (cap) => cap.id !== obs.capId && (cap.source === obs.source || cap.id === obs.source),
     );
-    const targets =
-      direct.length || !unambiguous ? direct : ports.filter((port) => port.producer === obs.source);
+    let targets = direct;
+    if (direct.length === 0 && unambiguous) {
+      targets = ports.filter((port) => port.producer === obs.source);
+    }
     return routeStream(stream, targets, { observation: obs, captured: capturedPorts });
   };
 }

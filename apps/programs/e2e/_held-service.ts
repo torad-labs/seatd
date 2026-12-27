@@ -1,9 +1,9 @@
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
 
-const heldService = import.meta.path;
+const heldService: string = import.meta.path;
 const timeoutMs = 90_000;
 if (Bun.main === heldService) {
-  const home = Bun.argv[2];
+  const [, , home] = Bun.argv;
   if (!home) {
     throw new Error("Missing fixture directory");
   }

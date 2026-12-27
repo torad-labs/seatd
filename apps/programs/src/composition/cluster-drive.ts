@@ -30,19 +30,7 @@ async function advanceCluster(
     return;
   }
   if (cut.phase === "waiting") {
-    const { cut: latest, revision } = ctx.journal.read(run);
-    if (latest.phase !== "waiting") {
-      return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
-    }
-    const at = Date.now();
-    if (at >= latest.deadline || (latest.frontier && nextEvidence(latest.frontier))) {
-      signal.throwIfAborted();
-      const input = { kind: "reduce" } as const;
-      if (at >= latest.deadline) {
-        ctx.journal.commit(run, revision, { input: { kind: "expire" }, at });
-      } else {
-        ctx.journal.commit(run, revision, { input, at });
-      }
+    if (consumeReady(ctx, run, signal)) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
     if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string) => ctx.wake(id) })) {
@@ -107,3 +95,21 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
 }
 
 export { driveCluster };
+
+function consumeReady(ctx: Context, run: string, signal: AbortSignal): boolean {
+  signal.throwIfAborted();
+  const { cut, revision } = ctx.journal.read(run);
+  if (cut.phase !== "waiting") {
+    return true;
+  }
+  const at = Date.now();
+  if (at >= cut.deadline) {
+    ctx.journal.commit(run, revision, { input: { kind: "expire" }, at });
+    return true;
+  }
+  if (cut.frontier && nextEvidence(cut.frontier)) {
+    ctx.journal.commit(run, revision, { input: { kind: "reduce" }, at });
+    return true;
+  }
+  return false;
+}

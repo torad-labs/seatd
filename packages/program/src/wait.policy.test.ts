@@ -127,9 +127,9 @@ test("either direct delivery or an independent alternate satisfies a join but a 
     extension: grants,
     requires: [wait("busy"), { ...wait("spare"), anyOf: ["busy"] }],
   };
-  expect(() => checkWorkspaceWaits(direct)).not.toThrow();
+  expect(() => compile("waits", direct)).not.toThrow();
   const hard = { ...direct, requires: [wait("busy"), { ...wait("spare"), after: ["busy"] }] };
-  expect(() => checkWorkspaceWaits(hard)).toThrow("WAIT_CYCLE");
+  expect(() => compile("waits", hard)).toThrow("WAIT_CYCLE");
   const both = { ...direct, extension: extension(busy, port("spare", owned("/work"))) };
-  expect(() => checkWorkspaceWaits(both)).toThrow("WAIT_CYCLE");
+  expect(() => compile("waits", both)).toThrow("WAIT_CYCLE");
 });
