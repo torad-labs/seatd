@@ -286,9 +286,12 @@ export async function spawnOnce(
     return refused(core, request, admitted.error, external);
   }
   const launched = await launch(core, request, admitted.value.runtime);
-  if (!launched.ok) {
-    // A seat admitted and not started: the holder or the pipe launcher could not start its program.
-    logRefusal(core, { requester: request.requester, kind: "launchFailed" });
+  if (!launched.ok && launched.error.kind === "launchFailed") {
+    logRefusal(core, {
+      requester: request.requester,
+      kind: "launchFailed",
+      launch: { reason: launched.error.reason, isPipe: external !== undefined },
+    });
   }
   return launched;
 }

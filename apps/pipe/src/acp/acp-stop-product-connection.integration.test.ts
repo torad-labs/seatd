@@ -132,7 +132,7 @@ test("another Gemini model, and another effort, is taken while a command runs in
     const picked = { subtype: "set_model", model: OTHER_MODEL };
     expect(isSuccess(await control(session, picked))).toBe(true);
     await turn(session, "Is it still running?");
-    expect(session.world.agyCount()).toBe(agys + 1);
+    expect(session.world.agyCount()).toBe(agys);
     expect(await conversationOf(session)).toBe(session.conversationId);
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(runningRowFaults(session, left)).toEqual([]);
@@ -140,10 +140,10 @@ test("another Gemini model, and another effort, is taken while a command runs in
     const eased = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
     expect(isSuccess(await control(session, eased))).toBe(true);
     await turn(session, "And now?");
-    expect(session.world.agyCount()).toBe(agys + 2);
+    expect(session.world.agyCount()).toBe(agys);
     expect(await unaskedFaults(session, left.job)).toEqual([]);
 
-    // The `agy` that took the conversation runs its own, and the person's Stop still reaches the first.
+    // Both jobs stay with one process and Stop still targets the first.
     await say(session, "Run it once more.");
     const after = await startJob(session, { name: "after", command });
     await answer(session, "It is running.");

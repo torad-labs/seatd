@@ -79,11 +79,20 @@ class AgySubagents {
     }
   }
 
+  /** A spawn can be recorded before the first child hook or after its last. */
+  started(conversation: string): void {
+    if (!this.seen.has(conversation)) {
+      this.seen.add(conversation);
+      this.running.add(conversation);
+    }
+  }
+
   /** How the subagent ended, when it is over with this hook, or that it is about to tell the conversation something. */
   hook(run: AgyHookRun): "done" | "stopped" | "reported" | undefined {
     const { conversation } = run;
     const isStopping = this.stopping.has(conversation);
     if (run.event === "Stop") {
+      this.seen.add(conversation);
       run.answer({ decision: "" });
       if (!(run.isIdle && this.running.delete(conversation))) {
         return undefined;

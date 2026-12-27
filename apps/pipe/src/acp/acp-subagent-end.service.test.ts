@@ -59,19 +59,22 @@ test("a subagent that takes no step is ended by agy's own tool, which names it a
   }
 });
 
-test("one that agy's model does not end in time ends with its process, unasked, when that runs nothing else", async () => {
+test("one that agy's model does not end in time offers to end the process and explains the cache cost", async () => {
   const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS, {
     place: ALONE,
     subagentKillMs: UNCONFIRMED_AT_ONCE_MS,
   });
   try {
     scene.press("stop-1");
+    const asked = await questionOf(scene);
+    expect(asked.question).toContain("warm cache");
+    answerStopQuestion(scene, NOW);
     await waitUntil(() => askedOf(scene).includes("endSubagentProcess"), "its process ended");
     scene.confirm();
     expect(await replyTo(scene, "stop-1")).toMatchObject({ subtype: "success" });
     await waitUntil(() => scene.ends().length > 0, "the subagent's end");
     expect(scene.ends()).toEqual(["stopped"]);
-    expect(stopQuestionsIn(scene.emitted)).toEqual([]);
+    expect(stopQuestionsIn(scene.emitted)).toHaveLength(1);
   } finally {
     await scene.finish();
   }

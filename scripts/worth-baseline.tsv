@@ -9,7 +9,6 @@ echo	apps/cli/src/session/detach-gate.policy.test.ts	1
 echo	apps/feature-daemon/src/adapters/transcripts/transcript-locator-table.integration.test.ts	2
 echo	apps/pipe/src/acp/acp-drain-after-exit.service.test.ts	1
 echo	apps/pipe/src/acp/acp-session-config-resends.service.test.ts	1
-echo	apps/pipe/src/adapters-v2/agy/agy-hand-over-word.service.test.ts	1
 echo	apps/pipe/src/check/check-model.policy.test.ts	1
 echo	apps/pipe/src/pipe/pipe-start-launch-with.policy.test.ts	1
 hands-back	apps/cli/src/adapters/host-files/swap-recovery.adapter.ts	1
@@ -828,8 +827,7 @@ no-entrance	apps/pipe/src/adapters-v2/agent-turn-stream.service.test.ts	2
 no-entrance	apps/pipe/src/adapters-v2/agent-turn.policy.test.ts	4
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-adapter.service.test.ts	10
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-hand-over-act.service.test.ts	3
-no-entrance	apps/pipe/src/adapters-v2/agy/agy-hand-over-word.service.test.ts	12
-no-entrance	apps/pipe/src/adapters-v2/agy/agy-hand-over.service.test.ts	19
+no-entrance	apps/pipe/src/adapters-v2/agy/agy-hand-over.service.test.ts	4
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-leave.policy.test.ts	4
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-pipe-background.service.test.ts	9
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-pipe-broken-line.service.test.ts	6
@@ -841,7 +839,6 @@ no-entrance	apps/pipe/src/adapters-v2/agy/agy-roster.policy.test.ts	1
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-sign-in.service.test.ts	1
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-subagent-stop.service.test.ts	7
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-turn-ending.policy.test.ts	1
-no-entrance	apps/pipe/src/adapters-v2/agy/agy-words.policy.test.ts	3
 no-entrance	apps/pipe/src/adapters-v2/agy/agy-work.service.test.ts	8
 no-entrance	apps/pipe/src/adapters-v2/claude-caller.service.test.ts	3
 no-entrance	apps/pipe/src/adapters-v2/claude-observations.policy.test.ts	1

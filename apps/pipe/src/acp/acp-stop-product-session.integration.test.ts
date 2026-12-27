@@ -8,7 +8,6 @@ import {
   answer,
   closeSession,
   control,
-  endsTurn,
   held,
   heldPromptsOf,
   inSession,
@@ -54,6 +53,7 @@ afterAll(endSuite);
 test("Stop of a subagent whose conversation is not known yet waits for it, ends that one alone, and tells no end before it", async () => {
   await inSession(async (session) => {
     const neighbour = await startJob(session, { name: "neighbour", command: plainCommand(session.world) });
+    const owner = (await session.world.agy()).pid;
     const { row, step } = await spawnSubagent(session, { callId: "sub-1", prompt: REVIEW });
 
     // Stop is pressed before `agy` has named the subagent's conversation; a second control is answered after it.
@@ -68,7 +68,12 @@ test("Stop of a subagent whose conversation is not known yet waits for it, ends 
     expect(refusalIn(await stopReply(session, requestId))).toBe("");
     await rowEnded(session, row);
     expect(await cancelsOf(session)).toEqual([SUBAGENT]);
-    expect(await heldPromptsOf(session)).toHaveLength(1);
+    // If the hook takes longer than the Stop confirmation window, agy also hears the request
+    // to end this subagent. That single control notice must stay in the original turn.
+    const first = "Start the work.";
+    const notice = "The user did something in Claude Desktop. What it was, and what to do, is above.";
+    expect([[first], [first, notice]]).toContainEqual([...(await heldPromptsOf(session))]);
+    expect((await session.world.agy()).pid).toBe(owner);
     await beatsAgain(session, neighbour.job);
 
     await answer(session, "The reviewer was stopped.");
@@ -160,11 +165,13 @@ test("after a Stop that did not end its command, permissions, a failure's and an
     await answer(session, "The tree is clean.");
 
     // A command that fails by itself is told as failed, and one that ends well as completed, each once.
+    const owner = (await world.agy()).pid;
     await endsByItself(session, failing);
-    await endsTurn(session, "The build failed.");
+
     await endsByItself(session, ending);
-    await endsTurn(session, "The other one is done.");
+
     await turn(session, "What is left?");
+    expect((await world.agy()).pid).toBe(owner);
     expect([toldOf(session, failing.row), toldOf(session, ending.row)]).toEqual([["failed"], ["completed"]]);
 
     // And the next Stop ends its own command.

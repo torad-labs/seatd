@@ -3,6 +3,8 @@ import type { AgyContext } from "../../acp/agy-connection.types.ts";
 import type { AgyMessage } from "./agy-pipe.types.ts";
 import { instructionStepsOf, type Passage, passagesOf, systemStepsOf } from "./agy-pipe-context.policy.ts";
 
+import { messageTextOf } from "./agy-pipe-lines.policy.ts";
+
 /* What the next model call is given: the session's instructions, what came before, and the person's messages. */
 
 const CONTEXT_TITLE = "From Claude Desktop, for the next message";
@@ -45,7 +47,7 @@ class AgyIntake {
       context.onTold?.();
     }
     for (const message of this.messages) {
-      steps.push({ userMessage: message.text });
+      steps.push({ userMessage: messageTextOf(message) });
       this.given.add(message);
     }
     this.context.clear();

@@ -33,10 +33,13 @@ class AgyPipeHooks {
   }
 
   async run(run: AgyHookRun): Promise<void> {
-    const { handOver, intake } = this.edges;
+    const { intake } = this.edges;
     if (run.event === "Stop") {
       await this.stopped(run);
-    } else if (this.isStopping || (run.event === "PreInvocation" && handOver.isNextAwaited())) {
+    } else if (run.event === "PreInvocation" && intake.messages.length > 0) {
+      this.isStopping = false;
+      run.answer(intake.take());
+    } else if (this.isStopping) {
       run.answer(stoppedAnswerOf(run.event));
     } else if (run.event === "PreToolUse") {
       await this.asked(run);
@@ -55,7 +58,7 @@ class AgyPipeHooks {
       return;
     }
     if (run.call !== undefined && run.step !== undefined) {
-      output.call(run.call, run.step);
+      output.call(run.call, run.step, run.process);
       handOver.current.subagents.called(run.call, run.step);
     }
     asks.ask(run, undefined);
@@ -67,9 +70,11 @@ class AgyPipeHooks {
       run.answer(stoppedAnswerOf(run.event));
       return;
     }
-    this.isStopping = false;
+    if (!run.isIdle) {
+      this.isStopping = false;
+    }
     const isMessageWaiting = intake.messages.length > 0;
-    if (isMessageWaiting && !handOver.isNextAwaited()) {
+    if (isMessageWaiting && !(run.isIdle && turn.runner.isOutdated())) {
       run.answer(GOES_ON);
     } else if (run.isIdle) {
       // What a subagent that was killed had started ended with it, and ran no hook of its end either.
@@ -80,7 +85,7 @@ class AgyPipeHooks {
       if (!isMessageWaiting) {
         turn.finish({ kind: "done", usage: output.takeSpent() });
       }
-      handOver.hold(run);
+      handOver.current.hold(run);
     }
   }
 }

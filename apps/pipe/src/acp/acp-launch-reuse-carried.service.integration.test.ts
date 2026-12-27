@@ -148,7 +148,9 @@ test(
 
         // The turn is interrupted under the call, whose row stays shown; `agy` then uses the id again.
         await turnCancelled(scene);
+        const owner = (await scene.agy()).pid;
         await scene.begin("second");
+        expect((await scene.agy()).pid).toBe(owner);
         scene.agySays(commandRun(OPEN_CALL, COMMAND));
         await waitUntil(() => rowsShownFor(scene, SECOND_USE).length === 1, "the second use's row");
         expect(await recordedLaunchOf(witness, earlier)).toBe("unnamed");

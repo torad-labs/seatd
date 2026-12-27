@@ -3,7 +3,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { askOwnQuestion } from "./acp-own-question.service.ts";
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { endingSubagent, stopConfirmMsOf } from "./acp-stop-by-agy.service.ts";
+import { endingSubagent } from "./acp-stop-by-agy.service.ts";
 import { hasEndedWithin } from "./acp-subagent-cancel.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import type { SubagentPlace } from "./agy-connection.types.ts";
@@ -12,8 +12,7 @@ import type { SubagentPlace } from "./agy-connection.types.ts";
  * A subagent that goes on after a Stop told it to end at its next step: one that writes a long answer, or waits on a
  * long command, takes none for minutes (agy 1.6.4). `agy`'s own tool ends that one alone, so the conversation's `agy` is
  * told to use it, which takes a model call. Where that does not end it in time, or its process no longer has the
- * conversation, only the end of the process is left. With nothing else in the process that is done. With other work
- * in it the person is asked, on a question that is withdrawn once the subagent ends by itself.
+ * conversation, only the end of the process is left. The person is asked, on a question that is withdrawn once the subagent ends by itself.
  */
 
 /** How long `agy`'s model may take to end a subagent: it was seen to take 13 s, and Desktop waits 20 s for a Stop. */
@@ -40,6 +39,7 @@ function besideOf({ live }: GoingOn, place: SubagentPlace): string {
   if (place.isInTurn) {
     work.push("the turn Gemini is in");
   }
+  work.push("the current Gemini process and its warm cache");
   return work.join(", ");
 }
 
@@ -124,14 +124,7 @@ async function endGoingOn(
     }
     return "gone";
   }
-  if (place.beside.length > 0 || place.isInTurn) {
-    askOnce(state, subagent, place);
-    return "pending";
-  }
-  endWithProcess(state, subagent, place);
-  if (await hasEndedWithin(timer, stopConfirmMsOf(state), ended)) {
-    return "stopped";
-  }
+  askOnce(state, subagent, place);
   return "pending";
 }
 

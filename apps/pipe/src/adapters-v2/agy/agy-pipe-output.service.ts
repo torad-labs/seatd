@@ -26,6 +26,8 @@ class AgyOutput {
   readonly told = new Map<number, number>();
   readonly calls = new Map<number, string>();
   readonly answered = new Set<number>();
+  /** Only the owner named by the hook may interrupt a shell with the turn. A detached task has its own Stop. */
+  readonly owners = new Map<number, string>();
   /** The call that started each subagent, by the subagent's conversation. */
   readonly spawns = new Map<string, string>();
   /** What the turn's model calls used so far. */
@@ -47,8 +49,19 @@ class AgyOutput {
   }
 
   /** The calls with no result yet that hold the turn. */
-  openCalls(): readonly string[] {
-    return [...this.calls].filter(([step]) => !this.answered.has(step)).map(([, id]) => id);
+  openCalls(owner: string | undefined): readonly string[] {
+    if (owner === undefined) {
+      return [];
+    }
+    const calls: string[] = [];
+    for (const [step, process] of this.owners) {
+      const call = this.calls.get(step);
+      if (process === owner && call !== undefined && !this.answered.has(step)) {
+        calls.push(call);
+      }
+    }
+    this.owners.clear();
+    return calls;
   }
 
   /** The call is over with `text`, whatever is recorded of it later. */
@@ -79,7 +92,11 @@ class AgyOutput {
     }
   }
 
-  call(call: AgyCall, step: number): void {
+  call(call: AgyCall, step: number, owner?: string): void {
+    this.owners.delete(step);
+    if (owner !== undefined) {
+      this.owners.set(step, owner);
+    }
     this.calls.set(step, call.id);
     this.tell({ kind: "call", call });
   }
@@ -133,6 +150,7 @@ class AgyOutput {
     if (id === undefined || this.answered.has(index)) {
       return;
     }
+    this.owners.delete(index);
     this.answered.add(index);
     if (step.subagentConversationId !== undefined) {
       this.spawns.set(step.subagentConversationId, id);

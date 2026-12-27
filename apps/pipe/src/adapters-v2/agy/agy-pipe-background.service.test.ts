@@ -101,7 +101,11 @@ test("an end agy has read already does not let it go, so a message still reaches
   expect(held.reply).toBeUndefined();
   agy.give("start it again");
   await settled();
-  expect(agy.programs[1]?.said).toEqual(["start it again"]);
+  expect(held.reply?.decision).toBe("continue");
+  expect((await agy.hook("PreInvocation")).reply).toEqual({
+    injectSteps: [{ userMessage: "start it again" }],
+  });
+  expect(agy.programs).toHaveLength(1);
 });
 
 test("agy goes on by itself once its subagent is done", async () => {

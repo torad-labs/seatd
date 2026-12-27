@@ -201,6 +201,7 @@ test("an interrupt ends the turn and the command it waits for, and tells no end 
     await turnEnd(session, before);
 
     await gone(session, running);
+    await reportFailed(session, running, "Command exited with code 143.");
     await turn(session, "Is it still running?");
     expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);

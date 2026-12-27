@@ -87,12 +87,26 @@ test("an agy that gives a turn up beside background work is lost, with the work 
   expect(agy.losses).toBe(1);
 });
 
-test("an agy killed in its turn is lost, though it writes an error as it goes", async () => {
+test("only an unexpected interruption loses the owner", async () => {
+  {
+    const agy = new AgyWorld();
+    await agy.pipe.open(undefined);
+    const turn = agy.pipe.send({ text: "hello" });
+    await agy.say(failure("interrupted", "interrupted"));
+    agy.programs[0]?.close();
+    expect((await turn).kind).toBe("lost");
+    expect(agy.losses).toBe(1);
+  }
+  // An interrupted result after an idle Stop leaves the same owner ready.
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
-  const turn = agy.pipe.send({ text: "hello" });
+  agy.give("start");
+  await settled();
+  await agy.pipe.stop();
+  await agy.hook("Stop", { isIdle: true });
+  agy.give("instead");
   await agy.say(failure("interrupted", "interrupted"));
-  agy.programs[0]?.close();
-  expect((await turn).kind).toBe("lost");
-  expect(agy.losses).toBe(1);
+  await settled();
+  expect(agy.programs).toHaveLength(1);
+  expect(agy.programs[0]?.said).toEqual(["start", "instead"]);
 });
