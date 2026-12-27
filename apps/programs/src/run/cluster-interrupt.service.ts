@@ -2,7 +2,7 @@ import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import { capLaunchKey, resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { inspectEndpoint } from "./endpoint.adapter.ts";
 import { verifyAssignment } from "./endpoint-assignment.adapter.ts";
-import { isAgentTurnCatalog } from "./endpoint-catalog.policy.ts";
+import { turnClaim } from "./endpoint-catalog.policy.ts";
 import { bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
 import type { Spec } from "./endpoint-identity.policy.ts";
 import { catalog, Recording } from "./endpoint-recording.adapter.ts";
@@ -44,7 +44,7 @@ async function interruptInvocation(
   root: string,
   row: Lifetime,
   request: Request,
-  limit: Limit,
+  limit: Limit & { turn?: string | null | undefined },
 ): Promise<void> {
   const invocation = ownedInvocation(row, request, limit.deadline);
   if (!invocation) {
@@ -67,10 +67,14 @@ async function canCancelTurn(
   { spec, live }: Invocation,
   launch: ManagedLaunch,
   request: Request,
-  limit: Limit,
+  limit: Limit & { turn?: string | null | undefined },
 ): Promise<boolean> {
   const first = await catalog(spec.endpoint, launch);
-  if (!(isAgentTurnCatalog(first.frame) && Object.hasOwn(first.frame.actions, "cancelTurn"))) {
+  const turn = turnClaim(first.frame, { ...request, binding: live.binding });
+  if (limit.turn !== undefined && turn !== limit.turn) {
+    throw new Error("Displaced prompt binding or catalog changed");
+  }
+  if (turn === null) {
     return false;
   }
   // A submitted prompt may still be queued. A cancellation before
@@ -90,7 +94,7 @@ async function canCancelTurn(
 async function sendInterruption(
   root: string,
   launch: ManagedLaunch,
-  limit: Limit,
+  limit: Limit & { turn?: string | null | undefined },
   { request, isStdio }: { request: Request; isStdio: boolean },
 ): Promise<void> {
   const { launchKey, episode, assignment, seat, source, child, generation } = launch;

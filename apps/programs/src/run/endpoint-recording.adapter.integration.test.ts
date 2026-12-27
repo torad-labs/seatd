@@ -17,7 +17,7 @@ import {
   recording,
   request,
 } from "./_recording.ts";
-import { catalogOf } from "./endpoint-catalog.policy.ts";
+import { catalogOf, turnClaim } from "./endpoint-catalog.policy.ts";
 import { payloadOf } from "./endpoint-evidence.policy.ts";
 import { Recording } from "./endpoint-recording.adapter.ts";
 import { command } from "./managed.adapter.ts";
@@ -107,4 +107,32 @@ test("closed transport without the matching application is unresolved, even with
   journal.observe({ ...fact, payload: { ...fact.payload, id: "other" } });
   journal.observe({ ...envelope, seq: 5, kind: "closed", code: 0, isSealed: true });
   expect(journal.evidence.confirmed(transport)).toBeUndefined();
+});
+
+test("only the verified prompt owner can attest a targeted cancellation", () => {
+  const { evidence } = promptRecording();
+  const { catalog: agent, request: prompt } = evidence;
+  const cancellable = {
+    ...agent,
+    actions: {
+      ...agent.actions,
+      cancelTurn: {
+        type: "object",
+        required: ["turnActionId"],
+        properties: { turnActionId: { type: "string" } },
+      },
+    },
+  } as const;
+  const claim = turnClaim(cancellable, prompt);
+  expect(claim).toBeString();
+  expect(turnClaim(agent, prompt)).toBeNull();
+  expect(turnClaim({ ...cancellable, interfaces: [] }, prompt)).toBeNull();
+  expect(turnClaim({ ...cancellable, revision: "other" }, prompt)).not.toBe(claim);
+  expect(turnClaim(cancellable, { ...prompt, operation: "other" })).not.toBe(claim);
+  expect(
+    turnClaim(cancellable, {
+      ...prompt,
+      binding: { ...prompt.binding, generation: prompt.binding.generation + 1 },
+    }),
+  ).not.toBe(claim);
 });

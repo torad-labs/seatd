@@ -28,6 +28,10 @@ function sdkName(node: ts.Expression, scope: ConstructorScope): string | undefin
   return sdkMember(statement.moduleSpecifier.text, path);
 }
 
+function actionBuilder(name: string | undefined): boolean {
+  return name === "callerAction" || name === "programAction";
+}
+
 function sdkMember(specifier: string, path: readonly string[]): string | undefined {
   const [base, method] = path;
   if (
@@ -42,7 +46,7 @@ function sdkMember(specifier: string, path: readonly string[]): string | undefin
   if (!["@seatd/program", "@seatd/program/program", "@seatd/program/capabilities"].includes(specifier)) {
     return;
   }
-  if (path.length === 1 && (base === "port" || base === "callerAction")) {
+  if (path.length === 1 && (base === "port" || actionBuilder(base))) {
     return base;
   }
   if (
@@ -80,7 +84,7 @@ function sdkCall(node: ts.Expression, scope: ConstructorScope, isCaptured: boole
   }
   const builder = sdkName(value.expression, scope);
   if (node.name.text === "from") {
-    return builder === "callerAction";
+    return actionBuilder(builder);
   }
   return builder === "service";
 }

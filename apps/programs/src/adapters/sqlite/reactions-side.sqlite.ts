@@ -1,5 +1,5 @@
 import { duplicateTurn } from "../../run/keyed.policy.ts";
-import { verifyLateReceipt } from "../../run/reactions.policy.ts";
+import { verifyLateReceipt } from "../../run/late-receipt.policy.ts";
 import type {
   Admission,
   AwakeableRecord,

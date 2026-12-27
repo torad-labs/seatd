@@ -4,7 +4,7 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
-import { type Catalog, isAgentTurnCatalog } from "./endpoint-catalog.policy.ts";
+import { type Catalog, isAgentTurnCatalog, turnClaim } from "./endpoint-catalog.policy.ts";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Receipt, Request } from "./reactions.types.ts";
 import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
@@ -46,6 +46,7 @@ const TURN_METADATA = new Set([
   "summary",
   "turnId",
   "turnOutcome",
+  "turnProof",
   "usageQuantity",
   "assisted",
   "steerAction",
@@ -247,6 +248,13 @@ class Evidence {
     if (this.isAgentTurn) {
       const started = this.turnFacts.find((entry) => entry.kind === "turn.started");
       resolved = agentTurnReceiptOf(receipt, this.request, started?.payload);
+      if (resolved?.fields?.turnOutcome === "cancelled" && bareActionName(this.request.action) === "prompt") {
+        const turn = turnClaim(this.catalog, this.request);
+        if (turn !== null) {
+          const turnProof = digest([turn, resolved.application, resolved.fields.turnId]);
+          resolved = { ...resolved, fields: { ...resolved.fields, turnProof } };
+        }
+      }
     } else if (isReceipt(receipt, this.request)) {
       resolved = receipt;
     }

@@ -1,11 +1,15 @@
 import { nextEvidence } from "./evidence.policy.ts";
 import type { Binding, Cut, Journal, Receipt, Request } from "./reactions.policy.ts";
 
+interface Claim {
+  readonly serviceLaunch?: Binding;
+  readonly turn?: string | null;
+}
 interface Checker {
   /** Supplied by the trusted binding, never by the rule. Undefined after revocation. */
   current(): Binding | undefined;
-  /** Only shared services need a physical launch pinned alongside the logical claim. */
-  beforeClaim?(request: Request): Promise<Binding | undefined>;
+  /** Pin protocol evidence and any shared service launch in the winning claim. */
+  beforeClaim?(request: Request): Promise<Claim | undefined>;
   send(request: Request): Promise<Receipt | undefined>;
   lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined>;
 }
@@ -113,9 +117,9 @@ async function send(
   },
 ): Promise<void> {
   let claimTime = at;
-  let serviceLaunch: Binding | undefined;
+  let claim: Claim | undefined;
   if (checker.beforeClaim) {
-    serviceLaunch = await checker.beforeClaim(request);
+    claim = await checker.beforeClaim(request);
     claimTime = now();
     if (claimTime >= journal.read(run).cut.deadline) {
       journal.commit(run, revision, { input: { kind: "expire" }, at: claimTime });
@@ -123,9 +127,9 @@ async function send(
     }
   }
   const claimed = journal.commit(run, revision, {
-    input: { kind: "dispatch", binding },
+    input: { kind: "dispatch", binding, ...(claim?.turn !== undefined && { turn: claim.turn }) },
     at: claimTime,
-    serviceLaunch,
+    serviceLaunch: claim?.serviceLaunch,
   });
   if (!claimed) {
     return;
@@ -136,5 +140,5 @@ async function send(
   }
 }
 
-export type { Checker };
+export type { Checker, Claim };
 export { progress };

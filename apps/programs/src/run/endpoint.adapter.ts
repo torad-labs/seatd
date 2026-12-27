@@ -9,6 +9,7 @@ import { checkProgramEnv } from "@seatd/protocol/program-stdio";
 import { envDenylistOf } from "@seatd/protocol/seatd-environment";
 import { launchTemplate } from "./confined.adapter.ts";
 import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
+import { turnClaim } from "./endpoint-catalog.policy.ts";
 import { declaredReceipt, managedTemplate } from "./endpoint-driver.policy.ts";
 import { agentTurnPayloadOf, bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
 import { identities, owned, ready, type Spec } from "./endpoint-identity.policy.ts";
@@ -18,7 +19,7 @@ import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import type { Live } from "./lifetime.types.ts";
 import { command, DaemonRefusal } from "./managed.adapter.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
-import type { Checker } from "./reactions.service.ts";
+import type { Checker, Claim } from "./reactions.service.ts";
 
 function checkEndpointEnv(endpoint: Endpoint): void {
   if (endpoint.stdio) {
@@ -187,6 +188,12 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
   }
 
   return {
+    beforeClaim(request: Request): Promise<Claim | undefined> {
+      if (bareActionName(request.action) === "prompt") {
+        return Promise.resolve({ turn: turnClaim(first.frame, request) });
+      }
+      return Promise.resolve(undefined);
+    },
     current(): Binding | undefined {
       if (signal.aborted) {
         return undefined;
