@@ -18,7 +18,12 @@ async function prepareRuntime(
   const lease = acquire(root);
   resources.defer(() => lease.release());
   resources.use(bindDaemonAddress(root, socketPath));
-  resources.use(announceAddress(root, socketPath));
+  // Peer authorization uses the listener's directory; the writer uses its physical path.
+  // On macOS these can be /tmp and /private/tmp respectively.
+  if (directory !== root) {
+    resources.use(bindDaemonAddress(directory, socketPath));
+  }
+  resources.use(announceAddress(directory, socketPath));
   const path = `${root}/workflows.sqlite`;
   await preparePrograms(path);
   return prepared(resources, resources.use(new WorkflowStore(path)), { root, bind });
