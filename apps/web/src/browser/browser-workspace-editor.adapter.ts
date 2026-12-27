@@ -3,6 +3,7 @@ import { failureText } from "./browser-labels.policy.ts";
 import {
   appendProgramFields,
   formText,
+  offerLaunchLookup,
   programField,
   readProgramLaunch,
 } from "./browser-program-form.adapter.ts";
@@ -50,6 +51,7 @@ function isWorkspaceAction(value: string): value is BrowserWorkspaceAction {
 
 interface EditorOptions {
   readonly lifecycle: BrowserSessionLifecycle;
+  onSeat(seat: string): void;
   target(): BrowserWorkspaceTarget;
   seats(): readonly SeatRow[];
   onResult(outcome: BrowserWorkspaceOutcome, target: BrowserWorkspaceTarget): void;
@@ -234,7 +236,25 @@ export class BrowserWorkspaceEditor {
       }
     } catch (error) {
       if (this.#current === current) {
-        this.#state.textContent = `${failureText(error)} Cancel and reopen this action to use the refreshed workspace.`;
+        this.#state.textContent = failureText(error);
+        if (submission.launch === undefined) {
+          this.#state.append(" Cancel and reopen this action to use the refreshed workspace.");
+        } else {
+          offerLaunchLookup(submission.seat, {
+            state: this.#state,
+            submit: this.#submit,
+            catalog: current.catalog,
+            lifecycle: this.#options.lifecycle,
+            isCurrent: () =>
+              this.#current === current &&
+              this.#dialog.open &&
+              this.#options.lifecycle.catalog === current.catalog,
+            onSeat: (seat: string): void => {
+              this.#dialog.close();
+              this.#options.onSeat(seat);
+            },
+          });
+        }
         this.#dialog.scrollTop = 0;
       }
     } finally {
