@@ -93,7 +93,7 @@ function reflectiveWrite(value: ts.Node, scope: ConstructorScope): boolean {
   if (!ts.isCallExpression(call) || call.arguments[0] !== value) {
     return false;
   }
-  let target = call.expression;
+  let target: ts.Expression = call.expression;
   const seen = new Set<ts.Node>();
   while (ts.isIdentifier(target) && !seen.has(target)) {
     seen.add(target);
