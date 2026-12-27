@@ -66,7 +66,9 @@ function checkOnExit(
 ): void {
   for (const cleanup of cleanups ?? []) {
     name(cleanup.action);
-    if (spec.effects[cleanup.action]?.caller) throw new Error(when + ": a caller action cannot be cleanup");
+    if (spec.effects[cleanup.action]?.caller) {
+      throw new Error(`${when}: a caller action cannot be cleanup`);
+    }
     checkBindingMap(cleanup.reads, cleanup.payload, { state, when, label: "cleanup" });
   }
 }
@@ -89,12 +91,11 @@ function checkBindingMap(
   }
 }
 
-function checkRequestReads(
+function requestEffect(
   exit: Extract<Exit, { kind: "request" }>,
-  state: Fields,
-  options: { spec: Contract; when: string },
-): void {
-  const { spec, when } = options;
+  spec: Contract,
+  when: string,
+): Contract["effects"][string] {
   name(exit.action);
   const effect = spec.effects[exit.action];
   if (!effect) {
@@ -104,8 +105,18 @@ function checkRequestReads(
     exit.caller !== effect.caller ||
     (exit.caller !== undefined && (exit.caller !== true || exit.cap !== undefined))
   ) {
-    throw new Error(when + ": request ownership differs from objective for " + exit.action);
+    throw new Error(`${when}: request ownership differs from objective for ${exit.action}`);
   }
+  return effect;
+}
+
+function checkRequestReads(
+  exit: Extract<Exit, { kind: "request" }>,
+  state: Fields,
+  options: { spec: Contract; when: string },
+): void {
+  const { spec, when } = options;
+  const effect = requestEffect(exit, spec, when);
   checkBindingMap(undefined, exit.payload, { state, when, label: "request" });
   record(exit.reads);
   const suppliedKeys = new Set([...Object.keys(exit.reads), ...Object.keys(exit.payload ?? {})]);

@@ -1,6 +1,6 @@
 import type { Expr } from "./expr.policy.ts";
 
-/** Guards in v2 consume booleans. Coerce only at the boundary; payloads keep the chosen operand. */
+/** Guards consume booleans. Coerce only at the boundary; payloads keep the chosen operand. */
 function condition(value: Expr): Expr {
   switch (value.op) {
     case "and":

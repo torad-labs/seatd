@@ -1,6 +1,6 @@
 import ts from "typescript";
-import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { capture, sdkCall } from "./constructor-bindings.adapter.ts";
+import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { fail } from "./lower-expression.adapter.ts";
 
 function forbidden(node: ts.Node): boolean {
@@ -61,8 +61,9 @@ function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, scope: Co
     if (
       ts.isPropertyAccessExpression(callee) &&
       (callee.name.text === "client" || callee.name.text === "from")
-    )
+    ) {
       inspect(callee.expression);
+    }
     for (const arg of node.arguments) {
       inspect(arg);
     }

@@ -1,5 +1,4 @@
-import { on, program, reduce, callerAction, spec, stop } from "@seatd/program";
-import { expr } from "@seatd/program/expr";
+import { on, program, reduce, programAction, spec, stop } from "@seatd/program";
 import { checked, receipt } from "./checks.ts";
 import { study } from "./sessions.ts";
 
@@ -14,19 +13,13 @@ const approvalAndReceipt = spec("approval-and-receipt", {
     awaiting_approval: {
       kind: "hot",
       on: {
-        "lock.done": {
-          to: "awaiting_receipt",
-          patch: { isApproved: expr.lit(true) },
-        },
+        "lock.done": () => ({to:"awaiting_receipt",state:{isApproved:true}}),
       },
     },
     awaiting_receipt: {
       kind: "hot",
       on: {
-        "receipt.checked": [
-          { to: "passed", guard: expr.eq(expr.event("ok"), expr.lit(true)) },
-          { to: "failed" },
-        ],
+        "receipt.checked": reading => reading.ok === true ? "passed" : "failed",
       },
     },
     passed: { kind: "cold" },
@@ -34,14 +27,14 @@ const approvalAndReceipt = spec("approval-and-receipt", {
   },
 });
 
-// These are caller-owned effects, not operations on a managed endpoint.
+// The same action names can be answered by the host or bound by its launch objective.
 const initial = { topic: "", draft: "", channel: "", hasFindings: false, approved: false };
-const draft = callerAction("draft",study.draft.input);
-const review = callerAction("astra.review",study["astra.review"].input);
-const approval = callerAction("approval",study.approval.input);
-const lock = callerAction("lock",study.lock.input);
-const measure = callerAction("measure",study.measure.input);
-const verify = callerAction("receipt",receipt.input);
+const draft = programAction("draft",study.draft.input);
+const review = programAction("astra.review",study["astra.review"].input);
+const approval = programAction("approval",study.approval.input);
+const lock = programAction("lock",study.lock.input);
+const measure = programAction("measure",study.measure.input);
+const verify = programAction("receipt",receipt.input);
 
 export default program({
   name: "research",

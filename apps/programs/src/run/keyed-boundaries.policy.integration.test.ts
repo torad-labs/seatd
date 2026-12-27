@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
-import { cap } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
 import {
-  type ClusterSpec,
-  type Exit,
+  type Controller,
   compileProgram,
   compileReactions,
+  type Exit,
   type ProgramPlan,
   type SpecMonitor,
 } from "@seatd/program/reactions";
@@ -13,15 +12,13 @@ import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admission, objective, rules, run } from "../composition/_inspection.ts";
+import { borrowed, loaded, sampled, verified } from "./_borrowed.ts";
 import { replayProgram } from "./_replay-program.ts";
 import { launch } from "./program.service.ts";
 import type { Admission, AwakeableRecord, Cut, Input } from "./reactions.types.ts";
 
 const timeoutMs = 10_000;
 const windowMs = 100;
-const loaded = "Loaded";
-const sampled = "Sampled";
-const verified = "Verified";
 const ready = "Ready";
 const saved = "Saved";
 
@@ -45,6 +42,10 @@ function respond(db: WorkflowStore, outcome: string): void {
 }
 
 function monitored(onExpire: Exit): ProgramPlan {
+  const expiryRules: Controller[] = [];
+  if (onExpire.kind === "emit") {
+    expiryRules.push(on({ id: "timeout", when: "expired" }, ({ stop }) => stop("failure")));
+  }
   const specs: SpecMonitor[] = [
     {
       name: "commit",
@@ -70,9 +71,7 @@ function monitored(onExpire: Exit): ProgramPlan {
         on({ id: "wait", when: ready }, ({ awakeable }) =>
           awakeable(saved, { deadlineMs: windowMs, onExpire }),
         ),
-        ...(onExpire.kind === "emit" ? [
-          on({ id: "timeout", when: "expired" }, ({ stop }) => stop("failure")),
-        ] : []),
+        ...expiryRules,
         on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
       ],
     }),
@@ -143,8 +142,8 @@ test("a hot wait closes on bounded failure after reopen", async () => {
 });
 
 for (const route of [
-  { intent: { kind: "stop", disposition: "exhausted" }, disposition: "exhausted" },
-  { intent: { kind: "emit", port: "expired" }, disposition: "failure" },
+  { intent: { kind: "stop", disposition: "exhausted" }, disposition: "exhausted", ports: [] },
+  { intent: { kind: "emit", port: "expired" }, disposition: "failure", ports: ["expired"] },
 ] as const) {
   test(`a hot wait expires through ${route.intent.kind} without certifying the missing report`, async () => {
     using root = replayDirectory();
@@ -158,9 +157,7 @@ for (const route of [
     expect(end.ruleFailure).toBeUndefined();
     expect(end.proofs).toBeUndefined();
     expect(end.awakeables?.[token]?.status).toBe("expired");
-    if (route.intent.kind === "emit") {
-      expect(end.microsteps?.at(-1)?.port).toBe("expired");
-    }
+    expect([end.microsteps?.at(-1)?.port]).toEqual(expect.arrayContaining([...route.ports]));
     expect(() => step(db, { kind: "awake", token, payload: {} }, deadline + 1)).toThrow();
     expect(await replayProgram(journal.history(run))).toEqual(end);
   });
@@ -181,7 +178,11 @@ test("expiry retry consumes its own request and cannot renew the action allowanc
   if (!request) {
     throw new Error("Missing retry");
   }
-  step(db, { kind: "receipt", receipt: { request, application: "retry", outcome: ready, fields: {} } }, deadline);
+  step(
+    db,
+    { kind: "receipt", receipt: { request, application: "retry", outcome: ready, fields: {} } },
+    deadline,
+  );
   const waiting = step(db, { kind: "reduce" }, deadline);
   const next = Object.values(waiting.awakeables ?? {}).find((wake) => wake.status === "pending");
   if (!next) {
@@ -239,65 +240,12 @@ for (const id of ["lint", "review"]) {
   });
 }
 
-function borrowed(): ProgramPlan {
-  const caps = [
-    cap.service("shared", {
-      mode: "shared-service",
-      revision: "stable",
-      capacity: 2,
-      queue: 1,
-      actions: ["load", "sample", "verify"],
-    }),
-  ];
-  const members = {
-    caps: ["shared"],
-    wires: [],
-    drainOrder: ["shared"],
-    budget: { maxActions: 1, timeoutMs },
-  };
-  const clusters: ClusterSpec[] = [
-    { ...members, name: "first", ruleIds: ["sample"] },
-    { ...members, name: "second", ruleIds: ["verify"] },
-  ];
-  return compileProgram(
-    program({
-      name: "study",
-      initial: {},
-      reducers: [],
-      caps,
-      clusters,
-      rules: [
-        on({ id: "root", when: "program.started" }, ({ request }) => request("shared.load", {})),
-        on({ id: "sample", when: loaded }, ({ request }) => request("shared.sample", {})),
-        on({ id: "verify", when: sampled }, ({ request }) => request("shared.verify", {})),
-        on({ id: "done", when: verified }, ({ stop }) => stop("success")),
-      ],
-    }),
-    {
-      caps,
-      clusters,
-      timeoutMs,
-      action: "shared.load",
-      contract: {
-        scope: "study",
-        limit: 3,
-        proof: verified,
-        effects: {
-          "shared.load": { input: {}, outcomes: { [loaded]: {} } },
-          "shared.sample": { input: {}, outcomes: { [sampled]: {} } },
-          "shared.verify": { input: {}, outcomes: { [verified]: {} } },
-        },
-      },
-    },
-  );
-}
-
 test("a root request uses one root action, leaving both shared borrowers their own allowance", async () => {
   using root = replayDirectory();
   const path = `${root.path}/study.sqlite`;
   {
     using db = new WorkflowStore(path);
-    reactions(db).admit(launch({ plan: borrowed(), run, input: "sample" }, "reader"), 0);
+    reactions(db).admit(launch({ plan: borrowed(timeoutMs), run, input: "sample" }, "reader"), 0);
     const first = step(db, { kind: "reduce" });
     expect(first.remaining).toBe(2);
     expect(first.clusterActions ?? {}).toEqual({});

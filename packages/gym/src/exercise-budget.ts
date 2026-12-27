@@ -1,4 +1,4 @@
-import type { Reducer } from "@seatd/program/program";
+import { MAX_REQUESTS, type Reducer } from "@seatd/program/program";
 import { type Handle, outcome, type Rule, requested } from "./binding.ts";
 import { type Flow, flow } from "./exercise-flow.ts";
 import type { GradingSuite } from "./grading.ts";
@@ -33,8 +33,6 @@ const milliseconds = new Map([
   ["h", HOUR],
 ]);
 const durationPattern = /^(?<amount>[1-9]\d*)(?<unit>ms|s|m|h)$/u;
-
-const MAX_REQUESTS = 64;
 
 function requestSites(rules: readonly (Rule | Reducer)[], names: Set<string>): Set<string> {
   const sites = new Set<string>();
@@ -99,14 +97,14 @@ function requestLimit(
   }
   if (!isInteractive) {
     const names = new Set(
-      bindings.flatMap(({ id, operations }) => Object.keys(operations).map((key) => `${id}.${key}`)),
+      bindings.flatMap((binding) => Object.keys(binding.operations).map((key) => `${binding.id}.${key}`)),
     );
     return Math.max(1, requestSites(rules, names).size) * turns + 2;
   }
   const operations = new Map(Object.entries(world.operations));
   const reset = operations.get("reset");
   const apply = operations.get("apply");
-  if (!reset || !apply) {
+  if (reset === undefined || apply === undefined) {
     throw new Error("Interactive world requires reset and apply");
   }
   const graph = flow([...bindings, labels.examiner], rules);
@@ -141,4 +139,4 @@ function budget(
 }
 
 export type { Budget, Common, Limits };
-export { budget, MAX_REQUESTS };
+export { budget };

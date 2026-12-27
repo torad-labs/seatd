@@ -1,5 +1,6 @@
-import type { ControllerIntent, Exit, Reducer } from "@seatd/program/program";
-import type { Handle, Rule } from "./binding.ts";
+import type { Binding, ControllerIntent, Exit, Port, Reducer, Shape, Source } from "@seatd/program/program";
+import { bindRule, type Handle, type Refusal, type Rule, type Scope } from "./binding.ts";
+import { project } from "./grading.ts";
 
 interface Edge {
   readonly event: string;
@@ -72,5 +73,79 @@ function reachable(graph: Flow, roots: readonly string[]): Set<string> {
   return events;
 }
 
+function participantLocals(
+  name: string,
+  participant: Source,
+  ports: { input: Port; result: Port; sealed: ReadonlySet<string>; refusals: ReadonlyMap<string, Refusal> },
+): Map<string, string> {
+  const { input, result, sealed, refusals } = ports;
+  const locals = new Map<string, string>([
+    [input.name, `${name}.${input.name}`],
+    [result.name, `${name}.${result.name}`],
+  ]);
+  for (const rule of participant.rules) {
+    for (const key of [...(rule.emits ?? []), ...(rule.wakes ?? [])]) {
+      locals.set(key, `${name}.${key}`);
+    }
+  }
+  const refusalEvents = new Set([...refusals.values()].map(({ event }) => event));
+  for (const event of refusalEvents) {
+    if (sealed.has(event) || locals.has(event) || locals.has(`refusal.${event}`)) {
+      throw new Error(`Invalid refusal event: ${event}`);
+    }
+    locals.set(event, `${name}.refusal.${event}`);
+  }
+  return locals;
+}
+
+function scopedRules(source: Source, scope: Scope): (Rule | Reducer)[] {
+  const rules = source.rules.map((rule: Rule) => {
+    const ports: Record<string, Shape> = { ...rule.ports };
+    for (const key of [...(rule.emits ?? []), ...(rule.wakes ?? [])]) {
+      const shape = source.emits?.[key] ?? source.awakeables?.[key];
+      if (shape) {
+        ports[key] = shape;
+      }
+    }
+    return bindRule({ ...rule, ports }, scope);
+  });
+  const reducers = source.reducers.map((reducer) => {
+    if (scope.sealed.has(reducer.when)) {
+      throw new Error(`Participant cannot reduce sealed port: ${reducer.when}`);
+    }
+    return { ...reducer, when: scope.locals.get(reducer.when) ?? reducer.when };
+  });
+  return [...rules, ...reducers];
+}
+
+function reachableParticipant(
+  bound: (Rule | Reducer)[],
+  scope: Scope,
+  caps: readonly Binding[],
+  roots: string[],
+): (Rule | Reducer)[] {
+  if (!scope.refusals || scope.refusals.size === 0) {
+    return bound;
+  }
+  // A live sibling can also produce the denied outcome. Forward that
+  // receipt to the same handler without aliasing an emit to a receipt.
+  const bridges = new Map<string, Rule>();
+  for (const { event, shape } of scope.refusals.values()) {
+    const local = scope.locals.get(event);
+    if (local !== undefined) {
+      bridges.set(event, {
+        id: `${local}.forward`,
+        when: event,
+        emits: [local],
+        ports: { [local]: shape },
+        intent: { kind: "emit", port: local, payload: project(shape) },
+      });
+    }
+  }
+  const candidates = [...bound, ...bridges.values()];
+  const live = reachable(flow(caps, candidates), roots);
+  return candidates.filter((rule) => live.has(rule.when));
+}
+
 export type { Flow };
-export { flow, reachable };
+export { flow, participantLocals, reachableParticipant, scopedRules };

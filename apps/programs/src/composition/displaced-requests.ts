@@ -6,7 +6,7 @@ import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { resolveCapabilityAction } from "../run/cluster-order.policy.ts";
 import { clusterChecker } from "../run/cluster-runtime.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
-import type { Entry } from "../run/reactions.policy.ts";
+import type { Entry, Receipt } from "../run/reactions.policy.ts";
 import type { Checker } from "../run/reactions.service.ts";
 import type { Request } from "../run/reactions.types.ts";
 import { checkerForSingle } from "./run-single.ts";
@@ -18,7 +18,11 @@ interface SettlementContext extends Pick<ClusterRuntimeContext, "root" | "rows" 
 
 // The new epoch owns control, but an earlier sent request still owns its receipt.
 // Recovery reads only the old dispatch. It never sends under the successor's key.
-async function reconcileDisplaced(ctx: SettlementContext, row: Lifetime, signal = ctx.host.signal): Promise<void> {
+async function reconcileDisplaced(
+  ctx: SettlementContext,
+  row: Lifetime,
+  signal = ctx.host.signal,
+): Promise<void> {
   const { run, live } = row;
   if (!live) {
     return;
@@ -33,7 +37,7 @@ async function reconcileDisplaced(ctx: SettlementContext, row: Lifetime, signal 
     settled = settled.then(() => {
       const sent = entries[dispatch - 1]?.cut;
       const request = sent?.request;
-      if (!sent || !request) {
+      if (!(sent && request)) {
         throw new Error("Missing original dispatch");
       }
       const originalDeadline = sent.runDeadline ?? sent.deadline;
@@ -114,6 +118,12 @@ async function displacedChecker(
   return checker;
 }
 
+function isIsolated(row: Lifetime, owner: Capability | undefined): boolean {
+  return (
+    row.plan.endpoint?.confinement?.provider === "isolate" ||
+    (owner !== undefined && row.capLives?.[owner.id]?.kind === "isolate")
+  );
+}
 async function reconcileRequest(
   ctx: SettlementContext,
   row: Lifetime,
@@ -124,7 +134,12 @@ async function reconcileRequest(
     isReplaced,
     originalDeadline,
     signal,
-  }: Displacement & { live: NonNullable<Lifetime["live"]>; request: Request; originalDeadline: number; signal: AbortSignal },
+  }: Displacement & {
+    live: NonNullable<Lifetime["live"]>;
+    request: Request;
+    originalDeadline: number;
+    signal: AbortSignal;
+  },
 ): Promise<void> {
   const { run, plan } = row;
   if (plan.objective.contract?.effects[request.action]?.caller === true) {
@@ -137,11 +152,12 @@ async function reconcileRequest(
     return;
   }
   const withdrawing = isWithdrawing(row, request, owner);
+  const isSuperseded = isReplaced && !withdrawing;
   const { cut } = ctx.journal.read(run);
   // A supersession isn't teardown. A protocol without a cancellation verb
   // retains its original finite allowance, never a fresh one on restart.
   let deadline = Date.now() + (plan.endpoint?.cleanupMs ?? cleanupBudgetFor(row));
-  if (isReplaced && !withdrawing && cut.phase !== "closed") {
+  if (isSuperseded && cut.phase !== "closed") {
     deadline = Math.min(originalDeadline, cut.runDeadline ?? cut.deadline);
   }
   const checker = await displacedChecker(ctx, row, live, { deadline, signal });
@@ -150,12 +166,11 @@ async function reconcileRequest(
     mode = "recorded";
   }
   let receipt = await checker.lookup(request, mode);
-  if (isReplaced && !withdrawing && !receipt) {
+  if (isSuperseded && !receipt) {
     signal.throwIfAborted();
     // Revocation kills and reaps the isolated child before the new drive
     // starts. No bound artifact means no outcome to invent or send again.
-    if (plan.endpoint?.confinement?.provider === "isolate" ||
-        (owner && row.capLives?.[owner.id]?.kind === "isolate")) {
+    if (isIsolated(row, owner)) {
       return;
     }
     await interruptInvocation(ctx.root, row, request, { deadline, signal });
@@ -164,7 +179,16 @@ async function reconcileRequest(
     receipt = await checker.lookup(request);
   }
   signal.throwIfAborted();
-  if (!receipt && withdrawing) {
+  recordDisplaced(ctx, { run, dispatch }, receipt, withdrawing);
+}
+
+function recordDisplaced(
+  ctx: SettlementContext,
+  { run, dispatch }: { run: string; dispatch: number },
+  receipt: Receipt | undefined,
+  isWithdrawingRequest: boolean,
+): void {
+  if (!receipt && isWithdrawingRequest) {
     return;
   }
   if (!receipt) {

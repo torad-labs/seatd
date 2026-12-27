@@ -48,7 +48,7 @@ test("a standalone SDK build pins the host route without changing the declared r
   expect(() => verifyReactions({ ...plan, version: 5 }, objective)).toThrow("rebuild");
 });
 
-test("buildProgram compiles unified v2 source with capabilities, cluster, and expr directly", async () => {
+test("buildProgram compiles source with capabilities, cluster, and expr directly", async () => {
   const entry = `
     import { on, program, reduce, spec } from "@seatd/program";
     import { cap } from "@seatd/program/capabilities";
@@ -174,7 +174,7 @@ const LIBRARY = {
     export { expr } from "@seatd/program/expr";`,
 } as const;
 
-test("a supplied library shares all embedded v2 APIs without a package installation", async () => {
+test("a supplied library shares the embedded program APIs without a package installation", async () => {
   const entry = `import { program } from "@seatd/program";
     import { program as programV2 } from "@seatd/program/program";
     import { fragment } from "@seatd/program/fragments";

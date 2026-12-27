@@ -67,6 +67,16 @@ interface Context {
   live?: ReadonlySet<string>;
 }
 
+function productionEffects(source: Source, production: readonly Handle[]): Record<string, Effect> {
+  const effects: Record<string, Effect> = { ...source.effects };
+  for (const binding of production) {
+    for (const [key, operation] of Object.entries(binding.operations)) {
+      effects[`${binding.id}.${key}`] = operation;
+    }
+  }
+  return effects;
+}
+
 // Resolve on the original proposal, before multiple actions collapse
 // onto one local binding. A refusal is an event, not an application.
 function participantRefusals(
@@ -79,12 +89,7 @@ function participantRefusals(
   if (!routes.some((route) => route.refusal !== undefined)) {
     return refusals;
   }
-  const effects: Record<string, Effect> = { ...source.effects };
-  for (const binding of production) {
-    for (const [key, operation] of Object.entries(binding.operations)) {
-      effects[`${binding.id}.${key}`] = operation;
-    }
-  }
+  const effects = productionEffects(source, production);
   const contract = {
     scope: source.name,
     proof,
@@ -103,7 +108,7 @@ function participantRefusals(
       const refusal = refusalFor(objective, action);
       if (refusal) {
         const shape = effects[action]?.outcomes[refusal.event];
-        if (!shape || source.requiredReceipts?.some((receipt) => receipt.action === action)) {
+        if (!shape || source.requiredReceipts?.some((receipt) => receipt.action === action) === true) {
           throw new Error(`A refused action cannot provide a required receipt: ${action}`);
         }
         refusals.set(action, { ...refusal, shape });
@@ -152,14 +157,7 @@ function clusterFor(cluster: ClusterSpec, ctx: Context, local: (port: string) =>
   };
 }
 
-function reboundEffects(source: Source, ctx: Context): Record<string, Effect> {
-  const active = new Map<string, Effect>();
-  for (const binding of ctx.caps) {
-    for (const [key, op] of Object.entries(binding.operations)) {
-      active.set(`${binding.id}.${key}`, { input: op.input, outcomes: op.outcomes, cap: binding.id });
-    }
-  }
-  const effects: Record<string, Effect> = {};
+function dormantActions(source: Source, ctx: Context): Set<string> {
   const dormant = new Set<string>();
   if (ctx.live) {
     for (const rule of source.rules) {
@@ -168,19 +166,28 @@ function reboundEffects(source: Source, ctx: Context): Record<string, Effect> {
       }
     }
   }
+  return dormant;
+}
+
+function reboundEffects(source: Source, ctx: Context): Record<string, Effect> {
+  const active = new Map<string, Effect>();
+  for (const binding of ctx.caps) {
+    for (const [key, op] of Object.entries(binding.operations)) {
+      active.set(`${binding.id}.${key}`, { input: op.input, outcomes: op.outcomes, cap: binding.id });
+    }
+  }
+  const effects: Record<string, Effect> = {};
+  const dormant = dormantActions(source, ctx);
   for (const [original, declared] of Object.entries(source.effects ?? {})) {
-    if (ctx.scope.refusals?.has(original)) {
-      continue;
+    if (ctx.scope.refusals?.has(original) !== true) {
+      const { action } = resolve(original, ctx.scope);
+      const target = active.get(action);
+      if (target && compatible(declared, target)) {
+        effects[action] = target;
+      } else if (target || !dormant.has(original)) {
+        throw new Error(`Participant effect does not match an active replacement: ${original}`);
+      }
     }
-    const { action } = resolve(original, ctx.scope);
-    const target = active.get(action);
-    if (!target && dormant.has(original)) {
-      continue;
-    }
-    if (!(target && compatible(declared, target))) {
-      throw new Error(`Participant effect does not match an active replacement: ${original}`);
-    }
-    effects[action] = target;
   }
   return effects;
 }

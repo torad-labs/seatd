@@ -131,7 +131,7 @@ and `terminal.css` imports `@xterm/xterm`'s stylesheet. Bun bundles them
 with the terminal page that `seatd-web` compiles in and serves. They are
 declared as `devDependencies` of `@seatd/web` because no
 server code imports them, but they **are** distributed, inside `seatd-web`.
-(`@xterm/xterm` is also used by `@seatd/feature-daemon` test helpers; that
+(`@xterm/xterm` is also used by `@seatd/daemon` test helpers; that
 use is not distributed.) Neither package has dependencies of its own.
 
 | Package | Version | License | Repository |

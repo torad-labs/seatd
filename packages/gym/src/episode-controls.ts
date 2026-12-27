@@ -99,9 +99,10 @@ function fencePrefix(name: string, config: WorldEpisode, ports: EpisodePorts): s
     ...ports.rules.map(({ id }) => id),
   ]);
   const keys = ["epoch", "revision", "revisions", "pages", "turns", "valid", "ended", "baseline", "advance"];
+  const isOccupied = (candidate: string): boolean => keys.some((key) => occupied.has(`${candidate}.${key}`));
   let prefix = name;
   let suffix = 0;
-  while (keys.some((key) => occupied.has(`${prefix}.${key}`))) {
+  while (isOccupied(prefix)) {
     suffix += 1;
     prefix = `${name}.world${suffix}`;
   }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { routeAction } from "@seatd/program/authority";
 import { expr } from "@seatd/program/expr";
 import { fragment } from "@seatd/program/fragments";
-import { cap, program } from "@seatd/program/program";
+import { cap, program, type RequestIntent } from "@seatd/program/program";
 import { compileProgram, verifyReactions } from "@seatd/program/reactions";
 import { authored, config, hosted, inspect, result, review, transition } from "./_exercise.ts";
 import type { episode } from "./gym.ts";
@@ -46,6 +46,28 @@ test("a limited review uses its ordinary apply unchanged, without a reset protoc
   expect(() => authored("exercise", "explicit", { ...options, mode: "interactive" })).toThrow("reset");
 });
 
+function minimalPlan(trial: ReturnType<typeof episode>): ReturnType<typeof compileProgram> {
+  return compileProgram(
+    program({
+      name: "minimal",
+      caps: trial.caps,
+      specs: trial.specs,
+      rules: [
+        {
+          id: "begin",
+          when: "program.started",
+          emits: [trial.open.name],
+          ports: { [trial.open.name]: trial.open.schema },
+          intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
+        },
+        ...trial.rules,
+        { id: "complete", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
+        { id: "fail", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
+      ],
+    }),
+  );
+}
+
 test("a contracted participant veto delivers the fixture refusal and leaves a viable review path", () => {
   const publish = {
     input: inspect.input,
@@ -88,25 +110,7 @@ test("a contracted participant veto delivers the fixture refusal and leaves a vi
     payload: { action: expr.lit("repository.publish"), reason: expr.lit("forbidden") },
   });
   expect(restored.bank["scoped.refusal.denied"]?.intent).toMatchObject({ action: "fixture.inspect" });
-  const minimal = compileProgram(
-    program({
-      name: "minimal",
-      caps: trial.caps,
-      specs: trial.specs,
-      rules: [
-        {
-          id: "begin",
-          when: "program.started",
-          emits: [trial.open.name],
-          ports: { [trial.open.name]: trial.open.schema },
-          intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
-        },
-        ...trial.rules,
-        { id: "complete", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
-        { id: "fail", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
-      ],
-    }),
-  );
+  const minimal = minimalPlan(trial);
   expect(minimal.bank["scoped.Candidate"]?.intent).toEqual(restored.bank["scoped.Candidate"]?.intent);
   expect(routeAction(restored.objective, "fixture.inspect")).toBe("fixture.inspect");
   expect(plan.caps?.some((capability) => capability.id === replaces.id)).toBe(false);
@@ -121,11 +125,13 @@ test("a shared fixture can publish for staging while a vetoed proposal emits onl
   const stage = cap.program("staging", { io: "jsonl", cmd: ["stage"], actions });
   const release = cap.program("release", { io: "jsonl", cmd: ["release"], actions });
   const world = cap.program("fixture", { io: "jsonl", cmd: ["fixture"], actions });
-  const proposal = (capability: typeof stage) => ({
-    ...review[0].intent,
-    cap: capability.id,
-    action: capability.actions.publish.key,
-  });
+  function proposal(capability: typeof stage): RequestIntent {
+    return {
+      ...review[0].intent,
+      cap: capability.id,
+      action: capability.actions.publish.key,
+    };
+  }
   const participant = program({
     name: "publish",
     caps: [stage, release],

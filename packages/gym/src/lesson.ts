@@ -3,13 +3,13 @@ import {
   type CheckObjective,
   type CleanupIntent,
   type Controller,
-  callerAction,
   type Effect,
   type Exit,
   type Fields,
   type MonitorStateSpec,
   on,
   program,
+  programAction,
   type Reducer,
   type Route,
   reduce,
@@ -27,7 +27,7 @@ const closedShape: Shape = { evidence: "string", observationVersion: "string", e
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
 function startWithCleanup(action: string, cleanup?: CleanupIntent): Controller {
-  const begin = callerAction(action, { subject: "string" }).from({ subject: "subject" });
+  const begin = programAction(action, { subject: "string" }).from({ subject: "subject" });
   return {
     id: "begin",
     when: "program.started",

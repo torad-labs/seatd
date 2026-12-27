@@ -134,7 +134,9 @@ async function projectOf(
   const input = { dir, files, sources };
   await loadSource(input, file);
   const scope = constructorScope(sources, (importer, specifier) => {
-    if (specifier.startsWith(".")) return localPath(input, importer, specifier);
+    if (specifier.startsWith(".")) {
+      return localPath(input, importer, specifier);
+    }
     return paths.get(specifier);
   });
   const project: Project = { dir, file, files, paths, helpers, library, locations, sources, scope };

@@ -1,13 +1,13 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { matchesReceipt } from "../run/proposal-issue.policy.ts";
-import type { Cut, Receipt } from "../run/reactions.policy.ts";
 import { programStatus } from "../run/program-status.policy.ts";
+import { matchesReceipt } from "../run/proposal-issue.policy.ts";
+import type { Cut, Receipt, Request } from "../run/reactions.policy.ts";
+import type { Input } from "../run/reactions.types.ts";
 import type { SettlementContext } from "./run-settlement.ts";
 
 function callerTurn(plan: ProgramPlan, cut: Cut): boolean {
-  return (cut.phase === "committed" || cut.phase === "sent") && cut.request !== undefined &&
-    plan.objective.contract?.effects[cut.request.action]?.caller === true;
+  return (cut.phase === "committed" || cut.phase === "sent") && isCallerAction(plan, cut.request);
 }
 
 // Wake and recovery may park a committed request. Only the foreground caller
@@ -22,7 +22,7 @@ function offerCaller(ctx: SettlementContext, row: Lifetime, result: unknown): un
     return result;
   }
   const { cut, revision } = ctx.journal.read(run);
-  if (!callerTurn(plan, cut) || !cut.request) {
+  if (!(callerTurn(plan, cut) && cut.request)) {
     return result;
   }
   if (cut.phase === "sent") {
@@ -33,7 +33,10 @@ function offerCaller(ctx: SettlementContext, row: Lifetime, result: unknown): un
     ctx.host.changed(run);
     return { cut: ctx.journal.read(run).cut };
   }
-  const claimed = ctx.journal.commit(run, revision, { input: { kind: "dispatch", binding: cut.request.binding }, at });
+  const claimed = ctx.journal.commit(run, revision, {
+    input: { kind: "dispatch", binding: cut.request.binding },
+    at,
+  });
   if (!claimed) {
     return { cut: ctx.journal.read(run).cut };
   }
@@ -41,21 +44,33 @@ function offerCaller(ctx: SettlementContext, row: Lifetime, result: unknown): un
   return { cut: claimed, dispatch: cut.request };
 }
 
+function isCallerAction(plan: ProgramPlan, request: Request | undefined | null): boolean {
+  return (
+    request !== undefined &&
+    request !== null &&
+    plan.objective.contract?.effects[request.action]?.caller === true
+  );
+}
+
 function acceptCaller(ctx: SettlementContext, row: Lifetime, receipt: Receipt): void {
   const { run, plan } = row;
-  const request = receipt.request;
-  if (!row.live || !request || plan.objective.contract?.effects[request.action]?.caller !== true) {
+  const { request } = receipt;
+  if (!(row.live && isCallerAction(plan, request))) {
     throw new Error("Only the bound endpoint can supply application evidence");
   }
   const { revision, cut } = ctx.journal.read(run);
-  const original = ctx.journal.history(run).entries.find((entry) =>
-    entry.input.kind === "dispatch" && entry.cut.request?.operation === request.operation);
-  if (!original || !matchesReceipt(original.cut.request, receipt)) {
+  const original = ctx.journal
+    .history(run)
+    .entries.find(
+      (entry) => entry.input.kind === "dispatch" && entry.cut.request?.operation === request.operation,
+    );
+  if (!(original && matchesReceipt(original.cut.request, receipt))) {
     throw new Error("Conflicting caller application evidence");
   }
-  const input = cut.phase === "sent" && cut.cause === original.seq
-    ? { kind: "receipt" as const, receipt }
-    : { kind: "lateReceipt" as const, dispatch: original.seq, receipt };
+  let input: Input = { kind: "lateReceipt", dispatch: original.seq, receipt };
+  if (cut.phase === "sent" && cut.cause === original.seq) {
+    input = { kind: "receipt", receipt };
+  }
   if (!ctx.journal.commit(run, revision, { input, at: Date.now() })) {
     throw new Error("Caller receipt lost its journal revision");
   }

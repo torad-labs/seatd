@@ -202,9 +202,7 @@ export default program({name:"review",caps:[Tool],emits:{Ready:{}},
     expect(plan.bank.Ready?.intent).toMatchObject({ action: "review", caller: true });
     expect(plan.bank["program.started"]?.intent).toMatchObject({ action: "tool.read" });
     expect(verifyReactions(plan, plan.objective)).toEqual(plan);
-    const collision = source
-      .replace('callerAction("review"', 'callerAction("read"')
-      .replace("effects:{review:", "effects:{read:");
+    const collision = source.replace('("review",', '("read",').replace("effects:{review:", "effects:{read:");
     await expect(build(collision)).rejects.toThrow("conflicts with a capability");
   },
   timeout,

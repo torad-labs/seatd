@@ -2,9 +2,12 @@ import ts from "typescript";
 import { fail, unwrap } from "./lower-expression.adapter.ts";
 
 function factoryName(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
-  if (ts.isFunctionDeclaration(fn)) return fn.name;
-  if (ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name))
+  if (ts.isFunctionDeclaration(fn)) {
+    return fn.name;
+  }
+  if (ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) {
     return fn.parent.name;
+  }
 }
 
 function literal(value: ts.Expression): boolean {
@@ -24,19 +27,24 @@ function literalArguments(
 ): boolean {
   const fn = parameter.parent;
   const name = factoryName(fn);
-  if (!name || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) return false;
-  const index = fn.parameters.indexOf(parameter);
-  let called = false;
-  for (const use of references(name)) {
-    const call = use.parent;
-    if (use === name || ts.isImportSpecifier(call) || ts.isExportSpecifier(call)) continue;
-    if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement))
-      return false;
-    const value = call.arguments[index] ?? parameter.initializer;
-    if (!value || !literal(value)) return false;
-    called = true;
+  if (!name || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) {
+    return false;
   }
-  return called;
+  const index = fn.parameters.indexOf(parameter);
+  const uses = references(name).filter(
+    (use) => use !== name && !ts.isImportSpecifier(use.parent) && !ts.isExportSpecifier(use.parent),
+  );
+  for (const use of uses) {
+    const call = use.parent;
+    if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) {
+      return false;
+    }
+    const value = call.arguments[index] ?? parameter.initializer;
+    if (!(value && literal(value))) {
+      return false;
+    }
+  }
+  return uses.length > 0;
 }
 
 function access(node: ts.Node): ts.Node {
@@ -59,7 +67,7 @@ function access(node: ts.Node): ts.Node {
 }
 
 function writes(node: ts.Node): boolean {
-  const parent = node.parent;
+  const { parent } = node;
   if (ts.isBinaryExpression(parent)) {
     return (
       parent.left === node &&
@@ -101,9 +109,15 @@ const writesFirst = new Set([
   "Reflect.deleteProperty",
 ]);
 function mutatingCall(call: ts.CallExpression, value: ts.Node): boolean {
-  if (call.arguments[0] === value) return writesFirst.has(call.expression.getText());
-  if (call.expression !== value) return false;
-  if (ts.isPropertyAccessExpression(value)) return mutators.has(value.name.text);
+  if (call.arguments[0] === value) {
+    return writesFirst.has(call.expression.getText());
+  }
+  if (call.expression !== value) {
+    return false;
+  }
+  if (ts.isPropertyAccessExpression(value)) {
+    return mutators.has(value.name.text);
+  }
   return (
     ts.isElementAccessExpression(value) &&
     ts.isStringLiteralLike(value.argumentExpression) &&
@@ -117,13 +131,16 @@ function immutable(name: ts.Identifier, references: (name: ts.Identifier) => rea
   for (const alias of aliases) {
     for (const use of references(alias)) {
       const value = access(use);
-      if (writes(value)) fail(use, "impure constructor capture: mutated value");
-      const parent = value.parent;
+      if (writes(value)) {
+        fail(use, "impure constructor capture: mutated value");
+      }
+      const { parent } = value;
       if (ts.isVariableDeclaration(parent) && parent.initializer === value && ts.isIdentifier(parent.name)) {
         aliases.add(parent.name);
       }
-      if (ts.isCallExpression(parent) && mutatingCall(parent, value))
+      if (ts.isCallExpression(parent) && mutatingCall(parent, value)) {
         fail(use, "impure constructor capture: mutated value");
+      }
     }
   }
 }

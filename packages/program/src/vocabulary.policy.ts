@@ -1,7 +1,7 @@
 import { worklist } from "./batch.policy.ts";
 import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./field-schema.policy.ts";
 import { maximum, name, record } from "./program-checks.policy.ts";
-import type { Contract, Shape } from "./program-data.types.ts";
+import { type Contract, MAX_REQUESTS, type Shape } from "./program-data.types.ts";
 import { sameShape } from "./schema-match.policy.ts";
 
 function registerPorts(
@@ -77,7 +77,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
     worklist(spec.members);
   }
   validateReceipts(spec);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_REQUESTS) {
     throw new Error("Expected finite request budget");
   }
   const registry = validateSchemaRegistry({ ...spec.schemas, ...extraSchemas });

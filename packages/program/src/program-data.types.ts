@@ -196,6 +196,9 @@ interface ProgramPlan extends ProgramData {
 
 type ReactionPlan = ProgramPlan;
 
+// Execution length is independent of declaration width and the default action allowance.
+const MAX_REQUESTS = 256;
+
 export type {
   BindingMode,
   Capability,
@@ -266,4 +269,5 @@ export type {
   Source,
   Subscription,
 };
-export { exits };
+
+export { exits, MAX_REQUESTS };

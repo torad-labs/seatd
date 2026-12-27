@@ -5,8 +5,8 @@ import type { Live } from "../run/endpoint.adapter.ts";
 import { nextEvidence } from "../run/evidence.policy.ts";
 import type { Cut } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
-import type { ContinueRun } from "./run-host.types.ts";
 import { callerTurn } from "./managed-caller.ts";
+import type { ContinueRun } from "./run-host.types.ts";
 import { clusterContext, currentRow, type SettlementContext, waitClusterFrontier } from "./run-settlement.ts";
 import { guardedJournal } from "./run-single.ts";
 

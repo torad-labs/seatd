@@ -37,23 +37,24 @@ test("constructor captures cannot change through properties, aliases or shadowin
   const box = "const box={win:true};";
   for (const write of [
     "box.win=Math.random()>0.5;",
-    'box["win"]=false;',
+    'box["win"] = false;',
     "const alias=box; alias.win=false;",
     "Object.assign(box,{win:false});",
-  ])
+  ]) {
     await expect(build(box + write + end)).rejects.toThrow("impure");
+  }
   await expect(
     build(
       `${box} let rule; for(const box of [{win:Date.now()}]){rule=${end.slice("export default ".length)}} export default rule;`,
     ),
   ).rejects.toThrow("impure");
   await expect(
-    build('import {box} from "./constants.ts";' + end, "export const box={win:true};box.win=false;"),
+    build(`import {box} from "./constants.ts";${end}`, "export const box={win:true};box.win=false;"),
   ).rejects.toThrow("impure");
   await expect(
-    build('import {box} from "./constants.ts";' + end, "export const box={win:Math.random()};"),
+    build(`import {box} from "./constants.ts";${end}`, "export const box={win:Math.random()};"),
   ).rejects.toThrow("impure");
-  expect(await build(box + "function other(box){box.win=false;}" + end)).toMatchObject({
+  expect(await build(`${box}function other(box){box.win=false;}${end}`)).toMatchObject({
     intent: { disposition: "success" },
   });
 });

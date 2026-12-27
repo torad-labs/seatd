@@ -96,7 +96,7 @@ Budget for the whole path: reset, planning and application for each turn,
 any terminal summary, then the independent grade. Two turns with one plan
 per turn and a final summary need seven requests. Expansion rejects an
 interactive path that exceeds the participant allowance or the program
-maximum of 64 requests; it never silently cuts off the grade.
+maximum of 256 requests; it never silently cuts off the grade.
 
 A contracted veto becomes a scoped refusal event at the original request.
 It cannot dispatch even if the host uses just the rules, bindings and

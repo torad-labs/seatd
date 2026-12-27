@@ -1,5 +1,5 @@
-import { expr } from "@seatd/program/expr";
 import { routeAction } from "@seatd/program/authority";
+import { expr } from "@seatd/program/expr";
 import {
   type Binding,
   type Choice,
@@ -13,6 +13,7 @@ import {
   type Port,
   port,
   type Reducer,
+  type RequestIntent,
   type Route,
   type Shape,
 } from "@seatd/program/program";
@@ -105,6 +106,17 @@ function cleanups(entries: readonly CleanupIntent[] | undefined, scope: Scope): 
   return { onExit: entries.map((entry) => ({ ...entry, ...resolve(entry.action, scope) })) };
 }
 
+function bindReply(exit: RequestIntent, scope: Scope): RequestIntent {
+  if (!exit.reply) {
+    return exit;
+  }
+  const wake = bindExit(exit.reply.wake, scope);
+  if (wake.kind !== "awakeable") {
+    throw new Error("Expected a reply wake");
+  }
+  return { ...exit, reply: { ...exit.reply, wake } };
+}
+
 function bindExit(exit: Exit, scope: Scope): Exit {
   if (exit.kind === "stop") {
     throw new Error("The exercise host, not its participant, owns settlement");
@@ -119,14 +131,7 @@ function bindExit(exit: Exit, scope: Scope): Exit {
       return { kind: "emit", port: scope.locals.get(refusal.event) ?? refusal.event, payload, ...cleanup };
     }
     const target = resolve(exit.action, scope);
-    let bound = exit;
-    if (exit.reply) {
-      const wake = bindExit(exit.reply.wake, scope);
-      if (wake.kind !== "awakeable") {
-        throw new Error("Expected a reply wake");
-      }
-      bound = { ...exit, reply: { ...exit.reply, wake } };
-    }
+    const bound = bindReply(exit, scope);
     if (target.action === scope.fence?.action) {
       const { epoch, observationVersion } = scope.fence;
       const reads = Object.fromEntries(
@@ -180,7 +185,7 @@ function bindRule(rule: Rule, scope: Scope): Rule {
   const local = (key: string): string => scope.locals.get(key) ?? key;
   const ports = Object.entries(rule.ports ?? {}).map(([key, shape]) => [local(key), shape]);
   const emits = new Set(rule.emits?.map(local));
-  if (scope.refusals?.size) {
+  if (scope.refusals && scope.refusals.size > 0) {
     const actions = new Set<string>();
     requested(rule.intent, actions);
     for (const action of actions) {
@@ -197,7 +202,7 @@ function bindRule(rule: Rule, scope: Scope): Rule {
     intent: bindIntent(rule.intent, scope),
     ...(rule.requests && {
       requests: rule.requests
-        .filter((action) => !scope.refusals?.has(action))
+        .filter((action) => scope.refusals?.has(action) !== true)
         .map((action) => resolve(action, scope).action),
     }),
     ...(emits.size > 0 && { emits: [...emits] }),

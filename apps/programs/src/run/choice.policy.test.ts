@@ -180,7 +180,10 @@ test("a forbidden settlement duty is rejected before the first dispatch; an allo
   if (!claimed.request) {
     throw new Error("Missing settlement request");
   }
-  trace.step({ kind: "receipt", receipt: { request: claimed.request, application: "publication", outcome: "check.passed" } });
+  trace.step({
+    kind: "receipt",
+    receipt: { request: claimed.request, application: "publication", outcome: "check.passed" },
+  });
   const end = trace.step({ kind: "reduce" });
   expect(end).toMatchObject({ phase: "closed", disposition: "success" });
   expect(end.proofs?.map((proof) => proof.receipt.request.action)).toEqual(["inspect", "publish"]);

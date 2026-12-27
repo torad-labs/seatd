@@ -5,6 +5,7 @@ import type { ControllerIntent, Exit, Expr, Shape, SpecMonitor } from "./program
 interface Path {
   readonly exit: Exit;
   readonly hasExpired?: boolean;
+  readonly hasCost?: boolean;
   readonly facts: ReadonlyMap<string, boolean>;
 }
 
@@ -84,6 +85,16 @@ function paths(
     const choices = [intent.yes, intent.no];
     return choices.flatMap((choice) => paths(choice, shape, facts));
   }
+  if (intent.kind === "request" && intent.reply) {
+    return [
+      { exit: intent, facts },
+      ...paths(intent.reply.wake.onExpire, shape, facts).map((path) => ({
+        ...path,
+        hasExpired: true,
+        hasCost: true,
+      })),
+    ];
+  }
   if (intent.kind === "awakeable") {
     return [
       { exit: intent, facts },
@@ -136,4 +147,33 @@ function unsafeSuccess(monitor: SpecMonitor, states: readonly Transition[]): str
   }
 }
 
-export { paths, possible, unsafeSuccess };
+function nextEventsFromExit(
+  exit: Exit,
+  outcomesByAction: ReadonlyMap<string, readonly string[]>,
+): readonly string[] {
+  switch (exit.kind) {
+    case "emit":
+      return [exit.port];
+    case "request": {
+      const outcomes = outcomesByAction.get(exit.action) ?? [];
+      if (!exit.reply) {
+        return outcomes;
+      }
+      const { accepted, wake } = exit.reply;
+      return [
+        ...outcomes.filter((event) => event !== accepted),
+        ...nextEventsFromExit(wake, outcomesByAction),
+      ];
+    }
+    case "awakeable":
+      return [exit.port];
+    case "attach":
+      return outcomesByAction.get(exit.port) ?? [exit.port];
+    case "stop":
+      return [];
+    default:
+      return [];
+  }
+}
+
+export { nextEventsFromExit, paths, possible, unsafeSuccess };

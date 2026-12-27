@@ -14,8 +14,12 @@ import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } fr
 
 function collectCaller(exit: Exit, callers: Set<string>): void {
   if (exit.kind === "request") {
-    if (exit.caller === true) callers.add(exit.action);
-    if (exit.reply) collectCaller(exit.reply.wake, callers);
+    if (exit.caller === true) {
+      callers.add(exit.action);
+    }
+    if (exit.reply) {
+      collectCaller(exit.reply.wake, callers);
+    }
   } else if (exit.kind === "awakeable") {
     collectCaller(exit.onExpire, callers);
   }
@@ -40,10 +44,21 @@ function operationalEffects(source: Source): Contract["effects"] {
       }
     }
   }
+  return filterEffects(source, { callers, cleanups, actions });
+}
+
+function filterEffects(
+  source: Source,
+  { callers, cleanups, actions }: { callers: Set<string>; cleanups: Set<string>; actions: Set<string> },
+): Contract["effects"] {
   const effects: Record<string, Contract["effects"][string]> = {};
   for (const [name, effect] of Object.entries(source.effects ?? {})) {
     if (!cleanups.has(name) || actions.has(name)) {
-      effects[name] = callers.has(name) ? { ...effect, caller: true } : effect;
+      if (callers.has(name)) {
+        effects[name] = { ...effect, caller: true };
+      } else {
+        effects[name] = effect;
+      }
     }
   }
   return effects;

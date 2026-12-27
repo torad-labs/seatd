@@ -6,6 +6,40 @@ interface ConstructorScope {
   references(name: ts.Identifier): readonly ts.Identifier[];
 }
 
+function createChecker(
+  sources: ReadonlyMap<string, string>,
+  files: ReadonlyMap<string, ts.SourceFile>,
+  resolve: (file: string, specifier: string) => string | undefined,
+): ts.TypeChecker {
+  return ts
+    .createProgram(
+      [...files.keys()],
+      { noLib: true, noEmit: true, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext },
+      {
+        getSourceFile: (file: string) => files.get(file),
+        getDefaultLibFileName: () => "",
+        writeFile: () => {
+          throw new Error("Unexpected constructor emit");
+        },
+        getCurrentDirectory: () => "/",
+        getCanonicalFileName: (file: string) => file,
+        useCaseSensitiveFileNames: () => true,
+        getNewLine: () => "\n",
+        fileExists: (file: string) => files.has(file),
+        readFile: (file: string) => sources.get(file),
+        resolveModuleNameLiterals: (names: readonly ts.StringLiteralLike[], file: string) =>
+          names.map(({ text }) => {
+            const target = resolve(file, text);
+            if (target === undefined || target === "" || !files.has(target)) {
+              return { resolvedModule: undefined };
+            }
+            return { resolvedModule: { resolvedFileName: target, extension: ts.Extension.Ts } };
+          }),
+      },
+    )
+    .getTypeChecker();
+}
+
 // Bind only the source already loaded by the authoring project. No filesystem
 // lookup, declaration libraries, diagnostics, emission or execution.
 function constructorScope(
@@ -16,39 +50,18 @@ function constructorScope(
   for (const [file, text] of sources) {
     files.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS));
   }
-  const program = ts.createProgram(
-    [...files.keys()],
-    { noLib: true, noEmit: true, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext },
-    {
-      getSourceFile: (file) => files.get(file),
-      getDefaultLibFileName: () => "",
-      writeFile: () => {
-        throw new Error("Unexpected constructor emit");
-      },
-      getCurrentDirectory: () => "/",
-      getCanonicalFileName: (file) => file,
-      useCaseSensitiveFileNames: () => true,
-      getNewLine: () => "\n",
-      fileExists: (file) => files.has(file),
-      readFile: (file) => sources.get(file),
-      resolveModuleNameLiterals: (names, file) =>
-        names.map(({ text }) => {
-          const target = resolve(file, text);
-          const resolvedModule =
-            target && files.has(target)
-              ? { resolvedFileName: target, extension: ts.Extension.Ts }
-              : undefined;
-          return { resolvedModule };
-        }),
-    },
-  );
+  const checker = createChecker(sources, files, resolve);
 
   function declaration(name: ts.Identifier): ts.Declaration | undefined {
-    const checker = program.getTypeChecker();
-    const symbol = ts.isShorthandPropertyAssignment(name.parent)
-      ? checker.getShorthandAssignmentValueSymbol(name.parent)
-      : checker.getSymbolAtLocation(name);
-    if (!symbol) return;
+    let symbol: ts.Symbol | undefined;
+    if (ts.isShorthandPropertyAssignment(name.parent)) {
+      symbol = checker.getShorthandAssignmentValueSymbol(name.parent);
+    } else {
+      symbol = checker.getSymbolAtLocation(name);
+    }
+    if (!symbol) {
+      return;
+    }
     const original = symbol.declarations?.[0];
     if (
       original &&
@@ -73,18 +86,25 @@ function constructorScope(
     }
     ts.forEachChild(node, index);
   }
-  let indexed = false;
+  let isIndexed = false;
   function references(name: ts.Identifier): readonly ts.Identifier[] {
-    if (!indexed) {
-      for (const file of files.values()) index(file);
-      indexed = true;
+    if (!isIndexed) {
+      for (const file of files.values()) {
+        index(file);
+      }
+      isIndexed = true;
     }
     const target = declaration(name);
-    return target ? (uses.get(target) ?? []) : [];
+    if (!target) {
+      return [];
+    }
+    return uses.get(target) ?? [];
   }
   function source(file: string): ts.SourceFile {
     const ast = files.get(file);
-    if (!ast) throw new Error("Missing author source: " + file);
+    if (!ast) {
+      throw new Error(`Missing author source: ${file}`);
+    }
     return ast;
   }
   return { source, declaration, references };

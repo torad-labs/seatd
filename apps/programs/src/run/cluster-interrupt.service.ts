@@ -1,3 +1,4 @@
+import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import { capLaunchKey, resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { inspectEndpoint } from "./endpoint.adapter.ts";
 import { verifyAssignment } from "./endpoint-assignment.adapter.ts";
@@ -56,27 +57,42 @@ async function interruptInvocation(
     return;
   }
   const launch = await inspectEndpoint(root, spec, live, limit);
-  if (!isStdio) {
-    const first = await catalog(spec.endpoint, launch);
-    if (!isAgentTurnCatalog(first.frame) || !Object.hasOwn(first.frame.actions, "cancelTurn")) {
-      return;
-    }
-    // A submitted prompt may still be queued. A cancellation before
-    // turn.started would be rejected as stale, leaving the old turn running.
-    const record = new Recording(launch, first, { ...request, binding: live.binding });
-    const running = await changed(launch.directory, limit, async () => {
-      await record.read(limit);
-      if (record.closed || record.evidence.result) {
-        return false;
-      }
-      if (record.evidence.turnFacts.some(({ kind }) => kind === "turn.started")) {
-        return true;
-      }
-    });
-    if (!running) {
-      return;
-    }
+  if (!(isStdio || (await canCancelTurn(invocation, launch, request, limit)))) {
+    return;
   }
+  await sendInterruption(root, launch, limit, { request, isStdio });
+}
+
+async function canCancelTurn(
+  { spec, live }: Invocation,
+  launch: ManagedLaunch,
+  request: Request,
+  limit: Limit,
+): Promise<boolean> {
+  const first = await catalog(spec.endpoint, launch);
+  if (!(isAgentTurnCatalog(first.frame) && Object.hasOwn(first.frame.actions, "cancelTurn"))) {
+    return false;
+  }
+  // A submitted prompt may still be queued. A cancellation before
+  // turn.started would be rejected as stale, leaving the old turn running.
+  const record = new Recording(launch, first, { ...request, binding: live.binding });
+  return changed(launch.directory, limit, async () => {
+    await record.read(limit);
+    if (record.closed || record.evidence.result) {
+      return false;
+    }
+    if (record.evidence.turnFacts.some(({ kind }) => kind === "turn.started")) {
+      return true;
+    }
+  });
+}
+
+async function sendInterruption(
+  root: string,
+  launch: ManagedLaunch,
+  limit: Limit,
+  { request, isStdio }: { request: Request; isStdio: boolean },
+): Promise<void> {
   const { launchKey, episode, assignment, seat, source, child, generation } = launch;
   if (
     episode === undefined ||
@@ -91,7 +107,12 @@ async function interruptInvocation(
   }
   await verifyAssignment(root, launch, assignment, limit);
   const target = payloadOf(request).id;
-  const kind = isStdio ? "program.cancel" : "cancelTurn";
+  let kind = "cancelTurn";
+  let payload: { target: string } | { turnActionId: string } = { turnActionId: target };
+  if (isStdio) {
+    kind = "program.cancel";
+    payload = { target };
+  }
   const id = digest([kind, target]);
   const { receipt } = await command(
     root,
@@ -109,7 +130,7 @@ async function interruptInvocation(
         class: "ordinary",
         kind,
         id,
-        payload: isStdio ? { target } : { turnActionId: target },
+        payload,
       },
     },
     limit,

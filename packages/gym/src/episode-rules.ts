@@ -240,17 +240,17 @@ function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): vo
   for (const fenceReducer of fences) {
     const index = reducers.findIndex(({ when }) => when === fenceReducer.when);
     const participant = reducers[index];
-    if (!participant) {
+    if (participant) {
+      // Both computations see the same pre-event state; a second reducer
+      // would violate the program's single writer per event.
+      reducers[index] = {
+        ...participant,
+        patch: { ...participant.patch, ...fenceReducer.patch },
+        compute: { ...participant.compute, ...fenceReducer.compute },
+      };
+    } else {
       reducers.push(fenceReducer);
-      continue;
     }
-    // Both computations see the same pre-event state; a second reducer
-    // would violate the program's single writer per event.
-    reducers[index] = {
-      ...participant,
-      patch: { ...participant.patch, ...fenceReducer.patch },
-      compute: { ...participant.compute, ...fenceReducer.compute },
-    };
   }
 }
 

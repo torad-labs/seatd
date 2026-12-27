@@ -224,15 +224,28 @@ interface Entry {
   readonly cut: Cut;
 }
 
+interface CommitOptions {
+  serviceLaunch?: Binding | undefined;
+  input: Input;
+  at: number;
+}
+interface Journal {
+  admission(run: string): Admission;
+  read(run: string): { revision: number; cut: Cut };
+  commit(run: string, revision: number, options: CommitOptions): Cut | undefined;
+}
+
 export type {
   Admission,
   ArchivedReply,
   AwakeableRecord,
   Binding,
+  CommitOptions,
   Cut,
   Entry,
   FinalizerRecord,
   Input,
+  Journal,
   KeyedScopeState,
   Menu,
   MicrostepRecord,

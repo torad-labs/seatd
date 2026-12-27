@@ -1,4 +1,4 @@
-import { paths, possible, unsafeSuccess } from "./monitor-path.policy.ts";
+import { nextEventsFromExit, paths, possible, unsafeSuccess } from "./monitor-path.policy.ts";
 import type { Controller, Exit, Shape, SpecMonitor } from "./program.types.ts";
 import { isSuccessfulStop } from "./proof-events.policy.ts";
 
@@ -14,35 +14,6 @@ function compareText(left: string, right: string): Order {
   return 0;
 }
 
-function nextEventsFromExit(
-  exit: Exit,
-  outcomesByAction: ReadonlyMap<string, readonly string[]>,
-): readonly string[] {
-  switch (exit.kind) {
-    case "emit":
-      return [exit.port];
-    case "request": {
-      const outcomes = outcomesByAction.get(exit.action) ?? [];
-      if (!exit.reply) {
-        return outcomes;
-      }
-      const { accepted, wake } = exit.reply;
-      return [
-        ...outcomes.filter((event) => event !== accepted),
-        ...nextEventsFromExit(wake, outcomesByAction),
-      ];
-    }
-    case "awakeable":
-      return [exit.port, ...nextEventsFromExit(exit.onExpire, outcomesByAction)];
-    case "attach":
-      return outcomesByAction.get(exit.port) ?? [exit.port];
-    case "stop":
-      return [];
-    default:
-      return [];
-  }
-}
-
 interface Graph {
   readonly roots: readonly string[];
   readonly events: ReadonlyMap<string, Shape>;
@@ -51,6 +22,7 @@ interface Graph {
 }
 interface Position {
   readonly event: string;
+  readonly isExpiry: boolean;
   readonly states: readonly { state: string; isOpaque: boolean }[];
   readonly path: readonly string[];
   readonly history: ReadonlyMap<string, readonly string[]>;
@@ -64,7 +36,12 @@ interface Reachability {
   readonly hotSteps: Map<string, readonly string[]>;
 }
 const maxPositions = 16_384;
-type Step = Position & { successors: readonly string[]; hasCost: boolean };
+type Step = Position & {
+  successors: readonly string[];
+  hasCost: boolean;
+  isExpiryRoute: boolean;
+  isExpiredFailure: boolean;
+};
 
 function link(graph: Reachability, from: string, to: string): void {
   const prior = graph.predecessors.get(to) ?? new Set<string>();
@@ -78,10 +55,10 @@ function recordTransition(
   node: Step,
   { state, target }: { state: string; target: string },
 ): readonly string[] {
-  const reached = JSON.stringify([node.event, state, target]);
-  const origin = JSON.stringify([node.event, state]);
+  const reached = JSON.stringify([node.event, state, target, node.isExpiry]);
+  const origin = JSON.stringify([node.event, state, node.isExpiry]);
   link(graph, origin, reached);
-  if (monitor.states[target]?.kind === "cold") {
+  if (node.isExpiredFailure || monitor.states[target]?.kind === "cold") {
     graph.cold.add(reached);
   }
   let path = node.history.get(state) ?? [state];
@@ -92,7 +69,7 @@ function recordTransition(
     graph.entries.set(reached, path);
   }
   const isHot = monitor.states[target]?.kind === "hot";
-  if (node.successors.length === 0 && isHot) {
+  if (node.successors.length === 0 && isHot && !node.isExpiredFailure) {
     graph.hotTerminals.push(node.path.join(" → "));
   }
   const isUnpaid = !node.hasCost && monitor.states[state]?.kind === "hot";
@@ -111,7 +88,7 @@ function recordSuccessors(
   }: { origin: string; target: string; reached: string; isHot: boolean; isUnpaid: boolean },
 ): void {
   for (const event of node.successors) {
-    const next = JSON.stringify([event, target]);
+    const next = JSON.stringify([event, target, node.isExpiryRoute]);
     link(graph, reached, next);
     if (isHot) {
       graph.hotSteps.set(next, [...node.path, event]);
@@ -195,6 +172,13 @@ function spendsAllowance(exit: Exit): boolean {
   return exit.kind === "request" || exit.kind === "attach";
 }
 
+function expiryRoute(node: Position, exit: Exit, hasExpired: boolean | undefined): boolean {
+  return (
+    hasExpired === true ||
+    (node.isExpiry && exit.kind !== "awakeable" && !(exit.kind === "request" && exit.reply))
+  );
+}
+
 function expand(
   monitor: SpecMonitor,
   graph: Graph,
@@ -206,20 +190,25 @@ function expand(
   if (!rule) {
     return;
   }
-  // A bounded failure expiry ends the wait without claiming a cold success.
-  // The awakeable's producer and every ordinary outcome are still checked.
-  const branches = paths(rule.intent, graph.events.get(node.event) ?? {}).filter(
-    ({ exit, hasExpired }) =>
-      !(hasExpired === true && exit.kind === "stop" && exit.disposition === "failure"),
-  );
-  for (const { exit, facts } of branches) {
+  // Expiry is a distinct path, never an extra unpaid edge of the normal wake.
+  // Only a non-success termination on that path can discharge a hot wait.
+  const branches = paths(rule.intent, graph.events.get(node.event) ?? {});
+  for (const { exit, facts, hasExpired, hasCost } of branches) {
+    const isExpiryRoute = expiryRoute(node, exit, hasExpired);
+    const isExpiredFailure = isExpiryRoute && exit.kind === "stop" && !isSuccessfulStop(exit);
     const events = [...nextEventsFromExit(exit, graph.outcomesByAction)];
     if (node.event === "program.started" && exit.kind !== "stop") {
       events.push(...graph.roots.slice(1));
     }
     const after = follow(
       monitor,
-      { ...node, successors: events, hasCost: spendsAllowance(exit) },
+      {
+        ...node,
+        successors: events,
+        hasCost: hasCost === true || spendsAllowance(exit),
+        isExpiryRoute,
+        isExpiredFailure,
+      },
       facts,
       reach,
     );
@@ -230,7 +219,7 @@ function expand(
       }
     }
     for (const event of events) {
-      queue.push({ ...after, event, path: [...node.path, event] });
+      queue.push({ ...after, event, isExpiry: isExpiryRoute, path: [...node.path, event] });
     }
   }
   return failure;
@@ -251,6 +240,7 @@ function checkMonitor(monitor: SpecMonitor, graph: Graph): void {
   const queue: Position[] = [
     {
       event: "program.started",
+      isExpiry: false,
       states: [{ state: initial, isOpaque: false }],
       path: ["program.started"],
       history,
@@ -259,7 +249,7 @@ function checkMonitor(monitor: SpecMonitor, graph: Graph): void {
   const seen = new Set<string>();
   let failure: string | undefined;
   for (const node of queue) {
-    const key = JSON.stringify([node.event, node.states]);
+    const key = JSON.stringify([node.event, node.states, node.isExpiry]);
     if (!seen.has(key)) {
       seen.add(key);
       if (seen.size > maxPositions) {

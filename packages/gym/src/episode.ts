@@ -52,19 +52,23 @@ function controlsFor(
   return { reducers, controls };
 }
 
+function participantEpisode(name: string, config: ParticipantEpisode): Exercise & Budget {
+  const { operations } = config.world;
+  // Ordinary wrapped tasks can have an action named apply. A world
+  // exposing both halves of the interaction protocol owns a reset fence.
+  if (Object.hasOwn(operations, "reset") && Object.hasOwn(operations, "apply")) {
+    return { ...budget(config.limits), ...exercise(name, { ...config, mode: "interactive" }) };
+  }
+  return { ...budget(config.limits), ...exercise(name, config) };
+}
+
 function episode(name: string, config: EpisodeConfig): Exercise & Budget {
   const isNative = config.mode === "native";
   if ("participant" in config) {
     if (config.rules !== undefined || isNative) {
       throw new Error("An episode has one participant and cannot supply a second controller or native mode");
     }
-    const { operations } = config.world;
-    // Ordinary wrapped tasks can have an action named apply. A world
-    // exposing both halves of the interaction protocol owns a reset fence.
-    if (Object.hasOwn(operations, "reset") && Object.hasOwn(operations, "apply")) {
-      return { ...budget(config.limits), ...exercise(name, { ...config, mode: "interactive" }) };
-    }
-    return { ...budget(config.limits), ...exercise(name, config) };
+    return participantEpisode(name, config);
   }
   const { world, rules = [], mode = "interactive" } = config;
   const { start, input, result } = selectMode(config);

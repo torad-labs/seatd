@@ -11,83 +11,135 @@ function sdkName(node: ts.Expression, scope: ConstructorScope): string | undefin
     path.unshift(root.name.text);
     root = root.expression;
   }
-  if (!ts.isIdentifier(root)) return;
+  if (!ts.isIdentifier(root)) {
+    return;
+  }
   const entry = scope.declaration(root);
-  if (!entry || !(ts.isImportSpecifier(entry) || ts.isNamespaceImport(entry))) return;
+  if (!(entry && (ts.isImportSpecifier(entry) || ts.isNamespaceImport(entry)))) {
+    return;
+  }
   const statement = ts.findAncestor(entry, ts.isImportDeclaration);
-  if (!statement || !ts.isStringLiteral(statement.moduleSpecifier)) return;
-  if (ts.isImportSpecifier(entry)) path.unshift((entry.propertyName ?? entry.name).text);
-  const module = statement.moduleSpecifier.text;
+  if (!(statement && ts.isStringLiteral(statement.moduleSpecifier))) {
+    return;
+  }
+  if (ts.isImportSpecifier(entry)) {
+    path.unshift((entry.propertyName ?? entry.name).text);
+  }
+  return sdkMember(statement.moduleSpecifier.text, path);
+}
+
+function sdkMember(specifier: string, path: readonly string[]): string | undefined {
   const [base, method] = path;
   if (
-    module === "@seatd/program/expr" &&
+    specifier === "@seatd/program/expr" &&
     base === "expr" &&
     path.length === 2 &&
     method &&
     Object.hasOwn(expr, method)
-  )
+  ) {
     return base;
-  if (!["@seatd/program", "@seatd/program/program", "@seatd/program/capabilities"].includes(module)) return;
-  if (path.length === 1 && (base === "port" || base === "callerAction")) return base;
+  }
+  if (!["@seatd/program", "@seatd/program/program", "@seatd/program/capabilities"].includes(specifier)) {
+    return;
+  }
+  if (path.length === 1 && (base === "port" || base === "callerAction")) {
+    return base;
+  }
   if (
     base === "cap" &&
     path.length === 2 &&
     method &&
     ["service", "program", "stream", "endpoint"].includes(method)
-  )
+  ) {
     return method;
+  }
 }
 
-function sdkCall(node: ts.Expression, scope: ConstructorScope, captured: boolean): boolean {
+function sdkCall(node: ts.Expression, scope: ConstructorScope, isCaptured: boolean): boolean {
   const sdk = sdkName(node, scope);
-  if (sdk === "expr") return true;
-  if (sdk !== undefined) return captured;
-  if (!ts.isPropertyAccessExpression(node) || !(node.name.text === "client" || node.name.text === "from"))
+  if (sdk === "expr") {
+    return true;
+  }
+  if (sdk !== undefined) {
+    return isCaptured;
+  }
+  if (!(ts.isPropertyAccessExpression(node) && (node.name.text === "client" || node.name.text === "from"))) {
     return false;
+  }
   const service = node.expression;
-  if (!ts.isIdentifier(service)) return false;
+  if (!ts.isIdentifier(service)) {
+    return false;
+  }
   const declaration = scope.declaration(service);
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+  if (!(declaration && ts.isVariableDeclaration(declaration) && declaration.initializer)) {
+    return false;
+  }
   const value = unwrap(declaration.initializer);
-  if (!ts.isCallExpression(value)) return false;
-  const expected = node.name.text === "from" ? "callerAction" : "service";
-  return sdkName(value.expression, scope) === expected;
+  if (!ts.isCallExpression(value)) {
+    return false;
+  }
+  const builder = sdkName(value.expression, scope);
+  if (node.name.text === "from") {
+    return builder === "callerAction";
+  }
+  return builder === "service";
 }
 
 function initializer(declaration: ts.VariableDeclaration, node: ts.Identifier): ts.Expression {
   const list = declaration.parent;
   if (
-    !ts.isVariableDeclarationList(list) ||
-    !ts.isIdentifier(declaration.name) ||
+    !(ts.isVariableDeclarationList(list) && ts.isIdentifier(declaration.name)) ||
     list.getFirstToken()?.kind !== ts.SyntaxKind.ConstKeyword
-  )
+  ) {
     return fail(node);
+  }
   if (ts.isForOfStatement(list.parent)) {
-    if (list.parent.awaitModifier) return fail(node);
+    if (list.parent.awaitModifier) {
+      return fail(node);
+    }
     return list.parent.expression;
   }
   return declaration.initializer ?? fail(node);
 }
 
-function capture(node: ts.Identifier, scope: ConstructorScope): ts.Expression | undefined {
+function namespaceValue(node: ts.Identifier, scope: ConstructorScope): ts.Expression | undefined {
   const { parent } = node;
-  if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node)
-    return;
   if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
     const imported = scope.declaration(node);
     if (imported && ts.isNamespaceImport(imported) && ts.isIdentifier(parent.name)) {
       const target = scope.declaration(parent.name);
-      if (!target || !ts.isVariableDeclaration(target)) return fail(node);
+      if (!(target && ts.isVariableDeclaration(target))) {
+        return fail(node);
+      }
       immutable(parent.name, scope.references);
       return initializer(target, node);
     }
   }
+}
+
+function capture(node: ts.Identifier, scope: ConstructorScope): ts.Expression | undefined {
+  const { parent } = node;
+  if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node) {
+    return;
+  }
+  const member = namespaceValue(node, scope);
+  if (member) {
+    return member;
+  }
   const declaration = scope.declaration(node);
-  if (!declaration && node.text === "undefined") return;
-  if (!declaration) return fail(node);
+  if (!declaration && node.text === "undefined") {
+    return;
+  }
+  if (!declaration) {
+    return fail(node);
+  }
   immutable(node, scope.references);
-  if (ts.isParameter(declaration) && literalArguments(declaration, scope.references)) return;
-  if (ts.isVariableDeclaration(declaration)) return initializer(declaration, node);
+  if (ts.isParameter(declaration) && literalArguments(declaration, scope.references)) {
+    return;
+  }
+  if (ts.isVariableDeclaration(declaration)) {
+    return initializer(declaration, node);
+  }
   return fail(node);
 }
 

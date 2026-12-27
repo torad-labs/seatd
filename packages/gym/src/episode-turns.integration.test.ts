@@ -53,15 +53,17 @@ test("one request remains for grading after the terminal summary", () => {
   ] as const;
   let state = trial.initial;
   const sent: string[] = [];
+  const emitted: unknown[] = [];
   for (const [event, fields] of responses) {
-    const next = transition(trial, state, event, fields);
-    state = next.state;
-    if (next.intent.kind === "request") {
-      sent.push(next.intent.action);
+    const { state: updated, intent } = transition(trial, state, event, fields);
+    state = updated;
+    if (intent.kind === "request") {
+      sent.push(intent.action);
     } else {
-      expect(next.intent).toMatchObject({ kind: "emit", port: "play.Finding" });
+      emitted.push(intent);
     }
   }
+  expect(emitted).toMatchObject([{ kind: "emit", port: "play.Finding" }]);
   expect(sent).toEqual(expected);
   expect(restored.objective.contract?.limit).toBeGreaterThanOrEqual(sent.length);
   const { specs } = trial;
@@ -75,7 +77,7 @@ test("one request remains for grading after the terminal summary", () => {
 });
 
 test("participant reductions on both world outcomes share the pre-cut snapshot without owning the fence", () => {
-  const trial = turnsTrial({ mode: "interactive", withState: true });
+  const trial = turnsTrial({ mode: "interactive", hasState: true });
   const plan = compileProgram(hosted(trial));
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
   expect(trial.initial).toMatchObject({ "play.epoch": "participant", "play.turns": 10, "play.valid": false });
@@ -94,6 +96,21 @@ test("the declared participant ceiling must fit a complete run and the host grad
   const participantRequests = 6;
   expect(turnsTrial({ mode: "interactive", limit: participantRequests }).limit).toBe(participantRequests + 1);
   expect(() => turnsTrial({ mode: "interactive", limit: participantRequests - 1 })).toThrow("limit");
-  expect(() => turnsTrial({ mode: "interactive", turns: 31 })).toThrow("64");
-  expect(turnsTrial({ mode: "interactive", turns: 30 }).limit).toBe(63);
+  const resetSummaryAndGrade = 3;
+  const longTrial = 31;
+  for (const turns of [longTrial, longTrial - 1]) {
+    expect(turnsTrial({ mode: "interactive", turns }).limit).toBe(turns * 2 + resetSummaryAndGrade);
+  }
+});
+
+test("two auxiliary requests per turn leave room for the independent grade", () => {
+  const turns = 24;
+  const perTurn = 3;
+  const requests = 2 + turns * perTurn;
+  const options = { turns, hasTwoServices: true };
+  const plan = compileProgram(hosted(turnsTrial({ ...options, limit: requests - 1 })));
+  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective).objective.contract?.limit).toBe(
+    requests,
+  );
+  expect(() => turnsTrial({ ...options, limit: requests - 2 })).toThrow("limit");
 });

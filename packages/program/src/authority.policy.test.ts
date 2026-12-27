@@ -160,6 +160,17 @@ test("reject cycles, proof swaps, unmatched contracts and undeclared destination
   expect(() => compileProgram(source, duty)).toThrow("proof");
 });
 
+test("a mandatory settlement operation must remain available under the caller policy", () => {
+  const required = { ...objective, duties: [{ id: "deliver", action: "archive", after: [] }] };
+  const plan = compile("program", source, required);
+  expect(verifyReactions(plan, required)).toEqual(plan);
+  const forbidden = { ...required, routes: [{ action: "archive", forbid: true as const }] };
+  expect(() => compile("program", source, forbidden)).toThrow("archive: forbidden settlement duty");
+  expect(() => verifyReactions({ ...plan, objective: forbidden }, forbidden)).toThrow(
+    "forbidden settlement duty",
+  );
+});
+
 test("a caller cannot omit or retarget a declared redirect, even when both destinations are compatible", () => {
   const [redirect] = routed.routes;
   const declared = { ...source, routes: [redirect] };

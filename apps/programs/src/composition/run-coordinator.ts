@@ -16,10 +16,10 @@ import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
+import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
 import { admit } from "./run-admission.ts";
 import type { ContinueRun, Controller, Host } from "./run-host.types.ts";
-import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import { captureObservation, resumeInput } from "./run-input.ts";
 import {
   currentRow,
@@ -229,8 +229,9 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     acceptCaller(ctx, row, command.receipt);
   }
   const submitted = row;
-  return resumeInput(ctx, submitted, command, (updated) => resume(ctx, updated))
-    .then((result) => offerCaller(ctx, submitted, result));
+  return resumeInput(ctx, submitted, command, (updated) => resume(ctx, updated)).then((result) =>
+    offerCaller(ctx, submitted, result),
+  );
 }
 
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {

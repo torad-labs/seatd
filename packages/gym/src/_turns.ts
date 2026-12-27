@@ -1,6 +1,7 @@
 import { expr } from "@seatd/program/expr";
 import { cap, type Reducer } from "@seatd/program/program";
 import { authored, input, labels, request, result } from "./_exercise.ts";
+import type { Rule } from "./binding.ts";
 import type { episode } from "./gym.ts";
 
 const observation = { epoch: "string", observationVersion: "string" } as const;
@@ -14,14 +15,19 @@ const assistant = cap.program("support", {
   io: "jsonl",
   cmd: ["support"],
   actions: {
+    refine: { input: {}, outcomes: { refined: {} } },
     plan: { input: {}, outcomes: { planned: {} } },
     summarize: { input: {}, outcomes: { summary: result.schema } },
   },
 });
 const reset = request("start", input.name, "live.reset");
 const plan = request("plan", "ready", "support.plan");
-const rules = [
-  { ...reset, intent: { ...reset.intent, payload: { subject: expr.event("subject") } } },
+const start: Rule = {
+  ...reset,
+  intent: { ...reset.intent, payload: { subject: expr.event("subject") } },
+};
+const rules: Rule[] = [
+  start,
   plan,
   request("perform", "planned", "live.apply"),
   {
@@ -58,26 +64,51 @@ const playerReducers: Reducer[] = [
 interface Options {
   kind?: "exercise" | "episode";
   mode?: "interactive";
-  withState?: boolean;
+  hasState?: boolean;
   limit?: number;
   turns?: number;
+  hasTwoServices?: boolean;
 }
 
 function turnsTrial(options: Options = {}): ReturnType<typeof episode> {
-  const { mode, limit, withState, turns = 2 } = options;
+  const { mode, limit, hasState = false, turns = 2 } = options;
   const reducers: Reducer[] = [];
+  let workRules = rules;
+  if (options.hasTwoServices === true) {
+    workRules = [
+      start,
+      plan,
+      request("refine", "planned", "support.refine"),
+      request("perform", "refined", "live.apply"),
+      {
+        ...request("repeat", "step", "support.plan"),
+        emits: [result.name],
+        ports: { [result.name]: result.schema },
+        intent: {
+          kind: "match",
+          branches: [
+            {
+              guard: expr.event("terminal"),
+              intent: { kind: "emit", port: result.name, payload: { answer: expr.lit(true) } },
+            },
+            { intent: plan.intent },
+          ],
+        },
+      },
+    ];
+  }
   const participant = {
     name: "player",
-    rules,
+    rules: workRules,
     initial: { epoch: "participant", turns: 10, valid: false },
     reducers,
     ...(limit !== undefined && { limit }),
   };
-  if (withState) {
+  if (hasState === true) {
     reducers.push(...playerReducers);
   }
-  let work: typeof participant | typeof rules = rules;
-  if (withState || limit !== undefined) {
+  let work: typeof participant | typeof workRules = workRules;
+  if (hasState === true || limit !== undefined) {
     work = participant;
   }
   return authored(options.kind ?? "episode", "play", {
