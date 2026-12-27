@@ -2232,14 +2232,13 @@ processes run the installed file as it was before it was replaced on disk (`/pro
 counts apart those that run an install at another path or whose file cannot be read, such as another user's.
 [`seatd doctor`](#doctor) shows these lines.
 
-A run can also be started by something other than a person, for as long as its switch in the check's data is not
-`false`:
+Live checks use real agent turns. Both automatic triggers are off by default. A manual
+`seatd-pipe --check` works with either setting. To opt in, enable the relevant switch in the
+[agent check profile](harness-profiles.md).
 
-- `--trigger install` (`onInstall`): for an installer of your own to run after it puts a build in place; it runs only
-  when this build was never checked with the agent installed now. Nothing in seatd runs it: a run plays whole turns on
-  your agent account, so neither `seatd upgrade` nor the install steps start one. Run `seatd-pipe --check` yourself
-  after an install to have the first record.
-- `--trigger agentChange` (`onAgentChange`), which starts by itself: a translator starting for a session starts it,
+- `--trigger install` requires `onInstall: true`. An installer can request it for a build that has
+  yet to be checked with the installed agent. Neither `seatd upgrade` nor the shipped installer starts it.
+- `--trigger agentChange` requires `onAgentChange: true`. A translator starting for a session launches it,
   detached, when the agent's file changed since its latest check and no run was started for that file yet. A root
   with no record is left to the person or their installer, so a session never starts the first check. Its output is
   appended to

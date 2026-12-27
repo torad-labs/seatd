@@ -28,7 +28,7 @@ function checkWith(check: unknown): AgentCheck {
   return read;
 }
 
-const CHECK = checkWith({});
+const CHECK = checkWith({ onAgentChange: true, onInstall: true });
 const RECORD: CheckRecord = {
   harness: "antigravity",
   agent: { name: "agy", version: "1.5.32", file: AGY },
@@ -61,7 +61,7 @@ test("install checks an enabled, previously unchecked build and agent pair", () 
   });
 });
 
-test("a session starts one check after a previously checked agent changes", () => {
+test("an opted-in session starts one check after a previously checked agent changes", () => {
   expect(dueAt("agentChange", { ...checked, records: [] })).toEqual({
     isDue: false,
     why: "it was never checked here, which is the install's or the person's to start",
@@ -82,7 +82,25 @@ test("a session starts one check after a previously checked agent changes", () =
   });
 });
 
-test("a person's explicit command runs even with both automatic triggers off", () => {
-  const check = checkWith({ onInstall: false, onAgentChange: false });
-  expect(dueAt("command", { ...checked, check })).toEqual({ isDue: true, why: "" });
+test("built-in and omitted settings keep live checks manual across changes to the build and agent", () => {
+  const definition = Object.fromEntries(
+    Object.entries(builtIn.antigravity).filter(
+      ([field]) => field !== "onInstall" && field !== "onAgentChange",
+    ),
+  );
+  const read = readAgentChecks({ builtIn: { antigravity: definition }, profiles: [] });
+  expect(read.problems).toEqual([]);
+  const check: AgentCheck | undefined = read.checks.antigravity;
+  if (check === undefined) {
+    throw new Error("the check did not read");
+  }
+  for (const profile of [checkWith({}), check]) {
+    const updated = { ...checked, check: profile, build: NEW_BUILD, agentFile: NEW_AGY };
+    expect(dueAt("install", updated)).toEqual({ isDue: false, why: "onInstall is off in its profile" });
+    expect(dueAt("agentChange", updated)).toEqual({
+      isDue: false,
+      why: "onAgentChange is off in its profile",
+    });
+    expect(dueAt("command", updated)).toEqual({ isDue: true, why: "" });
+  }
 });

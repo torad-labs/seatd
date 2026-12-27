@@ -28,17 +28,17 @@ test("profile overrides merge into shipped agent checks and keep the other field
   expect(initial.problems).toEqual([]);
   const shipped = readCheck(initial.checks.antigravity);
   expect(shipped.agent).toBe("agy");
-  expect(shipped.isOnInstall).toBe(true);
-  expect(shipped.isOnAgentChange).toBe(true);
+  expect(shipped.isOnInstall).toBe(false);
+  expect(shipped.isOnAgentChange).toBe(false);
   expect(shipped.launch[0]).toBe("--agy");
   const { checks, problems } = readAgentChecks({
     builtIn,
-    profiles: overriding({ onAgentChange: false, bounds: { givenMs: 1500 } }),
+    profiles: overriding({ onAgentChange: true, bounds: { givenMs: 1500 } }),
   });
 
   expect(problems).toEqual([]);
-  expect(readCheck(checks.antigravity).isOnAgentChange).toBe(false);
-  expect(readCheck(checks.antigravity).isOnInstall).toBe(true);
+  expect(readCheck(checks.antigravity).isOnAgentChange).toBe(true);
+  expect(readCheck(checks.antigravity).isOnInstall).toBe(false);
   expect(readCheck(checks.antigravity).bounds).toEqual({
     turnEndMs: 10_000,
     givenMs: 1500,

@@ -299,9 +299,10 @@ profile's `pipeHarnessMap` stays as shipped. This whole file changes one bound:
 ]
 ```
 
-`{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both starts that are
-not a person's own (a session's after the agent changed, and an installer's), and `"check": null`
-removes the check. An entry with no `provider` and no `executable` is refused by the daemon, which
+Live checks use real agent quota. By default only an explicit `seatd-pipe --check` runs one.
+Use `{"check":{"onAgentChange":true}}` in the same place to opt into a check on a session start
+after an agent change. Set `onInstall` to `true` independently for installers that request that trigger.
+Setting either switch to `false` disables that trigger. Setting `"check": null` removes the check. An entry with no `provider` and no `executable` is refused by the daemon, which
 then refuses the whole file and does not start; the pipe reads no check override from such a file,
 and `seatd doctor` shows a `check-data` line saying why. So is an entry that patches a profile
 without the harness, such as `"provider": "codex"`, unless it gives the map whole (its `file`, and
