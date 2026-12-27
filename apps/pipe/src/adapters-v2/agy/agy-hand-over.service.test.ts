@@ -52,13 +52,19 @@ test("settings never start a second writer and take effect after the original ow
   first.isSlowToEnd = true;
   const settings = { model: CARBON, effort: "high", folders: ["/work"] };
   agy.pipe.configure(settings);
+  const published: number[] = [];
+  agy.pipe.turn.atIdle((): void => {
+    published.push(agy.programs.length);
+  });
   agy.give("status");
   expect(held.reply?.decision).toBe("continue");
   expect((await agy.hook("PreInvocation")).reply).toEqual({ injectSteps: [{ userMessage: "status" }] });
   await agy.say(over(COMMAND_STEP));
   await agy.hook("Stop", { isIdle: true });
-  await agy.say(DONE);
   agy.give("next");
+  expect(published).toEqual([]);
+  await agy.say(DONE);
+  expect(published).toEqual([1]);
   await settled();
   expect(first.isInterrupted).toBe(true);
   expect(agy.programs).toHaveLength(1);

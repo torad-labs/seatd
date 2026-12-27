@@ -125,13 +125,30 @@ test("a folder that is not there is not added, and the answer says which it look
 
 test("a session moved to another folder goes on there, its transcript and what Desktop is told with it", async () => {
   await inSession(async (world) => {
-    const moved = await world.ask("move", moveOf(OTHER));
-    expect(moved?.response).toMatchObject({ status: "ok", cwd: OTHER, changed: true });
-    expect(settingsAsked(world)).toEqual([{ cwd: OTHER, folders: [], serversOff: [] }]);
+    const pending: (() => void)[] = [];
+    world.agy.connection.atIdle = (apply: () => void): void => {
+      pending.push(apply);
+    };
+    const added = world.ask("add-running", addOf("/data/notes"));
+    await waitUntil(() => pending.length === 1);
+    const moved = world.ask("move-running", moveOf(OTHER));
+    await waitUntil(() => pending.length === 2);
+    await world.message("steer");
+    expect(settingsAsked(world)).toEqual([]);
+    expect(world.movedTo).toEqual([]);
+    for (const apply of pending) {
+      apply();
+    }
+    expect(await added).toMatchObject({ subtype: "success" });
+    expect((await moved)?.response).toMatchObject({ status: "ok", cwd: OTHER, changed: true });
+    expect(settingsAsked(world)).toEqual([
+      { cwd: LAUNCHED_IN, folders: ["/data/notes"], serversOff: [] },
+      { cwd: OTHER, folders: ["/data/notes"], serversOff: [] },
+    ]);
     // Asked again, it is there already, and nothing is moved or started again.
     const again = await world.ask("again", moveOf(OTHER));
     expect(again?.response).toMatchObject({ status: "ok", cwd: OTHER, changed: false });
-    expect(settingsAsked(world)).toHaveLength(1);
+    expect(settingsAsked(world)).toHaveLength(2);
     expect(world.movedTo).toEqual([OTHER]);
     await world.message("u-1");
     // A transcript line says the folder it was written in.
