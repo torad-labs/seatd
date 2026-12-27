@@ -106,9 +106,19 @@ class ReactionStore {
     return { revision: row.revision, cut: JSON.parse(row.snapshot) };
   }
 
-  // An event is unique within its key, not across all events in that scope.
-  // Superseded arrivals still take the archive path; they cannot open a turn.
+  // An explicit source identity survives key replacement, archiving and restart.
+  // Unidentified historical inputs keep their original name-based contract.
   private repeatedTurn(run: string, cut: Cut, input: Extract<Entry["input"], { kind: "keyed" }>): boolean {
+    if (input.eventId !== undefined) {
+      const prior = this.db
+        .query<{ entry: string }, [string, string, string, string]>(
+          `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
+           AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
+           AND json_extract(entry,'$.input.eventId')=? ORDER BY seq LIMIT 1`,
+        )
+        .get(run, input.scope, input.key, input.eventId);
+      return duplicateTurn(cut, input, prior ? JSON.parse(prior.entry) : undefined);
+    }
     if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
       return duplicateTurn(cut, input);
     }
@@ -116,7 +126,7 @@ class ReactionStore {
       .query<{ entry: string }, [string, string, string, string]>(
         `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
          AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
-         AND json_extract(entry,'$.input.event')=? ORDER BY seq LIMIT 1`,
+         AND json_extract(entry,'$.input.event')=? AND json_extract(entry,'$.input.eventId') IS NULL ORDER BY seq LIMIT 1`,
       )
       .get(run, input.scope, input.key, input.event);
     if (!prior) {

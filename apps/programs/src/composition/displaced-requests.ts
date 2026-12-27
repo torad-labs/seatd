@@ -1,6 +1,7 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
+import { resolveCapabilityAction } from "../run/cluster-order.policy.ts";
 import { clusterChecker } from "../run/cluster-runtime.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
 import type { Entry } from "../run/reactions.policy.ts";
@@ -81,11 +82,11 @@ async function reconcileRequest(
   // A ticket is a revocable request, not an owned provider. Read the
   // existing evidence without waiting for a result whose delivery is held
   // open by this very connection. Retirement closes only this client.
+  const owner = resolveCapabilityAction(plan.caps ?? [], request.action)?.capability;
+  const client = owner?.kind === "service" && row.capLives?.[owner.id];
   const withdrawing =
-    row.ticket !== undefined &&
-    request.ticket?.id === row.ticket.id &&
-    plan.endpoint !== undefined &&
-    ctx.journal.read(run).cut.invalidated !== undefined;
+    (client && client.kind === "service" && (request.ticket === undefined || request.ticket.id === client.ticketId)) ||
+    (row.ticket !== undefined && request.ticket?.id === row.ticket.id && plan.endpoint !== undefined);
   let mode: "recorded" | undefined;
   if (withdrawing) {
     mode = "recorded";
@@ -109,4 +110,4 @@ async function reconcileRequest(
   }
 }
 
-export { reconcileDisplaced };
+export { pendingDispatches, reconcileDisplaced };

@@ -12,6 +12,7 @@ import type { Cut, Input } from "./reactions.types.ts";
 const retryOutcome = "Retry";
 const measuredOutcome = "Measured";
 const publishedOutcome = "Published";
+const reconciled = "Reconciled";
 const deniedOutcome = "Denied";
 const run = "sample";
 const started = 100;
@@ -189,8 +190,9 @@ test("contracted refusal follows its declared branch without dispatch or applica
       reducers: [],
       rules: [
         on({ id: "begin", when: "program.started" }, ({ request }) => request("publish", {})),
-        on({ id: "finished", when: publishedOutcome }, ({ stop }) => stop("success")),
-        on({ id: "refused", when: deniedOutcome }, ({ stop }) => stop("failure")),
+        on({ id: "finished", when: publishedOutcome }, ({ stop }) => stop("failure")),
+        on({ id: "refused", when: deniedOutcome }, ({ request }) => request("reconcile", {})),
+        on({ id: "confirmed", when: reconciled }, ({ stop }) => stop("success")),
       ],
     }),
     {
@@ -200,8 +202,9 @@ test("contracted refusal follows its declared branch without dispatch or applica
       contract: {
         scope: "trial",
         limit: maxActions,
-        proof: "Published",
+        proof: reconciled,
         effects: {
+          reconcile: { input: {}, outcomes: { [reconciled]: {} } },
           publish: {
             input: {},
             outcomes: { [publishedOutcome]: {}, [deniedOutcome]: { reason: "string", action: "string" } },
@@ -222,9 +225,77 @@ test("contracted refusal follows its declared branch without dispatch or applica
   });
   expect(refused.request).toBeUndefined();
   expect(refused.receipt).toBeUndefined();
-  expect(step(store, { kind: "reduce" }).disposition).toBe("failure");
+  expect(step(store, { kind: "reduce" }).request?.action).toBe("reconcile");
+  const { request } = step(store, { kind: "dispatch", binding: journal.admission(run).binding });
+  if (!request) {
+    throw new Error("Missing independent reconciliation request");
+  }
+  step(store, { kind: "receipt", receipt: { request, application: "verified", outcome: reconciled, fields: {} } });
+  expect(step(store, { kind: "reduce" }).disposition).toBe("success");
   expect(await replayProgram(journal.history(run))).toMatchObject({
-    disposition: "failure",
+    disposition: "success",
     forbidden: "publish",
+  });
+});
+
+test("shared siblings debit only the issuing rule; the reserved duty survives both exhausted allowances", async () => {
+  const caps = [cap.service("meter", {
+    mode: "shared-service", actions: ["sample", "release"], capacity: 1, queue: 1, revision: "r1",
+  })];
+  const members = { caps: ["meter"], wires: [], drainOrder: ["meter"] };
+  const clusters: ClusterSpec[] = [
+    { ...members, name: "left", ruleIds: ["begin"], budget: { maxActions: 1, timeoutMs: innerMs } },
+    { ...members, name: "right", ruleIds: ["again"], budget: { maxActions: 1, timeoutMs: outerMs } },
+  ];
+  const plan = compileProgram(program({
+    name: "siblings", initial: {}, reducers: [], clusters, caps,
+    rules: [
+      on({ id: "begin", when: "program.started" }, ({ request }) => request("meter.sample", {})),
+      on({ id: "again", when: retryOutcome }, ({ request }) => request("meter.sample", {})),
+      on({ id: "done", when: measuredOutcome }, ({ stop }) => stop("success")),
+    ],
+  }), {
+    action: "meter.sample", caps, clusters, timeoutMs,
+    duties: [{ id: "cleanup", action: "meter.release", after: [] }],
+    contract: { scope: "trial", limit: 2, proof: measuredOutcome,
+      effects: { "meter.sample": { input: {}, outcomes: { [retryOutcome]: {}, [measuredOutcome]: {} } } } },
+  });
+  const admission = launch({ plan, input: "sample", run }, "reader");
+  using dir = replayDirectory();
+  const path = `${dir.path}/siblings.sqlite`;
+  const dispatch = { kind: "dispatch", binding: admission.binding } as const;
+  {
+    using db = new WorkflowStore(path);
+    reactions(db).admit(admission, started);
+    expect(step(db, { kind: "reduce" }).clusterActions).toEqual({ left: 1 });
+    const { request } = step(db, dispatch);
+    if (!request) {
+      throw new Error("Missing first sample");
+    }
+    step(db, { kind: "receipt", receipt: { request, application: "left", outcome: retryOutcome, fields: {} } });
+  }
+  using db = new WorkflowStore(path);
+  const rightAt = started + innerMs;
+  const right = step(db, { kind: "reduce" }, rightAt);
+  expect(right.deadline).toBe(started + outerMs);
+  expect(right.clusterActions).toEqual({ left: 1, right: 1 });
+  const sample = step(db, dispatch, rightAt).request;
+  if (!sample) {
+    throw new Error("Missing second sample");
+  }
+  step(db, { kind: "receipt", receipt: { request: sample, application: "right", outcome: measuredOutcome, fields: {} } }, rightAt);
+  const dutyAt = started + outerMs;
+  const duty = step(db, { kind: "reduce" }, dutyAt);
+  expect(duty.request?.action).toBe("meter.release");
+  expect(duty.deadline).toBe(started + timeoutMs);
+  expect(duty.clusterActions).toEqual(right.clusterActions);
+  const release = step(db, dispatch, dutyAt).request;
+  if (!release) {
+    throw new Error("Missing reserved release");
+  }
+  step(db, { kind: "receipt", receipt: { request: release, application: "release", outcome: "check.passed" } }, dutyAt);
+  expect(step(db, { kind: "reduce" }, dutyAt).disposition).toBe("success");
+  expect(await replayProgram(reactions(db).history(run))).toMatchObject({
+    disposition: "success", clusterActions: { left: 1, right: 1 },
   });
 });
