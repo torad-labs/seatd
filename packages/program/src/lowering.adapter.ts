@@ -233,7 +233,7 @@ function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, st
   }
 }
 /** Replace executable arrows with data before bundling the local declaration. */
-function lowerSource(
+function planSource(
   file: string,
   options: {
     scope: ConstructorScope;
@@ -242,7 +242,7 @@ function lowerSource(
     locations?: Map<string, string>;
     helpers: Readonly<Record<string, string>>;
   },
-): string {
+): (guard: string) => string {
   const { helpers } = options;
   const source = options.scope.source(file);
   const { text } = source;
@@ -268,11 +268,23 @@ function lowerSource(
     ts.forEachChild(node, visit);
   }
   visit(source);
-  let result = text;
-  for (const edit of ctx.edits.toSorted((left, right) => right.start - left.start)) {
-    result = `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`;
-  }
-  return result;
+  // An importer can capture an initializer in a module visited earlier.
+  // Finish discovery in every module before inserting any protection.
+  return (guard: string): string => {
+    for (const value of options.scope.captures) {
+      if (value.getSourceFile() !== source) continue;
+      const start = value.getStart();
+      ctx.edits.push(
+        { start, end: start, value: guard + "(" },
+        { start: value.end, end: value.end, value: ")" },
+      );
+    }
+    let result = text;
+    for (const edit of ctx.edits.toSorted((left, right) => right.start - left.start)) {
+      result = `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`;
+    }
+    return result;
+  };
 }
 
-export { lowerSource };
+export { planSource };
