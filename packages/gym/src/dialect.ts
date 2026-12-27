@@ -1,4 +1,4 @@
-import { on, program, reduce, spec } from "@seatd/workflow/program";
+import { on, program, reduce, spec } from "@seatd/program/program";
 import type {
   CaptureClass,
   CaptureSpec,
@@ -20,6 +20,9 @@ function prepare(name: string, config: PrepareConfig): PreparePlan {
   }
   if (!isPositive(config.timeoutMs)) {
     throw new Error("Prepare requires positive timeoutMs");
+  }
+  if (config.generator !== undefined) {
+    return generated(name, config, config.generator);
   }
   const source = program({
     name,
@@ -50,16 +53,71 @@ function prepare(name: string, config: PrepareConfig): PreparePlan {
   };
 }
 
+function generated(name: string, config: PrepareConfig, generator: string): PreparePlan {
+  if (!isPresent(generator)) {
+    throw new Error("Missing preparation generator");
+  }
+  const source = program({
+    name,
+    initial: { source: config.source, split: config.split, seed: config.seed, generator, digest: "", manifest: "" },
+    reducers: [
+      reduce({ id: "pinInput", when: "sealed" }, { digest: "digest" }),
+      reduce({ id: "pinAudit", when: "audited" }, { manifest: "manifest" }),
+    ],
+    rules: [
+      on({ id: "resolve", when: "program.started" }, ({ request }) =>
+        request("generate", { source: "source", split: "split", seed: "seed", generator: "generator" }),
+      ),
+      on({ id: "audit", when: "sealed" }, ({ request }) =>
+        request("audit", { digest: "digest", split: "split" }),
+      ),
+      on({ id: "publish", when: "audited" }, ({ request }) =>
+        request("publish", { digest: "digest", manifest: "manifest" }),
+      ),
+      on({ id: "complete", when: "published" }, ({ stop }) => stop("success")),
+      ...["invalid", "rejected", "unpublished"].map((when) =>
+        on({ id: `fail.${when}`, when }, ({ stop }) => stop("failure")),
+      ),
+    ],
+  });
+  const contract = spec({
+    scope: name,
+    limit: 3,
+    proof: "published",
+    effects: {
+      generate: {
+        input: { source: "string", split: "string", seed: "string", generator: "string" },
+        outcomes: { sealed: { digest: "string" }, invalid: {} },
+      },
+      audit: { input: { digest: "string", split: "string" }, outcomes: { audited: { manifest: "string" }, rejected: {} } },
+      publish: { input: { digest: "string", manifest: "string" }, outcomes: { published: {}, unpublished: {} } },
+    },
+  });
+  return {
+    source,
+    objective: { action: "generate", timeoutMs: config.timeoutMs, endpoint: config.endpoint, contract },
+  };
+}
+
 /** Declare an ordered multi-slot trial worklist executed by the batch scheduler. */
 function trials(name: string, config: TrialsConfig): TrialsPlan {
-  const bounds = [config.concurrency, config.maxSteps, config.timeoutMs, config.trials.length];
+  const repeats = config.repeats ?? 1;
+  const bounds = [config.concurrency, config.maxSteps, config.timeoutMs, config.trials.length, repeats];
   if (!(isPresent(name) && bounds.every(isPositive))) {
     throw new Error("Trials require non-empty name, trials and positive bounds");
   }
-  const slots = slotsFor(name, config.trials, config.maxSteps);
-  const maxActions = slots.length * (config.maxSteps + 1);
+  const replacements = config.replacements ?? 0;
+  if (!Number.isSafeInteger(replacements) || replacements < 0) {
+    throw new Error("Expected a nonnegative replacement allowance");
+  }
+  const maxActions = config.trials.length * repeats * (config.maxSteps + 1);
+  if (!Number.isSafeInteger(maxActions)) {
+    throw new Error("Trial action budget overflow");
+  }
+  const slots = slotsFor(name, config.trials, config.maxSteps, repeats);
   return {
     name,
+    replacements,
     batch: { version: 1, capacity: config.concurrency, slots, maxActions },
     maxSteps: config.maxSteps,
     timeoutMs: config.timeoutMs,
@@ -70,6 +128,13 @@ function trials(name: string, config: TrialsConfig): TrialsPlan {
 function labels(rules: readonly LabelRule[]): readonly LabelRule[] {
   const seen = new Set<string>();
   return rules.map((rule) => {
+    if ("on" in rule) {
+      if (!(isPresent(rule.on) && isPresent(rule.label)) || seen.has(rule.label)) {
+        throw new Error("Invalid or duplicate signal profile");
+      }
+      seen.add(rule.label);
+      return rule;
+    }
     if (!(isPresent(rule.id) && isPresent(rule.action) && isPresent(rule.field) && isPresent(rule.units))) {
       throw new Error(`Invalid label rule: ${rule.id}`);
     }

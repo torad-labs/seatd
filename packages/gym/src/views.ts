@@ -4,6 +4,7 @@ import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
   AllocationPage,
   IngestResult,
+  Rule,
   SignalChange,
   SignalGap,
   SignalRule,
@@ -35,7 +36,10 @@ interface ViewProjectorOptions {
   readonly pageLimit?: number;
 }
 
-function toSignalRule(rule: LabelRule): SignalRule {
+function toSignalRule(rule: LabelRule): SignalRule | Rule {
+  if ("on" in rule) {
+    return rule;
+  }
   return {
     id: rule.id,
     action: rule.action,

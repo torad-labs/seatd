@@ -1,6 +1,5 @@
-import { compose, fragment } from "@seatd/workflow/fragments";
+import { compose, fragment } from "@seatd/program/fragments";
 import {
-  type CheckObjective,
   type CleanupIntent,
   type Contract,
   type Controller,
@@ -10,7 +9,7 @@ import {
   type Shape,
   type Source,
   spec,
-} from "@seatd/workflow/program";
+} from "@seatd/program/program";
 import {
   capture as createCapture,
   labels as createLabels,
@@ -18,14 +17,13 @@ import {
   trials as createTrials,
   view as createView,
 } from "./dialect.ts";
-import { exercise as createExercise } from "./exercise.ts";
+
 import type {
   BatchManifest,
   CaptureClass,
   CaptureSpec,
   EnvironmentConfig,
   EnvironmentDescriptor,
-  ExercisePlan,
   LabelRule,
   LessonConfig,
   LessonPlan,
@@ -35,14 +33,14 @@ import type {
   Receipt,
   Recipe,
   Slot,
-  TransferExerciseConfig,
   TrialsConfig,
   TrialsPlan,
   ViewSpec,
-  WrapExerciseConfig,
 } from "./gym.types.ts";
-import { lesson as createLesson, wrapExercise as createWrappedExercise } from "./lesson.ts";
-import { environment as createEnvironment, isPositive, isPresent, slotsFor } from "./roles.ts";
+import type { GradingSuite } from "./grading.ts";
+import { results, validReceipt } from "./trial-results.ts";
+import { lesson as createLesson } from "./lesson.ts";
+import { environment as createEnvironment, isPositive, slotsFor } from "./roles.ts";
 
 const MAX_REQUESTS = 64;
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
@@ -50,10 +48,6 @@ const observationShape: Shape = { epoch: "string", observationVersion: "string" 
 
 function wrap(instance: string, source: Source): Source {
   return compose(instance, [fragment(instance, source)]);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function project(recipe: Recipe, source: Source, request: { action: string; contract: Contract }): Project {
@@ -145,46 +139,8 @@ function interactive(recipe: Recipe): Project {
   return project(recipe, source, { action: "reset", contract });
 }
 
-function episode(mode: "native" | "interactive", recipe: Recipe): Project {
-  if (mode === "native") {
-    return native(recipe);
-  }
-  return interactive(recipe);
-}
-
 function member(batch: BatchManifest, candidate: Slot): boolean {
   return batch.slots.some(({ id, subject }) => id === candidate.id && subject === candidate.subject);
-}
-
-/** Validate an independently supplied result; neither a successful stop nor a missing grade is a score. */
-function validReceipt(slot: Slot, row: unknown): row is Receipt {
-  if (!isRecord(row)) {
-    return false;
-  }
-  return (
-    row.id === slot.id &&
-    row.subject === slot.subject &&
-    isPresent(row.evidence) &&
-    isPresent(row.observationVersion) &&
-    (row.end === "terminated" || row.end === "truncated") &&
-    row.cleaned === true &&
-    Number.isFinite(row.reward)
-  );
-}
-
-/** Strict view in manifest order. Reject duplicate, missing or foreign physical attempts. */
-function results(batch: BatchManifest, receipts: readonly Receipt[]): Receipt[] {
-  const byId = new Map(receipts.map((row) => [row.id, row]));
-  if (byId.size !== receipts.length || receipts.length !== batch.slots.length) {
-    throw new Error("Expected one receipt per trial");
-  }
-  return batch.slots.map((slot) => {
-    const row = byId.get(slot.id);
-    if (!validReceipt(slot, row)) {
-      throw new Error(`Invalid receipt for trial: ${slot.id}`);
-    }
-    return row;
-  });
 }
 
 /** Reduce trial receipts strictly in manifest order, rejecting duplicates or invalid receipts. */
@@ -204,8 +160,10 @@ function trials(name: string, config: TrialsConfig): TrialsPlan {
   return createTrials(name, config);
 }
 
-function labels(rules: readonly LabelRule[]): readonly LabelRule[] {
-  return createLabels(rules);
+function labels(rules: readonly LabelRule[]): readonly LabelRule[];
+function labels(suite: GradingSuite): GradingSuite;
+function labels(input: GradingSuite | readonly LabelRule[]): GradingSuite | readonly LabelRule[] {
+  return "examiner" in input ? input : createLabels(input);
 }
 
 function capture(classes: readonly CaptureClass[], options?: { readonly retention?: number }): CaptureSpec {
@@ -230,17 +188,10 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   return createLesson(name, config);
 }
 
-function exercise(name: string, config: TransferExerciseConfig): ExercisePlan {
-  return createExercise(name, config);
-}
-
-function wrapExercise(
-  name: string,
-  config: WrapExerciseConfig,
-): { readonly source: Source; readonly objective: CheckObjective } {
-  return createWrappedExercise(name, config);
-}
-
+export { episode } from "./episode.ts";
+export type { EpisodeConfig } from "./episode.ts";
+export { exercise } from "./exercise.ts";
+export type { ExerciseConfig, GradingSuite } from "./exercise.ts";
 export type {
   BatchManifest,
   BuilderRole,
@@ -249,7 +200,6 @@ export type {
   EnvironmentConfig,
   EnvironmentDescriptor,
   ExaminerRole,
-  ExercisePlan,
   LabelDecision,
   LabelMapping,
   LabelRule,
@@ -263,19 +213,15 @@ export type {
   Recipe,
   ServiceRole,
   Slot,
-  TransferExerciseConfig,
   Trial,
   TrialsConfig,
   TrialsPlan,
   ViewSpec,
   WorldRole,
-  WrapExerciseConfig,
 } from "./gym.types.ts";
 export {
   capture,
   environment,
-  episode,
-  exercise,
   interactive,
   labels,
   lesson,
@@ -290,5 +236,7 @@ export {
   validReceipt,
   view,
   wrap,
-  wrapExercise,
 };
+
+export type { Attempt, AttemptReceipt, TrialOutcome } from "./trial-results.ts";
+export { settleTrials } from "./trial-results.ts";

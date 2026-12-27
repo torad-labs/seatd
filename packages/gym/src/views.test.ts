@@ -181,3 +181,27 @@ test("Layer-2 @seatd/signals view projector computes labels, allocations, and re
   expect(afterDispute.allocations.some((row) => row.sign === -1)).toBe(true);
   expect(afterDispute.exclusions.some((row) => row.reason === "disputed")).toBe(true);
 });
+
+test("a view preserves the binding credit policy and cannot infer lineage without its field grant", () => {
+  const rules = labels([
+    {
+      on: "check.finished",
+      issuer: "checker",
+      suite: "suite@1",
+      translate: { OK: "pass", ERROR: "fail" },
+      label: "result@1",
+      values: { pass: 1, fail: 0 },
+      credit: { via: "operation.decision", role: "author", policy: "isolated@1" },
+    },
+  ]);
+  const fields = ["input.kind", "operation", "action", "issuer", "suite", "code", "subject", "version", "split"];
+  const approved = view("results", {
+    subscriber: "scores",
+    purpose: "training",
+    capture: capture(["decisions", "receipts"]),
+    fields: [...fields, "operation.decision"],
+    rules,
+  });
+  expect(toSignalSubscription("sample", approved).signals[0]?.profile).toEqual(rules[0]);
+  expect(() => toSignalSubscription("sample", { ...approved, fields })).toThrow();
+});

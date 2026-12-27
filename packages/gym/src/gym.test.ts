@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { compileProgram, simulateBatch, verifyBatch, verifyReactions } from "@seatd/workflow/reactions";
+import { compileProgram, simulateBatch, verifyBatch, verifyReactions } from "@seatd/program/reactions";
 import {
-  episode,
   interactive,
   member,
   native,
@@ -66,8 +65,8 @@ function loss(slot: Slot): Receipt {
 }
 
 test("native and interactive episodes share identity, terminal evidence and a valid loss", () => {
-  const single = episode("native", recipe);
-  const turns = episode("interactive", live);
+  const single = native(recipe);
+  const turns = interactive(live);
   expect(turns.batch.slots).toEqual(single.batch.slots);
   const receipt = loss(first(single));
   expect(results(turns.batch, [receipt])).toEqual([receipt]);

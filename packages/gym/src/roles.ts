@@ -4,7 +4,7 @@ import type {
   EndpointCapability,
   Route,
   ServiceCapability,
-} from "@seatd/workflow/program";
+} from "@seatd/program/program";
 import { findSealedActionCollision } from "./boundary.ts";
 import type {
   BuilderRole,
@@ -38,24 +38,28 @@ function isPresent(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function slotsFor(name: string, trialList: readonly Trial[], maxSteps: number): Slot[] {
+function slotsFor(name: string, trialList: readonly Trial[], maxSteps: number, repeats = 1): Slot[] {
   const seen = new Set<string>();
-  return trialList.map(({ id, caseId, attempt, seed, worldVersion, evidenceVersion }) => {
+  return trialList.flatMap(({ id, caseId, attempt, seed, worldVersion, evidenceVersion }) => {
     if (seen.has(id) || ![id, caseId, attempt, seed, worldVersion, evidenceVersion].every(isPresent)) {
       throw new Error(`Invalid or duplicate trial: ${id}`);
     }
     seen.add(id);
-    const subject = JSON.stringify({
-      batch: name,
-      id,
-      caseId,
-      attempt,
-      seed,
-      worldVersion,
-      evidenceVersion,
-      maxSteps,
+    return Array.from({ length: repeats }, (_, slot) => {
+      const key = repeats === 1 ? id : `${id}.${slot}`;
+      const subject = JSON.stringify({
+        batch: name,
+        id: key,
+        caseId,
+        attempt,
+        seed,
+        worldVersion,
+        evidenceVersion,
+        maxSteps,
+        ...(repeats > 1 && { groupId: id, slot, policySeed: JSON.stringify(["slot.v1", seed, id, slot]) }),
+      });
+      return { id: key, subject };
     });
-    return { id, subject };
   });
 }
 
