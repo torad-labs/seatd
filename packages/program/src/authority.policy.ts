@@ -1,5 +1,6 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
 import type { CheckObjective, Contract, Effect, Policy, PolicyMode, Route, Source } from "./program.types.ts";
+import { isProofEvent } from "./proof-events.policy.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, json, positive } from "./schema.policy.ts";
 import { sameShape } from "./schema-match.policy.ts";
@@ -78,7 +79,7 @@ function redirectable(goal: CheckObjective, action: string): Effect {
   const effect = contract?.effects[action];
   if (
     !(contract && effect && Object.hasOwn(contract.effects, action)) ||
-    Object.hasOwn(effect.outcomes, contract.proof) ||
+    Object.keys(effect.outcomes).some((event) => isProofEvent(contract, event)) ||
     goal.duties?.some((duty) => duty.action === action) ||
     !named(action) ||
     isControlKind(action)

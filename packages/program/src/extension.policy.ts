@@ -9,7 +9,7 @@ import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
 import { validateClusters } from "./scopes.policy.ts";
 import { vocabulary } from "./vocabulary.policy.ts";
-import { checkWaits } from "./wait.policy.ts";
+import { checkWorkspaceWaits } from "./wait.policy.ts";
 
 const role = /^[a-z][a-z0-9-]{0,31}$/u;
 
@@ -43,7 +43,16 @@ function declaration(objective: CheckObjective): void {
     fields(objective.criterion, ["fields", "limit"]);
   }
   if (objective.contract !== undefined) {
-    fields(objective.contract, ["scope", "limit", "effects", "emits", "awakeables", "schemas", "proof"]);
+    fields(objective.contract, [
+      "scope",
+      "limit",
+      "effects",
+      "emits",
+      "awakeables",
+      "schemas",
+      "proof",
+      "proofAlternatives",
+    ]);
     for (const effect of Object.values(objective.contract.effects)) {
       fields(effect, ["input", "outcomes", "cap"]);
     }
@@ -243,7 +252,6 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     }
     return { ...port, child: pinChild(port.child, port, parent.timeoutMs) };
   });
-  checkWaits(parent, pinned);
   budget(limits, pinned);
   return { maxProposals, maxActions, maxChildren, maxDepth, ports: pinned };
 }
@@ -253,7 +261,9 @@ function extensionFor(parent: CheckObjective, original: CheckObjective): Extensi
     throw new Error("Expected an acyclic managed attachment declaration");
   }
   declaration(original);
-  return portsFor(parent, original.extension);
+  const extension = portsFor(parent, original.extension);
+  checkWorkspaceWaits({ ...parent, extension });
+  return extension;
 }
 
 export { cost, extensionFor };

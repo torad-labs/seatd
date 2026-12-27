@@ -25,6 +25,15 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
   const { scope, effects, proof, limit, emits, awakeables } = spec;
   name(scope);
   name(proof);
+  const { proofAlternatives = [] } = spec;
+  if (!Array.isArray(proofAlternatives) || proofAlternatives.length >= maximum)
+    throw new Error("Expected bounded proof alternatives");
+  const proofs = new Set([proof]);
+  for (const event of proofAlternatives) {
+    name(event);
+    if (proofs.has(event)) throw new Error(event + ": duplicate proof");
+    proofs.add(event);
+  }
   record(effects);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximum) {
     throw new Error("Expected finite request budget");
@@ -40,7 +49,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
     for (const [event, shape] of Object.entries(effect.outcomes)) {
       const previous = events.get(event);
       if (
-        (previous && (event === "program.started" || event === proof || !sameShape(previous, shape))) ||
+        (previous && (event === "program.started" || proofs.has(event) || !sameShape(previous, shape))) ||
         event.startsWith("check.")
       ) {
         throw new Error(`${action}: ambiguous or reserved outcome ${event}`);
@@ -51,7 +60,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
   }
   registerPorts(emits, events, { kind: "emit", registry });
   registerPorts(awakeables, events, { kind: "awakeable", registry });
-  if (!events.has(proof) || proof === "program.started") {
+  if ([...proofs].some((event) => !events.has(event) || event === "program.started")) {
     throw new Error("Expected an independently produced proof");
   }
   return events;

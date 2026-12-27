@@ -1,3 +1,4 @@
+import { isProofEvent } from "./proof-events.policy.ts";
 import { isToken, validateExpr } from "./expr.policy.ts";
 import type {
   CleanupIntent,
@@ -143,7 +144,7 @@ function checkStopReads(
   }
   const isSuccess = exit.disposition === "success" || exit.disposition === "graduated";
   const isFailure = exit.disposition === "failure" || exit.disposition === "exhausted";
-  if (!(isFailure || (isSuccess && options.when === options.spec.proof))) {
+  if (!(isFailure || (isSuccess && isProofEvent(options.spec, options.when)))) {
     throw new Error(`${options.when}: missing independent proof`);
   }
 }

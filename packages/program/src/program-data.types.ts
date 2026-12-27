@@ -24,6 +24,8 @@ interface Contract {
   readonly awakeables?: Readonly<Record<string, Shape>>;
   readonly schemas?: SchemaRegistry;
   readonly proof: string;
+  /** Other independently authorized terminal events; absent means proof is the only one. */
+  readonly proofAlternatives?: readonly string[];
 }
 
 interface Duty {
