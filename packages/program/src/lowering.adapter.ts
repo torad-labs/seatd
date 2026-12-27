@@ -119,7 +119,10 @@ function controller(node: ts.CallExpression, ctx: Context): void {
     fail(fn, "expected inline arrow");
   }
   const [parameter] = fn.parameters;
-  const pattern = parameter && ts.isObjectBindingPattern(parameter.name) ? parameter.name : undefined;
+  let pattern: ts.ObjectBindingPattern | undefined;
+  if (parameter && ts.isObjectBindingPattern(parameter.name)) {
+    pattern = parameter.name;
+  }
   const signature = signatureOf(arg, pattern !== undefined);
   validateSuccessStops(signature);
   if (pattern && signature.has("id")) {

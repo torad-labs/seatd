@@ -138,6 +138,7 @@ test("a hot wait may expire to failure but cannot certify a hot success", () => 
     return {
       ...source,
       specs: [monitor],
+      limit: 1,
       awakeables: { [saved]: {} },
       effects: { prepare: { input: {}, outcomes: { [ready]: {} } } },
       rules: [

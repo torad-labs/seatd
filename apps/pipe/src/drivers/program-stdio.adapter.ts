@@ -36,8 +36,8 @@ async function readOutput(stream: ReadableStream<Uint8Array>): Promise<{
 }
 
 interface Invocation {
-  cancelled: boolean;
-  interrupt?: () => void;
+  isCancelled: boolean;
+  interrupt?(): void;
 }
 
 async function runOperation(argv: readonly string[], line: string, invocation: Invocation): Promise<void> {
@@ -46,7 +46,7 @@ async function runOperation(argv: readonly string[], line: string, invocation: I
     throw new Error("Invalid stdio operation");
   }
   const { id, client } = input;
-  if (invocation.cancelled) {
+  if (invocation.isCancelled) {
     await Bun.stdout.write(framed({ id, event: "cancelled", fields: { cancelled: true } }));
     return;
   }
@@ -66,7 +66,7 @@ async function runOperation(argv: readonly string[], line: string, invocation: I
     stdout: "pipe",
     stderr: "inherit",
   });
-  invocation.interrupt = () => {
+  invocation.interrupt = (): void => {
     if (child.exitCode !== null || child.signalCode !== null) {
       return;
     }
@@ -109,28 +109,30 @@ async function runStdio(argv: readonly string[]): Promise<number> {
   const pending = new Map<string, Invocation>();
   let tail = Promise.resolve();
   const failed = Promise.withResolvers<never>();
+  function cancel(id: string): void {
+    const target = pending.get(id);
+    if (target && !target.isCancelled) {
+      target.isCancelled = true;
+      target.interrupt?.();
+    }
+  }
   async function consume(): Promise<void> {
     for await (const line of operations()) {
       const frame = recordOf(line);
       if (frame && isName(frame.cancel)) {
-        const target = pending.get(frame.cancel);
-        if (target && !target.cancelled) {
-          target.cancelled = true;
-          target.interrupt?.();
-        }
-        continue;
-      }
-      if (!frame || !isName(frame.id)) {
+        cancel(frame.cancel);
+      } else if (frame && isName(frame.id)) {
+        const { id } = frame;
+        const invocation: Invocation = { isCancelled: false };
+        pending.set(id, invocation);
+        tail = tail.then(async () => {
+          await runOperation(argv, line, invocation);
+          pending.delete(id);
+        });
+        void tail.catch(failed.reject);
+      } else {
         throw new Error("Invalid stdio operation");
       }
-      const { id } = frame;
-      const invocation: Invocation = { cancelled: false };
-      pending.set(id, invocation);
-      tail = tail.then(async () => {
-        await runOperation(argv, line, invocation);
-        pending.delete(id);
-      });
-      void tail.catch(failed.reject);
     }
     await tail;
   }

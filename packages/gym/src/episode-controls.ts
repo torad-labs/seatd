@@ -1,5 +1,5 @@
 import { expr } from "@seatd/program/expr";
-import type { Fields } from "@seatd/program/program";
+import type { Expr, Fields } from "@seatd/program/program";
 import { bindRule, outcome, type Rule } from "./binding.ts";
 import {
   addReducers,
@@ -19,6 +19,19 @@ interface Controls {
   initial: Fields;
 }
 
+function repeatAction(loop: string, ports: EpisodePorts, state: EpisodeState, remaining: Expr): Rule {
+  const choose = ports.rules.find((rule) => rule.when === state.ready.name);
+  if (!choose) {
+    throw new Error("Missing observation handler");
+  }
+  return guard(
+    { ...choose, id: loop, when: loop },
+    currentObservation(state, remaining, true),
+    ports.incomplete,
+    "Stale observation",
+  );
+}
+
 function guardedActions(
   name: string,
   config: WorldEpisode,
@@ -33,8 +46,6 @@ function guardedActions(
     expr.gt(expr.len(expr.event("observationVersion")), expr.lit(0)),
   );
   const stepValid = expr.and(fresh, expr.eq(expr.state(epoch), expr.event("epoch")));
-  const loop = `${name}.observe`;
-  const repeats = rules.some((rule) => rule.emits?.includes(ready.name));
   const remaining = expr.lt(expr.state(turns), expr.lit(limits.turns));
   const current = currentObservation(state, remaining);
   const actions = rules.map((rule) => {
@@ -75,19 +86,8 @@ function guardedActions(
     }
     return rule;
   });
-  if (repeats) {
-    const choose = rules.find((rule) => rule.when === ready.name);
-    if (!choose) {
-      throw new Error("Missing observation handler");
-    }
-    actions.push(
-      guard(
-        { ...choose, id: loop, when: loop },
-        currentObservation(state, remaining, true),
-        incomplete,
-        "Stale observation",
-      ),
-    );
+  if (rules.some((rule) => rule.emits?.includes(ready.name))) {
+    actions.push(repeatAction(`${name}.observe`, ports, state, remaining));
   }
   return actions;
 }

@@ -14,10 +14,13 @@ import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admission, objective, rules, run } from "../composition/_inspection.ts";
 import { replayProgram } from "./_replay-program.ts";
 import { launch } from "./program.service.ts";
-import type { Cut, Input } from "./reactions.types.ts";
+import type { Admission, AwakeableRecord, Cut, Input } from "./reactions.types.ts";
 
 const timeoutMs = 10_000;
 const windowMs = 100;
+const loaded = "Loaded";
+const sampled = "Sampled";
+const verified = "Verified";
 const ready = "Ready";
 const saved = "Saved";
 
@@ -75,7 +78,7 @@ function monitored(): ProgramPlan {
       specs,
       contract: {
         scope: "document",
-        limit: 1,
+        limit: 2,
         proof: saved,
         awakeables: { [saved]: {} },
         effects: { prepare: { input: {}, outcomes: { [ready]: {} } } },
@@ -84,58 +87,73 @@ function monitored(): ProgramPlan {
   );
 }
 
-for (const expires of [false, true]) {
-  test(`a hot wait closes on ${expires ? "bounded failure" : "the declared success witness"} after reopen`, async () => {
-    using root = replayDirectory();
-    const path = `${root.path}/monitor.sqlite`;
-    {
-      using db = new WorkflowStore(path);
-      const plan = monitored();
-      reactions(db).admit(launch({ plan, run, input: "document" }, "writer"), 0);
-      step(db, { kind: "reduce" });
-      respond(db, ready);
-      expect(step(db, { kind: "reduce" }).monitors?.commit?.state).toBe("pending");
-    }
-    using db = new WorkflowStore(path);
-    const journal = reactions(db);
-    const [wake] = Object.values(journal.read(run).cut.awakeables ?? {});
-    if (!wake) {
-      throw new Error("No pending callback");
-    }
-    const answer = { kind: "awake", token: wake.token, payload: {} } as const;
-    if (expires) {
-      const failed = step(db, { kind: "expire" }, wake.deadline);
-      expect(failed).toMatchObject({ disposition: "failure", monitors: { commit: { state: "pending" } } });
-      expect(failed.proofs).toBeUndefined();
-      expect(() => step(db, answer, wake.deadline + 1)).toThrow();
-      expect(journal.read(run).cut).toEqual(failed);
-    } else {
-      expect(step(db, answer, wake.deadline - 1)).toMatchObject({
-        disposition: "success",
-        monitors: { commit: { state: "confirmed" } },
-      });
-    }
-    expect(await replayProgram(journal.history(run))).toEqual(journal.read(run).cut);
-  });
+function startWait(path: string): Cut {
+  using db = new WorkflowStore(path);
+  const plan = monitored();
+  reactions(db).admit(launch({ plan, run, input: "document" }, "writer"), 0);
+  step(db, { kind: "reduce" });
+  respond(db, ready);
+  return step(db, { kind: "reduce" });
 }
 
-function alternatives(hard: boolean) {
-  const requires = ["lint", "review"].map((id, index) => {
-    const other = index === 0 ? "review" : "lint";
-    return { id, producer: id, generation: 1, after: hard ? [other] : [], anyOf: [other] };
+function pendingWake(db: WorkflowStore): AwakeableRecord {
+  const [wake] = Object.values(reactions(db).read(run).cut.awakeables ?? {});
+  if (!wake) {
+    throw new Error("No pending callback");
+  }
+  return wake;
+}
+
+test("a hot wait closes on the declared success witness after reopen", async () => {
+  using root = replayDirectory();
+  const path = `${root.path}/monitor.sqlite`;
+  expect(startWait(path).monitors?.commit?.state).toBe("pending");
+  using db = new WorkflowStore(path);
+  const journal = reactions(db);
+  const { token, deadline } = pendingWake(db);
+  expect(step(db, { kind: "awake", token, payload: {} }, deadline - 1)).toMatchObject({
+    disposition: "success",
+    monitors: { commit: { state: "confirmed" } },
+  });
+  expect(await replayProgram(journal.history(run))).toEqual(journal.read(run).cut);
+});
+
+test("a hot wait closes on bounded failure after reopen", async () => {
+  using root = replayDirectory();
+  const path = `${root.path}/monitor.sqlite`;
+  expect(startWait(path).monitors?.commit?.state).toBe("pending");
+  using db = new WorkflowStore(path);
+  const journal = reactions(db);
+  const { token, deadline } = pendingWake(db);
+  const failed = step(db, { kind: "expire" }, deadline);
+  expect(failed).toMatchObject({
+    disposition: "failure",
+    monitors: { commit: { state: "pending" } },
+    awakeables: { [token]: { status: "expired" } },
+  });
+  expect(failed.proofs).toBeUndefined();
+  expect(() => step(db, { kind: "awake", token, payload: {} }, deadline + 1)).toThrow();
+  expect(journal.read(run).cut).toEqual(failed);
+  expect(await replayProgram(journal.history(run))).toEqual(failed);
+});
+
+function alternatives(hasPrerequisites: boolean): Admission {
+  const requires = Object.entries({ lint: "review", review: "lint" }).map(([id, other]) => {
+    const after: string[] = [];
+    if (hasPrerequisites) {
+      after.push(other);
+    }
+    return { id, producer: id, generation: 1, after, anyOf: [other] };
   });
   const goal = { ...objective, requires };
   return { ...admission, objective: goal, plan: compileReactions("approval", rules, { objective: goal }) };
 }
 
-test("mutual alternatives do not erase hard prerequisite cycles", () => {
-  expect(() => alternatives(true)).toThrow("WAIT_CYCLE");
-});
-
 for (const id of ["lint", "review"]) {
-  test(`mutual alternatives accept an independent ${id} producer without a phantom sibling`, async () => {
+  test(`mutual alternatives reject hard cycles but accept an independent ${id} producer without a phantom sibling`, async () => {
     using db = new WorkflowStore(":memory:");
     const journal = reactions(db);
+    expect(() => journal.admit(alternatives(true), 0)).toThrow("WAIT_CYCLE");
     journal.admit(alternatives(false), 0);
     const fact = {
       id,
@@ -191,9 +209,9 @@ function borrowed(): ProgramPlan {
       clusters,
       rules: [
         on({ id: "root", when: "program.started" }, ({ request }) => request("shared.load", {})),
-        on({ id: "sample", when: "Loaded" }, ({ request }) => request("shared.sample", {})),
-        on({ id: "verify", when: "Sampled" }, ({ request }) => request("shared.verify", {})),
-        on({ id: "done", when: "Verified" }, ({ stop }) => stop("success")),
+        on({ id: "sample", when: loaded }, ({ request }) => request("shared.sample", {})),
+        on({ id: "verify", when: sampled }, ({ request }) => request("shared.verify", {})),
+        on({ id: "done", when: verified }, ({ stop }) => stop("success")),
       ],
     }),
     {
@@ -204,11 +222,11 @@ function borrowed(): ProgramPlan {
       contract: {
         scope: "study",
         limit: 3,
-        proof: "Verified",
+        proof: verified,
         effects: {
-          "shared.load": { input: {}, outcomes: { Loaded: {} } },
-          "shared.sample": { input: {}, outcomes: { Sampled: {} } },
-          "shared.verify": { input: {}, outcomes: { Verified: {} } },
+          "shared.load": { input: {}, outcomes: { [loaded]: {} } },
+          "shared.sample": { input: {}, outcomes: { [sampled]: {} } },
+          "shared.verify": { input: {}, outcomes: { [verified]: {} } },
         },
       },
     },
@@ -224,13 +242,13 @@ test("a root request uses one root action, leaving both shared borrowers their o
     const first = step(db, { kind: "reduce" });
     expect(first.remaining).toBe(2);
     expect(first.clusterActions ?? {}).toEqual({});
-    respond(db, "Loaded");
+    respond(db, loaded);
   }
   using db = new WorkflowStore(path);
   expect(step(db, { kind: "reduce" }).clusterActions).toEqual({ first: 1 });
-  respond(db, "Sampled");
+  respond(db, sampled);
   expect(step(db, { kind: "reduce" }).clusterActions).toEqual({ first: 1, second: 1 });
-  respond(db, "Verified");
+  respond(db, verified);
   const end = step(db, { kind: "reduce" });
   expect(end.disposition).toBe("success");
   expect(await replayProgram(reactions(db).history(run))).toEqual(end);

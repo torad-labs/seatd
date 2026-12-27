@@ -10,7 +10,7 @@ import type {
   ScopeSpec,
   Source,
 } from "./program-data.types.ts";
-import { destinations } from "./proof-events.policy.ts";
+import { enqueueDestinations } from "./proof-events.policy.ts";
 import { seedQueue } from "./scopes.policy.ts";
 
 interface Position {
@@ -68,30 +68,6 @@ function debit(
     spent.set(owner.name, count);
   }
   return { event: position.event, depth: position.depth + 1, spent };
-}
-
-function enqueueDestinations(
-  queue: Position[],
-  next: Position,
-  exit: Exit,
-  contract: Contract,
-): Exit | undefined {
-  if (exit.kind === "awakeable") {
-    queue.push({ ...next, event: exit.port });
-    return exit.onExpire;
-  }
-  if (exit.kind === "request" && exit.reply) {
-    for (const event of Object.keys(contract.effects[exit.action]?.outcomes ?? {})) {
-      if (event !== exit.reply.accepted) {
-        queue.push({ ...next, event });
-      }
-    }
-    return exit.reply.wake;
-  }
-  for (const event of destinations([exit], contract)) {
-    queue.push({ ...next, event });
-  }
-  return undefined;
 }
 
 function retain(seen: Map<string, Position[]>, position: Position): boolean {

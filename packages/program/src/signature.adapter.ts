@@ -52,16 +52,13 @@ function resolve(node: ts.Expression, active: Set<ts.Node>): ts.Expression {
   return value;
 }
 
-function signatureOf(node: ts.Expression, destructured: boolean): Map<string, ts.Expression> {
+function signatureOf(node: ts.Expression, isDestructured: boolean): Map<string, ts.Expression> {
   const signature = properties(resolve(node, new Set()));
-  const constructor = destructured && signature.has("id");
+  const isConstructor = isDestructured && signature.has("id");
+  const keys = ["reads", "requests", "emits", "chooses", "attaches", "wakes", "stops", "successStops"];
   for (const [key, value] of signature) {
-    if (constructor && !(signature.has("successStops") && (key === "successStops" || key === "stops"))) {
-      continue;
-    }
-    if (
-      ["reads", "requests", "emits", "chooses", "attaches", "wakes", "stops", "successStops"].includes(key)
-    ) {
+    const isTerminal = signature.has("successStops") && (key === "successStops" || key === "stops");
+    if ((!isConstructor || isTerminal) && keys.includes(key)) {
       signature.set(key, resolve(value, new Set()));
     }
   }

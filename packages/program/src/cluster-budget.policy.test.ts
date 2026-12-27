@@ -102,8 +102,7 @@ test("cyclic membership and a forged child reference fail before issuing work", 
   ).toThrow("Cyclic nested clusters");
 });
 
-test("sibling rules borrow one service without consuming each other's action budgets", () => {
-  const longestWallMs = 200;
+function siblingClusters(longestWallMs: number): { first: Unit; second: Unit } {
   const service = cap.service("render", {
     access: "shared",
     revision: "v1",
@@ -132,6 +131,12 @@ test("sibling rules borrow one service without consuming each other's action bud
       on({ id: "finish", when: saved }, ({ stop }) => stop("success")),
     ],
   });
+  return { first, second };
+}
+
+test("sibling rules borrow one service without consuming each other's action budgets", () => {
+  const longestWallMs = 200;
+  const { first, second } = siblingClusters(longestWallMs);
   const parent = cluster("parent", {
     seats: {},
     clusters: [first, second],
@@ -181,6 +186,7 @@ test("a separately reserved settlement duty is not another member work request",
 });
 
 test("an outside rule spends only the root allowance on a borrowed service", () => {
+  const loaded = "Loaded";
   const provider = cap.service("store", {
     access: "shared",
     revision: "v1",
@@ -189,7 +195,7 @@ test("an outside rule spends only the root allowance on a borrowed service", () 
     io: "jsonl",
     cmd: ["store"],
     actions: {
-      load: { input: {}, outcomes: { Loaded: {} } },
+      load: { input: {}, outcomes: { [loaded]: {} } },
       parse: { input: {}, outcomes: { [parsed]: {} } },
       save: { input: {}, outcomes: { [saved]: {} } },
     },
@@ -200,7 +206,7 @@ test("an outside rule spends only the root allowance on a borrowed service", () 
     seats: {},
     clients: { shared },
     budget,
-    rules: [on({ id: "parse", when: "Loaded" }, ({ request }) => request("shared.parse", {}))],
+    rules: [on({ id: "parse", when: loaded }, ({ request }) => request("shared.parse", {}))],
   });
   const second = cluster("second", {
     seats: {},

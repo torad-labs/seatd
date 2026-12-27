@@ -52,7 +52,11 @@ function requestSites(rules: readonly (Rule | Reducer)[], names: Set<string>): S
 function requestsPerTurn(config: Common, rules: readonly (Rule | Reducer)[], isInteractive: boolean): number {
   const { services = [], builder, world } = config;
   const auxiliary = new Set<string>();
-  for (const binding of [...services, ...(builder ? [builder] : [])]) {
+  const bindings = [...services];
+  if (builder) {
+    bindings.push(builder);
+  }
+  for (const binding of bindings) {
     for (const key of Object.keys(binding.operations)) {
       auxiliary.add(`${binding.id}.${key}`);
     }
@@ -61,7 +65,7 @@ function requestsPerTurn(config: Common, rules: readonly (Rule | Reducer)[], isI
   const reset = operations.get("reset");
   const apply = operations.get("apply");
   const worldActions = new Set([...operations.keys()].map((key) => `${world.id}.${key}`));
-  if (!(isInteractive && reset && apply)) {
+  if (!isInteractive || reset === undefined || apply === undefined) {
     const sites = requestSites(rules, new Set([...auxiliary, ...worldActions]));
     return Math.max(1, sites.size);
   }

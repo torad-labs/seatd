@@ -32,28 +32,47 @@ function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): v
   if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length !== 1 || fn.parameters[0]?.initializer) {
     fail(fn);
   }
+  inspectBody(fn.body, names);
+}
+
+function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>): void {
   const active = new Set<ts.Expression>();
   const checked = new Set<ts.Expression>();
+  function inspectCapture(node: ts.Identifier): void {
+    const value = capture(node);
+    if (!value || checked.has(value)) {
+      return;
+    }
+    if (active.has(value)) {
+      fail(node, "cyclic constructor capture");
+    }
+    active.add(value);
+    inspect(value);
+    active.delete(value);
+    checked.add(value);
+  }
+  function inspectCall(node: ts.CallExpression): void {
+    const callee = node.expression;
+    const isConstructor = active.size === 0 && ts.isIdentifier(callee) && names.has(callee.text);
+    if (!(isConstructor || expressionCall(callee))) {
+      fail(node);
+    }
+    for (const arg of node.arguments) {
+      inspect(arg);
+    }
+  }
   function inspect(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const handle = active.size === 0 && ts.isIdentifier(callee) && names.has(callee.text);
-      if (!(handle || expressionCall(callee))) fail(node);
-      for (const arg of node.arguments) inspect(arg);
+      inspectCall(node);
       return;
     }
     if (ts.isIdentifier(node)) {
-      const value = capture(node);
-      if (value && !checked.has(value)) {
-        if (active.has(value)) fail(node, "cyclic constructor capture");
-        active.add(value);
-        inspect(value);
-        active.delete(value);
-        checked.add(value);
-      }
+      inspectCapture(node);
       return;
     }
-    if (ts.isTypeNode(node)) return;
+    if (ts.isTypeNode(node)) {
+      return;
+    }
     if (ts.isStatement(node) && !(ts.isReturnStatement(node) || ts.isBlock(node) || ts.isIfStatement(node))) {
       fail(node);
     } else if (forbidden(node)) {
@@ -61,7 +80,7 @@ function constructors(fn: ts.ArrowFunction, pattern: ts.ObjectBindingPattern): v
     }
     ts.forEachChild(node, inspect);
   }
-  inspect(fn.body);
+  inspect(body);
 }
 
 export { constructors };

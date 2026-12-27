@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { withTree } from "./_compiler-tree.ts";
 import { buildProgram, buildSource } from "./compiler.adapter.ts";
 import {
   type CheckObjective,
@@ -7,27 +8,6 @@ import {
   verifyProgramPlan,
   verifyReactions,
 } from "./reactions.policy.ts";
-
-async function withTree<T>(
-  files: Readonly<Record<string, string>>,
-  run: (directory: string) => Promise<T>,
-): Promise<T> {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-workflow.XXXXXXXX"]);
-  if (!made.success) {
-    throw new Error(made.stderr.toString());
-  }
-  const directory = made.stdout.toString().trim();
-  using _fixture = {
-    [Symbol.dispose](): void {
-      const removed = Bun.spawnSync(["rm", "-rf", "--", directory]);
-      if (!removed.success) {
-        throw new Error(removed.stderr.toString());
-      }
-    },
-  };
-  await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(`${directory}/${name}`, text)));
-  return await run(directory);
-}
 
 const PROGRAM = `import { on, program } from "@seatd/program";
 export default program({
@@ -404,7 +384,8 @@ rules:[
 
 test("constructor captures must be pure and expression builders must be SDK imports", async () => {
   const prefix = 'import {on} from "@seatd/program";';
-  const finish = 'export default on({id:"finish",when:"Ready"},({stop})=>stop(choice?"success":"failure"));';
+  const signature = '{ id: "finish", when: "Ready" }';
+  const finish = `export default on(${signature}, ({ stop }) => stop(choice ? "success" : "failure"));`;
   for (const definition of [
     "const lucky=Math.random()>0.5; const choice=lucky;",
     "const choice=Date.now();",
@@ -414,7 +395,7 @@ test("constructor captures must be pure and expression builders must be SDK impo
       await expect(buildSource(`${dir}/plan.ts`)).rejects.toThrow("impure");
     });
   }
-  const expression = 'on({id:"finish",when:"Ready"},({stop})=>stop("success",expr.lit(true)))';
+  const expression = `on(${signature}, ({ stop }) => stop("success", expr.lit(true)))`;
   for (const code of [
     `const expr={lit:()=>Math.random()}; export default ${expression};`,
     `import {expr} from "@seatd/program/expr"; function make(expr){return ${expression}} export default make({lit:()=>Date.now()});`,
@@ -423,9 +404,11 @@ test("constructor captures must be pure and expression builders must be SDK impo
       await expect(buildSource(`${dir}/plan.ts`)).rejects.toThrow("impure");
     });
   }
-  const safe =
-    prefix +
-    'import {expr as data} from "@seatd/program/expr"; const chosen=true; const choice=chosen; export default on({id:"finish",when:"Ready"},({stop})=>stop("success",data.lit(choice)));';
+  const safe = `${prefix}
+    import { expr as data } from "@seatd/program/expr";
+    const chosen = true;
+    const choice = chosen;
+    export default on(${signature}, ({ stop }) => stop("success", data.lit(choice)));`;
   const result = await withTree({ "plan.ts": safe }, (dir) => buildSource(`${dir}/plan.ts`));
   expect(result).toMatchObject({ intent: { disposition: "success", evidence: { op: "lit", value: true } } });
 });
@@ -450,20 +433,16 @@ export default make(["read"]);`;
 });
 
 test("a failed receipt points at the handler accepting the loss, not the issuing rule", async () => {
-  const entry = `import {on,program} from "@seatd/program";
+  const entry = (disposition: "failure" | "success"): string => `import {on,program} from "@seatd/program";
 export default program({name:"write",requiredReceipts:[{action:"save",outcome:"Saved"}],
 effects:{save:{input:{},outcomes:{Saved:{},Lost:{}}}},rules:[
   on({id:"store",when:"program.started"},({request})=>request("save",{})),
   on({id:"done",when:"Saved"},({stop})=>stop("success")),
-  on({id:"lost",when:"Lost"},({stop})=>stop("success")),
+  on({id:"lost",when:"Lost"},({stop})=>stop("${disposition}")),
 ]});`;
-  await withTree({ "plan.ts": entry }, async (dir) => {
+  await withTree({ "plan.ts": entry("success") }, async (dir) => {
     await expect(buildProgram(`${dir}/plan.ts`)).rejects.toThrow("plan.ts:6:3: MISSING_RECEIPT:");
   });
-  const handled = entry.replace(
-    'when:"Lost"},({stop})=>stop("success")',
-    'when:"Lost"},({stop})=>stop("failure")',
-  );
-  const plan = await withTree({ "plan.ts": handled }, (dir) => buildProgram(`${dir}/plan.ts`));
+  const plan = await withTree({ "plan.ts": entry("failure") }, (dir) => buildProgram(`${dir}/plan.ts`));
   expect(plan.objective.contract?.proof).toBe("Saved");
 });

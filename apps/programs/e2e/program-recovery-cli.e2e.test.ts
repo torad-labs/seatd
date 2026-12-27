@@ -36,8 +36,8 @@ test(
     if (!id) {
       throw new Error(message);
     }
-    expect(message).toContain(`seatd inspect ${id} --root ${root}`);
-    expect(message).toContain(`seatd reconcile ${id} --root ${root}`);
+    expect(message).toContain(`seatd inspect ${id} --root "${root}"`);
+    expect(message).toContain(`seatd reconcile ${id} --root "${root}"`);
     await applied(home, "grade");
     expect((await snapshot(daemon, id)).cut.phase).toBe("sent");
     await session.restart();

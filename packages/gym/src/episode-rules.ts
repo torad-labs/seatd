@@ -1,12 +1,12 @@
 import { expr, MAX_ARRAY } from "@seatd/program/expr";
-import {
-  type ControllerIntent,
-  type Expr,
-  type Fields,
-  type Port,
-  type Reducer,
-  type RequestIntent,
-  type Shape,
+import type {
+  ControllerIntent,
+  Expr,
+  Fields,
+  Port,
+  Reducer,
+  RequestIntent,
+  Shape,
 } from "@seatd/program/program";
 import type { Rule } from "./binding.ts";
 import type { Common, Limits } from "./exercise-budget.ts";

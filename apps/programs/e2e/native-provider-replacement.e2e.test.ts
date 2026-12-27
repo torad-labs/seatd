@@ -9,6 +9,13 @@ const conflict = /different|policy/iu;
 const PEER = Bun.fileURLToPath(new URL("./_native-short-provider.ts", import.meta.url));
 
 function program(home: string, revision: string, wait = false): string {
+  let feed = "";
+  let admission = "caps:[client]";
+  if (wait) {
+    feed = 'const feed=cap.stream("jobs",{source:"daemon-events",events:["spawned"]});';
+    admission =
+      'caps:[client,feed],requires:[{id:"ready",event:"spawned",producer:"jobs",generation:1,after:[]}]';
+  }
   return `
 import {cap,on,program,stop} from "@seatd/program";
 const pool=cap.service("pool",{
@@ -17,12 +24,28 @@ const pool=cap.service("pool",{
   actions:{build:{input:{},outcomes:{Built:{},Failed:{}}}}
 });
 const client=pool.client("worker",{use:["build"]});
-${wait ? 'const feed=cap.stream("jobs",{source:"daemon-events",events:["spawned"]});' : ""}
-export default program({name:"build",${wait ? 'caps:[client,feed],requires:[{id:"ready",event:"spawned",producer:"jobs",generation:1,after:[]}]' : "caps:[client]"},rules:[
+${feed}
+export default program({name:"build",${admission},rules:[
   on({when:"program.started",requests:[client.actions.build]},()=>client.actions.build({})),
   on({when:"Built",stops:["success"]},()=>stop("success")),
   on({when:"Failed",stops:["failure"]},()=>stop("failure"))
 ]});`;
+}
+
+function listenForProvider(
+  resources: AsyncDisposableStack,
+  log: string,
+  connected: (socket: Bun.Socket<undefined>) => void,
+): void {
+  const gate = Bun.listen<undefined>({
+    unix: `${log}.gate`,
+    socket: {
+      data(socket: Bun.Socket<undefined>): void {
+        connected(socket);
+      },
+    },
+  });
+  resources.defer(() => gate.stop(true));
 }
 
 test(
@@ -35,15 +58,7 @@ test(
     const log = `${home}/builds`;
     await Bun.write(log, "");
     let ready = Promise.withResolvers<Bun.Socket<undefined>>();
-    const gate = Bun.listen<undefined>({
-      unix: `${log}.gate`,
-      socket: {
-        data(socket: Bun.Socket<undefined>): void {
-          ready.resolve(socket);
-        },
-      },
-    });
-    resources.defer(() => gate.stop(true));
+    listenForProvider(resources, log, (socket) => ready.resolve(socket));
     using db = new WorkflowStore(`${root}/workflows.sqlite`);
     const rows = new Endpoints(db);
     const execute = async (id: string, revision: string): Promise<unknown> => {
@@ -98,27 +113,15 @@ test(
     const log = `${home}/builds`;
     await Bun.write(log, "");
     const ready = Promise.withResolvers<Bun.Socket<undefined>>();
-    const gate = Bun.listen<undefined>({
-      unix: `${log}.gate`,
-      socket: {
-        data(socket: Bun.Socket<undefined>): void {
-          ready.resolve(socket);
-        },
-      },
-    });
-    resources.defer(() => gate.stop(true));
+    listenForProvider(resources, log, (socket) => ready.resolve(socket));
     using db = new WorkflowStore(`${root}/workflows.sqlite`);
     const rows = new Endpoints(db);
-    const run = async (id: string, wait = false) => {
-      const path = `${home}/${id}.ts`;
-      await Bun.write(path, program(home, "same", wait));
-      return cli(place, "run", path, "build", "--id", id);
-    };
+    const run = runner(place);
     expect(await run("warm")).toMatchObject({ cut: { disposition: "success" } });
     await run("idle", true);
     const prior = rows.readServiceEndpoint("pool");
     const [ticket] = rows.listServiceTickets("pool");
-    if (!prior || !ticket) {
+    if (!(prior && ticket)) {
       throw new Error("Missing idle provider or ticket");
     }
     expect((await snapshot(daemon, "idle")).cut.phase).toBe("waiting");
@@ -132,7 +135,10 @@ test(
     expect((await daemon.host.spawn({ seat: "release", provider: "cat", workDir: home })).ok).toBe(true);
     const done = await becomes("idle client's new request", async () => {
       const current = await snapshot(daemon, "idle");
-      if (current.endpoint.fault || (current.cut.phase === "closed" && current.cut.cleanup !== "pending")) {
+      if (
+        current.endpoint.fault !== undefined ||
+        (current.cut.phase === "closed" && current.cut.cleanup !== "pending")
+      ) {
         return current;
       }
     });
@@ -149,11 +155,22 @@ test(
       .trim()
       .split("\n")
       .map((line): { id: string; pid: number } => JSON.parse(line));
-    expect(new Set(calls.map((call) => call.id)).size).toBe(3);
-    expect(calls).toHaveLength(3);
+    const expectedBuilds = 3;
+    expect(new Set(calls.map((call) => call.id)).size).toBe(expectedBuilds);
+    expect(calls).toHaveLength(expectedBuilds);
     expect(calls[0]?.pid).not.toBe(calls[1]?.pid);
     expect(calls[1]?.pid).toBe(calls[2]?.pid);
     await cli(place, "replay", "idle");
   },
   LIMIT_MS,
 );
+
+function runner(place: Parameters<typeof cli>[0]): (id: string, wait?: boolean) => Promise<unknown> {
+  const { home } = place;
+  const run = async (id: string, wait = false): Promise<unknown> => {
+    const path = `${home}/${id}.ts`;
+    await Bun.write(path, program(home, "same", wait));
+    return cli(place, "run", path, "build", "--id", id);
+  };
+  return run;
+}

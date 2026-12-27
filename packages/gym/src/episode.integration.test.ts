@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import { expr } from "@seatd/program/expr";
 import { evalExpr } from "@seatd/program/expr-eval";
-import { cap, type RequestIntent } from "@seatd/program/program";
+import { cap, type Expr } from "@seatd/program/program";
 import { compileProgram, verifyReactions } from "@seatd/program/reactions";
-import { authored, hosted, input, labels, result, transition } from "./_exercise.ts";
-import type { Rule } from "./binding.ts";
+import { authored, builderTrial, hosted, input, labels, request, result, transition } from "./_exercise.ts";
 import type { episode } from "./gym.ts";
 
 test("interactive transitions reject any prior revision and stop at the final turn", () => {
@@ -98,10 +97,6 @@ test("a custom step cannot reapply after termination or dispatch from an expired
     authored("episode", "trial", { ...config, rules: [{ ...choose, intent: fabricated }, again] }),
   ).toThrow("sealed port");
 });
-
-function request(id: string, when: string, action: string): Rule & { intent: RequestIntent } {
-  return { id, when, requests: [action], intent: { kind: "request", action, reads: {} } };
-}
 
 function reboundTrial(turns = 2, shouldEcho = true): ReturnType<typeof episode> {
   const observation = { epoch: "string", observationVersion: "string" } as const;
@@ -199,12 +194,16 @@ test("a move-only reply uses the pinned world revision, never an empty or partia
     [next.state, "second"],
   ] as const) {
     const { intent } = transition(trial, state, "planned", move);
-    if (intent.kind !== "request" || !intent.payload?.epoch || !intent.payload.observationVersion) {
+    if (intent.kind !== "request") {
+      throw new Error("Expected move request");
+    }
+    const payload: Partial<Record<string, Expr>> = intent.payload ?? {};
+    if (payload.epoch === undefined || payload.observationVersion === undefined) {
       throw new Error("Missing fenced move");
     }
     expect(intent.action).toBe("local.apply");
-    expect(evalExpr(intent.payload.epoch, { state, event: move })).toBe("active");
-    expect(evalExpr(intent.payload.observationVersion, { state, event: move })).toBe(revision);
+    expect(evalExpr(payload.epoch, { state, event: move })).toBe("active");
+    expect(evalExpr(payload.observationVersion, { state, event: move })).toBe(revision);
     expect(transition(trial, state, "planned", { ...move, epoch: "active" }).intent).toMatchObject(rejected);
   }
   const terminal = transition(trial, next.state, "step", {
@@ -241,53 +240,7 @@ test("24 turns with separate start and repeat service sites compile as 24 servic
 });
 
 test("builder and auxiliary world requests fit before each apply without buying a third turn", () => {
-  const observation = { epoch: "string", observationVersion: "string" } as const;
-  const world = cap.program("world", {
-    io: "jsonl",
-    cmd: ["fixture"],
-    actions: {
-      reset: { input: input.schema, outcomes: { ready: { ...observation, goalAlreadyMet: "boolean" } } },
-      look: { input: {}, outcomes: { inspected: observation } },
-      apply: {
-        input: observation,
-        outcomes: { step: { ...observation, ...result.schema, terminal: "boolean" } },
-      },
-    },
-  });
-  const builder = cap.program("builder", {
-    io: "jsonl",
-    cmd: ["prepare"],
-    actions: { prepare: { input: {}, outcomes: { built: {} } } },
-  });
-  const build = request("build", "ready", "builder.prepare");
-  const rules = [
-    build,
-    request("look", "built", "world.look"),
-    request("apply", "inspected", "world.apply"),
-    {
-      ...request("repeat", "step", "builder.prepare"),
-      emits: ["Closed"],
-      ports: { Closed: result.schema },
-      intent: {
-        kind: "match",
-        branches: [
-          {
-            guard: expr.event("terminal"),
-            intent: { kind: "emit", port: "Closed", payload: { answer: expr.event("answer") } },
-          },
-          { intent: build.intent },
-        ],
-      },
-    },
-  ];
-  const limits = { turns: 2, duration: "1m" };
-  const trial = authored<ReturnType<typeof episode>>("episode", "session", {
-    world,
-    builder,
-    rules,
-    labels,
-    limits,
-  });
+  const { trial, limits } = builderTrial();
   const plan = compileProgram(hosted(trial));
   const perTurn = 3;
   expect(plan.objective.contract?.limit).toBe(2 + limits.turns * perTurn);

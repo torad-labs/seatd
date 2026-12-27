@@ -1,15 +1,15 @@
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
 
 const deadlineMs = 90_000;
-const buildPeer = import.meta.path;
+const buildPeer: string = import.meta.path;
 
 if (Bun.main === buildPeer) {
-  const home = Bun.argv[2];
-  if (!home) {
+  const [, , home] = Bun.argv;
+  if (home === undefined || home === "") {
     throw new Error("Missing build directory");
   }
   const { head }: { head?: string } = await Bun.stdin.json();
-  if (head) {
+  if (head !== undefined && head !== "") {
     const marker = `${home}/${head}-${crypto.randomUUID()}`;
     await Bun.write(`${marker}.started`, String(process.pid));
     if (head !== "new") {

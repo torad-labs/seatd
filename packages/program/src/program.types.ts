@@ -21,7 +21,14 @@ import {
   type MonitorDefinition,
   type Signature,
 } from "./authoring.ts";
-import { cap as capabilities, eventName, port as makePort, type Port } from "./bindings.ts";
+import {
+  type Action,
+  cap as capabilities,
+  eventName,
+  type Input,
+  port as makePort,
+  type Port,
+} from "./bindings.ts";
 import { scope as scopes } from "./capabilities.types.ts";
 import { cluster as makeCluster } from "./cluster.ts";
 import { buildController, type Handles } from "./program-builders.ts";
@@ -34,6 +41,8 @@ import {
   type MonitorStateSpec,
   exits as outcomes,
   type Reducer,
+  type RequestIntent,
+  type Shape,
   type Source,
   type SpecMonitor,
 } from "./program-data.types.ts";
@@ -42,6 +51,27 @@ import {
 // an unchecked constructor callback that the static lowering pass never saw.
 declare const programCheckedHandlerTag: string | undefined;
 const exits: typeof outcomes = outcomes;
+interface CallerAction<S extends Shape> extends Action<Input<S>, undefined> {
+  from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
+}
+
+/** An unqualified request answered by the submitting host, not by a seat. */
+function callerAction<const S extends Shape>(key: string, input: S): CallerAction<S> {
+  return Object.assign(
+    (): never => {
+      throw new Error("Compile caller action calls with buildProgram or use .from() for state reads");
+    },
+    {
+      key,
+      input,
+      owner: undefined,
+      from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
+        return { kind: "request", action: key, reads };
+      },
+    },
+  );
+}
+
 const cap: typeof capabilities = capabilities;
 const port: typeof makePort = makePort;
 const cluster: typeof makeCluster = makeCluster;
@@ -152,7 +182,6 @@ function monitorState(state: MonitorDefinition["states"][string]): MonitorStateS
 const monitor: typeof spec = spec;
 
 export type { Action, Binding, Operations, Port } from "./bindings.ts";
-export { callerAction } from "./bindings.ts";
 export type {
   AttachIntent,
   AwakeableIntent,
@@ -228,6 +257,7 @@ export type {
 export {
   attach,
   awakeable,
+  callerAction,
   cap,
   choose,
   cluster,

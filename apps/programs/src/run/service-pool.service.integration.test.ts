@@ -59,11 +59,15 @@ test("an idle owner reacquires its admitted ticket behind new work without movin
   const idle = await pool.acquire("idle", service, options);
   rows.pinServiceLaunch("idle", "mutation", "original");
   pool.retireGeneration(service.id, capacity);
-  const fresh = await pool.acquire("fresh", service, options);
+  const worker = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], { stdin: "pipe" });
+  const owner = String(worker.pid);
+  const fresh = await pool.acquire(owner, service, options);
   const resume = pool.acquire("idle", service, { ...options, resume: idle.ticketId });
-  expect(pool.activeRuns(service.id)).toEqual(["fresh"]);
+  expect(pool.activeRuns(service.id)).toEqual([owner]);
   expect(fresh.ticketId).not.toBe(idle.ticketId);
-  pool.release(service.id, "fresh");
+  await worker.stdin.end();
+  expect(await worker.exited).toBe(0);
+  pool.release(service.id, owner);
   expect((await resume).ticketId).toBe(idle.ticketId);
   const reopened = new Endpoints(db);
   reopened.pinServiceLaunch("idle", "new", "replacement");

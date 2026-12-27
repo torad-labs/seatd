@@ -50,27 +50,6 @@ interface Action<T = never, Owner extends string | undefined = string> {
   readonly owner: Owner;
   readonly input: Shape;
 }
-interface CallerAction<S extends Shape> extends Action<Input<S>, undefined> {
-  from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
-}
-
-/** An unqualified request answered by the submitting host, not by a seat. */
-function callerAction<const S extends Shape>(key: string, input: S): CallerAction<S> {
-  return Object.assign(
-    (): never => {
-      throw new Error("Compile caller action calls with buildProgram or use .from() for state reads");
-    },
-    {
-      key,
-      input,
-      owner: undefined,
-      from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
-        return { kind: "request", action: key, reads };
-      },
-    },
-  );
-}
-
 type Actions<A extends Operations> = {
   [K in keyof A]: Action<string extends keyof A ? never : Input<A[K]["input"]>>;
 };
@@ -300,5 +279,5 @@ const cap: {
   stream: typeof stream;
 } = { program: executable, endpoint, service, stream };
 
-export type { Action, Binding, EventRef, Operations, Port };
-export { callerAction, cap, eventName, port };
+export type { Action, Binding, EventRef, Input, Operations, Port };
+export { cap, eventName, port };

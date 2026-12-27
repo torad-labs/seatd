@@ -64,8 +64,7 @@ async function openServiceCap(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
   client: ServiceCapability,
-  deadline: number,
-  resume?: string,
+  { deadline, resume }: { deadline: number; resume?: string },
 ): Promise<{ readonly live: Extract<CapabilityLive, { kind: "service" }> }> {
   const cap = provider(client);
   if (cap.endpoint === undefined) {

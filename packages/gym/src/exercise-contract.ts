@@ -11,6 +11,39 @@ import type {
 } from "@seatd/program/program";
 import { compatible, type Handle, requested, resolve, type Scope } from "./binding.ts";
 
+import type { Common } from "./exercise-budget.ts";
+
+interface Grants {
+  allowed: Map<string, string>;
+  caps: Binding[];
+}
+
+function bindings(config: Common, production: readonly Handle[]): Grants {
+  const { world, builder, services = [], labels } = config;
+  const grants = [world];
+  if (builder) {
+    grants.push(builder);
+  }
+  grants.push(...services);
+  const allowed = new Map<string, string>();
+  const reserved = new Set(production.map((binding) => binding.id));
+  const caps: Binding[] = [];
+  for (const grant of [...grants, labels.examiner]) {
+    const { id, declaration, operations } = grant;
+    if (reserved.has(id) || declaration.id !== id) {
+      throw new Error(`Conflicting exercise binding: ${id}`);
+    }
+    reserved.add(id);
+    if (grant !== labels.examiner) {
+      for (const key of Object.keys(operations)) {
+        allowed.set(`${id}.${key}`, id);
+      }
+    }
+    caps.push({ id, declaration, operations, actions: {} });
+  }
+  return { allowed, caps };
+}
+
 type Inherited = Pick<
   Source,
   | "routes"
@@ -203,5 +236,5 @@ function inherited(name: string, source: Source, ctx: Context): Inherited & { sp
   };
 }
 
-export type { Inherited };
-export { inherited, participantRefusals };
+export type { Grants, Inherited };
+export { bindings, inherited, participantRefusals };

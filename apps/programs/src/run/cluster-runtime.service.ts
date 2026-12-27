@@ -14,8 +14,8 @@ import {
   type ClusterRuntimeContext,
   openServiceCap,
   openTerminalWithLease,
-  serviceCheckerFor,
 } from "./cluster-service.service.ts";
+import { resolveService } from "./cluster-service-route.service.ts";
 import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 import { isolateChecker } from "./isolate-endpoint.adapter.ts";
 import { verifyAndRenewLease } from "./lease-fence.adapter.ts";
@@ -103,7 +103,7 @@ async function openOneCapability(
 ): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
   const deadline = row.started + row.plan.objective.timeoutMs;
   if (cap.kind === "service") {
-    return await openServiceCap(ctx, row, cap, deadline);
+    return await openServiceCap(ctx, row, cap, { deadline });
   }
   if (cap.kind === "daemon-stream") {
     const saved = ctx.rows.readStreamCursor(row.run, cap.id);
@@ -169,9 +169,6 @@ async function checkerForCapability(
   options: { readonly capLive: CapabilityLive; readonly deadline: number },
 ): Promise<Checker> {
   const { capLive, deadline } = options;
-  if (cap.kind === "service" && capLive.kind === "service") {
-    return await serviceCheckerFor(ctx, row, cap, { capLive, deadline });
-  }
   if (cap.kind === "terminal" && capLive.kind === "terminal") {
     const endpoint = endpointWithWorkspace(cap.endpoint, resolveCapWorkspace(cap, row.run).workspacePath);
     return terminalChecker(
@@ -202,18 +199,21 @@ async function checkerForCapability(
   throw new Error(`Capability ${cap.id} (${cap.kind}) cannot execute actions`);
 }
 
-function clusterChecker(
+interface Driver {
+  capability: Capability;
+  checker: Checker;
+  binding: Binding;
+}
+function driverFor(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
-  primary: Live,
-  options?: { readonly deadlineOverride?: number },
-): Checker {
+  effectiveDeadline: number,
+): (request: Request, isPreflight?: boolean) => Promise<Driver> {
   const caps = row.plan.caps ?? [];
   const capLives = row.capLives ?? {};
   const cache = new Map<string, Checker>();
-  const effectiveDeadline = options?.deadlineOverride ?? row.started + row.plan.objective.timeoutMs;
 
-  async function resolveDriver(
+  return async function resolveDriver(
     request: Request,
     isPreflight = false,
   ): Promise<{ readonly capability: Capability; readonly checker: Checker; readonly binding: Binding }> {
@@ -227,27 +227,7 @@ function clusterChecker(
     }
     const { capability } = routed;
     if (capability.kind === "service" && capLive.kind === "service") {
-      // Reconnect only before claiming new work. Neither delivery nor recovery
-      // may rebind an unresolved operation, including pre-upgrade claims.
-      let live = capLive;
-      if (isPreflight) {
-        const opened = await openServiceCap(ctx, row, capability, effectiveDeadline, capLive.ticketId);
-        live = opened.live;
-        ctx.rows.pinServiceLaunch(row.run, request.operation, JSON.stringify(live.binding));
-      } else {
-        const expected =
-          ctx.rows.serviceLaunch(row.run, request.operation) ?? JSON.stringify(capLive.binding);
-        const saved = ctx.rows.readServiceEndpoint(capLive.serviceId);
-        if (!saved || JSON.stringify(saved.live.binding) !== expected) {
-          throw new Error("Shared service operation belongs to a retired provider");
-        }
-        live = { ...capLive, endpointLive: saved.live, binding: saved.live.binding };
-      }
-      const checker = await serviceCheckerFor(ctx, row, capability, {
-        capLive: live,
-        deadline: effectiveDeadline,
-      });
-      return { capability, checker, binding: live.binding };
+      return resolveService(ctx, row, { capability, capLive, request, isPreflight, effectiveDeadline });
     }
     let checker = cache.get(routed.capability.id);
     if (checker === undefined) {
@@ -258,8 +238,16 @@ function clusterChecker(
       cache.set(routed.capability.id, checker);
     }
     return { capability: routed.capability, checker, binding: capLive.binding };
-  }
-
+  };
+}
+function clusterChecker(
+  ctx: ClusterRuntimeContext,
+  row: Lifetime,
+  primary: Live,
+  options?: { readonly deadlineOverride?: number },
+): Checker {
+  const effectiveDeadline = options?.deadlineOverride ?? row.started + row.plan.objective.timeoutMs;
+  const resolveDriver = driverFor(ctx, row, effectiveDeadline);
   return {
     current(): Binding | undefined {
       if (ctx.signal.aborted) {

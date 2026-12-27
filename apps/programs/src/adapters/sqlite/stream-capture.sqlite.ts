@@ -1,9 +1,15 @@
 import type { Frontier, Observation } from "../../run/evidence.policy.ts";
 import { missingPorts } from "../../run/keyed-coverage.policy.ts";
 import type { Admission } from "../../run/reactions.types.ts";
-import type { StreamObservation } from "../../run/stream-observer.adapter.ts";
+import type {
+  ChannelRead,
+  StreamCursorRecord,
+  StreamObservation,
+} from "../../run/stream-observer.adapter.ts";
 import { affectedByGap, routeStream } from "../../run/stream-routing.policy.ts";
 import type { reactions } from "./reactions.sqlite.ts";
+import { writeCursor } from "./stream-cursor.sqlite.ts";
+import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 function referenceOf(obs: StreamObservation): string {
   let position: string;
@@ -145,4 +151,59 @@ function captureStreamObservations(
   return { stored, acknowledged, ...(lastStoredCursor !== undefined && { lastStoredCursor }) };
 }
 
-export { captureStreamObservations };
+interface StreamBatch {
+  readonly observations: readonly StreamObservation[];
+  readonly cursorUpdate?: StreamCursorRecord;
+  readonly journal: ReturnType<typeof reactions>;
+  readonly subject: string;
+  readonly at: number;
+}
+
+function pendingChannelReads(
+  db: WorkflowStore["db"],
+  { run, capId }: { run: string; capId: string },
+): readonly ChannelRead[] {
+  return db
+    .query<ChannelRead, [string, string]>(
+      "SELECT id, channel, cursor FROM endpoint_channel_reads WHERE run=? AND cap_id=? ORDER BY cursor",
+    )
+    .all(run, capId);
+}
+
+function commitStreamBatch(db: WorkflowStore["db"], run: string, options: StreamBatch): number {
+  const { observations, cursorUpdate, journal, subject, at } = options;
+  if (observations.length === 0 && cursorUpdate === undefined) {
+    return 0;
+  }
+  let stored = 0;
+  db.transaction(() => {
+    const firstRead = cursorUpdate?.channelReadIds?.[0];
+    if (
+      cursorUpdate &&
+      firstRead &&
+      pendingChannelReads(db, { run, capId: cursorUpdate.capId })[0]?.id !== firstRead
+    ) {
+      // A late batch cannot supersede a gap already committed by recovery.
+      return;
+    }
+    const captured = captureStreamObservations(run, { observations, journal, subject, at });
+    ({ stored } = captured);
+    if (cursorUpdate !== undefined && (observations.length === 0 || captured.acknowledged > 0)) {
+      let nextCursor = cursorUpdate.cursor;
+      if (captured.acknowledged < observations.length && captured.lastStoredCursor !== undefined) {
+        nextCursor = captured.lastStoredCursor;
+      }
+      writeCursor(db, {
+        ...cursorUpdate,
+        cursor: nextCursor,
+        ...(cursorUpdate.channelReadIds && {
+          channelReadIds: cursorUpdate.channelReadIds.slice(0, captured.acknowledged),
+        }),
+      });
+    }
+  }).immediate();
+  return stored;
+}
+
+export type { StreamBatch };
+export { commitStreamBatch, pendingChannelReads };

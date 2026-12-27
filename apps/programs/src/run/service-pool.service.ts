@@ -18,6 +18,12 @@ interface ServiceTicketStore {
   deleteServiceTicket(serviceId: string, run: string): void;
 }
 
+interface AdmissionOptions {
+  readonly resume?: string;
+  readonly signal: AbortSignal;
+  readonly deadline: number;
+}
+
 function waiterKey(serviceId: string, run: string): string {
   return JSON.stringify([serviceId, run]);
 }
@@ -50,11 +56,7 @@ class ServicePool {
     this.store = store;
   }
 
-  acquire(
-    run: string,
-    capability: ServiceCapability,
-    options: { readonly resume?: string; readonly signal: AbortSignal; readonly deadline: number },
-  ): Promise<ServiceLive> {
+  acquire(run: string, capability: ServiceCapability, options: AdmissionOptions): Promise<ServiceLive> {
     const existing = this.store.listServiceTickets(capability.id);
     const mine = existing.find((entry) => entry.run === run && entry.state !== "released");
     if (options.signal.aborted || options.deadline <= Date.now()) {
@@ -74,6 +76,22 @@ class ServicePool {
       return Promise.resolve(toServiceLive(capability, mine));
     }
 
+    return this.admit(run, capability, { existing, mine, options });
+  }
+
+  private admit(
+    run: string,
+    capability: ServiceCapability,
+    {
+      existing,
+      mine,
+      options,
+    }: {
+      existing: readonly ServiceTicketRecord[];
+      mine: ServiceTicketRecord | undefined;
+      options: AdmissionOptions;
+    },
+  ): Promise<ServiceLive> {
     const activeCount = existing.filter((entry) => entry.state === "active").length;
     const queuedCount = existing.filter((entry) => entry.state === "queued").length;
     const nextSeq = existing.reduce((max, entry) => Math.max(max, entry.seq), 0) + 1;

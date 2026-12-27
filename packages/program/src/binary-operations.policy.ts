@@ -36,6 +36,19 @@ function scalar(value: StateValue, op: string): Scalar | null {
   return value;
 }
 
+function compareStrings(op: "lt" | "lte" | "gt" | "gte", left: string, right: string): boolean {
+  if (op === "lt") {
+    return left < right;
+  }
+  if (op === "lte") {
+    return left <= right;
+  }
+  if (op === "gt") {
+    return left > right;
+  }
+  return left >= right;
+}
+
 function scalarOperation(op: "add" | "lt" | "lte" | "gt" | "gte", a: StateValue, b: StateValue): Scalar {
   const left = scalar(a, op);
   const right = scalar(b, op);
@@ -53,16 +66,7 @@ function scalarOperation(op: "add" | "lt" | "lte" | "gt" | "gte", a: StateValue,
     return Number(left) + Number(right);
   }
   if (typeof left === "string" && typeof right === "string") {
-    if (op === "lt") {
-      return left < right;
-    }
-    if (op === "lte") {
-      return left <= right;
-    }
-    if (op === "gt") {
-      return left > right;
-    }
-    return left >= right;
+    return compareStrings(op, left, right);
   }
   return evalNumericCmp(op, Number(left), Number(right));
 }

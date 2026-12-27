@@ -23,8 +23,6 @@ export default program({name:"watch",caps:[feed,job],requires:[
 ]});`,
   );
   await cli(place, "run", path, "watch", "--id", "reader");
-  const idle = await snapshot(session.daemon, "reader");
-  expect(idle.cut).toMatchObject({ phase: "waiting", frontier: { mailbox: [], consumed: [] } });
   return session;
 }
 
@@ -35,7 +33,6 @@ async function completed(daemon: Parameters<typeof snapshot>[0]): ReturnType<typ
       return current;
     }
   });
-  expect(await cli(daemon.place, "replay", "reader")).toMatchObject({ disposition: final.cut.disposition });
   return final;
 }
 
@@ -44,7 +41,11 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const session = await waiting(resources);
-    const final = await completed(await session.restart());
+    const idle = await snapshot(session.daemon, "reader");
+    expect(idle.cut).toMatchObject({ phase: "waiting", frontier: { mailbox: [], consumed: [] } });
+    const daemon = await session.restart();
+    const final = await completed(daemon);
+    expect(await cli(daemon.place, "replay", "reader")).toMatchObject({ disposition: final.cut.disposition });
     expect(final.history.entries.filter((row) => row.input.kind === "dispatch")).toHaveLength(0);
     expect(final.cut).toMatchObject({
       disposition: "invalidated",
@@ -66,9 +67,12 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const { daemon } = await waiting(resources);
+    const idle = await snapshot(daemon, "reader");
+    expect(idle.cut).toMatchObject({ phase: "waiting", frontier: { mailbox: [], consumed: [] } });
     const started = await daemon.host.spawn({ seat: "actual", provider: "cat", workDir: daemon.place.home });
     expect(started.ok).toBe(true);
     const final = await completed(daemon);
+    expect(await cli(daemon.place, "replay", "reader")).toMatchObject({ disposition: final.cut.disposition });
     expect(final.history.entries.filter((row) => row.input.kind === "dispatch")).toHaveLength(1);
     expect(final.cut).toMatchObject({
       disposition: "success",

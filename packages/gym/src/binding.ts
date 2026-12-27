@@ -37,8 +37,8 @@ function compatible(source: Effect, target: Effect): boolean {
     sameShape(source.input, target.input) &&
     entries.length === Object.keys(target.outcomes).length &&
     entries.every(([key, shape]) => {
-      const outcome = target.outcomes[key];
-      return outcome !== undefined && sameShape(shape, outcome);
+      const targetShape = target.outcomes[key];
+      return targetShape !== undefined && sameShape(shape, targetShape);
     })
   );
 }
@@ -77,7 +77,7 @@ interface Scope {
 
 function resolve(action: string, scope: Scope): { action: string; cap: string } {
   const proposed = routeAction({ action, routes: scope.participantRoutes ?? [], timeoutMs: 1 }, action);
-  if (proposed === undefined && !scope.refusals?.has(action)) {
+  if (proposed === undefined && scope.refusals?.has(action) !== true) {
     throw new Error(`Forbidden participant action: ${action}`);
   }
   const target = routeAction({ action, routes: scope.routes, timeoutMs: 1 }, proposed ?? action);
@@ -130,11 +130,11 @@ function bindExit(exit: Exit, scope: Scope): Exit {
   if (scope.sealed.has(exit.port) || exit.port === scope.fence?.advanced) {
     throw new Error(`Participant cannot produce sealed port: ${exit.port}`);
   }
-  const port = scope.locals.get(exit.port) ?? exit.port;
+  const localPort = scope.locals.get(exit.port) ?? exit.port;
   if (exit.kind === "awakeable") {
-    return { ...exit, ...cleanup, port, onExpire: bindExit(exit.onExpire, scope) };
+    return { ...exit, ...cleanup, port: localPort, onExpire: bindExit(exit.onExpire, scope) };
   }
-  return { ...exit, ...cleanup, port };
+  return { ...exit, ...cleanup, port: localPort };
 }
 
 function bindBranch(intent: Choice | Exit, scope: Scope): Choice | Exit {

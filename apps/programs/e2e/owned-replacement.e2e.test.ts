@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { cap, scope } from "@seatd/program/capabilities";
+import type { ProgramKeyedRequest } from "@seatd/client/program-types";
+import { type Capability, cap, scope } from "@seatd/program/capabilities";
 import { on, program, reduce } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
@@ -7,12 +8,17 @@ import { buildPeer } from "./_owned-build.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 import { launch } from "./_settlement.ts";
 
+const ready = "Ready";
+const failed = "Failed";
+const built = "Built";
+const answered = "Answered";
+const verified = "Verified";
 const timeoutMs = 75_000;
-const cleanupMs = 2_000;
+const cleanupMs = 2000;
 const replacementMs = 25_000;
 
-function buildPlan(home: string): ProgramPlan {
-  const caps = [
+function buildCapabilities(home: string): Capability[] {
+  return [
     cap.endpoint("builder", {
       kind: "pipe-tool",
       mode: "exclusive",
@@ -29,12 +35,16 @@ function buildPlan(home: string): ProgramPlan {
         actions: ["open", "build"],
         cleanupMs,
         outcomes: {
-          open: { success: "Ready", failure: "Failed" },
-          build: { success: "Built", failure: "Failed" },
+          open: { success: ready, failure: failed },
+          build: { success: built, failure: failed },
         },
       },
     }),
   ];
+}
+
+function buildPlan(home: string): ProgramPlan {
+  const caps = buildCapabilities(home);
   const scopes = [
     scope.keyed("changes", { policy: "replace-by-key", keyField: "head", events: ["revision"] }),
   ];
@@ -47,12 +57,12 @@ function buildPlan(home: string): ProgramPlan {
       reducers: [reduce({ id: "select", when: "revision" }, { head: "head" })],
       rules: [
         on({ id: "open", when: "program.started" }, ({ request }) => request("builder.open", {})),
-        on({ id: "wait", when: "Ready" }, ({ awakeable, stop }) =>
+        on({ id: "wait", when: ready }, ({ awakeable, stop }) =>
           awakeable("revision", { deadlineMs: timeoutMs, onExpire: stop("failure") }),
         ),
         on({ id: "build", when: "revision" }, ({ request }) => request("builder.build", { head: "head" })),
-        on({ id: "done", when: "Built" }, ({ stop }) => stop("success")),
-        on({ id: "failed", when: "Failed" }, ({ stop }) => stop("failure")),
+        on({ id: "done", when: built }, ({ stop }) => stop("success")),
+        on({ id: "failed", when: failed }, ({ stop }) => stop("failure")),
       ],
     }),
     {
@@ -62,18 +72,22 @@ function buildPlan(home: string): ProgramPlan {
       contract: {
         scope: "builder",
         limit: 4,
-        proof: "Built",
+        proof: built,
         awakeables: { revision: { head: "string" } },
         effects: {
-          "builder.open": { input: {}, outcomes: { Ready: {}, Failed: {} } },
+          "builder.open": { input: {}, outcomes: { [ready]: {}, [failed]: {} } },
           "builder.build": {
             input: { head: "string" },
-            outcomes: { Built: { built: "string" }, Failed: {} },
+            outcomes: { [built]: { built: "string" }, [failed]: {} },
           },
         },
       },
     },
   );
+}
+
+function revisionTurn(id: string, head: string): ProgramKeyedRequest {
+  return { id, eventId: head, scope: "changes", event: "revision", key: head, payload: { head } };
 }
 
 function markers(home: string, pattern: string): Promise<string[]> {
@@ -102,40 +116,32 @@ test(
     const plan = buildPlan(home);
     const id = "preview";
     const other = "independent";
-    const turn = (run: string, head: string) => ({
-      id: run,
-      eventId: head,
-      scope: "changes",
-      event: "revision",
-      key: head,
-      payload: { head },
-    });
     await programs.run(launch(id, plan));
     await programs.run(launch(other, plan));
-    const sibling = programs.keyed(turn(other, "sibling"), { timeoutMs: LIMIT_MS });
-    const old = programs.keyed(turn(id, "old"), { timeoutMs: LIMIT_MS });
+    const sibling = programs.keyed(revisionTurn(other, "sibling"), { timeoutMs: LIMIT_MS });
+    const old = programs.keyed(revisionTurn(id, "old"), { timeoutMs: LIMIT_MS });
     const responses = Promise.allSettled([old, sibling]);
     try {
       await started(home, "sibling");
       await started(home, "old");
       const before = await snapshot(daemon, id);
       expect(before.cut.phase).toBe("sent");
-      await programs.keyed(turn(id, "new"), { timeoutMs: replacementMs });
+      await programs.keyed(revisionTurn(id, "new"), { timeoutMs: replacementMs });
       const after = await snapshot(daemon, id);
       expect(after.endpoint.fault).toBeUndefined();
       expect(after.endpoint.key).toBe(before.endpoint.key);
       expect(after.cut).toMatchObject({
         disposition: "success",
         cleanup: "proven",
-        receipt: { outcome: "Built", fields: { built: "new" } },
+        receipt: { outcome: built, fields: { built: "new" } },
       });
       expect(after.history.entries.filter(({ input }) => input.kind === "lateReceipt")).toMatchObject([
         {
-          input: { dispatch: before.cut.cause, receipt: { request: before.cut.request, outcome: "Failed" } },
+          input: { dispatch: before.cut.cause, receipt: { request: before.cut.request, outcome: failed } },
         },
       ]);
       expect((await snapshot(daemon, other)).cut.phase).toBe("sent");
-      await programs.keyed(turn(id, "new"));
+      await programs.keyed(revisionTurn(id, "new"));
       expect((await snapshot(daemon, id)).history).toEqual(after.history);
     } finally {
       await Bun.write(`${home}/release-old`, "open");
@@ -153,9 +159,9 @@ test(
   LIMIT_MS,
 );
 
-function terminalPlan(home: string): ProgramPlan {
+function terminalCapabilities(home: string): Capability[] {
   const script = 'printf READY; while read -r line; do printf "%s\\n" "$line" >> "$1"; printf RECORDED; done';
-  const caps = [
+  return [
     cap.endpoint("console", {
       kind: "terminal",
       mode: "exclusive",
@@ -172,13 +178,17 @@ function terminalPlan(home: string): ProgramPlan {
         actions: ["readScreen", "write", "inspect"],
         cleanupMs,
         outcomes: {
-          readScreen: { success: "Ready", failure: "Failed" },
-          write: { success: "Answered", failure: "Failed" },
-          inspect: { success: "Verified", failure: "Failed" },
+          readScreen: { success: ready, failure: failed },
+          write: { success: answered, failure: failed },
+          inspect: { success: verified, failure: failed },
         },
       },
     }),
   ];
+}
+
+function terminalPlan(home: string): ProgramPlan {
+  const caps = terminalCapabilities(home);
   const scopes = [
     scope.keyed("changes", { policy: "replace-by-key", keyField: "head", events: ["write", "confirm"] }),
   ];
@@ -193,18 +203,18 @@ function terminalPlan(home: string): ProgramPlan {
         on({ id: "start", when: "program.started" }, ({ request }) =>
           request("console.readScreen", { expect: "start" }),
         ),
-        on({ id: "wait", when: "Ready" }, ({ awakeable, stop }) =>
+        on({ id: "wait", when: ready }, ({ awakeable, stop }) =>
           awakeable("write", { deadlineMs: timeoutMs, onExpire: stop("failure") }),
         ),
         on({ id: "write-line", when: "write" }, ({ request }) =>
           request("console.write", { text: "line", expect: "absent" }),
         ),
-        on({ id: "unexpected", when: "Answered" }, ({ stop }) => stop("failure")),
+        on({ id: "unexpected", when: answered }, ({ stop }) => stop("failure")),
         on({ id: "confirm-line", when: "confirm" }, ({ request }) =>
           request("console.inspect", { expect: "visible" }),
         ),
-        on({ id: "complete", when: "Verified" }, ({ stop }) => stop("success")),
-        on({ id: "failed", when: "Failed" }, ({ stop }) => stop("failure")),
+        on({ id: "complete", when: verified }, ({ stop }) => stop("success")),
+        on({ id: "failed", when: failed }, ({ stop }) => stop("failure")),
       ],
     }),
     {
@@ -214,16 +224,16 @@ function terminalPlan(home: string): ProgramPlan {
       contract: {
         scope: "reader",
         limit: 4,
-        proof: "Verified",
+        proof: verified,
         awakeables: { write: { head: "string" } },
         emits: { confirm: { head: "string" } },
         effects: {
-          "console.readScreen": { input: { expect: "string" }, outcomes: { Ready: {}, Failed: {} } },
+          "console.readScreen": { input: { expect: "string" }, outcomes: { [ready]: {}, [failed]: {} } },
           "console.write": {
             input: { text: "string", expect: "string" },
-            outcomes: { Answered: {}, Failed: {} },
+            outcomes: { [answered]: {}, [failed]: {} },
           },
-          "console.inspect": { input: { expect: "string" }, outcomes: { Verified: {}, Failed: {} } },
+          "console.inspect": { input: { expect: "string" }, outcomes: { [verified]: {}, [failed]: {} } },
         },
       },
     },
@@ -258,7 +268,7 @@ test(
     await pending;
     expect(await programs.show({ id })).toMatchObject({
       unresolvedDispatches: [prior.cut.cause],
-      cut: { disposition: "success", receipt: { outcome: "Verified" } },
+      cut: { disposition: "success", receipt: { outcome: verified } },
     });
     const reopened = await session.restart();
     expect(await reopened.host.replayProgram({ id })).toMatchObject({ disposition: "success" });

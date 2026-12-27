@@ -4,6 +4,7 @@ import {
   type CleanupIntent,
   type Controller,
   type Effect,
+  type Exit,
   type Fields,
   type MonitorStateSpec,
   on,
@@ -43,23 +44,26 @@ const finish = on({ id: "complete", when: "closed" }, ({ stop }) => stop("succes
 const refused = "lesson.observationRejected";
 
 function stepController(when: "ready" | "advanced" | "closed"): Controller {
-  const guard = expr.state("validObservation");
-  return on({ id: `act.${when}`, when, emits: [refused] }, ({ emit, match, request, stop }) => {
-    if (when === "closed") {
-      return match([{ guard, intent: stop("success") }, { intent: emit(refused) }]);
-    }
-    return match([
-      {
-        guard,
-        intent: request("step", {
-          subject: "subject",
-          epoch: "epoch",
-          observationVersion: "observationVersion",
-        }),
-      },
-      { intent: emit(refused) },
-    ]);
-  });
+  let intent: Exit = { kind: "stop", disposition: "success" };
+  if (when !== "closed") {
+    intent = {
+      kind: "request",
+      action: "step",
+      reads: { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" },
+    };
+  }
+  return {
+    id: `act.${when}`,
+    when,
+    emits: [refused],
+    intent: {
+      kind: "match",
+      branches: [
+        { guard: expr.state("validObservation"), intent },
+        { intent: { kind: "emit", port: refused } },
+      ],
+    },
+  };
 }
 
 // The examiner may already have seen "closed" when the revision fence rejects it.

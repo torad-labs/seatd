@@ -22,7 +22,13 @@ import {
 import { capture } from "./dialect.ts";
 import { interactive } from "./episode-controls.ts";
 import { budget, type Common, type Limits } from "./exercise-budget.ts";
-import { type Inherited, inherited, participantRefusals } from "./exercise-contract.ts";
+import {
+  bindings,
+  type Grants,
+  type Inherited,
+  inherited,
+  participantRefusals,
+} from "./exercise-contract.ts";
 import { type Assessment, grading, project } from "./grading.ts";
 import type { CaptureSpec } from "./gym.types.ts";
 import { isPresent } from "./roles.ts";
@@ -34,11 +40,6 @@ interface ExerciseConfig<T = unknown> extends Common {
   readonly replaces: Handle | readonly Handle[];
   readonly limits?: Limits;
   readonly mode?: "interactive";
-}
-
-interface Grants {
-  allowed: Map<string, string>;
-  caps: Binding[];
 }
 
 interface Trial<T = unknown> extends Pick<Assessment, "graded" | "incomplete"> {
@@ -57,32 +58,6 @@ interface Expansion<T> extends Trial<T>, Grants {
 interface Exercise<T = unknown> extends Trial<T>, Inherited {
   initial: Fields;
   rules: (Rule | Reducer)[];
-}
-
-function bindings(config: Common, production: readonly Handle[]): Grants {
-  const { world, builder, services = [], labels } = config;
-  const grants = [world];
-  if (builder) {
-    grants.push(builder);
-  }
-  grants.push(...services);
-  const allowed = new Map<string, string>();
-  const reserved = new Set(production.map((binding) => binding.id));
-  const caps: Binding[] = [];
-  for (const grant of [...grants, labels.examiner]) {
-    const { id, declaration, operations } = grant;
-    if (reserved.has(id) || declaration.id !== id) {
-      throw new Error(`Conflicting exercise binding: ${id}`);
-    }
-    reserved.add(id);
-    if (grant !== labels.examiner) {
-      for (const key of Object.keys(operations)) {
-        allowed.set(`${id}.${key}`, id);
-      }
-    }
-    caps.push({ id, declaration, operations, actions: {} });
-  }
-  return { allowed, caps };
 }
 
 function cleanup(world: Handle, input: Port): readonly CleanupIntent[] {

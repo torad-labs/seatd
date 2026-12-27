@@ -55,7 +55,15 @@ async function interruptInvocation(
   }
   const launch = await inspectEndpoint(root, spec, live, limit);
   const { launchKey, episode, assignment, seat, source, child, generation } = launch;
-  if (!(episode && assignment && source) || child === undefined || generation === undefined) {
+  if (
+    episode === undefined ||
+    episode === "" ||
+    !assignment ||
+    source === undefined ||
+    source === "" ||
+    child === undefined ||
+    generation === undefined
+  ) {
     throw new Error("Missing displaced command fence");
   }
   await verifyAssignment(root, launch, assignment, limit);

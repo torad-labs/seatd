@@ -215,7 +215,7 @@ test("cancellation targets one owned process or queued invocation, not subsequen
   });
   const reader = child.stdout.getReader();
   const base = { generation: 1, actor: "owner" };
-  const cancel = async (target: string) => {
+  const cancel = async (target: string): Promise<void> => {
     const action = await driver.act({ ...base, id: "control", name: "program.cancel", payload: { target } });
     child.stdin.write(action.input.join(""));
   };
