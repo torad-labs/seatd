@@ -2,13 +2,14 @@ import { placeRoot } from "@seatd/client/root-finder";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
 import type { Command } from "../composition/programs.ts";
+import { programAddress } from "../run/daemon-address.adapter.ts";
 import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
 import { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest } from "./program.adapter.ts";
 import { exchange } from "./socket.adapter.ts";
 
 const USAGE =
-  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK --spec FILE --id ID [--root DIR] | list | show ID [--slot SLOT] | cancel ID | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | list | show ID [--slot SLOT] | cancel ID | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -66,7 +67,7 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
   if (command.receipt) {
     const { request, ...receipt } = command.receipt;
     const requestDigest = Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex");
-    response = await exchange(`${root}/seatd.sock`, {
+    response = await exchange(programAddress(root), {
       ...command,
       ...proof,
       receipt,
@@ -74,7 +75,7 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
       operation: request.operation,
     });
   } else {
-    response = await exchange(`${root}/seatd.sock`, { ...command, ...proof, objective });
+    response = await exchange(programAddress(root), { ...command, ...proof, objective });
   }
   if (!isJsonObjectValue(response) || response.ok !== true) {
     if (isJsonObjectValue(response) && typeof response.message === "string") {
@@ -126,7 +127,7 @@ async function sendCommand(
   }
   const root = await rootOf(path);
   const proof = await credential(root);
-  const response = await exchange(`${root}/seatd.sock`, {
+  const response = await exchange(programAddress(root), {
     ...proof,
     action,
     id: id ?? crypto.randomUUID(),
@@ -254,7 +255,7 @@ async function remote(words: string[], options: RemoteOptions): Promise<unknown>
     request = await tapRequest(words, role);
   }
   const proof = await credential(root, role);
-  const response = await exchange(`${root}/seatd.sock`, { action, ...proof, ...request });
+  const response = await exchange(programAddress(root), { action, ...proof, ...request });
   if (!isJsonObjectValue(response) || response.ok !== true) {
     if (isJsonObjectValue(response) && typeof response.message === "string") {
       throw new Error(response.message);

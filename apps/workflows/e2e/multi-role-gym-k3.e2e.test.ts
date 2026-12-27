@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { bootTransportDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../feature-daemon/e2e/_real-holder.ts";
-import { client } from "../src/control/client.adapter.ts";
 import { buildGymK3Campaign } from "./_multi-role-gym-k3.ts";
 import { TIMEOUT_MS, W2_CLEAN, W3_CLEAN, W4_CLEAN } from "./_multi-role-gym-k3-env.ts";
 import { replayGymK3Campaign, runLiveGymK3Campaign } from "./_multi-role-gym-k3-runner.ts";
@@ -13,20 +12,21 @@ const EXPECTED_EXAM_WAVES = 3;
 const FORBIDDEN_LAYER2 = /gym|signal|allocation|credit|reward|episode/iu;
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 
+const settings: Readonly<Record<string, string>> = {
+  [HOLDER_ENV]: "on",
+  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
+  [SEATD_VARIABLE.allowUncapped.current]: "1",
+  [SEATD_VARIABLE.roles.current]: "student,analyst",
+};
+
 test(
   "Gate 2: four-role @seatd/gym campaign with real K3 OS confinement, attempt-leases reset/quarantine, sealed examiner, GymViewProjector, and zero-dispatch replay",
   async () => {
     const place = await plainPlace("private");
     const holder = await startRealHolder(place.root);
-    const daemon = await bootTransportDaemon(place, {
-      [HOLDER_ENV]: "on",
-      [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-      [SEATD_VARIABLE.roles.current]: "student,analyst",
-    });
+    let daemon = await bootPlainDaemon(place, settings);
     try {
-      await client(["init", "--program-root", place.root]);
-      const paths = await prepareGymK3Paths(place.root, place.home);
+      const paths = await prepareGymK3Paths(daemon);
       const campaign = buildGymK3Campaign(paths);
       expect(await runAttemptLeaseChecks(daemon)).toEqual({
         isSpawned: true,
@@ -62,6 +62,8 @@ test(
       expect(ran.snap2.allocations).toMatchObject([{ sign: -1, rule: "curriculum-credit", value: 1 }]);
       expect(ran.tables.filter((table) => FORBIDDEN_LAYER2.test(table))).toEqual([]);
 
+      await daemon.close();
+      daemon = await bootPlainDaemon(place, settings);
       const replayed = await replayGymK3Campaign(daemon, paths);
       expect(replayed).toEqual({
         replayed: ran.finalCut,

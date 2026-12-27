@@ -35,7 +35,7 @@ if (source) test("explicit seat and attach credentials cannot fall back to the r
           env: { PATH: process.env.PATH, ...credentials }, stdin: "ignore", stdout: "ignore", stderr: "ignore",
         });
         expect(await direct.exited).not.toBe(0);
-        await expect(client.run(id, plan)).rejects.toThrow("seatd workflow run failed");
+        await expect(client.run(id, plan)).rejects.toThrow("seatd run failed");
       }
       clear();
       process.env.TORAD_ATTACH_TOKEN = " ";

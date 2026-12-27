@@ -203,14 +203,27 @@ test(
 );
 
 const FLOOD_BYTES = 100_000_000;
-const FLOOD_PROGRAM = `(head -c ${FLOOD_BYTES} /dev/zero >&2) & exit 0`;
+// Start the flood only after the launcher reaps the child. Earlier bytes are not post-exit output.
+const FLOOD_PROGRAM = `
+mkfifo "$XDG_STATE_HOME/release" || exit 1
+echo $$
+(read -r go < "$XDG_STATE_HOME/release" && head -c ${FLOOD_BYTES} /dev/zero >&2) &
+exit 0
+`;
 
 test("a descendant that floods stderr is cut off, not followed to its end", async () => {
   const scene = await launcherScene("flood");
   const launcher = launch(scene, FLOOD_PROGRAM);
   try {
+    const pid = Number(new TextDecoder().decode(await firstChunk(launcher.stdout)));
+    await untilSeenToEnd(pid);
+    const release = Bun.spawn(["/bin/sh", "-c", 'echo go > "$1"', "release", `${scene.stateHome}/release`], {
+      timeout: LAUNCHER_LIMIT_MS,
+    });
+    expect(await release.exited).toBe(0);
     const stderr = await new Response(launcher.stderr).bytes();
     expect(await launcher.exited).toBe(0);
+    expect(stderr.byteLength).toBeGreaterThan(PIPE_EVENT_CHUNK_BYTES);
     expect(stderr.byteLength).toBeLessThan(FLOOD_BYTES);
   } finally {
     scene.end();

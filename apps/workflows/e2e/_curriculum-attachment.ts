@@ -133,7 +133,7 @@ async function buildProposal(context: Context, id: string): Promise<string> {
   await Bun.write(script, BUILDER, { createPath: true });
   const controls = JSON.stringify({
     files: [`${root}/host.token`, `${root}/workflows.sqlite`, `${sealed}/exam.json`],
-    sockets: [`${root}/seatd.sock`, `${root}/workflows.sock`, socket],
+    sockets: [daemon.socketPath, socket],
     unit,
     reverse: shouldReverse,
   });

@@ -208,7 +208,7 @@ class Groups {
       if (slot.state !== "active" && slot.state !== "settled") {
         throw new Error("Item is not active");
       }
-      this.journal.capture(run, { input: { kind: "observe", fact: command.observation }, at: Date.now() });
+      this.controller.observe(run, command.observation);
       if (slot.state === "active") {
         this.unpark(run);
         this.pump();

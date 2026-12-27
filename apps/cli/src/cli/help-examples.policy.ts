@@ -250,9 +250,9 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   version: [["version"], ["version", "--root", "/tmp/seatd-root"], ["version", "--json"]],
   upgrade: [["upgrade", "--check", "--json"], ["upgrade"], ["upgrade", "--rollback"]],
   workflow: [
-    ["workflow", "build", "workflow.ts", "--spec", "spec.json", "-o", "plan.json"],
-    ["workflow", "check", "plan.json", "--spec", "spec.json"],
-    ["workflow", "run", "plan.json", "subject", "--spec", "spec.json", "--id", "demo"],
+    ["workflow", "build", "program.ts", "-o", "plan.json"],
+    ["workflow", "check", "plan.json", "--objective", "objective.json"],
+    ["workflow", "run", "plan.json", "subject", "--objective", "objective.json", "--id", "demo"],
   ],
   workspace: [
     ["workspace", "create", "main", "demo"],
