@@ -1,5 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { annotate, annotations, changes, observation, ordinal } from "./tap-annotations.sqlite.ts";
+import { annotate, annotations, changes, observation, ordinal, visibleCorrection } from "./tap-annotations.sqlite.ts";
+import { bindingGrants, GRANT_PREFIX } from "./tap-bindings.sqlite.ts";
 import { projection } from "./tap-causality.sqlite.ts";
 import { identifier, numberIn, profile, type TapProfile } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -42,6 +43,28 @@ class Taps {
     db.transaction(() => db.run(schema)).immediate();
   }
 
+  /** Optional delivery happens after admission. A full or unavailable tap
+   * store must not turn a committed launch into a failure. */
+  activate(id: string): void {
+    try {
+      const row = this.db.query<{ admission: string }, [string]>(
+        "SELECT admission FROM reaction_runs WHERE run=? AND principal='host'",
+      ).get(id);
+      if (!row) {
+        return;
+      }
+      for (const grant of bindingGrants(JSON.parse(row.admission))) {
+        const address: Address = [id, grant.id, grant.revision];
+        if (!this.lookup(address)) {
+          this.install(id, grant);
+        }
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "unavailable";
+      void Bun.stderr.write(`Observation delivery gap for ${JSON.stringify(id)}: ${reason}\n`);
+    }
+  }
+
   submit(payload: JsonObject, actor: string): unknown {
     const { action } = payload;
     const id = runId(payload.id);
@@ -57,7 +80,11 @@ class Taps {
           throw new Error("Observation unavailable");
         }
         if (action === "subscribe") {
-          this.install(id, profile(payload.profile));
+          const grant = profile(payload.profile);
+          if (grant.id.startsWith(GRANT_PREFIX)) {
+            throw new Error("Reserved binding subscriber");
+          }
+          this.install(id, grant);
           return { subscribed: true };
         }
         if (action === "annotate") {
@@ -126,10 +153,8 @@ class Taps {
     const after = numberIn(payload.after, 0, row.delivered);
     const limit = numberIn(payload.limit, 1, MAX_PAGE);
     const [run] = address;
-    let head = revision;
-    if (!grant.fields.includes("operation.decision")) {
-      head += ordinal(this.db, run);
-    }
+    const linked = grant.fields.includes("operation.decision");
+    const head = revision + ordinal(this.db, run, Number.MAX_SAFE_INTEGER, linked);
     const start = Math.max(after, head - grant.retention);
     const through = Math.min(head, start + limit);
     const deltas = this.page(run, grant, { start, through });
@@ -147,14 +172,9 @@ class Taps {
 
   private page(run: string, grant: TapProfile, range: { start: number; through: number }): unknown[] {
     const { start, through } = range;
-    // Operation subscriptions have their own journal-only cursor: no annotation
-    // identity or even its presence crosses this grant.
-    let notes: ReturnType<typeof changes> = [];
-    let first = start;
-    if (!grant.fields.includes("operation.decision")) {
-      notes = changes(this.db, run, start, through);
-      first -= ordinal(this.db, run, start);
-    }
+    const linked = grant.fields.includes("operation.decision");
+    const notes = changes(this.db, run, start, through, linked);
+    const first = start - ordinal(this.db, run, start, linked);
     const count = through - start - notes.length;
     const entries = this.db
       .query<{ seq: number; entry: string }, [string, number, number]>(
@@ -164,13 +184,17 @@ class Taps {
     const projectEntry = projection(this.db, run, grant);
     const deltas: unknown[] = [];
     let index = 0;
+    let entryIndex = 0;
     for (let cursor = start + 1; cursor <= through; cursor += 1) {
       const note = notes[index];
       if (note?.cursor === cursor) {
-        deltas.push({ source: "annotation", ...observation(grant, note) });
+        if (!linked || visibleCorrection(grant, note)) {
+          deltas.push({ source: "annotation", ...observation(grant, note) });
+        }
         index += 1;
       } else {
-        const row = entries[deltas.length - index];
+        const row = entries[entryIndex];
+        entryIndex += 1;
         if (!row) {
           throw new Error("Missing observation source");
         }

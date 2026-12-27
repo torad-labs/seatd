@@ -7,6 +7,7 @@ import type {
 } from "./capability-data.types.ts";
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
 import type { Shape } from "./schema-v2.policy.ts";
+import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
 
 interface Port<T = unknown> {
   readonly name: string;
@@ -64,7 +65,7 @@ interface Launch {
   readonly cleanupMs?: number;
   readonly catalog?: Endpoint["catalog"];
   readonly dependsOn?: readonly string[];
-  readonly signals?: readonly unknown[];
+  readonly signals?: readonly BindingRule[];
   readonly realmPolicy?: RealmPolicy;
 }
 interface Binding<A extends Operations = Operations> {
@@ -150,7 +151,7 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
     cleanupMs: config.cleanupMs ?? defaultCleanupMs,
     ...(Object.keys(outcomes).length > 0 && { outcomes }),
     ...(config.sandbox && { confinement: { provider: "isolate", ...config.sandbox } }),
-    ...(config.signals && { signals: config.signals }),
+    ...(config.signals !== undefined && { signals: bindingRules(id, config.signals, operations) }),
   };
 }
 type Connected<A extends Operations> = Binding<A> & { readonly ports: Readonly<Record<string, Port>> };
@@ -210,6 +211,15 @@ function service(
   }
   const { actions } = config;
   let provider = config.endpoint;
+  if (config.signals !== undefined && provider) {
+    if (provider.signals !== undefined) {
+      throw new Error("Specify observations on either the service or endpoint");
+    }
+    provider = { ...provider, signals: bindingRules(id, config.signals, actions) };
+  }
+  if (config.signals !== undefined && !provider && (config.cmd ?? config.argv) === undefined) {
+    throw new Error("Binding observations require a provider");
+  }
   if (provider === undefined && (config.cmd ?? config.argv) !== undefined) {
     provider = buildEndpoint(id, config, config.actions);
   }

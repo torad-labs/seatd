@@ -118,6 +118,7 @@ interface SignalSubject {
 }
 
 interface SignalRecipient {
+  readonly path?: "subject" | "contributor";
   readonly id: string;
   readonly actor: string;
   readonly role: string;

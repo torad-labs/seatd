@@ -10,6 +10,7 @@ const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
 const validReader = /^[a-z][a-z0-9-]{0,127}$/u;
 
 interface TapProfile {
+  readonly channels?: readonly { issuer: string; event: string; suite: string }[];
   readonly id: string;
   readonly revision: number;
   readonly reader: string;

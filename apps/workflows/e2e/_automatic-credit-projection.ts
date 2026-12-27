@@ -1,5 +1,4 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
-import { attachSignals, bindSignals, type Rule } from "@seatd/signals";
 import { MemorySignalStore } from "@seatd/signals/memory";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
@@ -11,13 +10,12 @@ import type {
   TapDeltaSource,
 } from "@seatd/signals/types";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
-import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
 import { Taps } from "../src/adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 
 const PAGE = 64;
-const address = { run: "repair", subscriber: "checks", revision: 1 };
+const address = { run: "repair", subscriber: "binding-workspace", revision: 1 };
 
 interface Decision {
   id: string;
@@ -35,52 +33,11 @@ function decisions({ entries }: History): Decision[] {
   });
 }
 
-function binding(first: string, second: string): SignalSubscription {
-  const isolated = { via: "operation.decision", role: "editor", policy: "isolated@1" } as const;
-  const patchChecks: readonly Rule[] = [
-    {
-      on: "build.finished",
-      issuer: "workspace",
-      suite: "compile@1",
-      translate: Object.fromEntries([
-        ["OK", "pass"],
-        ["TYPE_ERROR", "fail"],
-      ]),
-      label: "build@1",
-      values: { pass: 1, fail: 0 },
-      credit: isolated,
-    },
-    {
-      on: "regression.checked",
-      issuer: "workspace",
-      suite: "repro@1",
-      translate: Object.fromEntries([["REPRODUCED", "regressed"]]),
-      label: "regression@1",
-      values: { regressed: -1 },
-      credit: isolated,
-    },
-    {
-      on: "comparison.checked",
-      issuer: "workspace",
-      suite: "pair@1",
-      translate: Object.fromEntries([["MATCH", "equivalent"]]),
-      label: "agreement@1",
-      values: { equivalent: 1 },
-      credit: { ...isolated, policy: "weighted@1", weights: { [first]: 1, [second]: 3 } },
-    },
-  ];
-  return bindSignals({ ...address, retention: PAGE, signals: patchChecks });
-}
-
-function grant({ subscriber, revision, fields, retention }: SignalSubscription): TapProfile {
-  return { id: subscriber, revision, reader: "analyst", fields: [...fields], retention };
-}
-
 async function project(
   host: SeatdClient,
-  subscription: SignalSubscription,
-): Promise<{ page: AllocationPage; repeated: AllocationPage }> {
-  const { run: id } = subscription;
+  history: History,
+): Promise<{ page: AllocationPage; repeated: AllocationPage; reader: SignalSubscriber; subscription: SignalSubscription }> {
+  const { run: id } = address;
   const source: TapDeltaSource = {
     async deltas({ subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
       const page = await host.programs.call("deltas", { id, subscriber, revision, after, limit });
@@ -91,14 +48,15 @@ async function project(
       return JSON.parse(JSON.stringify(ack));
     },
   };
-  await attachSignals(host.programs, subscription, "analyst");
   const reader = new SignalSubscriber(source, new MemorySignalStore(), { pageLimit: 2 });
-  reader.register(subscription);
-  await reader.catchUp(address);
+  const [subscription] = await reader.follow(id, history.admission.plan);
+  if (!subscription) {
+    throw new Error("Missing binding subscription");
+  }
   const page = reader.allocations({ ...address, after: 0, limit: PAGE });
   await reader.catchUp(address);
   const repeated = reader.allocations({ ...address, after: page.through, limit: PAGE });
-  return { page, repeated };
+  return { page, repeated, reader, subscription };
 }
 
 // Reuse the actual admission, clock, dispatch and application identities. Independent
@@ -107,11 +65,21 @@ function reproduce(history: History, fault?: SignalSubscription): { failures: nu
   using store = new WorkflowStore(":memory:");
   const journal = reactions(store);
   const { run: id, subscriber, revision } = address;
-  journal.admit(history.admission, history.started);
+  const admission = structuredClone(history.admission);
+  if (!fault) {
+    for (const caps of [admission.plan.caps, admission.plan.objective.caps, admission.objective.caps]) {
+      for (const cap of caps ?? []) {
+        if (cap.kind !== "daemon-stream" && cap.endpoint) {
+          Reflect.deleteProperty(cap.endpoint, "signals");
+        }
+      }
+    }
+  }
+  journal.admit(admission, history.started);
   let taps: Taps | undefined;
   if (fault) {
     taps = new Taps(store);
-    taps.submit({ id, action: "subscribe", profile: { ...grant(fault) } }, "host");
+    taps.activate(id);
     taps.submit({ id, action: "revoke", subscriber, revision }, "host");
   }
   let failures = 0;
@@ -131,4 +99,36 @@ function reproduce(history: History, fault?: SignalSubscription): { failures: nu
   return { failures, bytes: JSON.stringify(journal.history(id).entries) };
 }
 
-export { address, binding, decisions, project, reproduce };
+// Run the committed inputs against the executor without either optional package.
+async function stripped(home: string, history: History): Promise<void> {
+  const built = await Bun.build({
+    entrypoints: [Bun.fileURLToPath(new URL("./_automatic-credit-replay.ts", import.meta.url))],
+    target: "bun",
+    format: "esm",
+    plugins: [{
+      name: "execution-only",
+      setup(builder: Bun.PluginBuilder): void {
+        builder.onResolve({ filter: /(?:@seatd|packages)\/(?:gym|signals)(?:\/|$)/u }, ({ path }) => {
+          throw new Error("Execution cannot depend on " + path);
+        });
+      },
+    }],
+  });
+  const [entry] = built.outputs;
+  if (!entry || built.outputs.length !== 1) {
+    throw new Error("Expected a self-contained replay module");
+  }
+  const file = home + "/replay.mjs";
+  await Bun.write(file, entry);
+  const processRun = Bun.spawn([process.execPath, "--no-install", file], {
+    cwd: home, env: {}, stdin: Response.json(history), stdout: "pipe", stderr: "pipe",
+  });
+  const [status, text, failure] = await Promise.all([
+    processRun.exited, new Response(processRun.stdout).text(), new Response(processRun.stderr).text(),
+  ]);
+  if (status !== 0 || text !== JSON.stringify(history.entries.at(-1)?.cut)) {
+    throw new Error("Stripped replay diverged: " + failure);
+  }
+}
+
+export { address, decisions, project, reproduce, stripped };

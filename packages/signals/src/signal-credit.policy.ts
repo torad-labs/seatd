@@ -22,7 +22,7 @@ function recipients(
   edges: readonly SignalRecipient[],
 ): readonly SignalRecipient[] | Exclusion {
   const unique = new Map<string, SignalRecipient>();
-  for (const { id, actor, role, checkpoint } of edges) {
+  for (const { id, actor, role, checkpoint, path } of edges) {
     if (id.length === 0 || actor.length === 0 || checkpoint.length === 0 || role !== credit.role) {
       return exclusion("ineligible-decision");
     }
@@ -30,7 +30,7 @@ function recipients(
     if (prior && (prior.actor !== actor || prior.checkpoint !== checkpoint)) {
       return exclusion("conflicting-decision");
     }
-    unique.set(id, { id, actor, role, checkpoint });
+    unique.set(id, { id, actor, role, checkpoint, ...(path !== undefined && { path }) });
   }
   if (unique.size === 0) {
     return exclusion("missing-decision");
@@ -38,13 +38,23 @@ function recipients(
   const { weights } = credit;
   if (weights) {
     const required = Object.keys(weights);
-    if (required.length !== unique.size || required.some((id) => !unique.has(id))) {
+    const ids = new Set([...unique.values()].map((item) => weightKey(weights, item)));
+    if (required.length !== unique.size || required.some((id) => !ids.has(id))) {
       return exclusion("incomplete-contributors");
     }
   } else if (unique.size !== 1) {
     return exclusion("not-isolated");
   }
   return [...unique.values()].toSorted((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
+}
+
+// Symbolic paths resolve from authenticated causal edges before dispatch
+// identities are known to the author. Exact decision IDs remain valid pins.
+function weightKey(weights: Readonly<Record<string, number>>, item: SignalRecipient): string {
+  if (item.path !== undefined && Object.hasOwn(weights, `$${item.path}`)) {
+    return `$${item.path}`;
+  }
+  return item.id;
 }
 
 function allocate(
@@ -64,7 +74,7 @@ function allocate(
   return eligible.map((recipient) => ({
     kind: "allocation",
     label: mapping.label,
-    value: mapping.value * ((weights?.[recipient.id] ?? 1) / total),
+    value: mapping.value * ((weights?.[weightKey(weights, recipient)] ?? 1) / total),
     recipient,
   }));
 }
@@ -145,6 +155,8 @@ function matches(profile: Rule, delta: TapDelta): boolean {
   }
   return (
     delta.kind === profile.on &&
+    (fields.issuer === undefined || fields.issuer === profile.issuer) &&
+    (fields.suite === undefined || fields.suite === profile.suite) &&
     (delta.status === "disputed" || delta.sign === -1) &&
     (!Object.hasOwn(fields, "split") || trainingSplit(fields.split))
   );

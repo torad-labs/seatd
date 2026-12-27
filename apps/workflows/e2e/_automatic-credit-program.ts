@@ -2,12 +2,51 @@ import { buildProgram } from "@seatd/program/compiler";
 
 import type { ProgramPlan } from "@seatd/program/reactions";
 
+import type { Rule } from "@seatd/signals";
+
+function patchChecks(): readonly Rule[] {
+  const isolated = { via: "operation.decision", role: "editor", policy: "isolated@1" } as const;
+  return [
+    {
+      on: "build.finished",
+      issuer: "workspace",
+      suite: "compile@1",
+      translate: Object.fromEntries([
+        ["OK", "pass"],
+        ["TYPE_ERROR", "fail"],
+      ]),
+      label: "build@1",
+      values: { pass: 1, fail: 0 },
+      credit: isolated,
+    },
+    {
+      on: "regression.checked",
+      issuer: "workspace",
+      suite: "repro@1",
+      translate: Object.fromEntries([["REPRODUCED", "regressed"]]),
+      label: "regression@1",
+      values: { regressed: -1 },
+      credit: isolated,
+    },
+    {
+      on: "comparison.checked",
+      issuer: "workspace",
+      suite: "pair@1",
+      translate: Object.fromEntries([["MATCH", "equivalent"]]),
+      label: "agreement@1",
+      values: { equivalent: 1 },
+      credit: { ...isolated, policy: "weighted@1", weights: { $contributor: 1, $subject: 3 } },
+    },
+  ];
+}
+
 const peer = Bun.fileURLToPath(new URL("./_automatic-credit-peer.ts", import.meta.url));
 
 async function repair(home: string): Promise<ProgramPlan> {
   const path = `${home}/repair.ts`;
   const config = JSON.stringify({
     cmd: [process.execPath, peer, home],
+    signals: patchChecks(),
     io: "jsonl",
     workspace: "shared",
     cwd: home,

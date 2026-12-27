@@ -5,7 +5,7 @@ import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 interface Projection {
   fields: ReturnType<typeof project>;
-  causality?: Decision[];
+  causality?: (Decision & { path: "subject" | "contributor" })[];
 }
 
 function textField(value: unknown): string | undefined {
@@ -36,20 +36,29 @@ function projection(db: WorkflowStore["db"], run: string, grant: TapProfile): (e
     if (!fields || (split !== "train" && split !== "training") || cut.event !== outcome) {
       return { fields: select(grant, { "input.kind": "restricted" }) };
     }
+    const owner = issuer(admission, request.action);
+    if (grant.channels && !grant.channels.some(
+      (item) => item.issuer === owner && item.event === outcome && item.suite === fields.suite,
+    )) {
+      return { fields: select(grant, { "input.kind": "restricted" }) };
+    }
     const path = resolvePath(db, run, entry);
     const { subject, suite, code } = fields;
     return {
       fields: select(grant, {
         ...project(grant, entry),
         operation: path?.operation ?? request.operation,
-        issuer: issuer(admission, request.action),
+        issuer: owner,
         version: request.inputVersion,
         subject: textField(subject),
         suite: textField(suite),
         code: textField(code),
         split,
       }),
-      causality: path?.decisions ?? [],
+      causality: path?.decisions.map((item, index): Decision & { path: "subject" | "contributor" } => ({
+        ...item,
+        path: index === 0 ? "subject" : "contributor",
+      })) ?? [],
     };
   };
 }

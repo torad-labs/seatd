@@ -1,0 +1,121 @@
+import { expect, test } from "bun:test";
+import { cap, on, program } from "@seatd/program/program";
+import { compileProgram } from "@seatd/program/reactions";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { start, withTapStore } from "./_tap.ts";
+import { reactions } from "./reactions.sqlite.ts";
+import { Taps } from "./taps.sqlite.ts";
+import { WorkflowStore } from "./workflows.sqlite.ts";
+
+const ANSWERED = 3;
+const CLOSED = 4;
+const id = "document";
+const profile = { id: "events", revision: 1, reader: "auditor", retention: 32 };
+const subscribe = { id, action: "subscribe" };
+const address = { id, subscriber: profile.id, revision: 1 };
+const read = { ...address, action: "deltas", after: 0, limit: 32 };
+const revoke = { ...address, action: "revoke" };
+const lineage = {
+  ...profile,
+  fields: ["input.kind", "operation.decision", "operation", "version", "subject", "event"],
+};
+
+function disputeOperation(taps: Taps, operation: string, override: JsonObject): void {
+  const unit = { key: "private", kind: "inspected", version: 1, operation, ...override };
+  for (const score of [1, 0, 0]) {
+    taps.submit({ action: "annotate", id, record: { ...unit, fields: { score, detail: "hidden" } } }, "host");
+  }
+}
+
+test("a linked grant receives only the exact applied dispute, even across a page boundary", () => {
+  withTapStore((path) => {
+    {
+      using db = new WorkflowStore(path);
+      const operation = start(db, id, "train");
+      const taps = new Taps(db);
+      taps.submit({ ...subscribe, profile: lineage }, "host");
+      expect(() => taps.submit({ id, action: "annotate", record: {} }, "auditor")).toThrow("Host authority");
+      for (const foreign of [{ key: "foreign" }, { version: 2 }, { kind: "incorrect" }]) {
+        disputeOperation(taps, operation, foreign);
+      }
+      expect(taps.submit(read, "auditor")).toMatchObject({ head: ANSWERED });
+      disputeOperation(taps, operation, {});
+      reactions(db).commit(id, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
+      expect(taps.submit({ ...read, after: ANSWERED, limit: 1 }, "auditor")).toMatchObject({
+        head: CLOSED + 2,
+        deltas: [{
+          cursor: ANSWERED + 1, source: "annotation", key: "private", version: 1, operation,
+          kind: "inspected", sign: -1, status: "accepted", fields: {},
+        }],
+      });
+    }
+    using reopened = new WorkflowStore(path);
+    const taps = new Taps(reopened);
+    const page = taps.submit({ ...read, after: ANSWERED + 1 }, "auditor");
+    expect(page).toMatchObject({
+      through: CLOSED + 2,
+      deltas: [
+        { cursor: ANSWERED + 2, source: "annotation", sign: 1, status: "disputed", fields: {} },
+        { cursor: CLOSED + 2, source: "reaction", seq: CLOSED },
+      ],
+    });
+    expect(JSON.stringify(page)).not.toContain("hidden");
+  });
+});
+
+test("a disputed sealed application does not advance a lineage cursor", () => {
+  withTapStore((path) => {
+    using db = new WorkflowStore(path);
+    const operation = start(db, id, "exam");
+    const taps = new Taps(db);
+    taps.submit({ ...subscribe, profile: lineage }, "host");
+    disputeOperation(taps, operation, {});
+    expect(taps.submit(read, "auditor")).toMatchObject({ head: ANSWERED });
+  });
+});
+
+test("an admitted profile creates a host-only grant that cannot be widened or revived", () => {
+  using db = new WorkflowStore(":memory:");
+  const outcome = { subject: "string", code: "string", split: "string", suite: "string" } as const;
+  const tool = cap.program("checker", {
+    cmd: ["checker"], io: "jsonl",
+    actions: { inspect: { input: {}, outcomes: { inspected: outcome } } },
+    signals: [{
+      on: "inspected", issuer: "checker", suite: "document@1", label: "document@1",
+      translate: { good: "pass" }, values: { pass: 1 },
+      credit: { via: "operation.decision", policy: "isolated@1", role: "author" },
+    }],
+  });
+  const plan = compileProgram(program({
+    name: "inspection", caps: [tool],
+    rules: [
+      on({ id: "begin", when: "program.started" }, ({ request }) => request("checker.inspect", {}, { cap: "checker" })),
+      on({ id: "done", when: "inspected" }, ({ stop }) => stop("success")),
+    ],
+  }));
+  const journal = reactions(db);
+  const binding = { launch: id, realm: { run: id, id, revision: 1 }, child: id, generation: 1 };
+  journal.admit({
+    principal: "host", launchKey: id, binding, input: "private", version: 1, plan, objective: plan.objective,
+  }, 0);
+  const taps = new Taps(db);
+  taps.activate(id);
+  const query = { ...read, subscriber: "binding-checker" };
+  expect(taps.submit(query, "host")).toMatchObject({ head: 0 });
+  expect(() => taps.submit(query, "auditor")).toThrow();
+  expect(() => taps.submit({ ...subscribe, profile: { ...lineage, id: query.subscriber } }, "host")).toThrow();
+  const request = journal.commit(id, 0, { input: { kind: "reduce" }, at: 1 })?.request;
+  if (!request) {
+    throw new Error("Missing inspection");
+  }
+  journal.commit(id, 1, { input: { kind: "dispatch", binding }, at: 2 });
+  const receipt = {
+    request, application: "applied", outcome: "inspected",
+    fields: { subject: "sensitive", code: "good", split: "train", suite: "unapproved@1" },
+  };
+  journal.commit(id, 2, { input: { kind: "receipt", receipt }, at: ANSWERED });
+  expect(JSON.stringify(taps.submit(query, "host"))).not.toContain("sensitive");
+  taps.submit({ ...revoke, subscriber: query.subscriber }, "host");
+  taps.activate(id);
+  expect(() => taps.submit(query, "host")).toThrow();
+});

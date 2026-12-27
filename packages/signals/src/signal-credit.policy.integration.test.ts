@@ -191,3 +191,18 @@ test("an authorized correction retracts only its version and does not cross a de
     { rule: delayed.label, kind: "exclusion", sign: 1, reason: "disputed" },
   ]);
 });
+
+test("path weights follow verified operands, not delivery order or duplicated provenance", () => {
+  const store = new MemorySignalStore();
+  const credit = {
+    ...rule.credit, policy: "weighted@1", weights: { $subject: THIRD, $contributor: 1 },
+  } as const;
+  store.register(binding([{ ...rule, credit }]));
+  const primary = { ...winner, path: "subject" } as const;
+  const secondary = { ...contributor, path: "contributor" } as const;
+  ingest(store, receipt(1, {}, [secondary, primary, secondary]));
+  expect(read(store).changes.filter((item) => item.kind === "allocation")).toMatchObject([
+    { recipient: primary, value: 0.75 },
+    { recipient: secondary, value: 0.25 },
+  ]);
+});

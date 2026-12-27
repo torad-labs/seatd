@@ -2,6 +2,7 @@ import { isControlKind } from "@seatd/protocol/pipe-actions";
 import type { CheckObjective, ConfinementSpec, Endpoint, EndpointTemplate } from "./program.types.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
+import { bindingRules, checkObservations } from "./signal-profile.policy.ts";
 
 const confined = "seatd:confined";
 const moduleHex = /^(?:[0-9a-f]{2})+$/u;
@@ -180,7 +181,7 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
     actions: actions.toSorted(),
     cleanupMs,
     ...(value.outcomes && { outcomes: value.outcomes }),
-    ...(value.signals && { signals: value.signals }),
+    ...(value.signals !== undefined && { signals: bindingRules(template.id, value.signals) }),
   };
 }
 
@@ -243,6 +244,7 @@ function endpointFor(
   requests: ReadonlySet<string>,
   declared?: Endpoint,
 ): Endpoint | undefined {
+  checkObservations(objective);
   if (objective.endpoint === undefined) {
     if (declared !== undefined) {
       throw new Error("Supply the endpoint in the independent objective");
