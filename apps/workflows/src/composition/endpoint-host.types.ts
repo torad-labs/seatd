@@ -1,3 +1,4 @@
+import type { Request } from "../run/reactions.policy.ts";
 import type { Command } from "./programs.ts";
 
 interface Host {
@@ -5,9 +6,12 @@ interface Host {
   changed(run: string): void;
   failed(error: unknown): void;
 }
+type ContinueRun = (request: Request) => Promise<void>;
+
 interface Controller {
+  bindAttachments(continuation: ContinueRun): void;
   submit(command: Command): Promise<unknown> | undefined;
   wake(id: string): void;
 }
 
-export type { Controller, Host };
+export type { ContinueRun, Controller, Host };

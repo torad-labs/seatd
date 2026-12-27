@@ -51,6 +51,9 @@ async function progress(
     journal.commit(run, revision, { input: { kind: "unknown" }, at });
     return;
   }
+  if (request.attachment) {
+    throw new Error("A managed parent must drive this attachment");
+  }
   const { binding } = request;
   if (JSON.stringify(checker.current()) !== JSON.stringify(binding)) {
     throw new Error(`Check binding is no longer current for ${run}`);

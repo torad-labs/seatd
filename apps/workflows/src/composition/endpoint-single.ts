@@ -16,10 +16,12 @@ import type { Cut, Journal, Receipt, Request } from "../run/reactions.policy.ts"
 import { progress } from "../run/reactions.service.ts";
 import type { FinalizerRecord } from "../run/reactions.types.ts";
 import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
+import type { ContinueRun } from "./endpoint-host.types.ts";
 
 const SEAT_LENGTH = 16;
 
 interface SingleDriveContext {
+  readonly continuation?: Promise<ContinueRun>;
   readonly root: string;
   readonly rows: Endpoints;
   readonly journal: ReturnType<typeof reactions>;
@@ -132,6 +134,18 @@ async function advanceSingle(
       ctx.scheduleWake?.(run, spec.deadline);
     }
     return;
+  }
+  if (cut.request?.attachment && (cut.phase === "committed" || cut.phase === "sent")) {
+    if (!ctx.continuation) {
+      throw new Error("Missing attachment controller");
+    }
+    const continuation = await ctx.continuation;
+    signal.throwIfAborted();
+    await continuation(cut.request);
+    if (ctx.journal.read(run).cut.phase === "sent") {
+      return;
+    }
+    return advanceSingle(ctx, spec, live, signal);
   }
   if (spec.endpoint.confinement?.provider === "wasm-v1" && cut.phase === "sent" && cut.request) {
     const receipt = ctx.rows.broker.proof(spec.key, cut.request);

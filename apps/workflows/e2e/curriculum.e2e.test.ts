@@ -17,6 +17,11 @@ test(
     expect(first.labels).toEqual([1, 0, 1]);
     expect(first.writes).toEqual(["revision-1", "revision-2", "revision-3"]);
     expect(first.slots).toEqual(course.units.map((unit) => unit.size));
+    expect(first.trace.filter((row) => row.action === "exercise").map((row) => row.outcome)).toEqual([
+      "gym.attached",
+      "gym.attached",
+      "gym.attached",
+    ]);
     expect(first.trace.filter((row) => row.action === "trainer.seed").map((row) => row.outcome)).toEqual([
       "student.ready",
     ]);

@@ -29,6 +29,7 @@ interface Admission {
 }
 
 interface Request {
+  readonly attachment?: { readonly port: string; readonly producer?: string };
   readonly ticket?: Ticket;
   readonly run: string;
   readonly operation: string;
@@ -42,6 +43,13 @@ interface Request {
 }
 
 interface Receipt {
+  readonly attachment?: {
+    readonly child: string;
+    readonly digest: string;
+    readonly epoch: number;
+    readonly settled: boolean;
+    readonly reference?: string;
+  };
   readonly served?: string;
   readonly findings?: Readonly<Record<string, boolean>>;
   readonly request: Request;
@@ -80,6 +88,7 @@ interface FinalizerRecord {
 }
 
 interface AwakeableRecord {
+  readonly submission?: { readonly operation: string; readonly action: string; readonly accepted: string };
   readonly token: string;
   readonly port: string;
   readonly ruleId: string;

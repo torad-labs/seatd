@@ -4,6 +4,8 @@ import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { Request } from "../run/reactions.policy.ts";
+import { claimChild, returnChild } from "./attachment-continuation.ts";
 import type { endpoints } from "./endpoints.ts";
 import type { Command } from "./programs.ts";
 
@@ -50,11 +52,24 @@ class Attachments {
     this.rows = new Endpoints(store);
     this.signal = options.signal;
     this.failed = options.failed;
+    managed.bindAttachments((request) => this.continueRun(request));
     this.signal.addEventListener("abort", () => {
       for (const timer of this.timers.values()) {
         clearTimeout(timer);
       }
     });
+  }
+
+  private context(): Parameters<typeof claimChild>[0] {
+    return { rows: this.rows, store: this.store, journal: this.journal, links: this.links };
+  }
+
+  private async continueRun(request: Request): Promise<void> {
+    this.signal.throwIfAborted();
+    const link = claimChild(this.context(), request);
+    if (link) {
+      await this.drive(link);
+    }
   }
 
   private report(error: unknown): void {
@@ -73,7 +88,7 @@ class Attachments {
     }
     for (const link of this.links.pending()) {
       this.schedule(link);
-      if (link.state === "running") {
+      if (link.state === "running" && !link.continuation) {
         void this.drive(link).catch((error: unknown) => this.report(error));
       }
     }
@@ -156,8 +171,12 @@ class Attachments {
     const { cut } = this.journal.read(id);
     const { admission } = this.journal.history(id);
     const now = Date.now();
+    let canReturn = cut.phase === "waiting";
+    if (link.continuation) {
+      canReturn = cut.phase === "sent" && cut.request?.operation === link.trigger;
+    }
     if (
-      cut.phase !== "waiting" ||
+      !canReturn ||
       now >= deadline ||
       (!this.rows.read(child) && now + plan.objective.timeoutMs > deadline)
     ) {
@@ -176,7 +195,10 @@ class Attachments {
         return;
       }
       await this.fail(link);
-      throw error;
+      if (!link.continuation) {
+        throw error;
+      }
+      return;
     }
     this.signal.throwIfAborted();
     await this.deliver(link);
@@ -198,6 +220,12 @@ class Attachments {
     }
     const { cut } = this.journal.read(child);
     const reference = cut.proof ?? cut.proofs?.[0]?.receipt.application;
+    if (link.continuation) {
+      returnChild(this.context(), link, cut.disposition === "success" ? reference : undefined);
+      this.unschedule(child);
+      this.managed.wake(id);
+      return;
+    }
     if (cut.disposition !== "success" || !reference || this.journal.read(id).cut.phase !== "waiting") {
       return this.fail(link);
     }
@@ -265,6 +293,13 @@ class Attachments {
 
   private async fail(link: Link): Promise<void> {
     if (this.links.parent(link.child)?.state !== link.state) {
+      return;
+    }
+    if (link.continuation) {
+      await this.cancel(link.child);
+      returnChild(this.context(), link);
+      this.unschedule(link.child);
+      this.managed.wake(link.id);
       return;
     }
     let root = link.id;

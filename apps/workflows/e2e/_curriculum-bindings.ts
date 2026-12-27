@@ -1,8 +1,10 @@
 import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
+import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
-import { attachExercise } from "./_curriculum-attachment.ts";
+import { buildProposal } from "./_curriculum-attachment.ts";
 import {
   type Artifact,
   type Course,
@@ -55,7 +57,6 @@ class Providers {
   private readonly root: ReturnType<typeof checkpoint>;
   private current: Artifact;
   private gate: Examiner | undefined;
-  private pending: Awaited<ReturnType<typeof attachExercise>> | undefined;
   private candidate: ReturnType<typeof checkpoint> | undefined;
   private practice = "";
 
@@ -103,18 +104,28 @@ class Providers {
     return reply(`exam.${result}`, { checkpoint: this.current.checkpoint });
   }
 
-  private async practiceGym(child: string | number | undefined): Promise<Reply> {
-    const { pending, history } = this;
-    if (!pending || pending.child !== child) {
-      return error("Wrong attachment");
+  private practiceGym(child: string | number | undefined): Reply {
+    const { store, id } = this.session;
+    if (typeof child !== "string") {
+      return error("Missing child reference");
     }
-    const result = await pending.practice();
-    if (pending.child !== result.child || this.world.verified.length === 0) {
-      error("Unsettled attachment");
+    const link = new Links(store).parent(child);
+    const row = new Endpoints(store).read(child);
+    const journal = reactions(store);
+    if (link?.id !== id || !link.continuation || link.state !== "returned" || !row?.settled ||
+        row.fault !== undefined || journal.read(child).cut.disposition !== "success" ||
+        this.world.verified.length === 0 || this.history.some((entry) => entry.admission.run === child)) {
+      return error("Unsettled or repeated attachment");
     }
-    this.pending = undefined;
-    history.push(result.history);
-    this.practice = digest([result.ref, this.world.verified, this.current.digest]);
+    const history = journal.history(child);
+    const actions = history.entries.flatMap(({ input }) =>
+      input.kind === "receipt" ? [input.receipt.request.action] : [],
+    );
+    if (!Bun.deepEquals(actions, ["reset", "apply", "recheck"])) {
+      return error("Incomplete drill");
+    }
+    this.history.push(history);
+    this.practice = digest([digest(history), this.world.verified, this.current.digest]);
     return reply("practice.completed", { ref: this.practice });
   }
 
@@ -171,14 +182,14 @@ class Providers {
     return reply("gym.proposed", { unit: this.world.expected });
   }
 
-  private async attach(frame: Frame): Promise<Reply> {
+  private async build(frame: Frame): Promise<Reply> {
     const { arguments: args } = frame;
     const { expected } = this.world;
     if (args.unit !== expected || !expected) {
       return reply("gym.refused", { reason: "unknown unit" });
     }
-    this.pending = await attachExercise({ ...this.session, unit: expected, operation: frame.id });
-    return reply("gym.attached", { child: this.pending.child });
+    const artifactId = await buildProposal({ ...this.session, unit: expected, operation: frame.id }, this.session.id);
+    return reply("proposal.written", { artifactId });
   }
 
   private receive(route: string, frame: Frame): Reply | Promise<Reply> {
@@ -186,19 +197,14 @@ class Providers {
       return this.world.bench(frame, this.current.generation);
     }
     switch (`${route}.${frame.name}`) {
-      case "publisher.accept":
-        if (this.world.verified.length === 0) {
-          error("No verified practice");
-        }
-        return { outcome: "check.passed" };
       case "world.play":
         return this.world.play(frame, this.session.shouldDuplicate);
       case "trainer.seed":
         return this.seed(frame);
       case "student.writeGym":
         return this.write(frame.arguments);
-      case "builder.attach":
-        return this.attach(frame);
+      case "builder.write":
+        return this.build(frame);
       case "world.practice":
         return this.practiceGym(frame.arguments.child);
       case "trainer.learn":
