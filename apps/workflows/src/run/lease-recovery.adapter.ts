@@ -31,6 +31,28 @@ function restarted(row: JsonObject, { lease, runId, episodeId }: Recovery): bool
   );
 }
 
+function canHandBack({ environments }: JsonObject, options: Recovery): boolean {
+  if (!Array.isArray(environments)) {
+    throw new Error("Missing lease inventory");
+  }
+  const { lease, seat } = options;
+  const row = environments.find(
+    (entry): entry is JsonObject => isJsonObjectValue(entry) && entry.environmentId === lease.environmentId,
+  );
+  if (row === undefined) {
+    throw new Error("Missing environment for restart");
+  }
+  if (restarted(row, options)) {
+    return true;
+  }
+  if (row.state === "leased" && row.leaseId === lease.leaseId && row.fence === lease.fence) {
+    return false;
+  }
+  throw new Error(
+    `Lease recovery refused for ${seat}: ${JSON.stringify({ state: row.state, reason: row.endReason, fence: row.fence })}`,
+  );
+}
+
 /** Only restart quarantine for the still-live, exact generation may be handed
  * back. Reset compares the old fence; reserve advances it before any effect. */
 async function handBack(options: Recovery): Promise<boolean> {
@@ -45,18 +67,12 @@ async function handBack(options: Recovery): Promise<boolean> {
       if (!inspected.ok) {
         throw new Error(inspected.error.reason);
       }
-      const { environments } = inspected.value;
-      if (
-        !(
-          Array.isArray(environments) &&
-          environments.some((row) => isJsonObjectValue(row) && restarted(row, options))
-        )
-      ) {
+      if (!canHandBack(inspected.value, options)) {
         return false;
       }
       const current = await client.result({ seat });
       if (!current.ok || current.value.episode !== lease.generation || current.value.state === "exited") {
-        throw new Error("Cannot restore a replaced lease owner");
+        throw new Error(`Cannot restore lease for ${seat}, expected live owner ${lease.generation}`);
       }
       const reset = await client.call(ATTEMPT_LEASES_VERB, {
         args: { action: "reset", ...lease },

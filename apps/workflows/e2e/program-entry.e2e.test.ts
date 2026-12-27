@@ -154,16 +154,19 @@ test(
     expect(await cli(place, "inspect", "preview")).not.toBeNull();
     daemon = await session.restart();
     const restored = await snapshot(daemon, "preview");
+    expect(restored.endpoint.fault).toBeUndefined();
+    expect(restored.endpoint.leaseBindings?.checker?.fence).toBeGreaterThan(
+      before.endpoint.leaseBindings?.checker?.fence ?? 0,
+    );
+    expect(restored.endpoint.leaseBindings?.server?.fence).toBeGreaterThan(
+      before.endpoint.leaseBindings?.server?.fence ?? 0,
+    );
     expect(restored.endpoint.key).toBe(before.endpoint.key);
     expect(restored.cut.keyedScopes).toEqual(before.cut.keyedScopes);
     await change(daemon, "preview", { key: "two", event: "done" });
     const settled = await snapshot(daemon, "preview");
     const { cut, history } = settled;
     expect(cut.disposition).toBe("success");
-    const oldLease = before.endpoint.leaseBindings?.checker;
-    const newLease = settled.endpoint.leaseBindings?.checker;
-    expect(newLease?.generation).toBe(oldLease?.generation);
-    expect(newLease?.fence ?? 0).toBeGreaterThan(oldLease?.fence ?? 0);
     const drained = history.entries.flatMap(({ input }) => {
       if (input.kind !== "drainFinalizer") {
         return [];
