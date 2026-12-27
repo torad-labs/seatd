@@ -3,7 +3,7 @@ import { type Admission, type Batch, type Demand, manifest, schedule } from "./b
 import { capsFor } from "./capabilities.policy.ts";
 import { clustersForAction as clusterOwners } from "./cluster-budget.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
-import { completion, union } from "./declarations.policy.ts";
+import { completion } from "./declarations.policy.ts";
 import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
 import {
@@ -121,13 +121,6 @@ function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Pu
     objective: pinned,
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
     ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
-    ...(objective.clusters !== undefined && {
-      extraClusters: union(
-        "cluster",
-        [...objective.clusters, ...(source.clusters ?? [])],
-        (cluster) => cluster.name,
-      ),
-    }),
     ...(objective.caps !== undefined && { extraCaps: objective.caps }),
   });
   checkStartIntent(

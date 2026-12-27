@@ -1,5 +1,6 @@
 import { checkClusterProgress } from "./cluster-progress.policy.ts";
 import { checkCompletion } from "./completion.policy.ts";
+import { union } from "./declarations.policy.ts";
 import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
@@ -207,6 +208,14 @@ function buildTables(
   return { controllers, interests, reducers };
 }
 
+// Resolve required outcomes before comparing derived cluster rule IDs, so a
+// deleted handler is diagnosed at the missing event rather than its container.
+function declaredClusters(source: Source, objective: CheckObjective): readonly ClusterSpec[] | undefined {
+  if (!objective.clusters) {
+    return source.clusters;
+  }
+  return union("cluster", [...objective.clusters, ...(source.clusters ?? [])], (unit) => unit.name);
+}
 function checkInitial(source: Source): void {
   record(source.initial);
   for (const value of Object.values(source.initial)) {
@@ -223,7 +232,6 @@ function indexProgram(
     readonly objective: CheckObjective;
     readonly extraSpecs?: readonly SpecMonitor[];
     readonly extraScopes?: readonly ScopeSpec[];
-    readonly extraClusters?: readonly ClusterSpec[];
     readonly extraCaps?: readonly Capability[];
   },
 ): Indexes {
@@ -240,7 +248,7 @@ function indexProgram(
     [...(source.scopes ?? []), ...(options.extraScopes ?? [])],
     new Set(events.keys()),
   );
-  const clusters = options.extraClusters ?? source.clusters;
+  const clusters = declaredClusters(source, options.objective);
   const caps = options.extraCaps ?? source.caps;
   validateClusters(clusters, caps);
   const canonical: Source = {

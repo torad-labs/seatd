@@ -78,8 +78,23 @@ async function reconcileRequest(
       { deadlineOverride: deadline },
     );
   }
-  const receipt = await checker.lookup(request);
+  // A ticket is a revocable request, not an owned provider. Read the
+  // existing evidence without waiting for a result whose delivery is held
+  // open by this very connection. Retirement closes only this client.
+  const withdrawing =
+    row.ticket !== undefined &&
+    request.ticket?.id === row.ticket.id &&
+    plan.endpoint !== undefined &&
+    ctx.journal.read(run).cut.invalidated !== undefined;
+  let mode: "recorded" | undefined;
+  if (withdrawing) {
+    mode = "recorded";
+  }
+  const receipt = await checker.lookup(request, mode);
   signal.throwIfAborted();
+  if (!receipt && withdrawing) {
+    return;
+  }
   if (!receipt) {
     throw new Error("Missing application evidence for displaced dispatch");
   }

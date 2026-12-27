@@ -129,6 +129,7 @@ test("deleting a negative outcome and its resolution cannot weaken the original 
   const original = await build(declaration);
   const reduced = declaration.replace(",Rejected:{}", "").replace(rejectedRule, "");
   const weaker = await build(reduced);
+  expect(weaker.bank.Rejected).toBeUndefined();
   expect(() => verifyReactions(weaker, original.objective)).toThrow(changedOutcome);
   await expect(fixture(reduced, (path) => buildProgram(path, original.objective))).rejects.toThrow(
     "Rejected",

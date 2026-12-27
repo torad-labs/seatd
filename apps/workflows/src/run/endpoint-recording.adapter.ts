@@ -73,7 +73,12 @@ class Recording {
   }
 }
 
-async function reconcile(root: string, recording: Recording, limit: Limit): Promise<Receipt | undefined> {
+async function reconcile(
+  root: string,
+  recording: Recording,
+  limit: Limit,
+  mode?: "recorded",
+): Promise<Receipt | undefined> {
   const { evidence, launch } = recording;
   const result = await changed(launch.directory, limit, async () => {
     await recording.read(limit);
@@ -86,7 +91,7 @@ async function reconcile(root: string, recording: Recording, limit: Limit): Prom
       return null;
     }
     const confirmed = evidence.confirmed(receipt);
-    if (confirmed !== undefined || !recording.closed) {
+    if (confirmed !== undefined || (mode !== "recorded" && !recording.closed)) {
       return confirmed;
     }
     return null;
