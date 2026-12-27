@@ -4,6 +4,7 @@ import {
   readTextSync,
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
+import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { type ForgetScene, forgetScene, inFolder, lockOf, startCheck, until } from "./_check-run-scene.ts";
 import { readRecords } from "./check-host.adapter.ts";
 
@@ -89,6 +90,34 @@ exec "${base.bin}/agy" "$@"
           await owner.exited;
         }
       }
+    }),
+  TIMEOUT_MS,
+);
+
+test(
+  "a waiter still joins the writer after another reader takes the lock without publishing",
+  () =>
+    inFolder("seatd-check-reader-", async (folder) => {
+      const scene = await forgetScene(folder, {
+        bun: process.execPath,
+        way: { deleteMs: 100, isHanging: false },
+        forgetMs: undefined,
+      });
+      const writer = startCheck(folder, scene);
+      const exit = await writer.exited;
+      const path = `${scene.root}/agent-checks/${HARNESS}`;
+      const { owner }: { owner: string } = JSON.parse(readTextSync(`${path}.shared.json`) ?? "");
+      const before = readRecords(scene.root, HARNESS);
+
+      // Replay the published writer still holding its lock, then a reader
+      // that exited before unlocking. The waiter must observe both tokens.
+      const lock = `${path}.lock`;
+      replacePrivateFileSync(lock, `${String(process.pid)} ${owner}`);
+      const waiter = await waiting(folder, scene, "reader-handoff");
+      replacePrivateFileSync(lock, `${String(writer.pid)} reader`);
+      expect(await waiter.exited).toBe(exit);
+      expect(readRecords(scene.root, HARNESS)).toEqual(before);
+      expect(lockOf(scene)).toBeUndefined();
     }),
   TIMEOUT_MS,
 );

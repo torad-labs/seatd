@@ -203,7 +203,7 @@ test("a post-injection reset that already satisfies the task never hands control
   expect(refusal.intent).toMatchObject({ kind: "emit", port: live.incomplete.name });
 });
 
-test("interactive transitions compare against the previous cut and stop at the final turn", () => {
+test("interactive transitions reject any prior revision and stop at the final turn", () => {
   const observation = { epoch: "string", observationVersion: "string" } as const;
   const apply = {
     input: observation,
@@ -231,7 +231,23 @@ test("interactive transitions compare against the previous cut and stop at the f
   expect(first.intent).toMatchObject({ kind: "request", action: "world.apply" });
   const rejected = { kind: "emit", port: trial.incomplete.name };
   expect(transition(trial, first.state, "ready", ready).intent).toMatchObject(rejected);
-  expect(transition(trial, first.state, "step", { ...step, terminal: true }).intent).toMatchObject(rejected);
+  for (const observationVersion of [ready.observationVersion, step.observationVersion]) {
+    const replay = { ...step, observationVersion, terminal: true };
+    expect(transition(trial, first.state, "step", replay).intent).toMatchObject(rejected);
+  }
+  const turnLimit = 258;
+  const long = authored<ReturnType<typeof episode>>("episode", "trial", {
+    world,
+    labels,
+    limits: { ...limits, turns: turnLimit },
+  });
+  let cursor = transition(long, long.initial, "ready", ready);
+  for (let turn = 1; turn < turnLimit; turn += 1) {
+    cursor = transition(long, cursor.state, "step", { ...step, observationVersion: `r${turn}` });
+  }
+  expect(cursor.intent).toMatchObject({ kind: "request", action: "world.apply" });
+  const repeated = { ...step, terminal: true };
+  expect(transition(long, cursor.state, "step", repeated).intent).toMatchObject(rejected);
   const last = { ...step, observationVersion: "r2" };
   const truncated = transition(trial, first.state, "step", last);
   expect(truncated.intent).toMatchObject(rejected);

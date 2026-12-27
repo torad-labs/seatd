@@ -9,6 +9,7 @@ import { cost } from "./extension.policy.ts";
 import {
   checkAttachmentPorts,
   checkMode,
+  checkStartIntent,
   checkStartup,
   deriveObjective as objectiveFor,
 } from "./objective.policy.ts";
@@ -70,22 +71,6 @@ function compileReactions(
   );
 }
 
-function checkStartIntent(start: Controller["intent"] | undefined, action: string): void {
-  if (start === undefined) {
-    throw new Error("Unexpected initial action");
-  }
-  const isAllowed =
-    (start.kind === "request" && start.action === action) ||
-    start.kind === "emit" ||
-    start.kind === "match" ||
-    start.kind === "choose" ||
-    start.kind === "awakeable" ||
-    (start.kind === "attach" && start.port === action);
-  if (!isAllowed) {
-    throw new Error("Unexpected initial action");
-  }
-}
-
 function deriveObjective(source: Source): CheckObjective {
   return objectiveFor(source);
 }
@@ -110,7 +95,11 @@ function pinRoutes(source: Source, objective: CheckObjective, contract: Contract
   return pinned;
 }
 
+type Purpose = "admission" | "historical-prefix";
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
+  return buildProgramPlan(source, objective, "admission");
+}
+function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Purpose): ProgramPlan {
   checkMode(source, objective);
   checkAttachmentPorts(source, objective);
   const { contract: independent, action, timeoutMs } = objective;
@@ -128,6 +117,8 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
   let pinned = pinRoutes(source, objective, contract);
   const effects = authorContract(contract, pinned.routes ?? []);
   const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
+    purpose,
+    objective: pinned,
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
     ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
     ...(objective.clusters !== undefined && {
@@ -168,6 +159,15 @@ function compileProgram(source: Source, objective: CheckObjective = deriveObject
 
 /** Rebuild both indexes from details, with the host's objective, before reserving anything. */
 function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan {
+  return rebuild(value, objective, "admission");
+}
+
+// Replay only: pinned v2 journal prefixes predate member accounting. All
+// canonical indexes and the independent objective still have to match.
+function verifyHistoricalPrefix(value: unknown, objective: CheckObjective): void {
+  rebuild(value, objective, "historical-prefix");
+}
+function rebuild(value: unknown, objective: CheckObjective, purpose: Purpose): ProgramPlan {
   const managed = objective.endpoint !== undefined;
   if (
     !isRecord(value) ||
@@ -182,7 +182,7 @@ function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan
   }
   if (objective.contract) {
     const candidate: ProgramPlan = JSON.parse(JSON.stringify(value));
-    const rebuilt = compileProgram(
+    const rebuilt = buildProgramPlan(
       {
         name: candidate.name,
         ...completion([candidate.objective?.contract ?? {}]),
@@ -199,6 +199,7 @@ function verifyReactions(value: unknown, objective: CheckObjective): ProgramPlan
         reducers: Object.values(candidate.reducers ?? {}),
       },
       objective,
+      purpose,
     );
     if (JSON.stringify(value) !== JSON.stringify(rebuilt)) {
       throw new Error("Program indexes or objective changed");
@@ -292,6 +293,7 @@ export {
   linkCost,
   simulateBatch,
   verifyBatch,
+  verifyHistoricalPrefix,
   verifyLink,
   verifyReactions,
 };

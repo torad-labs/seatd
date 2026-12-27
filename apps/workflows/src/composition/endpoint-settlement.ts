@@ -5,10 +5,10 @@ import {
   cleanupBudgetFor,
   drainClusterFinalizers,
   fenceSupersededEpoch,
-  pollClusterStreams,
   retireClusterCapabilities,
 } from "../run/cluster-lifecycle.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
+import { pollClusterStreams } from "../run/cluster-streams.service.ts";
 import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.service.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";

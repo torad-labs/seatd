@@ -10,7 +10,7 @@ import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "./_daemon-stand-in.ts";
 import { launch } from "./program.service.ts";
-import { pollDaemonStreamBatch } from "./stream-observer.adapter.ts";
+import { pollDaemonStreamBatch, type StreamPollBatch } from "./stream-observer.adapter.ts";
 
 const readOutcome = "Read";
 const run = "inspection";
@@ -122,6 +122,67 @@ test(
       }),
     ).toThrow("declared stream");
     expect(store.readStreamCursor(run, "unbound")).toBeUndefined();
+  },
+  timeoutMs,
+);
+
+test(
+  "a channel transfer interrupted before commit recovers as one gap before another receive",
+  async () => {
+    using root = replayDirectory();
+    const path = `${root.path}/events.sqlite`;
+    const pending = new Set(["finished"]);
+    using _edge = standIn(root.path, [WAIT_FOR_CAPABILITY], {
+      undefined: ({ channel }: JsonObject) => {
+        if (typeof channel !== "string") {
+          throw new Error("Expected a channel");
+        }
+        return { ok: true, result: { channel, signaled: pending.delete(channel) } };
+      },
+    });
+    const options = {
+      run,
+      capability: second,
+      limit: { deadline: Date.now() + timeoutMs, signal: new AbortController().signal },
+      shouldAutoSaveCursor: false,
+    };
+    async function interruptedRead(): Promise<StreamPollBatch> {
+      using db = new WorkflowStore(path);
+      admit(db);
+      return await pollDaemonStreamBatch(root.path, { ...options, store: new Endpoints(db) });
+    }
+    const late = await interruptedRead();
+    expect(late.observations).toMatchObject([{ kind: "event", eventKind: "finished" }]);
+    expect(pending.has("finished")).toBe(false);
+    pending.add("finished");
+    {
+      using db = new WorkflowStore(path);
+      const store = new Endpoints(db);
+      const journal = reactions(db);
+      const capture = { journal, at: Date.now(), subject: "sample" };
+      expect(store.readStreamCursor(run, second.id)).toBeUndefined();
+      const recovered = await pollDaemonStreamBatch(root.path, { ...options, store });
+      expect(recovered.observations).toMatchObject([
+        { kind: "gap", fromCursor: 0, toCursor: 1, reason: expect.stringContaining("finished") },
+      ]);
+      expect(pending.has("finished")).toBe(true);
+      expect(store.commitStreamBatch(run, { ...capture, ...recovered })).toBe(1);
+      expect(store.commitStreamBatch(run, { ...capture, ...late })).toBe(0);
+    }
+    using db = new WorkflowStore(path);
+    const store = new Endpoints(db);
+    expect(reactions(db).read(run).cut.frontier?.mailbox).toMatchObject([
+      {
+        fact: {
+          producer: second.id,
+          isPositive: false,
+          reference: expect.stringContaining("delivery uncertain"),
+        },
+      },
+    ]);
+    expect(store.readStreamCursor(run, second.id)?.cursor).toBe(1);
+    const next = await pollDaemonStreamBatch(root.path, { ...options, store });
+    expect(next.observations).toMatchObject([{ kind: "event", eventKind: "finished", cursor: 2 }]);
   },
   timeoutMs,
 );

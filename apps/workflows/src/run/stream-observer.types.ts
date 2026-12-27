@@ -8,9 +8,20 @@ interface StreamCursorRecord {
   readonly source: string;
   readonly watch?: string;
   readonly cursor: number;
+  /** In observation order, acknowledged only through the committed prefix. */
+  readonly channelReadIds?: readonly string[];
+}
+
+interface ChannelRead {
+  readonly id: string;
+  readonly channel: string;
+  readonly cursor: number;
 }
 
 interface StreamCursorStore {
+  pendingChannelReads(run: string, capId: string): readonly ChannelRead[];
+  beginChannelRead(options: { run: string; capId: string; read: ChannelRead }): void;
+  finishChannelRead(id: string): void;
   readStreamCursor(run: string, capId: string): StreamCursorRecord | undefined;
   saveStreamCursor(record: StreamCursorRecord): void;
 }
@@ -51,6 +62,7 @@ interface ObserveStreamOptions {
 }
 
 export type {
+  ChannelRead,
   ObserveStreamOptions,
   StreamCursorRecord,
   StreamCursorStore,

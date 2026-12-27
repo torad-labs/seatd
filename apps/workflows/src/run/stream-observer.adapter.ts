@@ -6,10 +6,10 @@ import {
   readProcessEventsReply,
   type ToldProcess,
 } from "@seatd/protocol/process-events";
-import { readWaitForResult } from "@seatd/protocol/verb-channels";
 import type { StreamCapability } from "@seatd/workflow/capabilities";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { checkTime } from "./endpoint-wait.adapter.ts";
+import { DEFAULT_MAX_EVENTS, makeGap, pollChannels } from "./stream-channels.adapter.ts";
 import type {
   ObserveStreamOptions,
   StreamCursorRecord,
@@ -20,7 +20,6 @@ import type {
 const PROCESS_POLL_MS = 250;
 const EVENT_POLL_MS = 500;
 const EVENT_DRAIN_MS = 10;
-const DEFAULT_MAX_EVENTS = 16;
 
 function processPayloadOf(entry: ToldProcess): JsonObject {
   if (entry.kind === "exited") {
@@ -37,15 +36,6 @@ function processPayloadOf(entry: ToldProcess): JsonObject {
     command: entry.command,
     workDir: entry.workDir,
   };
-}
-
-function makeGap(
-  capability: StreamCapability,
-  fromCursor: number,
-  toCursor: number,
-  reason: string,
-): StreamObservation {
-  return { kind: "gap", capId: capability.id, source: capability.source, fromCursor, toCursor, reason };
 }
 
 function collectProcessObservations(
@@ -121,58 +111,6 @@ async function pollProcessEvents(root: string, options: ObserveStreamOptions): P
     limit,
   );
   return { observations, ...(cursorUpdate !== undefined && { cursorUpdate }) };
-}
-
-// Channel notifications are not seat events. Consume only the named channels,
-// leaving unrelated signals queued for their own readers.
-async function pollChannels(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
-  const { run, capability, store, limit, maxEvents = DEFAULT_MAX_EVENTS } = options;
-  const { id: capId, source } = capability;
-  let cursor = store.readStreamCursor(run, capId)?.cursor ?? 0;
-  const observations: StreamObservation[] = [];
-  await withDaemon(
-    root,
-    async (client) => {
-      const channels = capability.events.values();
-      async function pollNext(): Promise<void> {
-        const next = channels.next();
-        if (next.done) {
-          return;
-        }
-        const channel = next.value;
-        checkTime(limit);
-        const reply = await client.call("waitFor", {
-          args: { channel, timeoutMs: 0 },
-          read: readWaitForResult,
-        });
-        if (!reply.ok) {
-          observations.push(makeGap(capability, cursor, cursor, `Channel unavailable: ${reply.error.kind}`));
-          return;
-        }
-        if (reply.value.isSignaled && reply.value.channel === channel) {
-          cursor += 1;
-          observations.push({
-            kind: "event",
-            capId,
-            source,
-            cursor,
-            eventKind: channel,
-            payload: { channel },
-          });
-        }
-        if (observations.length < maxEvents) {
-          await pollNext();
-        }
-      }
-      await pollNext();
-    },
-    limit,
-  );
-  const cursorUpdate = { run, capId, source, cursor };
-  if (options.shouldAutoSaveCursor !== false) {
-    store.saveStreamCursor(cursorUpdate);
-  }
-  return { observations, cursorUpdate };
 }
 
 async function collectDaemonEvents(options: {
@@ -289,6 +227,7 @@ async function observeDaemonStream(
 }
 
 export type {
+  ChannelRead,
   ObserveStreamOptions,
   StreamCursorRecord,
   StreamCursorStore,

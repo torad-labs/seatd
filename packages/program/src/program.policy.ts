@@ -4,6 +4,7 @@ import { isStateValue } from "./expr.policy.ts";
 import { validateMonitors } from "./monitor.policy.ts";
 import type {
   Capability,
+  CheckObjective,
   ClusterSpec,
   Contract,
   Controller,
@@ -206,10 +207,20 @@ function buildTables(
   return { controllers, interests, reducers };
 }
 
+function checkInitial(source: Source): void {
+  record(source.initial);
+  for (const value of Object.values(source.initial)) {
+    if (!isStateValue(value)) {
+      throw new Error("Expected bounded JSON initial state");
+    }
+  }
+}
 function indexProgram(
   source: Source,
   spec: Contract,
-  options?: {
+  options: {
+    readonly purpose: "admission" | "historical-prefix";
+    readonly objective: CheckObjective;
     readonly extraSpecs?: readonly SpecMonitor[];
     readonly extraScopes?: readonly ScopeSpec[];
     readonly extraClusters?: readonly ClusterSpec[];
@@ -218,12 +229,7 @@ function indexProgram(
 ): Indexes {
   name(source.name);
   const events = vocabulary(spec, source.schemas);
-  record(source.initial);
-  for (const value of Object.values(source.initial)) {
-    if (!isStateValue(value)) {
-      throw new Error("Expected bounded JSON initial state");
-    }
-  }
+  checkInitial(source);
   const { controllers, interests, reducers } = buildTables(source, spec, events);
   checkEmitAcyclicity(
     controllers,
@@ -231,11 +237,11 @@ function indexProgram(
     reducers,
   );
   const allScopes = validateScopes(
-    [...(source.scopes ?? []), ...(options?.extraScopes ?? [])],
+    [...(source.scopes ?? []), ...(options.extraScopes ?? [])],
     new Set(events.keys()),
   );
-  const clusters = options?.extraClusters ?? source.clusters;
-  const caps = options?.extraCaps ?? source.caps;
+  const clusters = options.extraClusters ?? source.clusters;
+  const caps = options.extraCaps ?? source.caps;
   validateClusters(clusters, caps);
   const canonical: Source = {
     name: source.name,
@@ -251,13 +257,15 @@ function indexProgram(
   };
   const index = { source: canonical, interests, controllers, reducers };
   const actions = progress(index, spec, allScopes);
-  checkClusterProgress(index, spec, allScopes);
+  if (options.purpose === "admission") {
+    checkClusterProgress({ ...index, objective: options.objective }, spec, allScopes);
+  }
   checkCompletion(index, spec, allScopes);
   const outcomesByAction = new Map<string, readonly string[]>(
     Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
   );
   const roots = seedQueue(allScopes).map((seed) => seed.event);
-  const allMonitors = [...(source.specs ?? []), ...(options?.extraSpecs ?? [])];
+  const allMonitors = [...(source.specs ?? []), ...(options.extraSpecs ?? [])];
   const specs = validateMonitors(allMonitors, { roots, events, controllers, outcomesByAction });
   return { ...index, actions, specs };
 }

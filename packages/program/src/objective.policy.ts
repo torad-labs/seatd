@@ -207,4 +207,28 @@ function checkDelegation(goal: CheckObjective): void {
   }
 }
 
-export { checkAttachmentPorts, checkDelegation, checkMode, checkStartup, deriveObjective, requireSubset };
+function checkStartIntent(start: Controller["intent"] | undefined, action: string): void {
+  if (start === undefined) {
+    throw new Error("Unexpected initial action");
+  }
+  const isAllowed =
+    (start.kind === "request" && start.action === action) ||
+    start.kind === "emit" ||
+    start.kind === "match" ||
+    start.kind === "choose" ||
+    start.kind === "awakeable" ||
+    (start.kind === "attach" && start.port === action);
+  if (!isAllowed) {
+    throw new Error("Unexpected initial action");
+  }
+}
+
+export {
+  checkAttachmentPorts,
+  checkDelegation,
+  checkMode,
+  checkStartIntent,
+  checkStartup,
+  deriveObjective,
+  requireSubset,
+};

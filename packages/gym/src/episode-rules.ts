@@ -1,4 +1,4 @@
-import { expr } from "@seatd/program/expr";
+import { expr, MAX_ARRAY } from "@seatd/program/expr";
 import {
   type ControllerIntent,
   type Expr,
@@ -159,6 +159,8 @@ interface EpisodePorts {
 interface EpisodeState {
   epoch: string;
   revision: string;
+  revisions: string;
+  pages: string;
   turns: string;
   valid: string;
   ended: string;
@@ -199,13 +201,25 @@ function defaultRules(name: string, config: WorldEpisode, ports: EpisodePorts, s
 }
 
 function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): void {
-  const { epoch, revision, turns, valid, ended, ready, advanced } = state;
+  const { epoch, revision, revisions, pages, turns, valid, ended, ready, advanced } = state;
+  // Keep exact versions in bounded pages so long episodes never evict earlier observations.
+  const version = expr.event("observationVersion");
+  const page = expr.state(revisions);
+  const history = expr.state(pages);
+  const full = expr.eq(expr.len(page), expr.lit(MAX_ARRAY));
+  const seen = expr.or(
+    expr.includes(page, version),
+    expr.some(history, { binding: "page", predicate: expr.includes(expr.var("page"), version) }),
+  );
   reducers.push(
     {
       id: `${name}.baseline`,
       when: ready.name,
       patch: { [epoch]: "epoch", [revision]: "observationVersion" },
-      compute: { [valid]: expr.eq(expr.state(epoch), expr.lit("")) },
+      compute: {
+        [valid]: expr.eq(expr.state(epoch), expr.lit("")),
+        [revisions]: expr.array([version]),
+      },
     },
     {
       id: `${name}.advance`,
@@ -213,10 +227,12 @@ function addReducers(name: string, state: EpisodeState, reducers: Reducer[]): vo
       patch: { [revision]: "observationVersion", [ended]: "terminal" },
       // Computed fields read the pre-patch snapshot; controllers see the new revision.
       compute: {
-        [valid]: expr.and(
-          expr.not(expr.state(ended)),
-          expr.neq(expr.state(revision), expr.event("observationVersion")),
-        ),
+        [valid]: expr.and(expr.state(valid), expr.not(expr.state(ended)), expr.not(seen)),
+        [pages]: expr.if(full, { whenTrue: expr.append(history, page), whenFalse: history }),
+        [revisions]: expr.if(full, {
+          whenTrue: expr.array([version]),
+          whenFalse: expr.append(page, version),
+        }),
         [turns]: expr.add(expr.state(turns), expr.lit(1)),
       },
     },

@@ -8,6 +8,12 @@ import { hasAwakeableProof } from "./microstep.policy.ts";
 import type { Admission, Cut, Request } from "./reactions.types.ts";
 import { ticketFor } from "./service-ticket.policy.ts";
 
+// A request and the emits leading to it share one sequence. Keep the stack
+// boundary only until authority and budget admission have both succeeded.
+interface RequestCut extends Cut {
+  readonly priorFinalizers?: NonNullable<Cut["finalizers"]>;
+}
+
 interface IssueOptions extends Duty {
   readonly attachment?: NonNullable<Request["attachment"]>;
   readonly arguments?: Fields;
@@ -65,15 +71,15 @@ function bodyOf(before: Cut, options: IssueOptions, input: string): string {
   });
 }
 
-function forbiddenRequest(admission: Admission, before: Cut, options: IssueOptions): Cut {
+function forbiddenRequest(admission: Admission, before: RequestCut, options: IssueOptions): Cut {
   const { id, action: proposed } = options;
-  const { request: _prior, ...base } = before;
+  const { request: _prior, priorFinalizers, ...armed } = before;
+  const base = { ...armed, ...(priorFinalizers && { finalizers: priorFinalizers }) };
   const refusal = refusalFor(admission.plan.objective, proposed);
   if (refusal) {
     const { receipt: _receipt, finish: _finish, ...next } = base;
     return {
       ...next,
-      ...(next.finalizers && { finalizers: next.finalizers.filter((entry) => entry.seq !== options.seq) }),
       phase: "answered",
       event: refusal.event,
       eventPayload: refusal.payload,
@@ -97,7 +103,7 @@ function forbiddenRequest(admission: Admission, before: Cut, options: IssueOptio
   };
 }
 
-function issue(admission: Admission, before: Cut, options: IssueOptions): Cut {
+function issue(admission: Admission, before: RequestCut, options: IssueOptions): Cut {
   const { binding, version, input } = admission;
   const { seq, id, action: proposed } = options;
   const routed = governed(admission.plan.objective);
@@ -239,5 +245,5 @@ function checkCriterion(
   );
 }
 
-export type { IssueOptions };
+export type { IssueOptions, RequestCut };
 export { checkCriterion, issue, matchesReceipt, settle };

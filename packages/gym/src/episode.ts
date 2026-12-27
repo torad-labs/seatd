@@ -124,11 +124,21 @@ function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): C
   fence(advanced.schema);
   const epoch = `${name}.epoch`;
   const revision = `${name}.revision`;
+  const revisions = `${name}.revisions`;
+  const pages = `${name}.pages`;
   const turns = `${name}.turns`;
   const valid = `${name}.valid`;
   const ended = `${name}.ended`;
-  const state: EpisodeState = { epoch, revision, turns, ready, advanced, valid, ended };
-  const initial = { [epoch]: "", [revision]: "", [turns]: 0, [valid]: false, [ended]: false };
+  const state: EpisodeState = { epoch, revision, revisions, pages, turns, ready, advanced, valid, ended };
+  const initial = {
+    [epoch]: "",
+    [revision]: "",
+    [revisions]: [],
+    [pages]: [],
+    [turns]: 0,
+    [valid]: false,
+    [ended]: false,
+  };
   for (const reducer of reducers) {
     if (Object.keys({ ...reducer.patch, ...reducer.compute }).some((key) => Object.hasOwn(initial, key))) {
       throw new Error("Episode fence state belongs to the world");

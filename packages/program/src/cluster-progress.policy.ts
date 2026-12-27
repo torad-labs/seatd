@@ -1,6 +1,15 @@
+import { refusalFor, routeAction } from "./authority.policy.ts";
 import { budgetOwners } from "./cluster-budget.policy.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
-import type { Contract, Controller, Exit, Reducer, ScopeSpec, Source } from "./program-data.types.ts";
+import type {
+  CheckObjective,
+  Contract,
+  Controller,
+  Exit,
+  Reducer,
+  ScopeSpec,
+  Source,
+} from "./program-data.types.ts";
 import { destinations } from "./proof-events.policy.ts";
 import { seedQueue } from "./scopes.policy.ts";
 
@@ -10,6 +19,7 @@ interface Position {
   spent: ReadonlyMap<string, number>;
 }
 interface Graph {
+  readonly objective: CheckObjective;
   readonly source: Source;
   readonly controllers: Readonly<Record<string, Controller>>;
   readonly reducers: Readonly<Record<string, Reducer>>;
@@ -40,17 +50,13 @@ function actionOf(exit: Exit): string | undefined {
 
 function debit(
   graph: Graph,
-  contract: Contract,
-  step: { position: Position; rule: Controller; exit: Exit },
+  position: Position,
+  step: { rule: Controller; action: string },
 ): Position | string {
-  const { position, rule, exit } = step;
-  const action = actionOf(exit);
-  if (action === undefined) {
-    return position;
-  }
+  const { rule, action } = step;
   const spent = new Map(position.spent);
   const owners = budgetOwners(
-    { caps: graph.source.caps, clusters: graph.source.clusters, objective: { contract } },
+    { caps: graph.source.caps, clusters: graph.source.clusters, objective: graph.objective },
     action,
     rule.id,
   );
@@ -106,6 +112,27 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
   const queue: Position[] = seedQueue(scopes).map((seed) => ({ ...seed, spent: new Map() }));
   const seen = new Map<string, Position[]>();
   let witness: string | undefined;
+  function advance(rule: Controller, position: Position, exit: Exit): Position | undefined {
+    const proposed = actionOf(exit);
+    if (proposed === undefined) {
+      return position;
+    }
+    const action = routeAction(graph.objective, proposed);
+    if (action === undefined) {
+      // A contracted refusal consumes a root step but commits no member request.
+      const refusal = refusalFor(graph.objective, proposed);
+      if (refusal && position.depth < contract.limit) {
+        queue.push({ ...position, event: refusal.event, depth: position.depth + 1 });
+      }
+      return undefined;
+    }
+    const next = debit(graph, position, { rule, action });
+    if (typeof next === "string") {
+      witness ??= next;
+      return undefined;
+    }
+    return next;
+  }
   function follow(rule: Controller, position: Position, exit: Exit): void {
     if (exit.kind === "stop") {
       if (exit.disposition === "success" || exit.disposition === "graduated") {
@@ -113,12 +140,8 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
       }
       return;
     }
-    const next = debit(graph, contract, { position, rule, exit });
-    if (typeof next === "string") {
-      witness ??= next;
-      return;
-    }
-    if (next.depth > contract.limit) {
+    const next = advance(rule, position, exit);
+    if (!next || next.depth > contract.limit) {
       return;
     }
     const continuation = enqueueDestinations(queue, next, exit, contract);

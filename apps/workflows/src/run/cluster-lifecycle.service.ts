@@ -1,6 +1,5 @@
 import type { Capability, EndpointCapability } from "@seatd/program/capabilities";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { clusterChecker } from "./cluster-runtime.service.ts";
 import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
@@ -13,7 +12,6 @@ import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Cut, Journal } from "./reactions.policy.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
-import { pollDaemonStreamBatch } from "./stream-observer.adapter.ts";
 import { retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
 import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
@@ -75,41 +73,6 @@ async function drainClusterFinalizers(
       return live.binding;
     },
   });
-}
-
-async function pollClusterStreams(
-  ctx: ClusterRuntimeContext,
-  row: Lifetime,
-  journal: ReturnType<typeof reactions>,
-): Promise<number> {
-  const streams = (row.plan.caps ?? []).filter((cap) => cap.kind === "daemon-stream");
-  if (streams.length === 0) {
-    return 0;
-  }
-  const deadline = Math.min(journal.read(row.run).cut.deadline, Date.now() + row.plan.objective.timeoutMs);
-  const batches = await Promise.all(
-    streams.map((cap) =>
-      pollDaemonStreamBatch(ctx.root, {
-        run: row.run,
-        capability: cap,
-        store: ctx.rows,
-        limit: { deadline, signal: ctx.signal },
-        shouldAutoSaveCursor: false,
-      }),
-    ),
-  );
-  const now = Date.now();
-  let totalStored = 0;
-  for (const batch of batches) {
-    totalStored += ctx.rows.commitStreamBatch(row.run, {
-      observations: batch.observations,
-      ...(batch.cursorUpdate !== undefined && { cursorUpdate: batch.cursorUpdate }),
-      journal,
-      subject: row.subject,
-      at: now,
-    });
-  }
-  return totalStored;
 }
 
 async function retireManagedEndpoint(
@@ -292,10 +255,4 @@ function fenceSupersededEpoch(
   return { epoch: nextEpoch, capLives: updatedLives };
 }
 
-export {
-  cleanupBudgetFor,
-  drainClusterFinalizers,
-  fenceSupersededEpoch,
-  pollClusterStreams,
-  retireClusterCapabilities,
-};
+export { cleanupBudgetFor, drainClusterFinalizers, fenceSupersededEpoch, retireClusterCapabilities };

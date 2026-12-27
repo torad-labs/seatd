@@ -20,10 +20,11 @@ import {
   joinFinished,
   publishReport,
   sameCheckKey,
+  takeObservedLock,
   waitForCheck,
 } from "./check-join.adapter.ts";
 import { loadChecks, profilesFileIn, selectedChecks } from "./check-load.adapter.ts";
-import { checkOwner, releaseLock, takeLock } from "./check-lock.adapter.ts";
+import { releaseLock } from "./check-lock.adapter.ts";
 import { verdictOf } from "./check-measure.policy.ts";
 import { runOne } from "./check-one.adapter.ts";
 import type { CheckOutcome, FileMark } from "./check-record.types.ts";
@@ -150,22 +151,21 @@ async function runLocked(
     build: thisBuild(),
     trigger: args.trigger,
   });
-  let owner = checkOwner(root, check.harness);
-  const busy = takeLock(root, { harness: check.harness, me });
+  const observed = new Set<string>();
+  const claim = { harness: check.harness, me, observed };
+  const busy = takeObservedLock(root, claim);
   if (busy !== undefined) {
-    owner ??= checkOwner(root, check.harness);
     if (!args.isJson) {
       process.stderr.write(`${busy}. Waiting for its result. Ctrl-C cancels the wait.\n`);
     }
-    const acquired = await waitForCheck(root, { harness: check.harness, me, signals: input.signals, owner });
+    const acquired = await waitForCheck(root, { ...claim, signals: input.signals });
     if (!acquired) {
       return INTERRUPTED_EXIT;
     }
-    ({ owner } = acquired);
   }
   try {
-    if (args.keep === undefined && owner !== undefined) {
-      const joined = joinFinished(root, { harness: check.harness, owner, identity, isJson: args.isJson });
+    if (args.keep === undefined && observed.size > 0) {
+      const joined = joinFinished(root, { harness: check.harness, observed, identity, isJson: args.isJson });
       if (joined !== undefined) {
         write(joined.report);
         return joined.exit;

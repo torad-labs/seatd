@@ -1,5 +1,6 @@
 import { clustersForAction } from "@seatd/program/reactions";
 import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import type { RequestCut } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry } from "./reactions.types.ts";
 
 // Clamp only the current outbox. Its successor can belong to another cluster.
@@ -11,10 +12,10 @@ function restoreWindow(cut: Cut): Cut {
   return { ...rest, deadline: runDeadline };
 }
 
-function exhausted(admission: Admission, cut: Cut, seq: number): Cut {
+function exhausted(admission: Admission, cut: Cut, priorFinalizers: Cut["finalizers"]): Cut {
   const { request: _request, ...rest } = restoreWindow(cut);
   // This acquisition never reached the outbox. Only earlier owners need cleanup.
-  const finalizers = drainFinalizers(cut.finalizers?.filter((entry) => entry.seq !== seq));
+  const finalizers = drainFinalizers(priorFinalizers ?? cut.finalizers);
   const awakeables = cancelAllAwakeables(cut.awakeables);
   return {
     ...rest,
@@ -34,7 +35,8 @@ function actionsUsed(counts: Readonly<Record<string, number>>, name: string): nu
   return counts[name] ?? 0;
 }
 
-function budgeted(admission: Admission, cut: Cut, step: Omit<Entry, "cut">): Cut {
+function budgeted(admission: Admission, proposal: RequestCut, step: Omit<Entry, "cut">): Cut {
+  const { priorFinalizers, ...cut } = proposal;
   if (cut.phase !== "committed" && cut.phase !== "sent") {
     return restoreWindow(cut);
   }
@@ -57,7 +59,7 @@ function budgeted(admission: Admission, cut: Cut, step: Omit<Entry, "cut">): Cut
     const used = actionsUsed(clusterActions, name);
     deadline = Math.min(deadline, cut.clusterStartedAt + budget.timeoutMs);
     if (used >= budget.maxActions || step.at >= deadline) {
-      return exhausted(admission, next, step.seq);
+      return exhausted(admission, next, priorFinalizers);
     }
     clusterActions[name] = used + 1;
   }

@@ -7,7 +7,7 @@ import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
-import { initial as initialCut, positive } from "./initial.policy.ts";
+import { initial as initialCut, positive, replayStart } from "./initial.policy.ts";
 import { handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
 import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
@@ -253,15 +253,6 @@ function verifyLateReceipt(admission: Admission, prior: Entry | undefined, recei
   }
   verifyOutcome(admission, prior.cut, receipt);
   validateFindings(admission, prior.cut, receipt);
-}
-
-function replayStart({ admission, started, clusterThrough }: History): Cut {
-  const cut = initial(admission, started);
-  if (clusterThrough === undefined) {
-    return cut;
-  }
-  const { clusterStartedAt: _started, ...original } = cut;
-  return original;
 }
 
 /** Data only. Never accept a dispatcher, database connection or executable plan. */
