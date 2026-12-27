@@ -1,23 +1,10 @@
-// Two ordinary JSONL roles. Neither receives a daemon handle. The examiner
-// reads the candidate bytes independently, never the participant's verdict as a score.
-interface Sample {
-  readonly costs: readonly number[];
-  readonly total: number;
-  readonly tree: string;
-  readonly suite: string;
-  readonly covered: number;
-}
+import { git, head, independentlyValid, inspect, prepare, type Report, update } from "./_review-repository.ts";
 
 interface Message {
   readonly id: string;
   readonly name: string;
   readonly subject: string;
-  readonly arguments: { readonly subject: string; readonly kind?: string };
-}
-
-const [role, directory] = Bun.argv.slice(2);
-if (!(directory && role)) {
-  throw new Error("Missing review binding");
+  readonly arguments: { subject?: string; kind?: string; base?: string; destination?: string };
 }
 
 interface Reply {
@@ -25,75 +12,72 @@ interface Reply {
   readonly fields: Readonly<Record<string, string | number | boolean>>;
 }
 
-const SUBJECT = /^[a-f0-9]{64}$/u;
-
-function finding(reward: number): "green" | "red" {
-  if (reward === 1) {
-    return "green";
-  }
-  return "red";
+const [role, directory] = Bun.argv.slice(2);
+if (!(directory && role)) {
+  throw new Error("Missing review binding");
 }
 
-async function reviewCandidate(message: Message): Promise<Reply> {
-  const { subject, name } = message;
-  if (!SUBJECT.test(subject) || message.arguments.subject !== subject) {
-    throw new Error("Unbound review candidate");
+function remove(home: string, trial: string): void {
+  const cleanup = Bun.spawnSync(["rm", "-rf", "--", trial], { cwd: home });
+  if (cleanup.exitCode !== 0) {
+    throw new Error(cleanup.stderr.toString());
   }
-  const path = `${directory}/${subject}`;
-  const bytes = await Bun.file(path).text();
-  if (Bun.CryptoHasher.hash("sha256", bytes, "hex") !== subject) {
-    throw new Error("Candidate changed after admission");
-  }
-  const sample: Sample = JSON.parse(bytes);
-  const { costs, total, tree, suite, covered } = sample;
-  const scratch = Bun.file(`${path}.trial`);
-  if (name === "inspect" && (role === "production" || role === "fixture")) {
-    if (role === "fixture") {
-      await Bun.write(scratch, bytes);
-    }
-    const current = Bun.CryptoHasher.hash("sha256", JSON.stringify({ costs, total }), "hex");
-    const passed = costs.reduce((sum, n) => sum + n, 0) === total;
-    return {
-      outcome: "Report",
-      fields: { subject, current, tree, suite, complete: covered === costs.length, passed },
-    };
-  }
-  if (name !== "grade" || role !== "examiner") {
-    throw new Error(`Unexpected request to ${role}`);
-  }
-  return await grade(sample, scratch, bytes, message.arguments.kind);
 }
 
-async function grade(
-  { costs, total, tree, suite, covered }: Sample,
-  scratch: Bun.BunFile,
-  bytes: string,
-  kind: string | undefined,
-): Promise<Reply> {
-  const original = await scratch.text();
-  await scratch.delete();
-  const digest = Bun.CryptoHasher.hash("sha256", JSON.stringify({ costs, total }), "hex");
-  if (original !== bytes || digest !== tree || suite !== "sum-v1" || covered !== costs.length) {
+async function grade(home: string, trial: string, subject: string, kind: string | undefined): Promise<Reply> {
+  const proof = Bun.file(`${trial}/.git/report.json`);
+  const report: Report = await proof.json();
+  const measured = independentlyValid(trial, subject);
+  remove(home, trial);
+  if (report.subject !== subject || report.tree !== subject || report.suite !== "routes@1" || !report.complete) {
     return { outcome: "Missing", fields: { reason: "Unverified input or coverage" } };
   }
-  let remainder = total;
-  for (const cost of costs) {
-    remainder -= cost;
-  }
-  const reward = Number(remainder === 0);
-  if (kind !== finding(reward)) {
-    return { outcome: "Missing", fields: { reason: "Mismatched finding" } };
+  if ((kind !== "green" && kind !== "red") || (kind === "green") !== report.passed) {
+    return { outcome: "Missing", fields: { reason: "Invalid review" } };
   }
   return {
     outcome: "Verified",
-    fields: { reward, evidence: digest, end: "terminated", cleaned: !(await scratch.exists()) },
+    fields: { reward: Number(measured), evidence: subject, end: "terminated", cleaned: !(await proof.exists()) },
   };
+}
+
+async function handle(home: string, message: Message): Promise<Reply> {
+  const { name, subject: scenario, arguments: input } = message;
+  if (!/^(?:production|trial)-[a-z-]+$/u.test(scenario)) {
+    throw new Error("Unknown review case");
+  }
+  const repo = `${home}/${scenario}`;
+  const trial = `${repo}.trial`;
+  if (role === "writer" && name === "prepare") {
+    return { outcome: "Ready", fields: { base: await prepare(home, repo) } };
+  }
+  if (role === "writer" && name === "update" && input.base && input.destination) {
+    const subject = await update(repo, input.base, input.destination);
+    return { outcome: "Edited", fields: { subject, split: "train" } };
+  }
+  const { subject } = input;
+  if (!subject || head(repo) !== subject) {
+    throw new Error("Foreign candidate");
+  }
+  if (name === "inspect" && role === "production") {
+    return { outcome: "Report", fields: { ...await inspect(repo, subject, scenario) } };
+  }
+  if (name === "inspect" && role === "fixture") {
+    git(home, "clone", "--no-local", "--quiet", "--", repo, trial);
+    git(trial, "remote", "remove", "origin");
+    await Bun.write(`${trial}/.git/proposal`, Bun.file(`${repo}/.git/proposal`));
+    const report = await inspect(trial, subject, scenario);
+    await Bun.write(`${trial}/.git/report.json`, JSON.stringify(report));
+    return { outcome: "Report", fields: { ...report } };
+  }
+  if (name === "grade" && role === "examiner") {
+    return await grade(home, trial, subject, input.kind);
+  }
+  throw new Error("Unexpected review operation");
 }
 
 for await (const line of console) {
   const message: Message = JSON.parse(line);
-  const reply = await reviewCandidate(message);
+  const reply = await handle(directory, message);
   await Bun.stdout.write(`${JSON.stringify({ id: message.id, ...reply })}\n`);
 }
-
-export {};

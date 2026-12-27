@@ -61,11 +61,11 @@ function parseCredit(input: JsonValue | undefined): Rule["credit"] {
     throw new Error("Invalid credit declaration");
   }
   const { via, policy } = input;
-  if (via !== "operation.decision" || !["isolated@1", "shared@1", "weighted@1"].includes(name(policy))) {
+  if (via !== "operation.decision" || !["isolated@1", "shared@1", "weighted@1", "transfer@1"].includes(name(policy))) {
     throw new Error("Unknown credit path or policy");
   }
   const role = name(input.role);
-  if (policy === "isolated@1" && input.weights === undefined) {
+  if ((policy === "isolated@1" || policy === "transfer@1") && input.weights === undefined) {
     return { via, role, policy };
   }
   if (policy !== "shared@1" && policy !== "weighted@1") {

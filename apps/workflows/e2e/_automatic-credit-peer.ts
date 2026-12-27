@@ -93,8 +93,27 @@ async function compile(tree: string, isStrict: boolean): Promise<"OK" | "TYPE_ER
   throw new Error(`Unexpected compiler failure: ${diagnostics} ${result.stderr.toString()}`);
 }
 
+const proposals = new Map<string, { proposed: string; baseline: string }>();
+
+function evidence(subject: string): Reply["fields"] {
+  const proposal = proposals.get(subject);
+  if (!proposal) {
+    throw new Error("No applied proposal for this tree");
+  }
+  const applied = git("-C", repo, "rev-parse", `${subject}:candidate.ts`);
+  const changed = git("-C", repo, "diff", "--name-only", proposal.baseline, subject);
+  return {
+    proposed: proposal.proposed,
+    applied,
+    baselineClean: output(proposal.baseline) === 1,
+    completeContributors: changed === "candidate.ts\noutput.json",
+    unassisted: applied === proposal.proposed,
+    servedCheckpoint: "draft-v1",
+  };
+}
+
 function report(outcome: string, subject: string, { suite, code }: { suite: string; code: string }): Reply {
-  return { outcome, fields: { subject, suite, code, split: "train" } };
+  return { outcome, fields: { subject, suite, code, split: "train", ...evidence(subject) } };
 }
 
 async function editTree({ subject, patch }: Frame["arguments"]): Promise<Reply> {
@@ -110,7 +129,12 @@ async function editTree({ subject, patch }: Frame["arguments"]): Promise<Reply> 
   if (candidate === undefined) {
     throw new Error("Unknown edit");
   }
+  const proposedBytes = `export const output: number = ${JSON.stringify(candidate)};`;
+  const proposalFile = `${root}/proposal.ts`;
+  await Bun.write(proposalFile, proposedBytes);
+  const proposed = git("-C", repo, "hash-object", proposalFile);
   const tree = await apply(candidate);
+  proposals.set(tree, { proposed, baseline: subject });
   const code = await compile(tree, false);
   let next = "zero";
   if (code === "TYPE_ERROR") {
@@ -120,6 +144,7 @@ async function editTree({ subject, patch }: Frame["arguments"]): Promise<Reply> 
     outcome: "build.finished",
     fields: {
       subject: tree,
+      ...evidence(tree),
       suite: "compile@1",
       code,
       split: "train",

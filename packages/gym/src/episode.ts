@@ -8,12 +8,14 @@ import {
   type Common,
   cleanup,
   type Exercise,
+  type ExerciseConfig,
+  exercise,
   expansion,
   type Limits,
 } from "./exercise.ts";
 import { project } from "./grading.ts";
 
-interface EpisodeConfig extends Common {
+interface WorldEpisode extends Common {
   readonly limits: Limits;
   readonly mode?: "interactive" | "native";
   readonly rules?: readonly (Rule | Reducer)[];
@@ -21,6 +23,14 @@ interface EpisodeConfig extends Common {
   readonly result?: Port;
   readonly initial?: Fields;
 }
+
+interface ParticipantEpisode extends ExerciseConfig {
+  readonly limits: Limits;
+  readonly mode?: never;
+  readonly rules?: never;
+}
+
+type EpisodeConfig = WorldEpisode | ParticipantEpisode;
 
 interface EpisodePorts {
   readonly input: Port;
@@ -46,7 +56,7 @@ interface Controls {
   initial: Fields;
 }
 
-function defaultRules(name: string, config: EpisodeConfig, ports: EpisodePorts, state: EpisodeState): void {
+function defaultRules(name: string, config: WorldEpisode, ports: EpisodePorts, state: EpisodeState): void {
   const { world } = config;
   const { input, result, reset, apply, rules } = ports;
   const { ready, advanced } = state;
@@ -80,7 +90,7 @@ function defaultRules(name: string, config: EpisodeConfig, ports: EpisodePorts, 
 
 function guardedActions(
   name: string,
-  config: EpisodeConfig,
+  config: WorldEpisode,
   ports: EpisodePorts,
   state: EpisodeState,
 ): Rule[] {
@@ -126,7 +136,7 @@ function guardedActions(
   return actions;
 }
 
-function interactive(name: string, config: EpisodeConfig, ports: EpisodePorts): Controls {
+function interactive(name: string, config: WorldEpisode, ports: EpisodePorts): Controls {
   const { world } = config;
   const { reset, apply, reducers } = ports;
   const ready = outcome(reset);
@@ -175,7 +185,7 @@ function interactive(name: string, config: EpisodeConfig, ports: EpisodePorts): 
   return { actions: fenced, initial: { [epoch]: "", [revision]: "", [turns]: 0 } };
 }
 
-function selectMode(config: EpisodeConfig): { start: Operation; input: Port; result: Port } {
+function selectMode(config: WorldEpisode): { start: Operation; input: Port; result: Port } {
   const { world, labels, mode = "interactive", rules = [] } = config;
   const operations = new Map(Object.entries(world.operations));
   let start = operations.get("reset");
@@ -215,6 +225,12 @@ function controlsFor(
 }
 
 function episode(name: string, config: EpisodeConfig): Exercise & Budget {
+  if ("participant" in config) {
+    if (config.rules !== undefined || config.mode !== undefined) {
+      throw new Error("An episode has one participant, not a second native or interactive controller");
+    }
+    return { ...exercise(name, config), ...budget(config.limits) };
+  }
   const { world, rules = [], mode = "interactive" } = config;
   const { start, input, result } = selectMode(config);
   const { gradingRules, sealed, allowed, ...trial } = expansion(name, config, {

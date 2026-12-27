@@ -1,3 +1,6 @@
+import { connectWorkflows } from "@seatd/client/workflow-client";
+import type { PlainDaemon } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import type { Menu } from "../src/run/reactions.types.ts";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { MemorySignalStore } from "@seatd/signals/memory";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
@@ -24,13 +27,39 @@ interface Decision {
 }
 
 function decisions({ entries }: History): Decision[] {
-  return entries.flatMap(({ seq, cut }) => {
-    if (cut.phase !== "committed" || cut.choice?.revision !== seq || !cut.request) {
+  return entries.flatMap(({ seq, cut, input }) => {
+    if (input.kind !== "select" || cut.phase !== "committed" || input.actor !== "editor" || !cut.request) {
       return [];
     }
-    const { decision, revision } = cut.choice;
+    const { decision, revision } = input.selection;
     return [{ id: `${decision}:${revision}`, operation: cut.request.operation, seq }];
   });
+}
+
+async function chooseAsEditor(daemon: PlainDaemon, id: string, option: string): Promise<unknown> {
+  const token = (await Bun.file(`${daemon.place.root}/editor.token`).text()).trim();
+  const editor = connectWorkflows(daemon.socketPath, { token, role: "editor" });
+  const menu: Omit<Menu, "role"> = JSON.parse(JSON.stringify(await editor.menu({ id })));
+  if (menu.run !== id || !menu.options.includes(option) || menu.checkpoint !== "draft-v1") {
+    throw new Error("Unexpected editor assignment");
+  }
+  const { run, decision, revision, checkpoint } = menu;
+  await editor.select({ id, selection: { run, decision, revision, checkpoint, option } });
+  return await daemon.host.programs.recover({ id }, { timeoutMs: 60_000 });
+}
+
+function readerFor(host: SeatdClient): SignalSubscriber {
+  const source: TapDeltaSource = {
+    async deltas({ run: id, subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
+      const page = await host.programs.call("deltas", { id, subscriber, revision, after, limit });
+      return JSON.parse(JSON.stringify(page));
+    },
+    async ack({ run: id, subscriber, revision, through }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
+      const ack = await host.programs.ack({ id, subscriber, revision, through });
+      return JSON.parse(JSON.stringify(ack));
+    },
+  };
+  return new SignalSubscriber(source, new MemorySignalStore(), { pageLimit: 2 });
 }
 
 async function project(
@@ -38,17 +67,7 @@ async function project(
   history: History,
 ): Promise<{ page: AllocationPage; repeated: AllocationPage; reader: SignalSubscriber; subscription: SignalSubscription }> {
   const { run: id } = address;
-  const source: TapDeltaSource = {
-    async deltas({ subscriber, revision, after, limit }: TapDeltaRequest): Promise<TapDeltaPage> {
-      const page = await host.programs.call("deltas", { id, subscriber, revision, after, limit });
-      return JSON.parse(JSON.stringify(page));
-    },
-    async ack({ subscriber, revision, through }: TapAckRequest): Promise<{ readonly acknowledged: number }> {
-      const ack = await host.programs.ack({ id, subscriber, revision, through });
-      return JSON.parse(JSON.stringify(ack));
-    },
-  };
-  const reader = new SignalSubscriber(source, new MemorySignalStore(), { pageLimit: 2 });
+  const reader = readerFor(host);
   const [subscription] = await reader.follow(id, history.admission.plan);
   if (!subscription) {
     throw new Error("Missing binding subscription");
@@ -131,4 +150,4 @@ async function stripped(home: string, history: History): Promise<void> {
   }
 }
 
-export { address, decisions, project, reproduce, stripped };
+export { address, chooseAsEditor, decisions, project, readerFor, reproduce, stripped };

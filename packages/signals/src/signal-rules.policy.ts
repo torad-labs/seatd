@@ -228,7 +228,15 @@ function parseSignalSubscription(input: RawSignalSubscription): SignalSubscripti
 function bindSignals(
   input: Omit<RawSignalSubscription, "fields" | "signals"> & { readonly signals: readonly Rule[] },
 ): SignalSubscription {
-  return parseSignalSubscription({ ...input, fields: profileFields });
+  const fields = [
+    ...profileFields,
+    "receipt.fields.applied", "receipt.fields.baselineClean", "receipt.fields.unassisted",
+    "receipt.fields.completeContributors", "receipt.fields.servedCheckpoint", "receipt.fields.proposed",
+  ];
+  if (input.signals.some((rule) => rule.credit.policy === "transfer@1")) {
+    fields.push("receipt.fields.comparison");
+  }
+  return parseSignalSubscription({ ...input, fields });
 }
 
 interface Deployment {
