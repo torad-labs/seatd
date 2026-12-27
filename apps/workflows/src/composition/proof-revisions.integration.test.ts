@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { type CheckObjective, compileReactions } from "@seatd/workflow/reactions";
-import { admission, binding, objective, rules, run } from "../../composition/_inspection.ts";
-import type { Observation } from "../../run/evidence.policy.ts";
-import { replay } from "../../run/reactions.policy.ts";
-import type { Input } from "../../run/reactions.types.ts";
-import { replayDirectory } from "../host-files/workflow-files.adapter.ts";
-import { reactions } from "./reactions.sqlite.ts";
-import { WorkflowStore } from "./workflows.sqlite.ts";
+import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.ts";
+import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
+import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { Observation } from "../run/evidence.policy.ts";
+import { replay } from "../run/reactions.policy.ts";
+import type { Input } from "../run/reactions.types.ts";
+import { admission, binding, objective, rules, run } from "./_inspection.ts";
 
 type Journal = ReturnType<typeof reactions>;
 const version = 13;
@@ -59,7 +60,8 @@ function accept(journal: Journal): void {
 }
 function begin(db: WorkflowStore): Journal {
   const j = reactions(db);
-  j.admit({ ...admission, version, plan, objective: plan.objective }, 1);
+  const admitted = verifiedPlan(plan);
+  j.admit({ ...admission, version, plan: admitted, objective: admitted.objective }, 1);
   for (const id of ports) {
     observe(j, original(id));
   }
@@ -203,7 +205,10 @@ test("a correction between grading and retirement defeats the pending success", 
       },
     },
   });
-  j.admit({ ...admission, principal: "host", version, plan: managed, objective: managed.objective }, 1);
+  j.admit(
+    { ...admission, principal: "host", version, plan: verifiedPlan(managed), objective: managed.objective },
+    1,
+  );
   observe(j, original("branch"));
   step(j, { kind: "reduce" });
   step(j, { kind: "reduce" });
