@@ -92,7 +92,25 @@ const topologyProposedPort = port<{
 const branchDonePort = port<{ child: string }>("branchDone", { child: "string" });
 const certifiedPort = port<{ isPromoted: boolean }>("certified", { isPromoted: "boolean" });
 const loopCancelledPort = port<{ childRunId: string }>("loopCancelled", { childRunId: "string" });
-const loopSettledPort = port<{ wakeKey: string }>("loopSettled", { wakeKey: "string" });
+const LOOP_SETTLED_SHAPE = {
+  childRunId: "string",
+  disposition: "string",
+  batchStatus: "string",
+  success: "number",
+  loss: "number",
+  valuesJson: "string",
+  wakeKey: "string",
+} as const;
+
+const loopSettledPort = port<{
+  childRunId: string;
+  disposition: string;
+  batchStatus: string;
+  success: number;
+  loss: number;
+  valuesJson: string;
+  wakeKey: string;
+}>("loopSettled", LOOP_SETTLED_SHAPE);
 
 const initial = {
   era: 1,
@@ -118,7 +136,7 @@ export default program({
       },
     },
   },
-  emits: { loopSettled: { wakeKey: "string" } },
+  emits: { loopSettled: LOOP_SETTLED_SHAPE },
   limit: 32,
   timeoutMs: ORGANISM_TIMEOUT_MS,
   initial,
@@ -160,6 +178,7 @@ export default program({
       },
     ),
     on({ id: "on-loop-pruned", when: "loopCancelled", stops: ["success"] }, () => stop("success")),
+    on({ id: "on-loop-cancel-failed", when: "loopCancelFailed", stops: ["failure"] }, () => stop("failure")),
     on<unknown, typeof initial>(
       {
         id: "synthesize-topology",
@@ -201,7 +220,12 @@ export default program({
       (_, ctx) => attach("evolveBranch", { proposal: ctx.state.nextChildPlan }),
     ),
     on<unknown, typeof initial>(
-      { id: "certify-branch", when: "branchDone", reads: ["lastChild"], requests: [examiner.actions.certify] },
+      {
+        id: "certify-branch",
+        when: "branchDone",
+        reads: ["lastChild"],
+        requests: [examiner.actions.certify],
+      },
       (_, ctx) => examiner.actions.certify({ child: ctx.state.lastChild }),
     ),
     on<unknown, typeof initial>(

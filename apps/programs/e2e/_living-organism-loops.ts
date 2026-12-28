@@ -1,48 +1,55 @@
 import { type Capability, type Controller, cap, on, program, reduce, scope, spec } from "@seatd/program";
+import { SUBPROGRAM_OPERATIONS } from "@seatd/program/capabilities";
 import { expr } from "@seatd/program/expr";
-import { type CheckObjective, compileProgram, type ProgramPlan } from "@seatd/program/reactions";
+import {
+  type CheckObjective,
+  compileProgram,
+  type ExtensionPort,
+  type ProgramPlan,
+} from "@seatd/program/reactions";
 
-const LOOP_TIMEOUT_MS = 60_000;
+const ROOT_LOOP_TIMEOUT_MS = 120_000;
+const BRANCH_LOOP_TIMEOUT_MS = 60_000;
+const NESTED_LOOP_TIMEOUT_MS = 25_000;
+const PORT_RESERVE_MS = 500;
 const CLEANUP_MS = 5000;
+
+interface BranchLoopBundle {
+  readonly plan: ProgramPlan;
+  readonly caps: readonly Capability[];
+  readonly nestedPort: ExtensionPort;
+  readonly allowedActions: readonly string[];
+}
 
 async function writeLoopPeerScript(home: string): Promise<string> {
   const peerScript = `${home}/loop-worker-peer.js`;
-  await Bun.write(
-    peerScript,
-    [
-      "const role = process.argv[2] ?? 'worker';",
-      "const revision = process.argv[3] ?? 'v1';",
-      "for await (const line of console) {",
-      "  if (!line.trim()) continue;",
-      "  const msg = JSON.parse(line);",
-      "  if (role === 'service') {",
-      "    await Bun.stdout.write(JSON.stringify({ id: msg.id, served: revision, outcome: 'serviceReady', fields: { tag: revision } }) + '\\n');",
-      "  } else {",
-      "    await Bun.stdout.write(JSON.stringify({ id: msg.id, outcome: 'stepDone', fields: { worker: role } }) + '\\n');",
-      "  }",
-      "}",
-    ].join("\n"),
-  );
+  const lines = [
+    "const [role = 'worker', rev = 'v1'] = process.argv.slice(2);",
+    "for await (const line of console) {",
+    "  if (!line.trim()) continue;",
+    "  const { id } = JSON.parse(line);",
+    "  const reply = role === 'service'",
+    "    ? { id, served: rev, outcome: 'serviceReady', fields: { tag: rev } }",
+    "    : { id, outcome: 'stepDone', fields: { worker: role } };",
+    "  await Bun.stdout.write(JSON.stringify(reply) + '\\n');",
+    "}",
+  ];
+  await Bun.write(peerScript, lines.join("\n"));
   return peerScript;
 }
 
-function buildNestedWorkerLoopPlan(home: string, peerScript: string, label: string): ProgramPlan {
-  const worker = cap.program(`${label}NestedWorker`, {
-    cmd: [process.execPath, peerScript, `${label}-nested`],
-    cwd: home,
-    io: "jsonl",
-    actions: { step: { input: {}, outcomes: { stepDone: { worker: "string" } } } },
-  });
-  const controlScope = scope.keyed("nestedControl", {
-    keyField: "cmd",
-    policy: "reject-duplicate",
-    events: ["nestedStop"],
-  });
-  const objective: CheckObjective = {
+function buildNestedLoopObjective(
+  label: string,
+  options: {
+    readonly worker: ReturnType<typeof cap.program>;
+    readonly controlScope: ReturnType<typeof scope.keyed>;
+  },
+): CheckObjective {
+  return {
     action: `${label}NestedWorker.step`,
-    timeoutMs: LOOP_TIMEOUT_MS,
-    caps: [worker.declaration],
-    scopes: [controlScope],
+    timeoutMs: NESTED_LOOP_TIMEOUT_MS,
+    caps: [options.worker.declaration],
+    scopes: [options.controlScope],
     contract: spec({
       scope: `${label}-nested`,
       limit: 4,
@@ -57,6 +64,24 @@ function buildNestedWorkerLoopPlan(home: string, peerScript: string, label: stri
       },
     }),
   };
+}
+
+function buildNestedWorkerLoopPlan(
+  home: string,
+  options: { readonly peerScript: string; readonly label: string },
+): ProgramPlan {
+  const { label, peerScript } = options;
+  const worker = cap.program(`${label}NestedWorker`, {
+    cmd: [process.execPath, peerScript, `${label}-nested`],
+    cwd: home,
+    io: "jsonl",
+    actions: { step: { input: {}, outcomes: { stepDone: { worker: "string" } } } },
+  });
+  const controlScope = scope.keyed("nestedControl", {
+    keyField: "cmd",
+    policy: "reject-duplicate",
+    events: ["nestedStop"],
+  });
   return compileProgram(
     program({
       name: `${label}-nested-loop`,
@@ -82,7 +107,12 @@ function buildNestedWorkerLoopPlan(home: string, peerScript: string, label: stri
         on({ id: "park-nested", when: "stepDone", reads: ["shouldClose"] }, ({ awakeable, match, stop }) =>
           match([
             { guard: expr.eq(expr.state("shouldClose"), expr.lit(true)), intent: stop("success") },
-            { intent: awakeable("nestedStop", { deadlineMs: LOOP_TIMEOUT_MS, onExpire: stop("failure") }) },
+            {
+              intent: awakeable("nestedStop", {
+                deadlineMs: NESTED_LOOP_TIMEOUT_MS,
+                onExpire: stop("failure"),
+              }),
+            },
           ]),
         ),
         on({ id: "end-nested", when: "nestedStop" }, ({ request }) =>
@@ -90,7 +120,7 @@ function buildNestedWorkerLoopPlan(home: string, peerScript: string, label: stri
         ),
       ],
     }),
-    objective,
+    buildNestedLoopObjective(label, { worker, controlScope }),
   );
 }
 
@@ -99,14 +129,16 @@ function buildBranchLoopObjective(options: {
   readonly worker: ReturnType<typeof cap.program>;
   readonly svcClient: { readonly declaration: Capability };
   readonly nestedSub: ReturnType<typeof cap.subprogram>;
+  readonly nestedPort: ExtensionPort;
   readonly controlScope: ReturnType<typeof scope.keyed>;
 }): CheckObjective {
-  const { controlScope, label, nestedSub, svcClient, worker } = options;
+  const { controlScope, label, nestedPort, nestedSub, svcClient, worker } = options;
   return {
     action: `${label}Svc.ping`,
-    timeoutMs: LOOP_TIMEOUT_MS,
+    timeoutMs: BRANCH_LOOP_TIMEOUT_MS,
     caps: [worker.declaration, svcClient.declaration, nestedSub.declaration],
     scopes: [controlScope],
+    extension: { maxProposals: 4, maxChildren: 2, maxActions: 8, maxDepth: 1, ports: [nestedPort] },
     contract: spec({
       scope: `loop-${label}`,
       limit: 8,
@@ -126,34 +158,19 @@ function buildBranchLoopObjective(options: {
         },
         [`${label}Nested.spawnLoop`]: {
           cap: `${label}Nested`,
-          input: {
-            childRunId: "string",
-            subject: "string",
-            proposal: "string",
-            batch: "string",
-            wakeScope: "string",
-            wakeKey: "string",
-            wakeEvent: "string",
-          },
-          outcomes: {
-            loopSpawned: { childRunId: "string", wakeKey: "string" },
-            loopSpawnFailed: { childRunId: "string", reason: "string" },
-          },
+          input: SUBPROGRAM_OPERATIONS.spawnLoop.input,
+          outcomes: SUBPROGRAM_OPERATIONS.spawnLoop.outcomes,
         },
       },
     }),
   };
 }
 
-function buildBranchLoopRules(
-  label: "alpha" | "beta",
-  nestedRunId: string,
-  options: { readonly nestedPlan: ProgramPlan },
-): Controller[] {
+function buildBranchLoopRules(label: "alpha" | "beta", nestedRunId: string, plan: ProgramPlan): Controller[] {
   const spawnPayload = {
     childRunId: expr.lit(nestedRunId),
     subject: expr.lit(nestedRunId),
-    proposal: expr.lit(JSON.stringify(options.nestedPlan)),
+    proposal: expr.lit(JSON.stringify(plan)),
     batch: expr.lit(""),
     wakeScope: expr.lit(""),
     wakeKey: expr.lit(nestedRunId),
@@ -171,11 +188,11 @@ function buildBranchLoopRules(
             guard: expr.eq(expr.state("nestedChild"), expr.lit("")),
             intent: request(`${label}Nested.spawnLoop`, {}, { payload: spawnPayload }),
           },
-          { intent: awakeable("tick", { deadlineMs: LOOP_TIMEOUT_MS, onExpire: stop("failure") }) },
+          { intent: awakeable("tick", { deadlineMs: BRANCH_LOOP_TIMEOUT_MS, onExpire: stop("failure") }) },
         ]),
     ),
     on({ id: "park-after-nested", when: "loopSpawned" }, ({ awakeable, stop }) =>
-      awakeable("tick", { deadlineMs: LOOP_TIMEOUT_MS, onExpire: stop("failure") }),
+      awakeable("tick", { deadlineMs: BRANCH_LOOP_TIMEOUT_MS, onExpire: stop("failure") }),
     ),
     on({ id: "fail-nested-spawn", when: "loopSpawnFailed" }, ({ stop }) => stop("failure")),
     on({ id: "on-tick", when: "tick" }, ({ request }) => request(`${label}Worker.step`, {})),
@@ -183,15 +200,18 @@ function buildBranchLoopRules(
   ];
 }
 
-function buildBranchLoopPlan(options: {
+function createBranchLoopCapabilities(options: {
   readonly home: string;
   readonly peerScript: string;
   readonly label: "alpha" | "beta";
   readonly serviceId: string;
-  readonly nestedRunId: string;
-}): ProgramPlan {
-  const { home, label, nestedRunId, peerScript, serviceId } = options;
-  const nestedPlan = buildNestedWorkerLoopPlan(home, peerScript, label);
+}): {
+  readonly worker: ReturnType<typeof cap.program>;
+  readonly svcClient: ReturnType<ReturnType<typeof cap.service>["client"]>;
+  readonly nestedSub: ReturnType<typeof cap.subprogram>;
+  readonly controlScope: ReturnType<typeof scope.keyed>;
+} {
+  const { home, label, peerScript, serviceId } = options;
   const worker = cap.program(`${label}Worker`, {
     cmd: [process.execPath, peerScript, `${label}-worker`],
     cwd: home,
@@ -216,7 +236,27 @@ function buildBranchLoopPlan(options: {
     policy: "replace-by-key",
     events: ["tick", "closeLoop"],
   });
-  return compileProgram(
+  return { worker, svcClient, nestedSub, controlScope };
+}
+
+function buildBranchLoopBundle(options: {
+  readonly home: string;
+  readonly peerScript: string;
+  readonly label: "alpha" | "beta";
+  readonly serviceId: string;
+  readonly nestedRunId: string;
+}): BranchLoopBundle {
+  const { home, label, nestedRunId, peerScript } = options;
+  const nestedPlan = buildNestedWorkerLoopPlan(home, { peerScript, label });
+  const nestedPort: ExtensionPort = {
+    id: `${label}Nested`,
+    isOpenTopology: true,
+    actions: [`${label}NestedWorker.step`],
+    reserveMs: PORT_RESERVE_MS,
+    child: nestedPlan.objective,
+  };
+  const { controlScope, nestedSub, svcClient, worker } = createBranchLoopCapabilities(options);
+  const plan = compileProgram(
     program({
       name: `loop-${label}`,
       caps: [worker, svcClient, nestedSub],
@@ -231,10 +271,27 @@ function buildBranchLoopPlan(options: {
         ),
         reduce({ id: "mark-close", when: "closeLoop" }, {}, { compute: { shouldClose: expr.lit(true) } }),
       ],
-      rules: buildBranchLoopRules(label, nestedRunId, { nestedPlan }),
+      rules: buildBranchLoopRules(label, nestedRunId, nestedPlan),
     }),
-    buildBranchLoopObjective({ label, worker, svcClient, nestedSub, controlScope }),
+    buildBranchLoopObjective({ label, worker, svcClient, nestedSub, nestedPort, controlScope }),
   );
+  const allowedActions = [
+    `${label}Svc.ping`,
+    `${label}Worker.step`,
+    `${label}Nested.spawnLoop`,
+    `${label}Nested.run`,
+    `${label}Nested.cancelLoop`,
+    `${label}NestedWorker.step`,
+  ];
+  const caps = [worker.declaration, svcClient.declaration, nestedSub.declaration];
+  return { plan, caps, nestedPort, allowedActions };
 }
 
-export { buildBranchLoopPlan, LOOP_TIMEOUT_MS, writeLoopPeerScript };
+export type { BranchLoopBundle };
+export {
+  BRANCH_LOOP_TIMEOUT_MS,
+  buildBranchLoopBundle,
+  PORT_RESERVE_MS,
+  ROOT_LOOP_TIMEOUT_MS,
+  writeLoopPeerScript,
+};

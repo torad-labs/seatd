@@ -11,6 +11,7 @@ import type {
 } from "./program.types.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
+import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
 
 function collectCaller(exit: Exit, callers: Set<string>): void {
   if (exit.kind === "request") {
@@ -156,11 +157,21 @@ function checkPayload(rule: Controller, exit: AttachIntent, objective: CheckObje
     throw new Error(`${rule.id}: incompatible attachment payload`);
   }
 }
-function checkAttachmentPorts(source: Source, objective: CheckObjective): void {
+function attachmentPortsOf(source: Source, objective: CheckObjective): Set<string> {
   const ports = new Set(objective.extension?.ports.map((port) => port.id));
   for (const wait of objective.requires ?? []) {
     ports.delete(wait.id);
   }
+  for (const cap of [...(objective.caps ?? []), ...(source.caps ?? [])]) {
+    if (cap.kind === "pipe-tool" && cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER) {
+      ports.delete(cap.id);
+    }
+  }
+  return ports;
+}
+
+function checkAttachmentPorts(source: Source, objective: CheckObjective): void {
+  const ports = attachmentPortsOf(source, objective);
   const used = new Set<string>();
   for (const rule of source.rules) {
     const reducer = source.reducers.find((patch) => patch.when === rule.when);

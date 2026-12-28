@@ -1,8 +1,10 @@
 import type { Fields } from "@seatd/program/reactions";
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { SpawnedLoopRecord, SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
+import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import { retireIdleServiceProvider } from "../run/service-idle-shutdown.service.ts";
 import type { BatchRunner } from "./batch-runner.ts";
@@ -15,6 +17,8 @@ import {
 
 interface LoopTreeContext {
   readonly root: string;
+  readonly store: WorkflowStore;
+  readonly links: Links;
   readonly loops: SpawnedLoopStore;
   readonly rows: Endpoints;
   readonly batches: Batches;
@@ -185,8 +189,13 @@ function summaryForLoop(
   return buildSingleSummaryFields(record.child, { row, cut });
 }
 
-async function deliverLoopWake(ctx: LoopTreeContext, record: SpawnedLoopRecord): Promise<void> {
+async function deliverLoopWake(
+  ctx: LoopTreeContext,
+  record: SpawnedLoopRecord,
+  options: { readonly signal: AbortSignal },
+): Promise<void> {
   if (record.wakeScope.length === 0 || record.wakeEvent.length === 0) {
+    ctx.loops.clearWakePending(record.child);
     return;
   }
   const parentRow = ctx.rows.read(record.parent);
@@ -197,8 +206,10 @@ async function deliverLoopWake(ctx: LoopTreeContext, record: SpawnedLoopRecord):
     parentRow.live === undefined ||
     ctx.journal.read(record.parent).cut.phase === "closed"
   ) {
+    ctx.loops.clearWakePending(record.child);
     return;
   }
+  options.signal.throwIfAborted();
   const summaryFields = summaryForLoop(ctx, record);
   await ctx.managed.submit({
     id: record.parent,
@@ -211,6 +222,8 @@ async function deliverLoopWake(ctx: LoopTreeContext, record: SpawnedLoopRecord):
       payload: { ...summaryFields, wakeKey: record.wakeKey },
     },
   });
+  options.signal.throwIfAborted();
+  ctx.loops.clearWakePending(record.child);
 }
 
 export type { LoopTreeContext };

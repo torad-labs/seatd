@@ -2,7 +2,14 @@ import type { ProgramPlan } from "@seatd/program/reactions";
 import type { SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { Receipt, Request } from "../run/reactions.types.ts";
 import {
+  admitSubprogramExecution,
+  debitRefusedSubprogramAttempt,
+  ensureProposalBudget,
+  isRunIdTakenAnywhere,
+} from "./spawned-loop-admit.ts";
+import {
   buildSubprogramReceipt,
+  type CompiledSubprogramProposal,
   compileSubprogramProposal,
   decodeRequestArguments,
   errorReasonOf,
@@ -34,63 +41,46 @@ function commitReceipt(
   return options.receipt;
 }
 
-async function runOrReconcileChild(
+async function driveAdmittedChild(
   ctx: LoopActionExecutor,
-  childRunId: string,
+  record: SpawnedLoopRecord,
   options: {
-    readonly compiled: ReturnType<typeof compileSubprogramProposal>;
-    readonly subject: string;
+    readonly compiled: CompiledSubprogramProposal;
     readonly signal: AbortSignal;
   },
 ): Promise<void> {
-  const { compiled, signal, subject } = options;
-  if (compiled.batch === undefined) {
-    if (ctx.rows.read(childRunId) === undefined) {
-      await ctx.managed.submit({
-        id: childRunId,
-        action: "run",
-        plan: compiled.plan,
-        subject,
-      });
-    }
-    await ctx.waitForRunSettled(childRunId, signal);
-    return;
-  }
-  if (ctx.batches.read(childRunId) === undefined) {
-    await ctx.groups.submit({
-      id: childRunId,
-      action: "batch",
-      plan: compiled.plan,
-      batch: compiled.batch,
+  if (options.compiled.batch === undefined) {
+    await ctx.managed.submit({
+      id: record.child,
+      action: "run",
+      plan: record.plan,
+      subject: record.subject,
     });
+    await ctx.waitForRunSettled(record.child, options.signal);
     return;
   }
-  await ctx.groups.submit({ id: childRunId, action: "reconcile" });
+  await ctx.groups.submit({ id: record.child, action: "reconcile" });
 }
 
-async function driveSyncRun(
+async function finishSyncRun(
   ctx: LoopActionExecutor,
   parentRun: string,
   options: {
-    readonly childRunId: string;
-    readonly compiled: ReturnType<typeof compileSubprogramProposal>;
-    readonly subject: string;
+    readonly record: SpawnedLoopRecord;
+    readonly compiled: CompiledSubprogramProposal;
     readonly request: Request;
     readonly signal: AbortSignal;
   },
 ): Promise<Receipt> {
-  const { childRunId, compiled, request, signal, subject } = options;
-  await runOrReconcileChild(ctx, childRunId, { compiled, subject, signal });
+  const { compiled, record, request, signal } = options;
+  const childRunId = record.child;
+  await driveAdmittedChild(ctx, record, { compiled, signal });
   await closeLoopSubtree(ctx, childRunId, {
     signal,
     finalState: "cancelled",
     shouldIncludeRoot: false,
   });
   ctx.loops.markState(childRunId, "settled");
-  const record = ctx.loops.read(childRunId);
-  if (record === undefined) {
-    throw new Error(`Missing subprogram record ${childRunId}`);
-  }
   await retireLoopServices(ctx, [record], {
     signal,
     closingRuns: collectClosingRunIds(ctx.batches, [record]),
@@ -112,6 +102,39 @@ async function driveSyncRun(
   return commitReceipt(ctx, parentRun, { request, receipt });
 }
 
+function compileAndAdmitSubprogram(
+  ctx: LoopActionExecutor,
+  parentRun: string,
+  options: {
+    readonly parentPlan: ProgramPlan;
+    readonly request: Request;
+    readonly childRunId: string;
+    readonly args: ReturnType<typeof decodeRequestArguments>;
+    readonly wakeScope: string;
+    readonly wakeKey: string;
+    readonly wakeEvent: string;
+  },
+): { readonly compiled: CompiledSubprogramProposal; readonly record: SpawnedLoopRecord } {
+  ensureProposalBudget(ctx, options.parentPlan, { parentRun });
+  const compiled = compileSubprogramProposal(options.parentPlan, {
+    request: options.request,
+    rawProposal: readStringField(options.args, "proposal"),
+    rawBatch: readStringField(options.args, "batch"),
+  });
+  const { record } = admitSubprogramExecution(ctx, {
+    parentRun,
+    parentPlan: options.parentPlan,
+    operation: options.request.operation,
+    childRunId: options.childRunId,
+    subject: readStringField(options.args, "subject"),
+    wakeScope: options.wakeScope,
+    wakeKey: options.wakeKey,
+    wakeEvent: options.wakeEvent,
+    compiled,
+  });
+  return { compiled, record };
+}
+
 async function executeSyncRunAction(
   ctx: LoopActionExecutor,
   parentRun: string,
@@ -122,56 +145,39 @@ async function executeSyncRunAction(
     parentRun,
     operation: options.request.operation,
   });
-  let compiled: ReturnType<typeof compileSubprogramProposal>;
+  let admitted: { readonly compiled: CompiledSubprogramProposal; readonly record: SpawnedLoopRecord };
   try {
-    compiled = compileSubprogramProposal(options.parentPlan, {
+    admitted = compileAndAdmitSubprogram(ctx, parentRun, {
+      parentPlan: options.parentPlan,
       request: options.request,
-      rawProposal: readStringField(args, "proposal"),
-      rawBatch: readStringField(args, "batch"),
+      childRunId,
+      args,
+      wakeScope: "",
+      wakeKey: "",
+      wakeEvent: "",
     });
   } catch (error) {
+    debitRefusedSubprogramAttempt(ctx, options.parentPlan, {
+      parentRun,
+      operation: options.request.operation,
+    });
     const receipt = buildSubprogramReceipt(options.request, "subprogramFailed", {
       childRunId,
       fields: { childRunId, reason: errorReasonOf(error) },
     });
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
-  if (ctx.loops.read(childRunId) === undefined) {
-    ctx.loops.register({
-      child: childRunId,
-      parent: parentRun,
-      isBatch: compiled.batch !== undefined,
-      wakeScope: "",
-      wakeKey: "",
-      wakeEvent: "",
-      state: "running",
-      plan: compiled.plan,
-    });
-  }
-  return await driveSyncRun(ctx, parentRun, {
-    childRunId,
-    compiled,
-    subject: readStringField(args, "subject"),
+  return await finishSyncRun(ctx, parentRun, {
+    record: admitted.record,
+    compiled: admitted.compiled,
     request: options.request,
     signal: options.signal,
   });
 }
 
-function startBackgroundLoop(
-  ctx: LoopActionExecutor,
-  record: SpawnedLoopRecord,
-  options: {
-    readonly subject: string;
-    readonly batch: ReturnType<typeof compileSubprogramProposal>["batch"];
-  },
-): void {
-  if (options.batch !== undefined) {
-    const pending = ctx.groups.submit({
-      id: record.child,
-      action: "batch",
-      plan: record.plan,
-      batch: options.batch,
-    });
+function startBackgroundLoop(ctx: LoopActionExecutor, record: SpawnedLoopRecord): void {
+  if (record.isBatch) {
+    const pending = ctx.groups.submit({ id: record.child, action: "reconcile" });
     if (pending !== undefined) {
       void pending.then(
         () => ctx.finishNaturalLoop(record),
@@ -184,7 +190,7 @@ function startBackgroundLoop(
     id: record.child,
     action: "run",
     plan: record.plan,
-    subject: options.subject,
+    subject: record.subject,
   });
   if (pending !== undefined) {
     void pending.then(
@@ -206,35 +212,26 @@ function executeSpawnLoopAction(
   });
   const wakeKey = readStringField(args, "wakeKey") || childRunId;
   try {
-    const compiled = compileSubprogramProposal(options.parentPlan, {
+    const { record } = compileAndAdmitSubprogram(ctx, parentRun, {
+      parentPlan: options.parentPlan,
       request: options.request,
-      rawProposal: readStringField(args, "proposal"),
-      rawBatch: readStringField(args, "batch"),
-    });
-    if (ctx.loops.read(childRunId) !== undefined) {
-      throw new Error(`Subprogram run ID ${childRunId} exists`);
-    }
-    const record: SpawnedLoopRecord = {
-      child: childRunId,
-      parent: parentRun,
-      isBatch: compiled.batch !== undefined,
+      childRunId,
+      args,
       wakeScope: readStringField(args, "wakeScope"),
       wakeKey,
       wakeEvent: readStringField(args, "wakeEvent"),
-      state: "running",
-      plan: compiled.plan,
-    };
-    ctx.loops.register(record);
-    startBackgroundLoop(ctx, record, { subject: readStringField(args, "subject"), batch: compiled.batch });
+    });
+    startBackgroundLoop(ctx, record);
     const receipt = buildSubprogramReceipt(options.request, "loopSpawned", {
       childRunId,
       fields: { childRunId, wakeKey },
     });
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   } catch (error) {
-    if (ctx.loops.read(childRunId)?.state === "running") {
-      ctx.loops.markState(childRunId, "failed");
-    }
+    debitRefusedSubprogramAttempt(ctx, options.parentPlan, {
+      parentRun,
+      operation: options.request.operation,
+    });
     const receipt = buildSubprogramReceipt(options.request, "loopSpawnFailed", {
       childRunId,
       fields: { childRunId, reason: errorReasonOf(error) },
@@ -251,11 +248,22 @@ async function executeCancelLoopAction(
   const args = decodeRequestArguments(options.request);
   const childRunId = readStringField(args, "childRunId").trim();
   if (childRunId.length === 0) {
-    throw new Error("Expected childRunId for cancelLoop");
+    const receipt = buildSubprogramReceipt(options.request, "loopCancelFailed", {
+      childRunId,
+      fields: { childRunId, reason: "Expected childRunId for cancelLoop" },
+    });
+    return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
   const existing = ctx.loops.read(childRunId);
-  if (existing !== undefined && !isLoopControlledBy(ctx, childRunId, { callerRun: parentRun })) {
-    throw new Error(`Loop ${childRunId} does not belong to ${parentRun}`);
+  const isForeignLoop =
+    existing !== undefined && !isLoopControlledBy(ctx, childRunId, { callerRun: parentRun });
+  const isForeignRun = existing === undefined && isRunIdTakenAnywhere(ctx, childRunId);
+  if (isForeignLoop || isForeignRun) {
+    const receipt = buildSubprogramReceipt(options.request, "loopCancelFailed", {
+      childRunId,
+      fields: { childRunId, reason: `Loop ${childRunId} does not belong to ${parentRun}` },
+    });
+    return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
   if (existing !== undefined) {
     await closeLoopSubtree(ctx, childRunId, {

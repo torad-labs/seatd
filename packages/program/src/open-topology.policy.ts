@@ -1,7 +1,7 @@
 import { controlFields } from "./control-fields.policy.ts";
-import { cost } from "./extension.policy.ts";
 import { validateMonitorSpec } from "./monitor.policy.ts";
 import { requireSubset } from "./objective.policy.ts";
+import { assertOpenTopologyBounds } from "./open-topology-bounds.policy.ts";
 import type {
   Capability,
   CheckObjective,
@@ -12,6 +12,7 @@ import type {
   SpecMonitor,
 } from "./program.types.ts";
 import { isRecord, json } from "./schema.policy.ts";
+import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
 
 function isActionPermitted(actions: readonly string[], capId: string | undefined, bare: string): boolean {
   return actions.includes(bare) || (capId !== undefined && actions.includes(`${capId}.${bare}`));
@@ -122,9 +123,14 @@ function assertSealedMonitorsIntact(
 
 function referencedObjectiveActions(goal: CheckObjective): string[] {
   const waits = goal.requires ?? [];
+  const subprogramIds = new Set(
+    (goal.caps ?? [])
+      .filter((cap) => cap.kind === "pipe-tool" && cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER)
+      .map((cap) => cap.id),
+  );
   const nestedPorts = new Set(
     (goal.extension?.ports ?? [])
-      .filter((nested) => !waits.some((wait) => wait.id === nested.id))
+      .filter((nested) => !(waits.some((wait) => wait.id === nested.id) || subprogramIds.has(nested.id)))
       .map((nested) => nested.id),
   );
   const actions = new Set<string>();
@@ -166,13 +172,23 @@ function assertNestedPortsWithinEnvelope(
   parentMode: CheckObjective["mode"],
 ): void {
   const ceilingRealm = grant.realmPolicy ?? grant.child.realmPolicy;
+  const envelopePorts = grant.child.extension?.ports ?? [];
   for (const nestedPort of goal.extension?.ports ?? []) {
-    if (nestedPort.actions.some((act) => !grant.actions.includes(act))) {
+    const pinnedPort = envelopePorts.find((entry) => entry.id === nestedPort.id);
+    const parentPortGrant = pinnedPort ?? grant;
+    const hasWidenedPortAction = nestedPort.actions.some(
+      (act) => !(grant.actions.includes(act) && parentPortGrant.actions.includes(act)),
+    );
+    if (hasWidenedPortAction) {
       throw new Error(`Nested port ${nestedPort.id} widens granted actions`);
     }
-    requireSubset(nestedPort.realmPolicy, ceilingRealm, nestedPort.id);
+    if (nestedPort.isOpenTopology === true && parentPortGrant.isOpenTopology !== true) {
+      throw new Error(`Nested port ${nestedPort.id} cannot enable ungranted open topology`);
+    }
+    const portCeilingRealm = pinnedPort?.realmPolicy ?? pinnedPort?.child.realmPolicy ?? ceilingRealm;
+    requireSubset(nestedPort.realmPolicy, portCeilingRealm, nestedPort.id);
     const narrowedGrant: ExtensionPort = {
-      ...grant,
+      ...parentPortGrant,
       id: nestedPort.id,
       actions: nestedPort.actions,
       ...(nestedPort.realmPolicy !== undefined && { realmPolicy: nestedPort.realmPolicy }),
@@ -181,47 +197,13 @@ function assertNestedPortsWithinEnvelope(
   }
 }
 
-function assertModeAndPolicyEnvelope(
-  goal: CheckObjective,
-  grant: ExtensionPort,
-  parentMode: CheckObjective["mode"],
-): void {
-  if ((parentMode ?? "autonomous") === "autonomous" && (goal.mode ?? "autonomous") !== "autonomous") {
-    throw new Error(`${grant.id}: UNBOUNDED_PARK: cannot await ${goal.mode} termination`);
-  }
-  if (
-    grant.child.policy !== undefined &&
-    JSON.stringify(goal.policy ?? null) !== JSON.stringify(grant.child.policy)
-  ) {
-    throw new Error("Open child cannot alter pinned port policy");
-  }
-  if (
-    grant.child.routes !== undefined &&
-    JSON.stringify(goal.routes ?? null) !== JSON.stringify(grant.child.routes)
-  ) {
-    throw new Error("Open child cannot alter pinned port routes");
-  }
-}
-
-function assertBudgetAndDepthEnvelope(goal: CheckObjective, grant: ExtensionPort): void {
-  const totalCost = cost(goal) + (goal.extension?.maxActions ?? 0);
-  const ceilingCost = cost(grant.child) + (grant.child.extension?.maxActions ?? 0);
-  if (goal.timeoutMs > grant.child.timeoutMs || totalCost > ceilingCost) {
-    throw new Error("Open child exceeds port action or time budget envelope");
-  }
-  if ((goal.extension?.maxDepth ?? 0) > (grant.child.extension?.maxDepth ?? 0)) {
-    throw new Error("Open child exceeds port extension depth envelope");
-  }
-}
-
 function assertObjectiveWithinEnvelope(
   goal: CheckObjective,
   grant: ExtensionPort,
   parentMode: CheckObjective["mode"],
 ): void {
-  assertModeAndPolicyEnvelope(goal, grant, parentMode);
+  assertOpenTopologyBounds(goal, grant, { parentMode });
   assertSealedMonitorsIntact(goal.specs, grant.child.specs);
-  assertBudgetAndDepthEnvelope(goal, grant);
   assertActionsPermitted(goal, grant.actions);
   if (goal.endpoint !== undefined) {
     if (!grant.child.endpoint) {
@@ -267,4 +249,4 @@ function verifyChildAgainstGrant(
   return plan;
 }
 
-export { assertObjectiveWithinEnvelope, verifyChildAgainstGrant };
+export { verifyChildAgainstGrant };

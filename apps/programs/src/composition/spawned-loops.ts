@@ -1,6 +1,7 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { type SpawnedLoopRecord, SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -32,6 +33,8 @@ interface SpawnedLoopsOptions {
 
 class SpawnedLoops implements SubprogramRuntime {
   private readonly root: string;
+  private readonly store: WorkflowStore;
+  private readonly links: Links;
   private readonly loops: SpawnedLoopStore;
   private readonly rows: Endpoints;
   private readonly batches: Batches;
@@ -45,6 +48,8 @@ class SpawnedLoops implements SubprogramRuntime {
 
   constructor(store: WorkflowStore, root: string, options: SpawnedLoopsOptions) {
     this.root = root;
+    this.store = store;
+    this.links = new Links(store);
     this.loops = new SpawnedLoopStore(store);
     this.rows = new Endpoints(store);
     this.batches = new Batches(store);
@@ -58,6 +63,8 @@ class SpawnedLoops implements SubprogramRuntime {
   private actionContext(): LoopActionExecutor {
     return {
       root: this.root,
+      store: this.store,
+      links: this.links,
       loops: this.loops,
       rows: this.rows,
       batches: this.batches,
@@ -164,6 +171,21 @@ class SpawnedLoops implements SubprogramRuntime {
     await retireLoopServices(ctx, allDescendants, { signal: options.signal, closingRuns });
   }
 
+  private async resumePendingWake(record: SpawnedLoopRecord): Promise<void> {
+    if (this.signal.aborted || this.settlingLoops.has(record.child)) {
+      return;
+    }
+    this.settlingLoops.add(record.child);
+    const ctx = this.actionContext();
+    try {
+      const closingRuns = collectClosingRunIds(this.batches, [record]);
+      await retireLoopServices(ctx, [record], { signal: this.signal, closingRuns });
+      await deliverLoopWake(ctx, record, { signal: this.signal });
+    } finally {
+      this.settlingLoops.delete(record.child);
+    }
+  }
+
   private async finishNaturalLoop(record: SpawnedLoopRecord): Promise<void> {
     if (this.signal.aborted || this.settlingLoops.has(record.child)) {
       return;
@@ -185,7 +207,7 @@ class SpawnedLoops implements SubprogramRuntime {
       this.loops.markState(record.child, "settled");
       const closingRuns = collectClosingRunIds(this.batches, [record]);
       await retireLoopServices(ctx, [record], { signal: this.signal, closingRuns });
-      await deliverLoopWake(ctx, record);
+      await deliverLoopWake(ctx, record, { signal: this.signal });
     } finally {
       this.settlingLoops.delete(record.child);
     }
@@ -236,6 +258,9 @@ class SpawnedLoops implements SubprogramRuntime {
       } else if (this.rows.read(record.child)?.settled === true) {
         void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
       }
+    }
+    for (const settledRecord of this.loops.pendingWakes()) {
+      void this.resumePendingWake(settledRecord).catch((error: unknown) => this.reportError(error));
     }
   }
 }

@@ -143,17 +143,39 @@ interface StartedCoordinators {
   sideCommand(payload: JsonObject, actor: string): unknown;
 }
 
+interface CoordinatorStartOptions {
+  readonly journal: Journal;
+  readonly resources: DisposableStack;
+  failed(error: unknown): void;
+}
+
+function routeWake(
+  run: string,
+  targets: {
+    readonly groups: BatchRunner;
+    readonly children: Attachments | undefined;
+    readonly managed: ReturnType<typeof runCoordinator>;
+  },
+): void {
+  if (run.startsWith("batch:")) {
+    targets.groups.wakeSlot(run);
+    return;
+  }
+  if (run.startsWith("child:")) {
+    targets.children?.wakeChild(run);
+    return;
+  }
+  targets.managed.wake(run);
+}
+
 function startProgramCoordinators(
   store: WorkflowStore,
   root: string,
-  options: {
-    readonly journal: Journal;
-    readonly resources: DisposableStack;
-    failed(error: unknown): void;
-  },
+  options: CoordinatorStartOptions,
 ): StartedCoordinators {
   let wakeRun: ((id: string) => void) | undefined;
   let loops: SpawnedLoops | undefined;
+  let childrenRef: Attachments | undefined;
   const taps = new Taps(store);
   for (const id of options.journal.list()) {
     taps.activate(id);
@@ -166,6 +188,9 @@ function startProgramCoordinators(
     taps.activate(id);
     notify(id);
     loops?.onRunChanged(id);
+    if (id.startsWith("child:")) {
+      childrenRef?.onChildChanged(id);
+    }
   };
   const lifetime = new AbortController();
   options.resources.defer(() => lifetime.abort());
@@ -173,18 +198,13 @@ function startProgramCoordinators(
   const groups = new BatchRunner(store, managed, lifetime.signal);
   loops = new SpawnedLoops(store, root, { managed, groups, signal: lifetime.signal, failed: options.failed });
   managed.bindSubprograms(loops);
-  wakeRun = (run: string): void => {
-    if (run.startsWith("batch:")) {
-      groups.wakeSlot(run);
-      return;
-    }
-    managed.wake(run);
-  };
+  wakeRun = (run: string): void => routeWake(run, { groups, children: childrenRef, managed });
   const children = new Attachments(store, managed, {
     signal: lifetime.signal,
     failed: options.failed,
     groups,
   });
+  childrenRef = children;
   children.restore();
   loops.restore();
   const dispatch = dispatcher(store, root, { journal: options.journal, children, groups, managed, changed });

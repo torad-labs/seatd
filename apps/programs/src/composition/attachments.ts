@@ -4,11 +4,16 @@ import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { childResult } from "../run/child-result.policy.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
 import type { Request } from "../run/reactions.policy.ts";
 import { claimChild, returnChild } from "./attachment-continuation.ts";
-import { cancellationTarget, listAttachments, summary } from "./attachment-selection.ts";
+import {
+  assertSettledPortReturn,
+  cancellationTarget,
+  listAttachments,
+  settledChildOutcome,
+  summary,
+} from "./attachment-selection.ts";
 import { cancelAttachmentSubtree, driveBatchAttachment, evaluateSettledBatch } from "./batch-attachment.ts";
 import type { BatchRunner } from "./batch-runner.ts";
 import type { Command } from "./program-router.ts";
@@ -131,21 +136,28 @@ class Attachments {
   }
 
   guard(command: Command): Promise<unknown> | undefined {
-    const { id, action } = command;
-    const row = this.rows.read(id);
-    if (!row?.plan.objective.extension) {
+    if (assertSettledPortReturn(command, this.rows, { journal: this.journal })) {
+      return this.cancel(command.id);
+    }
+  }
+
+  wakeChild(child: string): void {
+    if (this.signal.aborted || this.pending.has(child)) {
       return;
     }
-    const fact = command.observation;
-    if (
-      fact &&
-      row.plan.objective.extension.ports.some((port) => port.id === fact.id) &&
-      !this.journal.read(id).cut.frontier?.mailbox.some((entry) => entry.fact.id === fact.id)
-    ) {
-      throw new Error("Only a settled attachment may return to an extension port");
+    const link = this.links.parent(child);
+    if (link?.state === "running") {
+      void this.drive(link).catch((error: unknown) => this.report(link.id, error));
     }
-    if (action === "cancel") {
-      return this.cancel(id);
+  }
+
+  onChildChanged(child: string): void {
+    if (this.signal.aborted || this.pending.has(child) || !this.rows.read(child)?.settled) {
+      return;
+    }
+    const link = this.links.parent(child);
+    if (link?.state === "running") {
+      void this.deliver(link).catch((error: unknown) => this.report(link.id, error));
     }
   }
 
@@ -216,31 +228,20 @@ class Attachments {
   }
 
   private async deliver(link: Link): Promise<void> {
-    const { child, deadline } = link;
-    if (this.links.parent(child)?.state !== "running") {
+    if (this.links.parent(link.child)?.state !== "running") {
       return;
     }
-    if (link.batch !== undefined) {
-      const batchOutcome = evaluateSettledBatch(link, this.batches);
-      if (batchOutcome === "pending") {
-        this.schedule(link);
-        return;
-      }
-      await this.finish(link, batchOutcome);
-      return;
+    let outcome: ChildResult | "pending";
+    if (link.batch === undefined) {
+      outcome = settledChildOutcome(link, this.rows, { journal: this.journal });
+    } else {
+      outcome = evaluateSettledBatch(link, this.batches);
     }
-    const row = this.rows.read(child);
-    if (!row?.settled) {
+    if (outcome === "pending") {
       this.schedule(link);
       return;
     }
-    if (!row.live || row.fault !== undefined || Date.now() >= deadline) {
-      return this.finish(link, { status: "incomplete" });
-    }
-    if (row.cancelled) {
-      return this.finish(link, { status: "cancelled" });
-    }
-    await this.finish(link, childResult(this.journal.read(child).cut));
+    await this.finish(link, outcome);
   }
 
   private async finish(link: Link, result: ChildResult): Promise<void> {

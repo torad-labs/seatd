@@ -56,6 +56,10 @@ interface SubprogramOperationMap {
       readonly loopCancelled: {
         readonly childRunId: "string";
       };
+      readonly loopCancelFailed: {
+        readonly childRunId: "string";
+        readonly reason: "string";
+      };
     };
   };
 }
@@ -113,6 +117,10 @@ const SUBPROGRAM_OPERATIONS: SubprogramOperations = {
     outcomes: {
       loopCancelled: {
         childRunId: "string",
+      },
+      loopCancelFailed: {
+        childRunId: "string",
+        reason: "string",
       },
     },
   },

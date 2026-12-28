@@ -159,4 +159,5 @@ function wakeAt(
   return Math.min(ceiling, child.started + child.plan.objective.timeoutMs);
 }
 
-export { admit, checkTime, type Reservation, remaining, waiting, wakeAt };
+export type { Escrow, Reservation };
+export { admit, checkTime, remaining, reserveWithin, waiting, wakeAt };

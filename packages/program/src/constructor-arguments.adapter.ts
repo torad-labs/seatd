@@ -164,7 +164,7 @@ function builtBy(
   if (kind === "service") {
     return false;
   }
-  if (builder === "program" || builder === "endpoint") {
+  if (builder === "program" || builder === "subprogram" || builder === "endpoint") {
     return true;
   }
   const method = call.expression;

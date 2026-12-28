@@ -1,9 +1,14 @@
 import { cap as capabilities } from "./bindings.ts";
 import type { KeyedScopeSpec } from "./capability-data.types.ts";
-import { SUBPROGRAM_ADAPTER as subprogramAdapter } from "./subprogram-binding.policy.ts";
+import {
+  type SubprogramOperations,
+  SUBPROGRAM_ADAPTER as subprogramAdapter,
+  SUBPROGRAM_OPERATIONS as subprogramOperations,
+} from "./subprogram-binding.policy.ts";
 
 const cap: typeof capabilities = capabilities;
 const SUBPROGRAM_ADAPTER: typeof subprogramAdapter = subprogramAdapter;
+const SUBPROGRAM_OPERATIONS: SubprogramOperations = subprogramOperations;
 const scope: {
   keyed(id: string, config: Omit<KeyedScopeSpec, "kind" | "id">): KeyedScopeSpec;
 } = {
@@ -36,4 +41,4 @@ export type {
   StreamCapability,
 } from "./capability-data.types.ts";
 export type { SubprogramOperations, SubprogramOptions } from "./subprogram-binding.policy.ts";
-export { cap, SUBPROGRAM_ADAPTER, scope };
+export { cap, SUBPROGRAM_ADAPTER, SUBPROGRAM_OPERATIONS, scope };

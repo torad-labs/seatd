@@ -4,6 +4,7 @@ import { SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { capLaunchKey } from "../src/run/cluster-order.policy.ts";
 import { command } from "../src/run/managed.adapter.ts";
+import type { History } from "../src/run/reactions.policy.ts";
 import { type isolated, snapshot } from "./_program-session.ts";
 
 const WAIT_TIMEOUT_MS = 40_000;
@@ -199,11 +200,22 @@ async function restartTickAndSettleRoot(
   };
 }
 
+function reasonsForOutcome(history: History, outcome: string): string[] {
+  const reasons: string[] = [];
+  for (const entry of history.entries) {
+    if (entry.input.kind === "receipt" && entry.input.receipt.outcome === outcome) {
+      reasons.push(String(entry.input.receipt.fields?.reason ?? ""));
+    }
+  }
+  return reasons;
+}
+
 export type { CapturedLoopKeys };
 export {
   captureLiveLoopKeys,
   inspectStatuses,
   pruneAlphaBranch,
+  reasonsForOutcome,
   restartTickAndSettleRoot,
   waitSettledEndpoint,
 };

@@ -8,10 +8,12 @@ import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } f
 import { certify, evidence, named, ordered, reservedAction } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
 import { validateClusters } from "./scopes.policy.ts";
+import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
 import { vocabulary } from "./vocabulary.policy.ts";
 import { checkWorkspaceWaits } from "./wait.policy.ts";
 
 const role = /^[a-z][a-z0-9-]{0,31}$/u;
+const cost = (objective: CheckObjective): number => requests(objective) + (objective.duties?.length ?? 0);
 
 function declaration(objective: CheckObjective): void {
   fields(objective, [
@@ -59,10 +61,6 @@ function declaration(objective: CheckObjective): void {
       fields(effect, ["input", "outcomes", "cap", "caller"]);
     }
   }
-}
-
-function cost(objective: CheckObjective): number {
-  return requests(objective) + (objective.duties?.length ?? 0);
 }
 
 /** Reserve the whole delegated allowance, not just one path through the proposed subtree. */
@@ -231,6 +229,30 @@ function checkInheritedCaps(parent: CheckObjective, port: ExtensionPort): void {
   }
 }
 
+function pinOnePort(
+  parent: CheckObjective,
+  original: ExtensionPort,
+  options: { readonly isWait: boolean; readonly inherited: readonly string[] | undefined },
+): ExtensionPort {
+  const isSubprogramCap =
+    parent.caps?.some(
+      (cap) =>
+        cap.kind === "pipe-tool" &&
+        cap.id === original.id &&
+        cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER,
+    ) === true;
+  if (!(options.isWait || isSubprogramCap)) {
+    checkAttachmentOutcomes(parent, original.id);
+  }
+  const port = grant(original, options.inherited);
+  requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
+  if ((parent.mode ?? "autonomous") === "autonomous" && port.child.mode && port.child.mode !== "autonomous") {
+    throw new Error(`${port.id}: UNBOUNDED_PARK: cannot await ${port.child.mode} termination`);
+  }
+  checkInheritedCaps(parent, port);
+  return { ...port, child: pinChild(port.child, port, parent.timeoutMs) };
+}
+
 // Every wait is run-local and points strictly down the tree. evidence() already checks sibling cycles.
 function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonly string[]): Extension {
   fields(limits, ["maxProposals", "maxActions", "maxChildren", "maxDepth", "ports"]);
@@ -249,7 +271,6 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     }
     byId.set(port.id, port);
   }
-  // Preserve the original evidence order for replay. Dynamic grants follow by stable id.
   const evidencePorts = waits.map(({ id, producer, generation }) => {
     const original = byId.get(id);
     if (!original || producer !== id || generation !== 1) {
@@ -259,23 +280,9 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
     return original;
   });
   const dynamic = [...byId.values()].toSorted((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
-  const pinned = [...evidencePorts, ...dynamic].map((original, index): ExtensionPort => {
-    const isWait = index < evidencePorts.length;
-    if (!isWait) {
-      checkAttachmentOutcomes(parent, original.id);
-    }
-    const port = grant(original, inherited);
-    requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
-    if (
-      (parent.mode ?? "autonomous") === "autonomous" &&
-      port.child.mode &&
-      port.child.mode !== "autonomous"
-    ) {
-      throw new Error(`${port.id}: UNBOUNDED_PARK: cannot await ${port.child.mode} termination`);
-    }
-    checkInheritedCaps(parent, port);
-    return { ...port, child: pinChild(port.child, port, parent.timeoutMs) };
-  });
+  const pinned = [...evidencePorts, ...dynamic].map((original, index) =>
+    pinOnePort(parent, original, { isWait: index < evidencePorts.length, inherited }),
+  );
   budget(limits, pinned);
   return { maxProposals, maxActions, maxChildren, maxDepth, ports: pinned };
 }

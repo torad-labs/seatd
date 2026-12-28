@@ -1,5 +1,7 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import type { Receipt } from "../../run/reactions.types.ts";
+import type { Escrow } from "./link-escrow.sqlite.ts";
+import { SUBPROGRAM_SCHEMA } from "./subprogram-schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type SpawnedLoopState = "running" | "settled" | "cancelled" | "failed";
@@ -7,10 +9,16 @@ type SpawnedLoopState = "running" | "settled" | "cancelled" | "failed";
 interface SpawnedLoopRecord {
   readonly child: string;
   readonly parent: string;
+  readonly operation: string;
+  readonly subject: string;
   readonly isBatch: boolean;
+  readonly batchJson: string | null;
+  readonly escrow: Escrow;
   readonly wakeScope: string;
   readonly wakeKey: string;
   readonly wakeEvent: string;
+  readonly isWakePending: boolean;
+  readonly deadline: number;
   readonly state: SpawnedLoopState;
   readonly plan: ProgramPlan;
 }
@@ -18,10 +26,16 @@ interface SpawnedLoopRecord {
 interface StoredLoopRow {
   readonly child: string;
   readonly parent: string;
+  readonly operation: string;
+  readonly subject: string;
   readonly isBatch: number;
+  readonly batchJson: string | null;
+  readonly escrowJson: string;
   readonly wakeScope: string;
   readonly wakeKey: string;
   readonly wakeEvent: string;
+  readonly wakePending: number;
+  readonly deadline: number;
   readonly state: SpawnedLoopState;
   readonly planJson: string;
 }
@@ -29,42 +43,34 @@ interface StoredLoopRow {
 const LOOP_SELECT_COLUMNS = `
   child,
   parent,
+  operation,
+  subject,
   is_batch AS isBatch,
+  batch_json AS batchJson,
+  escrow_json AS escrowJson,
   wake_scope AS wakeScope,
   wake_key AS wakeKey,
   wake_event AS wakeEvent,
+  wake_pending AS wakePending,
+  deadline,
   state,
   plan_json AS planJson
-`;
-
-const LOOP_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS spawned_loops(
-    child TEXT PRIMARY KEY,
-    parent TEXT NOT NULL,
-    is_batch INTEGER NOT NULL,
-    wake_scope TEXT NOT NULL,
-    wake_key TEXT NOT NULL,
-    wake_event TEXT NOT NULL,
-    state TEXT NOT NULL,
-    plan_json TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS spawned_loops_parent_idx ON spawned_loops(parent);
-  CREATE TABLE IF NOT EXISTS subprogram_receipts(
-    run TEXT NOT NULL,
-    operation TEXT NOT NULL,
-    receipt_json TEXT NOT NULL,
-    PRIMARY KEY(run, operation)
-  );
 `;
 
 function decodeRow(row: StoredLoopRow): SpawnedLoopRecord {
   return {
     child: row.child,
     parent: row.parent,
+    operation: row.operation,
+    subject: row.subject,
     isBatch: row.isBatch !== 0,
+    batchJson: row.batchJson,
+    escrow: JSON.parse(row.escrowJson),
     wakeScope: row.wakeScope,
     wakeKey: row.wakeKey,
     wakeEvent: row.wakeEvent,
+    isWakePending: row.wakePending !== 0,
+    deadline: row.deadline,
     state: row.state,
     plan: JSON.parse(row.planJson),
   };
@@ -75,7 +81,7 @@ class SpawnedLoopStore {
 
   constructor(store: WorkflowStore) {
     this.db = store.db;
-    this.db.transaction(() => this.db.run(LOOP_SCHEMA)).immediate();
+    this.db.transaction(() => this.db.run(SUBPROGRAM_SCHEMA)).immediate();
   }
 
   register(record: SpawnedLoopRecord): void {
@@ -83,28 +89,44 @@ class SpawnedLoopStore {
     if (record.isBatch) {
       batchFlag = 1;
     }
+    let wakePendingFlag = 0;
+    if (record.isWakePending) {
+      wakePendingFlag = 1;
+    }
     this.db.run(
-      `INSERT INTO spawned_loops(child, parent, is_batch, wake_scope, wake_key, wake_event, state, plan_json)
-       VALUES(?,?,?,?,?,?,?,?)
-       ON CONFLICT(child) DO UPDATE SET
-         parent=excluded.parent,
-         is_batch=excluded.is_batch,
-         wake_scope=excluded.wake_scope,
-         wake_key=excluded.wake_key,
-         wake_event=excluded.wake_event,
-         state=excluded.state,
-         plan_json=excluded.plan_json`,
+      `INSERT INTO spawned_loops(
+         child, parent, operation, subject, is_batch, batch_json, escrow_json,
+         wake_scope, wake_key, wake_event, wake_pending, deadline, state, plan_json
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         record.child,
         record.parent,
+        record.operation,
+        record.subject,
         batchFlag,
+        record.batchJson,
+        JSON.stringify(record.escrow),
         record.wakeScope,
         record.wakeKey,
         record.wakeEvent,
+        wakePendingFlag,
+        record.deadline,
         record.state,
         JSON.stringify(record.plan),
       ],
     );
+  }
+
+  recordAttempt(parent: string, operation: string, isAccepted: boolean): void {
+    let acceptedFlag = 0;
+    if (isAccepted) {
+      acceptedFlag = 1;
+    }
+    this.db.run("INSERT OR IGNORE INTO subprogram_attempts(parent, operation, accepted) VALUES(?,?,?)", [
+      parent,
+      operation,
+      acceptedFlag,
+    ]);
   }
 
   read(child: string): SpawnedLoopRecord | undefined {
@@ -122,10 +144,9 @@ class SpawnedLoopStore {
       return [];
     }
     const placeholders = parentIds.map(() => "?").join(",");
+    const sql = `SELECT ${LOOP_SELECT_COLUMNS} FROM spawned_loops WHERE parent IN (${placeholders}) ORDER BY rowid ASC`;
     return this.db
-      .query<StoredLoopRow, string[]>(
-        `SELECT ${LOOP_SELECT_COLUMNS} FROM spawned_loops WHERE parent IN (${placeholders}) ORDER BY rowid ASC`,
-      )
+      .query<StoredLoopRow, string[]>(sql)
       .all(...parentIds)
       .map(decodeRow);
   }
@@ -139,8 +160,21 @@ class SpawnedLoopStore {
       .map(decodeRow);
   }
 
+  pendingWakes(): SpawnedLoopRecord[] {
+    const sql = `SELECT ${LOOP_SELECT_COLUMNS} FROM spawned_loops WHERE state='settled' AND wake_pending=1 ORDER BY rowid ASC`;
+    return this.db.query<StoredLoopRow, []>(sql).all().map(decodeRow);
+  }
+
   markState(child: string, state: SpawnedLoopState): void {
-    this.db.run("UPDATE spawned_loops SET state=? WHERE child=?", [state, child]);
+    if (state === "settled") {
+      this.db.run("UPDATE spawned_loops SET state=? WHERE child=?", [state, child]);
+      return;
+    }
+    this.db.run("UPDATE spawned_loops SET state=?, wake_pending=0 WHERE child=?", [state, child]);
+  }
+
+  clearWakePending(child: string): void {
+    this.db.run("UPDATE spawned_loops SET wake_pending=0 WHERE child=?", [child]);
   }
 
   saveReceipt(run: string, operation: string, options: { readonly receipt: Receipt }): void {
@@ -165,5 +199,5 @@ class SpawnedLoopStore {
   }
 }
 
-export type { SpawnedLoopRecord, SpawnedLoopState };
+export type { SpawnedLoopRecord };
 export { SpawnedLoopStore };

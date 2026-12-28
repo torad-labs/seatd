@@ -73,6 +73,28 @@ const loopScope = scope.keyed("loops", {
   events: ["loopSettled"],
 });
 
+const CHILD_ENVELOPE: CheckObjective = {
+  action: "fastGate.check",
+  timeoutMs: CHILD_TIMEOUT_MS,
+  caps: [fastGate.declaration],
+  specs: [sealedPromotion],
+  contract: spec({
+    scope: "evolve-branch-envelope",
+    limit: 8,
+    proof: "gateClean",
+    effects: {
+      "fastGate.check": {
+        cap: "fastGate",
+        input: { era: "number" },
+        outcomes: {
+          gateClean: { score: "number" },
+          gateStalled: { gap: "string" },
+        },
+      },
+    },
+  }),
+};
+
 const LIVING_ORGANISM_OBJECTIVE: CheckObjective = {
   action: "fastGate.check",
   timeoutMs: ORGANISM_TIMEOUT_MS,
@@ -90,27 +112,14 @@ const LIVING_ORGANISM_OBJECTIVE: CheckObjective = {
         isOpenTopology: true,
         actions: ["fastGate.check"],
         reserveMs: PORT_RESERVE_MS,
-        child: {
-          action: "fastGate.check",
-          timeoutMs: CHILD_TIMEOUT_MS,
-          caps: [fastGate.declaration],
-          specs: [sealedPromotion],
-          contract: spec({
-            scope: "evolve-branch-envelope",
-            limit: 8,
-            proof: "gateClean",
-            effects: {
-              "fastGate.check": {
-                cap: "fastGate",
-                input: { era: "number" },
-                outcomes: {
-                  gateClean: { score: "number" },
-                  gateStalled: { gap: "string" },
-                },
-              },
-            },
-          }),
-        },
+        child: CHILD_ENVELOPE,
+      },
+      {
+        id: "loops",
+        isOpenTopology: true,
+        actions: ["fastGate.check"],
+        reserveMs: PORT_RESERVE_MS,
+        child: CHILD_ENVELOPE,
       },
     ],
   },
@@ -119,7 +128,17 @@ const LIVING_ORGANISM_OBJECTIVE: CheckObjective = {
     limit: 32,
     proof: "gateClean",
     proofAlternatives: ["loopCancelled"],
-    emits: { loopSettled: { wakeKey: "string" } },
+    emits: {
+      loopSettled: {
+        childRunId: "string",
+        disposition: "string",
+        batchStatus: "string",
+        success: "number",
+        loss: "number",
+        valuesJson: "string",
+        wakeKey: "string",
+      },
+    },
     effects: {
       "fastGate.check": {
         cap: "fastGate",
@@ -159,7 +178,10 @@ const LIVING_ORGANISM_OBJECTIVE: CheckObjective = {
       "loops.cancelLoop": {
         cap: "loops",
         input: { childRunId: "string" },
-        outcomes: { loopCancelled: { childRunId: "string" } },
+        outcomes: {
+          loopCancelled: { childRunId: "string" },
+          loopCancelFailed: { childRunId: "string", reason: "string" },
+        },
       },
       evolveBranch: {
         input: { proposal: "string" },

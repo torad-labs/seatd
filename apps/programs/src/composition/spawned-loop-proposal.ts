@@ -1,13 +1,14 @@
-import type { RealmPolicy, ServiceCapability } from "@seatd/program/capabilities";
+import { type ServiceCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
 import {
   type Batch,
+  compileOpenTopologySource,
   compileProgram,
-  deriveObjective,
+  type ExtensionPort,
   type Fields,
   type ProgramPlan,
   type Source,
   verifyBatch,
-  verifyReactions,
+  verifyLink,
 } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -23,6 +24,12 @@ import { digest } from "../run/values.policy.ts";
 import { IDENTIFIER } from "./program-router.ts";
 
 const GENERATED_ID_HEX_LENGTH = 20;
+
+interface CompiledSubprogramProposal {
+  readonly plan: ProgramPlan;
+  readonly port: ExtensionPort;
+  readonly batch?: Batch;
+}
 
 function errorReasonOf(error: unknown): string {
   if (error instanceof Error) {
@@ -59,7 +66,8 @@ function resolveChildRunId(
   options: { readonly parentRun: string; readonly operation: string },
 ): string {
   const trimmed = rawId.trim();
-  let resolved = `${fallbackPrefix}-${digest([options.parentRun, options.operation]).slice(0, GENERATED_ID_HEX_LENGTH)}`;
+  const suffix = digest([options.parentRun, options.operation]).slice(0, GENERATED_ID_HEX_LENGTH);
+  let resolved = `${fallbackPrefix}-${suffix}`;
   if (trimmed.length > 0) {
     resolved = trimmed;
   }
@@ -69,54 +77,57 @@ function resolveChildRunId(
   return resolved;
 }
 
-function ownerRealmPolicyOf(
-  parentPlan: ProgramPlan,
-  actionName: string,
-): {
-  readonly id: string;
-  readonly realmPolicy?: RealmPolicy;
-} {
+function subprogramPortOf(parentPlan: ProgramPlan, actionName: string): ExtensionPort {
   const routed = resolveCapabilityAction(parentPlan.caps ?? [], actionName);
   const ownerCap = routed?.capability;
-  let ownerPolicy: RealmPolicy | undefined;
-  if (ownerCap !== undefined && ownerCap.kind !== "daemon-stream") {
-    ownerPolicy = ownerCap.endpoint?.template.realmPolicy;
+  if (
+    ownerCap === undefined ||
+    ownerCap.kind !== "pipe-tool" ||
+    ownerCap.endpoint.catalog.adapter !== SUBPROGRAM_ADAPTER
+  ) {
+    throw new Error(`Action ${actionName} is not owned by a subprogram capability`);
   }
-  return {
-    id: ownerCap?.id ?? "subprogram",
-    ...(ownerPolicy !== undefined && { realmPolicy: ownerPolicy }),
-  };
+  const port = parentPlan.objective.extension?.ports.find((entry) => entry.id === ownerCap.id);
+  if (port === undefined) {
+    throw new Error(`Subprogram capability ${ownerCap.id} has no extension port grant`);
+  }
+  return port;
+}
+
+function compileCandidateAgainstPort(candidate: Record<string, JsonValue>, port: ExtensionPort): ProgramPlan {
+  if (candidate.version !== undefined) {
+    return JSON.parse(JSON.stringify(candidate));
+  }
+  if (port.isOpenTopology === true) {
+    return compileOpenTopologySource(candidate, port);
+  }
+  const source: Source = JSON.parse(JSON.stringify(candidate));
+  return compileProgram(source, port.child);
 }
 
 function compileSubprogramProposal(
   parentPlan: ProgramPlan,
   options: { readonly request: Request; readonly rawProposal: string; readonly rawBatch: string },
-): { readonly plan: ProgramPlan; readonly batch?: Batch } {
+): CompiledSubprogramProposal {
+  const port = subprogramPortOf(parentPlan, options.request.action);
   const candidate: JsonValue = JSON.parse(options.rawProposal);
   if (!isJsonObjectValue(candidate)) {
     throw new Error("Expected a data-only subprogram proposal");
   }
-  let plan: ProgramPlan;
-  if (candidate.version === undefined) {
-    const source: Source = JSON.parse(JSON.stringify(candidate));
-    plan = compileProgram(source, deriveObjective(source));
-  } else {
-    if (!isJsonObjectValue(candidate.objective)) {
-      throw new Error("Expected subprogram plan objective");
-    }
-    plan = verifyReactions(candidate, JSON.parse(JSON.stringify(candidate.objective)));
-  }
+  const candidatePlan = compileCandidateAgainstPort(candidate, port);
+  const plan = verifyLink(parentPlan, port.id, candidatePlan);
   requireFit(plan);
   requireBoundServices(plan);
   checkMemberGrants(plan);
-  checkChildGrants(parentPlan.objective, ownerRealmPolicyOf(parentPlan, options.request.action), plan);
+  checkChildGrants(parentPlan.objective, port, plan);
   requireExecutables(plan.objective);
   if (options.rawBatch.trim().length === 0) {
-    return { plan };
+    return { plan, port };
   }
   const verified = verifyBatch(plan, JSON.parse(options.rawBatch));
   return {
     plan,
+    port,
     batch: {
       ...verified,
       completion: verified.completion ?? {},
@@ -201,6 +212,7 @@ function buildSubprogramReceipt(
   };
 }
 
+export type { CompiledSubprogramProposal };
 export {
   buildBatchSummaryFields,
   buildSingleSummaryFields,

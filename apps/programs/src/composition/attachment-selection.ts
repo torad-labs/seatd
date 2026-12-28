@@ -1,6 +1,10 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Link, LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
+import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { childResult } from "../run/child-result.policy.ts";
+import type { ChildResult } from "../run/child-result.types.ts";
+import type { Command } from "./program-router.ts";
 
 const OPERATIONS = new Set(["attach", "prepare", "ready", "barrier", "activate", "trigger", "links"]);
 
@@ -45,4 +49,50 @@ function cancellationTarget(links: Links, command: LinkCommand, actor: string): 
   return selected;
 }
 
-export { cancellationTarget, linkCommand, listAttachments, summary };
+function assertSettledPortReturn(
+  command: Command,
+  rows: Endpoints,
+  options: { readonly journal: ReturnType<typeof reactions> },
+): boolean {
+  const { id } = command;
+  const row = rows.read(id);
+  if (!row?.plan.objective.extension) {
+    return false;
+  }
+  const fact = command.observation;
+  if (
+    fact &&
+    row.plan.objective.extension.ports.some((port) => port.id === fact.id) &&
+    !options.journal.read(id).cut.frontier?.mailbox.some((entry) => entry.fact.id === fact.id)
+  ) {
+    throw new Error("Only a settled attachment may return to an extension port");
+  }
+  return command.action === "cancel";
+}
+
+function settledChildOutcome(
+  link: Link,
+  rows: Endpoints,
+  options: { readonly journal: ReturnType<typeof reactions> },
+): ChildResult | "pending" {
+  const row = rows.read(link.child);
+  if (!row?.settled) {
+    return "pending";
+  }
+  if (!row.live || row.fault !== undefined || Date.now() >= link.deadline) {
+    return { status: "incomplete" };
+  }
+  if (row.cancelled) {
+    return { status: "cancelled" };
+  }
+  return childResult(options.journal.read(link.child).cut);
+}
+
+export {
+  assertSettledPortReturn,
+  cancellationTarget,
+  linkCommand,
+  listAttachments,
+  settledChildOutcome,
+  summary,
+};
