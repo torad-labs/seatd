@@ -197,13 +197,4 @@ async function cancelAttachmentSubtree(ctx: SubtreeCancelContext, id: string): P
   return ctx.managed.submit({ action: "show", id });
 }
 
-export {
-  cancelAttachmentSubtree,
-  cancelBatchIds,
-  canStartBatchLink,
-  driveBatchAttachment,
-  evaluateSettledBatch,
-  freezeSubtree,
-  isBatchCancelled,
-  submitBatchLink,
-};
+export { cancelAttachmentSubtree, driveBatchAttachment, evaluateSettledBatch };

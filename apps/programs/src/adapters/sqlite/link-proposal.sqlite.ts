@@ -100,10 +100,6 @@ function compileBatchProposal(broker: Broker, request: Request, parent: ProgramP
   };
 }
 
-function compileProposal(broker: Broker, request: Request, parent: ProgramPlan): ProgramPlan {
-  return compileBatchProposal(broker, request, parent).plan;
-}
-
 function hashedReservation(reservation: { readonly plan: ProgramPlan; readonly batch?: Batch }): unknown {
   if (reservation.batch === undefined) {
     return reservation.plan;
@@ -123,10 +119,4 @@ function populateDynamicProposal(
   }
 }
 
-export {
-  type CompiledProposal,
-  compileBatchProposal,
-  compileProposal,
-  hashedReservation,
-  populateDynamicProposal,
-};
+export { compileBatchProposal, hashedReservation, populateDynamicProposal };

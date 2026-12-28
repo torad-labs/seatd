@@ -124,4 +124,4 @@ function buildReviewInnerArgv(
 }
 
 export type { ReviewOutcomeEnvelope };
-export { buildReviewInnerArgv, checkAllowedRoots, resolveAddDirs, skippedEnvelope };
+export { buildReviewInnerArgv, checkAllowedRoots, skippedEnvelope };

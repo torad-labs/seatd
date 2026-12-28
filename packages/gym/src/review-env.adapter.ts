@@ -132,14 +132,36 @@ function readHostname(overrideHost?: string): string {
   return "";
 }
 
+function createReviewScratchTmpDir(): string {
+  const mk = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-review-scratch-XXXXXX"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (mk.exitCode !== 0) {
+    throw new Error(`mktemp failed: ${mk.stderr.toString()}`);
+  }
+  return mk.stdout.toString().trim();
+}
+
+function removeReviewScratchTmpDir(dirPath: string): void {
+  if (
+    dirPath.startsWith("/tmp/seatd-review-scratch-") ||
+    dirPath.startsWith("/private/tmp/seatd-review-scratch-")
+  ) {
+    Bun.spawnSync(["rm", "-rf", "--", dirPath], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  }
+}
+
 function buildSanitizedChildEnv(
   sourceEnv: Readonly<Record<string, string | undefined>>,
   homeDir: string,
+  scratchTmpDir = "/tmp",
 ): Record<string, string> {
   const childEnv: Record<string, string> = Object.fromEntries([
     ["HOME", homeDir],
     ["PATH", sourceEnv.PATH ?? "/usr/local/bin:/usr/bin:/bin"],
-    ["TMPDIR", "/tmp"],
+    ["TMPDIR", scratchTmpDir],
     ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"],
   ]);
   for (const key of PASSTHROUGH_ENV_KEYS) {
@@ -154,9 +176,11 @@ function buildSanitizedChildEnv(
 export {
   buildSanitizedChildEnv,
   classifyPath,
+  createReviewScratchTmpDir,
   detectSandboxBackend,
   findExistingClaudeScratchDirs,
   findExistingTmpReadablePaths,
   readHostname,
+  removeReviewScratchTmpDir,
   resolveSpliceClaudeLauncher,
 };

@@ -179,9 +179,12 @@ test("review schemas and restricted sandbox argv omit Bash and bypassPermissions
     expect(REVIEW_FINDING_JSON_SCHEMA.required).toContain("strongestOtherCause");
     expect(buildReviewFindingJsonSchema(["broken", "student-mistake"]).required).toContain("verdict");
     expect(isPathEqualOrWithin(`${folder}/confirm/a.jsonl`, `${folder}/confirm`)).toBe(true);
-    expect(
-      buildDarwinSeatbeltProfile([{ requestedPath: "/tmp/c", realPath: "/tmp/c", kind: "file" }]),
-    ).toContain("(deny file-write*)");
+    const seatbelt = buildDarwinSeatbeltProfile(
+      [{ requestedPath: "/tmp/c", realPath: "/tmp/c", kind: "file" }],
+      "/tmp/seatd-review-scratch-abc",
+    );
+    expect(seatbelt).toContain("(deny file-write*)");
+    expect(seatbelt).not.toContain('(subpath "/tmp")');
     const args = buildClaudeReviewArgv({
       launcherArgv: ["claude-splice"],
       promptText: "p",

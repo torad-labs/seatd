@@ -16,6 +16,7 @@ interface ReviewSandboxSpec {
   readonly homeDir: string;
   readonly existingClaudeScratchDirs: readonly string[];
   readonly readableTmpPaths?: readonly string[] | undefined;
+  readonly scratchTmpDir?: string | undefined;
   readonly sealedTargets: readonly ResolvedSealedPath[];
   readonly env: Readonly<Record<string, string>>;
 }
@@ -187,7 +188,10 @@ function darwinVariants(rawPath: string): readonly string[] {
   return [...variants];
 }
 
-function buildDarwinSeatbeltProfile(sealedTargets: readonly ResolvedSealedPath[]): string {
+function buildDarwinSeatbeltProfile(
+  sealedTargets: readonly ResolvedSealedPath[],
+  scratchTmpDir?: string,
+): string {
   const deniedPaths = new Set<string>();
   for (const target of sealedTargets) {
     for (const candidate of [target.requestedPath, target.realPath]) {
@@ -196,11 +200,22 @@ function buildDarwinSeatbeltProfile(sealedTargets: readonly ResolvedSealedPath[]
       }
     }
   }
+  const writableLiterals = [
+    '(literal "/dev/null")',
+    '(literal "/dev/zero")',
+    '(literal "/dev/dtracehelper")',
+  ];
+  const trimmedScratch = scratchTmpDir?.trim() ?? "";
+  if (trimmedScratch.startsWith("/")) {
+    for (const variant of darwinVariants(trimmedScratch)) {
+      writableLiterals.push(`(subpath ${sbplQuote(variant)})`);
+    }
+  }
   const lines = [
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
-    '(allow file-write* (subpath "/tmp") (subpath "/private/tmp") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))',
+    `(allow file-write* ${writableLiterals.join(" ")})`,
   ];
   if (deniedPaths.size > 0) {
     const filters = [...deniedPaths].map((entry) => `(subpath ${sbplQuote(entry)})`).join(" ");
@@ -214,7 +229,12 @@ function buildConfinedReviewCommand(spec: ReviewSandboxSpec): readonly string[] 
   if (spec.backend === "linux-bwrap") {
     return buildLinuxBwrapLaunch(spec);
   }
-  return [spec.sandboxExecutable, "-p", buildDarwinSeatbeltProfile(spec.sealedTargets), ...spec.claudeArgv];
+  return [
+    spec.sandboxExecutable,
+    "-p",
+    buildDarwinSeatbeltProfile(spec.sealedTargets, spec.scratchTmpDir),
+    ...spec.claudeArgv,
+  ];
 }
 
 export type { BuildClaudeReviewArgsOptions, ResolvedSealedPath, ReviewSandboxSpec, SealedTargetKind };

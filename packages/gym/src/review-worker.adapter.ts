@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 import type { ReviewAuditInput } from "./review.types.ts";
 import {
   checkInputsOutsideSealed,
@@ -16,10 +15,12 @@ import {
 import {
   buildSanitizedChildEnv,
   classifyPath,
+  createReviewScratchTmpDir,
   detectSandboxBackend,
   findExistingClaudeScratchDirs,
   findExistingTmpReadablePaths,
   readHostname,
+  removeReviewScratchTmpDir,
   resolveSpliceClaudeLauncher,
 } from "./review-env.adapter.ts";
 import { validateReviewFinding } from "./review-finding.policy.ts";
@@ -27,6 +28,7 @@ import { detectRentalHost } from "./review-host.policy.ts";
 import { buildConfinedReviewCommand, type ResolvedSealedPath } from "./review-sandbox.policy.ts";
 
 const MAX_STDERR_TAIL = 500;
+const COMPILED_FS_PREFIX = "/$bunfs/";
 
 function errorMessageOf(caughtError: unknown): string {
   if (caughtError instanceof Error) {
@@ -123,7 +125,7 @@ async function runSandboxedReview(options: {
   readonly innerArgv: readonly string[];
 }): Promise<ReviewOutcomeEnvelope> {
   const homeDir = options.env.HOME ?? "/tmp";
-  const childEnv = buildSanitizedChildEnv(options.env, homeDir);
+  let scratchTmpDir: string | undefined;
   let existingClaudeScratchDirs: readonly string[] = [];
   let readableTmpPaths: readonly string[] = [];
   if (options.sandbox.backend === "linux-bwrap") {
@@ -131,7 +133,10 @@ async function runSandboxedReview(options: {
       findExistingClaudeScratchDirs(homeDir),
       findExistingTmpReadablePaths(options.input),
     ]);
+  } else {
+    scratchTmpDir = createReviewScratchTmpDir();
   }
+  const childEnv = buildSanitizedChildEnv(options.env, homeDir, scratchTmpDir ?? "/tmp");
   try {
     const launchCommand = buildConfinedReviewCommand({
       backend: options.sandbox.backend,
@@ -141,6 +146,7 @@ async function runSandboxedReview(options: {
       homeDir,
       existingClaudeScratchDirs,
       readableTmpPaths,
+      ...(scratchTmpDir !== undefined && { scratchTmpDir }),
       sealedTargets: options.sealedTargets,
       env: childEnv,
     });
@@ -152,6 +158,10 @@ async function runSandboxedReview(options: {
     return settleProcessOutput(options.config, run, options.sealedTargets);
   } catch (execError) {
     return skippedEnvelope(options.config.skippedEvent, "claude-error", errorMessageOf(execError));
+  } finally {
+    if (scratchTmpDir !== undefined) {
+      removeReviewScratchTmpDir(scratchTmpDir);
+    }
   }
 }
 
@@ -248,7 +258,7 @@ async function runReviewWorkerCli(argv: readonly string[]): Promise<void> {
   }
 }
 
-if (Bun.main === import.meta.path) {
+if (!import.meta.path.startsWith(COMPILED_FS_PREFIX) && Bun.main === import.meta.path) {
   await runReviewWorkerCli(Bun.argv.slice(2));
 }
 
