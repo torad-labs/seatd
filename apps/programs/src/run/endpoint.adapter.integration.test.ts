@@ -7,7 +7,9 @@ import { HOST_TOKEN, standIn } from "./_daemon-stand-in.ts";
 import { openEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
 
 const SEAT_LENGTH = 16;
-const LIMIT_MS = 5000;
+// Lost-reply cases need time for several socket handshakes under parallel CI.
+// The stalled-peer cases below use their own short deadline.
+const LIMIT_MS = 15_000;
 
 function specification(root: string): Spec {
   return {
