@@ -95,7 +95,7 @@ function taskDisplay(line: JsonRecord): JsonRecord | undefined {
   }
 }
 
-/** The transcript owns the message id and final line uuid. No text or tool input comes from this metadata. */
+/** Only the transcript identity crosses this path. Text and tools still come from the interaction facts. */
 function messageOf(line: JsonRecord): JsonRecord | undefined {
   if (
     (line.parent_tool_use_id !== undefined && line.parent_tool_use_id !== null) ||
@@ -116,10 +116,10 @@ function messageOf(line: JsonRecord): JsonRecord | undefined {
   if (id === undefined || typeof line.uuid !== "string") {
     return undefined;
   }
-  return { kind: "messageBoundary", status: "closed", id, uuid: line.uuid, reason: message?.stop_reason };
+  return { kind: "messageBoundary", status: "block", id, uuid: line.uuid };
 }
 
-function displayOf(line: JsonRecord): JsonRecord | undefined {
+function displayLine(line: JsonRecord): JsonRecord | undefined {
   if (line.type === "user" && line.isReplay === true && typeof line.uuid === "string") {
     // A steer may be shown before the session knows if it entered. This is no entry evidence.
     const origin = recordField(line, "origin");
@@ -149,4 +149,44 @@ function displayOf(line: JsonRecord): JsonRecord | undefined {
   return taskDisplay(line) ?? noticeOf(line);
 }
 
-export { displayOf };
+function closingReason(line: JsonRecord): string | undefined {
+  if (
+    line.type !== "stream_event" ||
+    (line.parent_tool_use_id ?? null) !== null ||
+    line.isSidechain === true
+  ) {
+    return undefined;
+  }
+  const event = recordField(line, "event");
+  if (event?.type === "message_delta") {
+    return stringField(recordField(event, "delta"), "stop_reason");
+  }
+  return undefined;
+}
+
+/** Claude puts the reason on message_delta, which has no message id. Keep the join local to this stream. */
+function createDisplayReader(): (line: JsonRecord) => JsonRecord | undefined {
+  let active: { id: string; index: number; uuid?: string } | undefined;
+  return (line: JsonRecord): JsonRecord | undefined => {
+    const display = displayLine(line);
+    if (display?.kind === "messageBoundary" && typeof display.id === "string") {
+      if (display.status === "opened") {
+        active = { id: display.id, index: 0 };
+      } else if (active?.id === display.id && typeof display.uuid === "string") {
+        active.uuid = display.uuid;
+        const { index } = active;
+        active.index += 1;
+        return { ...display, index };
+      }
+    }
+    const reason = closingReason(line);
+    if (active?.uuid !== undefined && reason !== undefined) {
+      const { id, uuid } = active;
+      active = undefined;
+      return { kind: "messageBoundary", status: "closed", id, uuid, reason };
+    }
+    return display;
+  };
+}
+
+export { createDisplayReader };

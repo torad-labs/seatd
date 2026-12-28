@@ -136,7 +136,12 @@ test("what agy drew after it compacted follows the boundary when the compaction 
     lines.filter((line) => line.type === "assistant").map((line) => recordField(line, "message")?.id);
   const [again, ...others] = new Set(idsOf(resumed));
   expect(others).toEqual([]);
-  expect(idsOf(records.slice(0, boundaryAt))).not.toContain(again);
+  const original = records.slice(0, boundaryAt);
+  expect(idsOf(original)).not.toContain(again);
+  // A late boundary copies the live call for a future resume. It must not draw it a second time.
+  expect(world.harness.emitted.filter((line) => line.type === "assistant").map((line) => line.uuid)).toEqual(
+    original.filter((line) => line.type === "assistant").map((line) => line.uuid),
+  );
 });
 
 test("a cut CHECKPOINT preserves the pre-token count and identifies the full summary by step", () => {

@@ -2,9 +2,8 @@ import type { JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
- * A message of the model's as Claude streams one: `message_start`, each of its blocks as it is written, and
- * `message_stop`, with the whole of it in one `assistant` message after that. The bridge's drawer
- * (`acp-turn-stream.service.ts`) and the `desktop` translator write their live messages with these.
+ * Claude Code finishes each streamed block with one assistant frame immediately before content_block_stop.
+ * The message_delta supplies the stop reason after the last block. The direct bridge and translator share both.
  */
 
 const ZERO_USAGE: JsonRecord = wireObject([
@@ -68,7 +67,7 @@ function blockStopEvent(index: number): JsonRecord {
 }
 
 /** A call the model makes, which is known whole when it is shown. */
-function toolUseEvents(
+function toolUseStartEvents(
   index: number,
   call: { readonly id: string; readonly name: string; readonly input: JsonRecord },
 ): readonly JsonRecord[] {
@@ -80,7 +79,6 @@ function toolUseEvents(
   return [
     blockStartEvent(index, { type: "tool_use", id, name, input: {} }),
     { type: "content_block_delta", index, delta },
-    blockStopEvent(index),
   ];
 }
 
@@ -100,6 +98,6 @@ export {
   blockStopEvent,
   messageEndEvents,
   messageStartEvent,
-  toolUseEvents,
+  toolUseStartEvents,
   writtenBlockOf,
 };

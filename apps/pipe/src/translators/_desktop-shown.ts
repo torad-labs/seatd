@@ -122,7 +122,7 @@ function shownIn(frame: JsonRecord): readonly Shown[] {
   if (frame.type !== "assistant" && (frame.type !== "user" || frame.isReplay === true)) {
     return [{ line: lineOf(frame), fields: frame }];
   }
-  // One frame may hold several blocks or one each, which Desktop reads alike.
+  // Compare block contents here. The stream tests also check each block’s frame and transcript UUID.
   const { content: _, ...message } = recordField(frame, "message") ?? {};
   return arrayField(recordField(frame, "message"), "content")
     .filter(isJsonRecord)

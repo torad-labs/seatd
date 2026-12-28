@@ -34,8 +34,10 @@ function assistantTexts(frames: readonly JsonRecord[]): readonly string[] {
 
 function assistantStopReasons(frames: readonly JsonRecord[]): readonly (string | undefined)[] {
   return frames
-    .filter((line) => line.type === "assistant" && (line.parent_tool_use_id ?? null) === null)
-    .map((line) => stringField(recordField(line, "message"), "stop_reason"));
+    .filter((line) => line.type === "stream_event" && (line.parent_tool_use_id ?? null) === null)
+    .map((line) => recordField(line, "event"))
+    .filter((event) => event?.type === "message_delta")
+    .map((event) => stringField(recordField(event, "delta"), "stop_reason"));
 }
 
 function endTurnFrameCount(frames: readonly JsonRecord[]): number {

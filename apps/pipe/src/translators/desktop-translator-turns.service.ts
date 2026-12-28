@@ -143,12 +143,14 @@ function saidIn({
 function isShown(
   said: string,
   status: Payload<"turnEnded">["status"],
-  { spoken, spokenBefore }: Pick<OpenTurn, "spoken" | "spokenBefore">,
+  { spoken, spokenBefore, committedThrough }: Pick<OpenTurn, "spoken" | "spokenBefore" | "committedThrough">,
 ): boolean {
   if (status === "interrupted") {
     return spoken.length > 0;
   }
-  if (spokenBefore > 0 && spoken.slice(spokenBefore).trim().length === 0) {
+  // The driver can finish both replies before agy reports reading the steer. The session credits
+  // just the follow-up as its reply, but Desktop already has the block containing both.
+  if (spokenBefore > 0 && committedThrough < spokenBefore && spoken.slice(spokenBefore).trim().length === 0) {
     return spoken.trim() === said.trim();
   }
   return spoken.trimEnd().endsWith(said.trim());
@@ -226,6 +228,7 @@ function handleTurnOpenedFact(
     use: { model: undefined, counts: undefined, window: undefined, tokens: undefined, durationMs: undefined },
     spoken: "",
     spokenBefore: 0,
+    committedThrough: 0,
     isInterrupted: false,
     isToolCut: false,
     refusal: undefined,

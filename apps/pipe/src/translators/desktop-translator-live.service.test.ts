@@ -47,7 +47,7 @@ function used(more: Fields): AdapterFact {
   return makeFact("use", "usage", { payload: { ...payload, provenance: "p", ...more }, parents: ["open"] });
 }
 
-/** What the frames say, whole messages in quotes and live text as it came. */
+/** What the frames say, committed blocks in quotes and live text as it came. */
 function shown(frames: readonly Fields[]): readonly unknown[] {
   return frames.flatMap((frame) => {
     if (frame.type === "stream_event" && isObject(frame.event) && isObject(frame.event.delta)) {
@@ -76,7 +76,7 @@ test("live speech belongs only to its open turn and never duplicates the final r
     said("files."),
     turnEnded({ status: "succeeded", reply: "Two files." }),
   ]);
-  expect(shown(first)).toEqual(["Two ", "files.", "end_turn", '"Two files."', "result Two files."]);
+  expect(shown(first)).toEqual(["Two ", "files.", '"Two files."', "end_turn", "result Two files."]);
   const second = await told(session, [OPENED, turnEnded({ status: "succeeded", reply: "Two files." })]);
   expect(shown(second)).toEqual(['"Two files."', "result Two files."]);
   expect(await told(session, [said("late")])).toEqual([]);
@@ -102,16 +102,16 @@ test("a message the program says is whole is closed there, and what the model wr
   ]);
   expect(shown(frames)).toEqual([
     "Thrown away.",
-    "pause_turn",
     '"Thrown away."',
+    "pause_turn",
     "Looking.",
-    "{}",
-    "tool_use",
     '"Looking."',
+    "{}",
     '"tool_use"',
+    "tool_use",
     "Done.",
-    "end_turn",
     '"Done."',
+    "end_turn",
     "result Done.",
   ]);
 });
@@ -125,8 +125,15 @@ test("a reply after a call counts as unsaid though the turn spoke before the cal
     makeFact("done", "toolEnded", { payload: { call: "c1", result: "ok", output: "a" } }),
     turnEnded({ status: "succeeded", reply: "Done." }),
   ]);
-  const whole = ['"Looking."', '"tool_use"'];
-  expect(shown(frames)).toEqual(["Looking.", "{}", "tool_use", ...whole, '"Done."', "result Done."]);
+  expect(shown(frames)).toEqual([
+    "Looking.",
+    '"Looking."',
+    "{}",
+    '"tool_use"',
+    "tool_use",
+    '"Done."',
+    "result Done.",
+  ]);
 });
 
 test("a page gets the app's data whole or not at all, and the call always keeps the program's own text", async () => {
@@ -158,6 +165,7 @@ test("a reply to a message read mid-turn is shown unless it was shown as it was 
   const late = await told(unshown, [OPENED, said("Old answer"), read, answered]);
   expect(shown(late).slice(shown(late).indexOf('"Old answer"'))).toEqual([
     '"Old answer"',
+    "pause_turn",
     '"New answer"',
     "result New answer",
   ]);
@@ -172,14 +180,14 @@ test("a reply to a message read mid-turn is shown unless it was shown as it was 
   await already.onClient(user("u-1"));
   await already.onClient(user("u-2"));
   const once = await told(already, [OPENED, said("New answer"), read, answered]);
-  expect(shown(once).slice(-2)).toEqual(['"New answer"', "result New answer"]);
+  expect(shown(once)).toEqual(["New answer", '"New answer"', "pause_turn", "result New answer"]);
 });
 
 test("a message the program was cut off in is closed before Desktop hears the turn is over", async () => {
   const session = await live();
   await told(session, [OPENED, said("Half a")]);
   const gone = parseFrames((await session.replace(2, LIVE_CATALOG)).frames);
-  expect(shown(gone).slice(0, 2)).toEqual(["end_turn", '"Half a"']);
+  expect(shown(gone).slice(0, 2)).toEqual(['"Half a"', "end_turn"]);
   // Nothing of it is left in the next message.
   const next = await told(session, [
     makeFact("open2", "turnOpened", { generation: 2, payload: { turn: "2:t1", opener: null } }),
