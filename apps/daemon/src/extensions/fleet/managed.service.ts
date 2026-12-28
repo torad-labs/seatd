@@ -41,23 +41,13 @@ import type { ManagedDeps } from "./task-store.port.ts";
 
 type Target = Extract<ManagedRequest, { launchKey: string }>;
 type Fence = Extract<ManagedRequest, { op: "assign" | "action" | "retire" | "progress" }>;
-/**
- * Whether a caller may mean the launch by this episode: its current episode, an adopted pipe episode of the same
- * launch source, or an earlier episode of a launch that comes back.
- */
+/** Whether a caller may mean the launch by this episode: one of its own, for a launch that comes back and may just have. */
 function namesLaunch(ctx: Context, { launchKey, episode }: Fence): boolean {
   const record = ctx.store.launch(launchKey);
-  if (record === undefined) {
-    return false;
-  }
-  if (record.receipt.episode === episode) {
-    return true;
-  }
-  const matched = byEpisode(ctx, episode);
-  if (matched?.request.launchKey !== launchKey) {
-    return false;
-  }
-  return record.receipt.restore !== undefined || matched.source === record.source;
+  return (
+    record?.receipt.restore !== undefined &&
+    (record.receipt.episode === episode || byEpisode(ctx, episode)?.request.launchKey === launchKey)
+  );
 }
 function progress({ store, deps }: Context, record: Registration): Reply {
   const { restore } = record.receipt;

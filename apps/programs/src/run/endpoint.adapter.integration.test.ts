@@ -1,4 +1,4 @@
-import { expect, setSystemTime, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { encodeFrame } from "@seatd/protocol/frame-codec";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY, MANAGED_LAUNCH_SCOPED_CAPABILITY } from "@seatd/protocol/managed-pipes";
@@ -54,7 +54,7 @@ interface Work {
   isArchived: boolean;
   isRetired: boolean;
   shouldDrop?: boolean;
-  shouldExpire?: boolean;
+  stallOp?: string;
   retireAfterMs?: number;
 }
 
@@ -95,6 +95,7 @@ function assigned(root: string, spec: Spec, work: Work): Disposable {
   const result = (): JsonObject => taskResult(work, seat, id, episode);
   let retiredAt = 0;
   return standIn(root, Object.values(MANAGED_CAPABILITY), {
+    ...(work.stallOp !== undefined && { stallOp: work.stallOp }),
     inspect: () => {
       let status = "exited";
       if (retiredAt > 0 && work.retireAfterMs !== undefined) {
@@ -116,9 +117,6 @@ function assigned(root: string, spec: Spec, work: Work): Disposable {
         return { ok: false, error: "BACKEND_DENIED", reason: "task is already closed" };
       }
       work.state = "cancelled";
-      if (work.shouldExpire === true) {
-        setSystemTime(new Date(Date.now() + LIMIT_MS));
-      }
       return result();
     },
     archive: () => {
@@ -169,27 +167,25 @@ test("cleanup never closes a different Fleet attempt", async () => {
   expect(work.isRetired).toBe(false);
 });
 
+const SHORT_BUDGET_MS = 100;
+const STALLED_MS = 2000;
+
 test("expiry during cancellation leaves archive and retirement for recovery", async () => {
   using directory = replayDirectory();
   const spec = specification(directory.path);
-  const work = { state: "working", attempt: 1, isArchived: false, isRetired: false, shouldExpire: true };
+  const work = { state: "working", attempt: 1, isArchived: false, isRetired: false, stallOp: "cancel" };
   using _daemon = assigned(directory.path, spec, work);
   const { signal } = new AbortController();
-  try {
-    await expect(retireEndpoint(directory.path, spec, signal)).rejects.toThrow("deadline elapsed");
-    expect(work.state).toBe("cancelled");
-    expect(work.isArchived).toBe(false);
-    expect(work.isRetired).toBe(false);
-  } finally {
-    setSystemTime();
-  }
+  await expect(retireEndpoint(directory.path, spec, signal, SHORT_BUDGET_MS)).rejects.toThrow(
+    "deadline elapsed",
+  );
+  expect(work.state).toBe("cancelled");
+  expect(work.isArchived).toBe(false);
+  expect(work.isRetired).toBe(false);
   await retireEndpoint(directory.path, spec, signal);
   expect(work.isArchived).toBe(true);
   expect(work.isRetired).toBe(true);
 });
-
-const SHORT_BUDGET_MS = 100;
-const STALLED_MS = 2000;
 
 for (const stall of ["handshake", "release"]) {
   test(

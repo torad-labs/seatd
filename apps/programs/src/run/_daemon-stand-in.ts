@@ -28,6 +28,7 @@ function send(socket: Bun.Socket<undefined>, payload: JsonValue): void {
 interface StandInOptions {
   readonly program?: Respond;
   readonly socketPath?: string;
+  readonly stallOp?: string;
   readonly undefined?: OnLaunch;
   readonly launch?: OnLaunch;
   readonly lookup?: OnLaunch;
@@ -42,7 +43,7 @@ interface StandInOptions {
 }
 
 function responses(
-  overrides: Omit<StandInOptions, "program" | "socketPath">,
+  overrides: Omit<StandInOptions, "program" | "socketPath" | "stallOp">,
 ): Readonly<Record<string, OnLaunch>> {
   return {
     reserve: ({ bundle = "", ids = [] }: JsonObject) => ({
@@ -59,6 +60,31 @@ function responses(
   };
 }
 
+function answerLaunch(
+  socket: Bun.Socket<undefined>,
+  args: JsonObject,
+  dispatch: {
+    readonly asked: JsonObject[];
+    readonly answers: Readonly<Record<string, OnLaunch>>;
+    readonly stallOp: string | undefined;
+  },
+): void {
+  record(dispatch.asked, args);
+  const { op = "undefined" } = args;
+  let reply: JsonValue | undefined;
+  if (typeof op === "string") {
+    reply = dispatch.answers[op]?.(args);
+  }
+  if (dispatch.stallOp !== undefined && op === dispatch.stallOp) {
+    return;
+  }
+  if (reply === undefined) {
+    socket.terminate();
+    return;
+  }
+  send(socket, reply);
+}
+
 /** A daemon's socket: it reserves and releases, knows no launch by its key, and answers one as the test says. */
 function standIn(
   root: string,
@@ -71,7 +97,7 @@ function standIn(
     capabilities.add(MANAGED_CAPABILITY.peerAuthority);
   }
   const asked: JsonObject[] = [];
-  const { program, socketPath, ...overrides } = options;
+  const { program, socketPath, stallOp, ...overrides } = options;
   const answers = responses(overrides);
   publish(`${root}/host.token`, HOST_TOKEN);
   const decoders = new WeakMap<Bun.Socket, FrameDecoder>();
@@ -79,19 +105,6 @@ function standIn(
   using resources = new DisposableStack();
   if (program !== undefined) {
     resources.use(transport.bind(program));
-  }
-  function answer(socket: Bun.Socket<undefined>, args: JsonObject): void {
-    record(asked, args);
-    const { op = "undefined" } = args;
-    let reply: JsonValue | undefined;
-    if (typeof op === "string") {
-      reply = answers[op]?.(args);
-    }
-    if (reply === undefined) {
-      socket.terminate();
-      return;
-    }
-    send(socket, reply);
   }
   const listener = Bun.listen({
     unix: socketPath ?? `${root}/seatd.sock`,
@@ -110,7 +123,7 @@ function standIn(
           }
           const { args } = frame.payload;
           if (isJsonObjectValue(args)) {
-            answer(socket, args);
+            answerLaunch(socket, args, { asked, answers, stallOp });
           } else {
             const hello = { authenticated: true, protocolVersion: 1, writeEnc: ["latin1", "base64"] };
             send(socket, { ok: true, result: { ...hello, capabilities: [...capabilities] } });
