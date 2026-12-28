@@ -18,15 +18,14 @@ import {
 } from "./spawned-loop-proposal.ts";
 import {
   closeLoopSubtree,
-  collectClosingRunIds,
   isLoopControlledBy,
   type LoopTreeContext,
-  retireLoopServices,
   summaryForLoop,
 } from "./spawned-loop-tree.ts";
 
 interface LoopActionExecutor extends LoopTreeContext {
   waitForRunSettled(runId: string, signal: AbortSignal): Promise<void>;
+  settleLoopOnce(record: SpawnedLoopRecord, signal: AbortSignal): Promise<void>;
   finishNaturalLoop(record: SpawnedLoopRecord): Promise<void>;
   onRunChanged(runId: string): void;
   reportError(error: unknown): void;
@@ -75,16 +74,11 @@ async function finishSyncRun(
   const { compiled, record, request, signal } = options;
   const childRunId = record.child;
   await driveAdmittedChild(ctx, record, { compiled, signal });
-  await closeLoopSubtree(ctx, childRunId, {
-    signal,
-    finalState: "cancelled",
-    shouldIncludeRoot: false,
-  });
-  ctx.loops.markState(childRunId, "settled");
-  await retireLoopServices(ctx, [record], {
-    signal,
-    closingRuns: collectClosingRunIds(ctx.batches, [record]),
-  });
+  await ctx.settleLoopOnce(record, signal);
+  const existingReceipt = ctx.loops.readReceipt(parentRun, request.operation);
+  if (existingReceipt !== undefined) {
+    return existingReceipt;
+  }
   if (!record.isBatch) {
     const row = ctx.rows.read(childRunId);
     if (row?.fault !== undefined) {
@@ -115,7 +109,14 @@ function compileAndAdmitSubprogram(
     readonly wakeEvent: string;
   },
 ): { readonly compiled: CompiledSubprogramProposal; readonly record: SpawnedLoopRecord } {
-  ensureProposalBudget(ctx, options.parentPlan, { parentRun });
+  const existing = ctx.loops.read(options.childRunId);
+  const isOwnedRetry =
+    existing !== undefined &&
+    existing.parent === parentRun &&
+    existing.operation === options.request.operation;
+  if (!isOwnedRetry) {
+    ensureProposalBudget(ctx, options.parentPlan, { parentRun });
+  }
   const compiled = compileSubprogramProposal(options.parentPlan, {
     request: options.request,
     rawProposal: readStringField(options.args, "proposal"),
@@ -211,8 +212,9 @@ function executeSpawnLoopAction(
     operation: options.request.operation,
   });
   const wakeKey = readStringField(args, "wakeKey") || childRunId;
+  let record: SpawnedLoopRecord;
   try {
-    const { record } = compileAndAdmitSubprogram(ctx, parentRun, {
+    ({ record } = compileAndAdmitSubprogram(ctx, parentRun, {
       parentPlan: options.parentPlan,
       request: options.request,
       childRunId,
@@ -220,13 +222,7 @@ function executeSpawnLoopAction(
       wakeScope: readStringField(args, "wakeScope"),
       wakeKey,
       wakeEvent: readStringField(args, "wakeEvent"),
-    });
-    startBackgroundLoop(ctx, record);
-    const receipt = buildSubprogramReceipt(options.request, "loopSpawned", {
-      childRunId,
-      fields: { childRunId, wakeKey },
-    });
-    return commitReceipt(ctx, parentRun, { request: options.request, receipt });
+    }));
   } catch (error) {
     debitRefusedSubprogramAttempt(ctx, options.parentPlan, {
       parentRun,
@@ -238,6 +234,17 @@ function executeSpawnLoopAction(
     });
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
+  const receipt = buildSubprogramReceipt(options.request, "loopSpawned", {
+    childRunId,
+    fields: { childRunId, wakeKey },
+  });
+  const saved = commitReceipt(ctx, parentRun, { request: options.request, receipt });
+  try {
+    startBackgroundLoop(ctx, record);
+  } catch (error) {
+    ctx.reportError(error);
+  }
+  return saved;
 }
 
 async function executeCancelLoopAction(

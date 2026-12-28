@@ -1,4 +1,4 @@
-import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
@@ -166,4 +166,35 @@ function isReadablePendingRun(
   }
 }
 
-export { activeDeadline, isReadablePendingRun, registerAbortCleanup, scheduleDeadline, startRenewal };
+function restorePendingRuns(
+  ctx: {
+    readonly journal: ReturnType<typeof reactions>;
+    readonly active: ReadonlyMap<string, { readonly result: Promise<unknown> }>;
+    wake(id: string): void;
+  },
+  pending: readonly Lifetime[],
+  restoring: Map<string, Promise<unknown>>,
+): void {
+  for (const row of pending) {
+    ctx.wake(row.run);
+    const starting = ctx.active.get(row.run);
+    const isPaused =
+      row.live !== undefined && ["waiting", "choosing"].includes(ctx.journal.read(row.run).cut.phase);
+    if (starting && row.leaseBindings && isPaused) {
+      const clear = (): void => {
+        restoring.delete(row.run);
+      };
+      restoring.set(row.run, starting.result);
+      void starting.result.then(clear, clear);
+    }
+  }
+}
+
+export {
+  activeDeadline,
+  isReadablePendingRun,
+  registerAbortCleanup,
+  restorePendingRuns,
+  scheduleDeadline,
+  startRenewal,
+};

@@ -25,8 +25,18 @@ function subprogramChecker(
         signal: ctx.signal,
       });
     },
-    lookup(request: Request): Promise<Receipt | undefined> {
-      return Promise.resolve(ctx.subprograms?.lookupReceipt(row.run, request.operation));
+    async lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined> {
+      if (!ctx.subprograms) {
+        throw new Error("Subprogram coordinator is unavailable");
+      }
+      const recorded = ctx.subprograms.lookupReceipt(row.run, request.operation);
+      if (recorded !== undefined || mode === "recorded") {
+        return recorded;
+      }
+      return await ctx.subprograms.executeAction(row.run, row.plan, {
+        request,
+        signal: ctx.signal,
+      });
     },
   };
 }

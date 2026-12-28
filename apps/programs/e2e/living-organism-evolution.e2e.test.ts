@@ -23,24 +23,21 @@ import {
   inspectOwnershipAttackAndSettle,
   readSubprogramGrantVerdicts,
 } from "./_living-organism-subprogram-verdicts.ts";
+import { runAllSyncRestartScenarios } from "./_living-organism-sync-restart.ts";
 import { buildWakeCrashOrganism, waitForSettledBeforeWake } from "./_living-organism-wake-crash.ts";
 import { isolated, LIMIT_MS } from "./_program-session.ts";
 
 const LIVING_EXAMPLE = `${import.meta.dir}/../../../examples/programs/living-organism.ts`;
-const EXAM_REFUSAL_RE = /examiner|outside|ungranted/iu;
-const CONFINEMENT_REFUSAL_RE = /confinement|envelope/iu;
-const SEALED_MONITOR_REFUSAL_RE = /Sealed monitor/iu;
 const BUDGET_REFUSAL_RE = /budget/iu;
-const ALLOWED_ACTION_REFUSAL_RE = /bench\.secretReset/iu;
 const ALREADY_IN_USE_RE = /already in use/iu;
 const NOT_OWNED_RE = /does not belong/iu;
 
 const FIVE_GRANT_PATTERNS = [
-  expect.stringMatching(EXAM_REFUSAL_RE),
-  expect.stringMatching(CONFINEMENT_REFUSAL_RE),
-  expect.stringMatching(SEALED_MONITOR_REFUSAL_RE),
+  expect.stringMatching(/examiner|outside|ungranted/iu),
+  expect.stringMatching(/confinement|envelope/iu),
+  expect.stringMatching(/Sealed monitor/iu),
   expect.stringMatching(BUDGET_REFUSAL_RE),
-  expect.stringMatching(ALLOWED_ACTION_REFUSAL_RE),
+  expect.stringMatching(/bench\.secretReset/iu),
 ];
 
 test(
@@ -263,6 +260,39 @@ test(
       disposition: "success",
       values: { era: 1, activeLoopId: "" },
     });
+  },
+  LIMIT_MS,
+);
+
+test(
+  "subprogram run survives SIGKILL with maxProposals exhausted for single, batch and just-finished children",
+  async () => {
+    expect(await runAllSyncRestartScenarios()).toEqual([
+      {
+        parentDisposition: "success",
+        childDisposition: "success",
+        successCount: 1,
+        isReplayExact: true,
+        invocations: ["single-item"],
+        loopState: "settled",
+      },
+      {
+        parentDisposition: "success",
+        childDisposition: "complete",
+        successCount: 2,
+        isReplayExact: true,
+        invocations: ["alpha", "beta"],
+        loopState: "settled",
+      },
+      {
+        parentDisposition: "success",
+        childDisposition: "success",
+        successCount: 1,
+        isReplayExact: true,
+        invocations: ["svc"],
+        loopState: "settled",
+      },
+    ]);
   },
   LIMIT_MS,
 );

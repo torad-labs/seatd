@@ -5,6 +5,7 @@ import type { Command } from "./program-router.ts";
 
 interface Host {
   signal: AbortSignal;
+  shouldDeferRestore?: boolean;
   changed(run: string): void;
   failed(error: unknown): void;
 }
@@ -14,6 +15,7 @@ interface Controller {
   observe(run: string, fact: Observation): void;
   bindAttachments(continuation: ContinueRun): void;
   bindSubprograms(subprograms: SubprogramRuntime): void;
+  restore(): void;
   submit(command: Command): Promise<unknown> | undefined;
   wake(id: string): void;
 }

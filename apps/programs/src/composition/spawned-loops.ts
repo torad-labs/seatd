@@ -31,6 +31,10 @@ interface SpawnedLoopsOptions {
   failed(error: unknown): void;
 }
 
+function isBackgroundLoop(record: SpawnedLoopRecord): boolean {
+  return record.wakeScope.length > 0 && record.wakeEvent.length > 0;
+}
+
 class SpawnedLoops implements SubprogramRuntime {
   private readonly root: string;
   private readonly store: WorkflowStore;
@@ -44,7 +48,8 @@ class SpawnedLoops implements SubprogramRuntime {
   private readonly signal: AbortSignal;
   private readonly failed: (error: unknown) => void;
   private readonly settledWaiters = new Map<string, Set<() => void>>();
-  private readonly settlingLoops = new Set<string>();
+  private readonly closingLoops = new Map<string, Promise<void>>();
+  private readonly wakingLoops = new Set<string>();
 
   constructor(store: WorkflowStore, root: string, options: SpawnedLoopsOptions) {
     this.root = root;
@@ -74,6 +79,8 @@ class SpawnedLoops implements SubprogramRuntime {
       notifySettledWaiters: (runId: string): void => this.notifySettledWaiters(runId),
       waitForRunSettled: (runId: string, signal: AbortSignal): Promise<void> =>
         this.waitForRunSettled(runId, signal),
+      settleLoopOnce: (record: SpawnedLoopRecord, signal: AbortSignal): Promise<void> =>
+        this.settleLoopOnce(record, signal),
       finishNaturalLoop: (record: SpawnedLoopRecord): Promise<void> => this.finishNaturalLoop(record),
       onRunChanged: (runId: string): void => this.onRunChanged(runId),
       reportError: (error: unknown): void => this.reportError(error),
@@ -96,7 +103,7 @@ class SpawnedLoops implements SubprogramRuntime {
     }
     this.notifySettledWaiters(runId);
     const record = this.loops.read(runId);
-    if (record !== undefined && !record.isBatch && record.state === "running") {
+    if (record !== undefined && !record.isBatch && isBackgroundLoop(record) && record.state === "running") {
       void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
     }
   }
@@ -171,45 +178,55 @@ class SpawnedLoops implements SubprogramRuntime {
     await retireLoopServices(ctx, allDescendants, { signal: options.signal, closingRuns });
   }
 
+  private settleLoopOnce(record: SpawnedLoopRecord, signal: AbortSignal): Promise<void> {
+    const existing = this.closingLoops.get(record.child);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const work = this.performSettleLoop(record, signal).finally(() => {
+      this.closingLoops.delete(record.child);
+    });
+    this.closingLoops.set(record.child, work);
+    return work;
+  }
+
+  private async performSettleLoop(record: SpawnedLoopRecord, signal: AbortSignal): Promise<void> {
+    const ctx = this.actionContext();
+    if (this.loops.read(record.child)?.state === "running") {
+      await closeLoopSubtree(ctx, record.child, {
+        signal,
+        finalState: "cancelled",
+        shouldIncludeRoot: false,
+      });
+      if (this.loops.read(record.child)?.state === "running") {
+        this.loops.markState(record.child, "settled");
+      }
+    }
+    const closingRuns = collectClosingRunIds(this.batches, [record]);
+    await retireLoopServices(ctx, [record], { signal, closingRuns });
+  }
+
   private async resumePendingWake(record: SpawnedLoopRecord): Promise<void> {
-    if (this.signal.aborted || this.settlingLoops.has(record.child)) {
+    if (this.signal.aborted || this.wakingLoops.has(record.child)) {
       return;
     }
-    this.settlingLoops.add(record.child);
+    this.wakingLoops.add(record.child);
     const ctx = this.actionContext();
     try {
-      const closingRuns = collectClosingRunIds(this.batches, [record]);
-      await retireLoopServices(ctx, [record], { signal: this.signal, closingRuns });
+      await this.settleLoopOnce(record, this.signal);
       await deliverLoopWake(ctx, record, { signal: this.signal });
     } finally {
-      this.settlingLoops.delete(record.child);
+      this.wakingLoops.delete(record.child);
     }
   }
 
   private async finishNaturalLoop(record: SpawnedLoopRecord): Promise<void> {
-    if (this.signal.aborted || this.settlingLoops.has(record.child)) {
+    if (this.signal.aborted || this.loops.read(record.child)?.state !== "running") {
       return;
     }
-    if (this.loops.read(record.child)?.state !== "running") {
-      return;
-    }
-    this.settlingLoops.add(record.child);
-    const ctx = this.actionContext();
-    try {
-      await closeLoopSubtree(ctx, record.child, {
-        signal: this.signal,
-        finalState: "cancelled",
-        shouldIncludeRoot: false,
-      });
-      if (this.loops.read(record.child)?.state !== "running") {
-        return;
-      }
-      this.loops.markState(record.child, "settled");
-      const closingRuns = collectClosingRunIds(this.batches, [record]);
-      await retireLoopServices(ctx, [record], { signal: this.signal, closingRuns });
-      await deliverLoopWake(ctx, record, { signal: this.signal });
-    } finally {
-      this.settlingLoops.delete(record.child);
+    await this.settleLoopOnce(record, this.signal);
+    if (this.loops.read(record.child)?.state === "settled") {
+      await deliverLoopWake(this.actionContext(), record, { signal: this.signal });
     }
   }
 
@@ -236,6 +253,22 @@ class SpawnedLoops implements SubprogramRuntime {
     throw new Error(`Unsupported subprogram action ${options.request.action}`);
   }
 
+  private restoreBackgroundLoop(record: SpawnedLoopRecord): void {
+    if (record.isBatch) {
+      const pending = this.groups.submit({ id: record.child, action: "reconcile" });
+      if (pending !== undefined) {
+        void pending.then(
+          () => this.finishNaturalLoop(record),
+          (error: unknown) => this.reportError(error),
+        );
+      }
+      return;
+    }
+    if (this.rows.read(record.child)?.settled === true) {
+      void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
+    }
+  }
+
   restore(): void {
     const ctx = this.actionContext();
     for (const record of this.loops.openLoops()) {
@@ -247,16 +280,8 @@ class SpawnedLoops implements SubprogramRuntime {
           shouldIncludeRoot: true,
           extraClosingRuns: new Set([record.parent]),
         }).catch((error: unknown) => this.reportError(error));
-      } else if (record.isBatch) {
-        const pending = this.groups.submit({ id: record.child, action: "reconcile" });
-        if (pending !== undefined) {
-          void pending.then(
-            () => this.finishNaturalLoop(record),
-            (error: unknown) => this.reportError(error),
-          );
-        }
-      } else if (this.rows.read(record.child)?.settled === true) {
-        void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
+      } else if (isBackgroundLoop(record)) {
+        this.restoreBackgroundLoop(record);
       }
     }
     for (const settledRecord of this.loops.pendingWakes()) {

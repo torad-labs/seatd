@@ -194,7 +194,24 @@ function startProgramCoordinators(
   };
   const lifetime = new AbortController();
   options.resources.defer(() => lifetime.abort());
-  const managed = runCoordinator(store, root, { signal: lifetime.signal, changed, failed: options.failed });
+  const managed = runCoordinator(store, root, {
+    signal: lifetime.signal,
+    shouldDeferRestore: true,
+    changed,
+    failed: options.failed,
+  });
+  managed.bindSubprograms({
+    executeAction: (...args) => {
+      if (!loops) {
+        throw new Error("Subprogram coordinator is unavailable");
+      }
+      return loops.executeAction(...args);
+    },
+    lookupReceipt: (...args) => loops?.lookupReceipt(...args),
+    closeChildrenOf: async (...args) => {
+      await loops?.closeChildrenOf(...args);
+    },
+  });
   const groups = new BatchRunner(store, managed, lifetime.signal);
   loops = new SpawnedLoops(store, root, { managed, groups, signal: lifetime.signal, failed: options.failed });
   managed.bindSubprograms(loops);
@@ -205,6 +222,7 @@ function startProgramCoordinators(
     groups,
   });
   childrenRef = children;
+  managed.restore();
   children.restore();
   loops.restore();
   const dispatch = dispatcher(store, root, { journal: options.journal, children, groups, managed, changed });

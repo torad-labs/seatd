@@ -29,6 +29,7 @@ import {
   activeDeadline,
   isReadablePendingRun,
   registerAbortCleanup,
+  restorePendingRuns,
   scheduleDeadline,
   startRenewal,
 } from "./run-timers.ts";
@@ -46,9 +47,6 @@ interface Context extends SettlementContext {
   host: Host;
 }
 
-function isRecoverablePause(ctx: Context, id: string): boolean {
-  return ["waiting", "choosing"].includes(ctx.journal.read(id).cut.phase);
-}
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
 }
@@ -235,22 +233,6 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   );
 }
 
-function restorePendingRuns(ctx: Context, pending: readonly Lifetime[]): Map<string, Promise<unknown>> {
-  const restoring = new Map<string, Promise<unknown>>();
-  for (const row of pending) {
-    wake(ctx, row.run);
-    const starting = ctx.active.get(row.run);
-    if (starting && row.leaseBindings && row.live && isRecoverablePause(ctx, row.run)) {
-      const clear = (): void => {
-        restoring.delete(row.run);
-      };
-      restoring.set(row.run, starting.result);
-      void starting.result.then(clear, clear);
-    }
-  }
-  return restoring;
-}
-
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
@@ -278,13 +260,25 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const deferred = createDeferredRetirements(ctx);
   scheduleDeferred = (id: string): void => deferred.schedule(id);
   registerAbortCleanup(ctx);
-  const restoring = restorePendingRuns(ctx, pending);
-  deferred.restore();
+  const restoring = new Map<string, Promise<unknown>>();
+  let hasRestored = false;
+  const restore = (): void => {
+    if (hasRestored) {
+      return;
+    }
+    hasRestored = true;
+    restorePendingRuns(ctx, pending, restoring);
+    deferred.restore();
+  };
+  if (host.shouldDeferRestore !== true) {
+    restore();
+  }
   return {
     bindAttachments: binding.resolve,
     bindSubprograms(subprograms: SubprogramRuntime): void {
       ctx.subprograms = subprograms;
     },
+    restore,
     observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
     submit: (command: Command) =>
       restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
