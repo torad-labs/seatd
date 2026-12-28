@@ -8,6 +8,7 @@ import {
   waitForChildRetiredInStore,
   waitForHeldBatchSlot,
 } from "./_late-cleanup-batch.ts";
+import { runDirectCallerDeferredRetirementProbe } from "./_late-cleanup-direct.ts";
 import {
   buildLateCleanupParentPlan,
   readPeerEvents,
@@ -23,6 +24,20 @@ const SIGTERM_OVERRUN_MS = 1400;
 const SHORT_CHILD_TIMEOUT_MS = 3000;
 const WORK_BEFORE_DEADLINE_MS = 1900;
 const EXPECTED_ANSWER = 42;
+const EXPECTED_PARENT_VALUES: Readonly<Record<string, string | number>> = {
+  childTrail: "child-ok",
+  childAnswer: EXPECTED_ANSWER,
+  failReason: "",
+};
+const EXPECTED_COMPLETED_BATCH: Awaited<ReturnType<typeof waitForBatchSettledInStore>> = {
+  slotStates: ["settled", "settled"],
+  slotDispositions: ["success", "success"],
+  childIsRetired: true,
+  childIsRetiring: undefined,
+  childCleanup: "proven",
+  childDisposition: "success",
+  isJobTwoAfterJobOneExit: true,
+};
 
 test(
   "a child tool that finishes while the daemon is down keeps its finished result at a 2s cleanup allowance",
@@ -55,11 +70,7 @@ test(
     const reopened = await session.restart();
     const settled = await waitForSettledRun(reopened, "parent-2s");
     expect(settled.cut.disposition).toBe("success");
-    expect(settled.cut.values).toMatchObject({
-      childTrail: "child-ok",
-      childAnswer: EXPECTED_ANSWER,
-      failReason: "",
-    });
+    expect(settled.cut.values).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(replay(settled.history)).toEqual(settled.cut);
 
     const workCalls = (await readPeerEvents(home)).filter(
@@ -114,11 +125,7 @@ test(
     const reopened = await session.restart();
     const settled = await waitForSettledRun(reopened, "parent-overrun");
     expect(settled.cut.disposition).toBe("success");
-    expect(settled.cut.values).toMatchObject({
-      childTrail: "child-ok",
-      childAnswer: EXPECTED_ANSWER,
-      failReason: "",
-    });
+    expect(settled.cut.values).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(replay(settled.history)).toEqual(settled.cut);
 
     let childId = "";
@@ -155,11 +162,7 @@ test(
 
     const settled = await waitForSettledRun(daemon, "parent-live-overrun");
     expect(settled.cut.disposition).toBe("success");
-    expect(settled.cut.values).toMatchObject({
-      childTrail: "child-ok",
-      childAnswer: EXPECTED_ANSWER,
-      failReason: "",
-    });
+    expect(settled.cut.values).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(replay(settled.history)).toEqual(settled.cut);
 
     let childId = "";
@@ -195,11 +198,7 @@ test(
 
     await waitForPeerEvent(home, "sigterm", { name: "job-1" });
     const held = await waitForHeldBatchSlot(root, home, { batchId: "gated-batch-live" });
-    expect(held.parentValues).toMatchObject({
-      childTrail: "child-ok",
-      childAnswer: EXPECTED_ANSWER,
-      failReason: "",
-    });
+    expect(held.parentValues).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(held.childIsRetired).toBe(false);
     expect(held.childIsRetiring).toBe(true);
     expect(held.childCleanup).toBe("pending");
@@ -212,15 +211,7 @@ test(
       batchId: "gated-batch-live",
       childRun: held.childRun,
     });
-    expect(completed).toEqual({
-      slotStates: ["settled", "settled"],
-      slotDispositions: ["success", "success"],
-      childIsRetired: true,
-      childIsRetiring: undefined,
-      childCleanup: "proven",
-      childDisposition: "success",
-      isJobTwoAfterJobOneExit: true,
-    });
+    expect(completed).toEqual(EXPECTED_COMPLETED_BATCH);
   },
   LIMIT_MS,
 );
@@ -249,11 +240,7 @@ test(
 
     await waitForPeerEvent(home, "sigterm", { name: "job-1" });
     const held = await waitForHeldBatchSlot(root, home, { batchId: "gated-batch-restart" });
-    expect(held.parentValues).toMatchObject({
-      childTrail: "child-ok",
-      childAnswer: EXPECTED_ANSWER,
-      failReason: "",
-    });
+    expect(held.parentValues).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(held.childIsRetired).toBe(false);
     expect(held.childIsRetiring).toBe(true);
     expect(held.childCleanup).toBe("pending");
@@ -271,14 +258,39 @@ test(
       batchId: "gated-batch-restart",
       childRun: held.childRun,
     });
-    expect(completed).toEqual({
-      slotStates: ["settled", "settled"],
-      slotDispositions: ["success", "success"],
-      childIsRetired: true,
-      childIsRetiring: undefined,
-      childCleanup: "proven",
-      childDisposition: "success",
-      isJobTwoAfterJobOneExit: true,
+    expect(completed).toEqual(EXPECTED_COMPLETED_BATCH);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a direct caller of seatd run or reconcile waits for final disposition while inspect shows settling",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const verdict = await runDirectCallerDeferredRetirementProbe(daemon);
+    expect(verdict).toMatchObject({
+      inspectWhileRetiring: {
+        phase: "closed",
+        cleanup: "pending",
+        disposition: "settling",
+        status: "settling",
+      },
+      isCliResolvedWhileSettling: false,
+      isReconcileResolvedWhileSettling: false,
+      hasCliPendingDisposition: false,
+      cliResult: {
+        id: "direct-deferred",
+        cut: {
+          phase: "closed",
+          cleanup: "proven",
+          disposition: "success",
+          values: { answer: EXPECTED_ANSWER },
+        },
+      },
+      reconcileResult: { cut: { phase: "closed", cleanup: "proven", disposition: "success" } },
+      finalInspect: { phase: "closed", cleanup: "proven", disposition: "success" },
+      isFinalEndpointRetired: true,
     });
   },
   LIMIT_MS,

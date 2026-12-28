@@ -26,7 +26,13 @@ async function waitClosed(daemon: PlainDaemon, runId: string): Promise<Awaited<R
   const deadline = Date.now() + TIMEOUT_MS;
   while (Date.now() < deadline) {
     const snap = await snapshot(daemon, runId);
-    if (snap.cut.phase === "closed") {
+    if (
+      snap.endpoint.settled === true &&
+      snap.endpoint.isRetiring !== true &&
+      snap.cut.phase === "closed" &&
+      snap.cut.cleanup !== "pending" &&
+      snap.cut.disposition !== "settling"
+    ) {
       return snap;
     }
     await Bun.sleep(POLL_MS);

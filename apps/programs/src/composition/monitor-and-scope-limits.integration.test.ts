@@ -20,13 +20,26 @@ const STREAM_SUBSCRIBE_SETTLE_MS = 150;
 const MAX_POLL_ATTEMPTS = 200;
 const LAUNCHER = Bun.fileURLToPath(new URL("../../../pipe/src/main.ts", import.meta.url));
 
+function isFinalShownState(shown: JsonValue): boolean {
+  if (!isJsonObjectValue(shown)) {
+    return false;
+  }
+  const { cut, endpoint } = shown;
+  const isEndpointDone =
+    !isJsonObjectValue(endpoint) || (endpoint.settled === true && endpoint.isRetiring !== true);
+  if (!isEndpointDone) {
+    return false;
+  }
+  if (!isJsonObjectValue(cut)) {
+    return isJsonObjectValue(endpoint) && endpoint.settled === true;
+  }
+  return cut.phase === "closed" && cut.cleanup !== "pending" && cut.disposition !== "settling";
+}
+
 async function waitForClosed(wf: ReturnType<typeof connectPrograms>, id: string): Promise<JsonValue> {
   async function check(attempt: number): Promise<JsonValue> {
     const shown: JsonValue = JSON.parse(JSON.stringify(await wf.show({ id })));
-    const isClosed = isJsonObjectValue(shown) && isJsonObjectValue(shown.cut) && shown.cut.phase === "closed";
-    const isSettled =
-      isJsonObjectValue(shown) && isJsonObjectValue(shown.endpoint) && shown.endpoint.settled === true;
-    if (isClosed || isSettled || attempt >= MAX_POLL_ATTEMPTS) {
+    if (isFinalShownState(shown) || attempt >= MAX_POLL_ATTEMPTS) {
       return shown;
     }
     await Bun.sleep(POLL_WAIT_MS);
