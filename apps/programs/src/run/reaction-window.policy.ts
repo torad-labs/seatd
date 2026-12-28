@@ -15,6 +15,14 @@ function witnesses(records: Readonly<Record<string, AwakeableRecord>>): Record<s
   return Object.fromEntries(Array.from(latest.values(), (record) => [record.token, record]));
 }
 
+function emissions(trace: NonNullable<Cut["microsteps"]>): NonNullable<Cut["microsteps"]> {
+  const latest = new Map<string, number>();
+  for (const [index, step] of trace.entries()) {
+    latest.set(step.rule, index);
+  }
+  return trace.filter((step, index) => latest.get(step.rule) === index);
+}
+
 function workingSet(before: Cut, next: Cut): Cut {
   const scopes = Object.entries(next.keyedScopes ?? {}).map(([id, state]) => [
     id,
@@ -25,10 +33,12 @@ function workingSet(before: Cut, next: Cut): Cut {
     ...(next.keyedScopes && { keyedScopes: Object.fromEntries(scopes) }),
     ...(next.awakeables && { awakeables: witnesses(next.awakeables) }),
     ...(next.archivedReplies && { archivedReplies: next.archivedReplies.slice(-1) }),
-    // Keep the last emitted chain through dispatch, receipt and cleanup.
-    ...(next.microsteps &&
+    // Finite programs expose the complete trace at settlement. Services
+    // retain the last emission per rule, in order, across later chains.
+    ...(next.mode === "service" &&
+      next.microsteps &&
       next.microsteps !== before.microsteps && {
-        microsteps: next.microsteps.slice(before.microsteps?.length ?? 0),
+        microsteps: emissions(next.microsteps),
       }),
   };
 }

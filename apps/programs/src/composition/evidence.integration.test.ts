@@ -13,7 +13,8 @@ const sensor: Source = {
   initial: { station: "" },
   reducers: [{ id: "select", when: "reading.inferred", patch: { station: "site" } }],
   rules: [
-    { id: "start", when: "program.started", intent: { kind: "request", action: "read", reads: {} } },
+    { id: "start", when: "program.started", intent: { kind: "emit", port: "read.ready", reads: {} } },
+    { id: "read", when: "read.ready", intent: { kind: "request", action: "read", reads: {} } },
     {
       id: "wake",
       when: "reading.inferred",
@@ -35,7 +36,7 @@ const sensorGoal = {
     proof: "reading.verified",
     limit: 2,
     requiredReceipts: [{ action: "verify", outcome: "reading.verified" }],
-    emits: { "verify.ready": { station: "string" } },
+    emits: { "verify.ready": { station: "string" }, "read.ready": {} },
     effects: {
       read: { input: {}, outcomes: { "reading.inferred": { site: "string", detail: "string" } } },
       verify: { input: { station: "string" }, outcomes: { "reading.verified": {} } },
@@ -76,7 +77,10 @@ test("an inferred reading wakes verification with only the selected field and ca
   expect(wake).toMatchObject({
     phase: "committed",
     values: { station: "north" },
-    microsteps: [{ from: "reading.inferred", port: "verify.ready", payload: { station: "north" } }],
+    microsteps: [
+      { port: "read.ready" },
+      { from: "reading.inferred", port: "verify.ready", payload: { station: "north" } },
+    ],
     request: { action: "verify" },
   });
   expect(wake?.proof).toBeUndefined();
@@ -92,7 +96,11 @@ test("an inferred reading wakes verification with only the selected field and ca
   const receipt = { request, application: "confirmation", outcome: "reading.verified", fields: {} };
   journal.commit(run, revision, { at: 2, input: { kind: "receipt", receipt } });
   journal.commit(run, revision + 1, step);
-  expect(replay(journal.history(run))).toMatchObject({ disposition: "success", proof: "confirmation" });
+  expect(replay(journal.history(run))).toMatchObject({
+    disposition: "success",
+    proof: "confirmation",
+    microsteps: [{ port: "read.ready" }, { port: "verify.ready", payload: { station: "north" } }],
+  });
 });
 
 const requires: EvidencePort[] = [
