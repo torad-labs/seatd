@@ -14,7 +14,7 @@ import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf } from "./acp-skill-invocation.policy.ts";
-import { messageTextOf, recordedOriginOf } from "./acp-transcript.policy.ts";
+import { messageTextOf, recordedAuthorOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
@@ -121,7 +121,8 @@ async function presentUserEntry(
     });
   }
   state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
-  let origin = recordedOriginOf(entry.line);
+  const author = recordedAuthorOf(entry.line);
+  let { origin } = author;
   if (isInboxEntry(entry)) {
     // A new conversation needs the history; the native conversation that took it already has these words.
     origin = { ...origin, seatdInbox: true, agySessionId: live.agySessionId };
@@ -129,11 +130,7 @@ async function presentUserEntry(
       origin = { ...origin, inboxIntake: "pending" };
     }
   }
-  let isMeta: boolean | undefined;
-  if (entry.line.isMeta === true) {
-    isMeta = true;
-  }
-  await live.drawer.persistUser(entry.uuid, message, { origin, isMeta });
+  await live.drawer.persistUser(entry.uuid, message, { origin, isMeta: author.isMeta });
   replayedUserEntries.add(entry);
 }
 

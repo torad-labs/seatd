@@ -276,7 +276,7 @@ test("the transcript distinguishes a synthetic message from a peer's queued cont
   const recorded = world.transcriptLines
     .map((line) => parsedRecord(line))
     .find((line) => line?.type === "user");
-  expect(recorded).toMatchObject({ uuid: "u-1", origin: { kind: "unclassified" } });
+  expect(recorded).toMatchObject({ uuid: "u-1", isMeta: true, origin: { kind: "unclassified" } });
   const enqueue = world.transcriptLines
     .map((line) => parsedRecord(line))
     .find((line) => line?.operation === "enqueue");

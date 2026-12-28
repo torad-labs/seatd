@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
 import {
   boundariesOf,
@@ -25,6 +26,8 @@ import {
  * conversation ends there too, starting again from what Codex keeps in the clear (its own summary is encrypted),
  * and the context Desktop is told of is the size Codex reports for the thread, cached tokens counted once.
  */
+
+const FIRST_MESSAGE_MARKS: readonly JsonRecord[] = [{}, { isSynthetic: true }];
 
 test("the transcript and Desktop usage reflect the same Codex compaction, counting cached tokens once", async () => {
   const world = await startTurn(rolloutWithCompaction);
@@ -115,18 +118,25 @@ test("a cumulative thread total without a last call measures neither context nor
 });
 
 test("when the rollout has no line for the compaction yet, it continues from what the bridge itself wrote", async () => {
-  const world = await startTurn(() => undefined);
-  await say(world, "Mac passed.");
-  await runCommand(world, "cmd-1");
-  compact(world);
-  await say(world, "Linux next.");
-  await endTurn(world);
+  // The first message as a person's, then as a program's notice, which is recorded as a meta line: Codex kept both.
+  for (const firstMarks of FIRST_MESSAGE_MARKS) {
+    const label = JSON.stringify(firstMarks);
+    const world = await startTurn(() => undefined, { firstMarks });
+    await say(world, "Mac passed.");
+    await runCommand(world, "cmd-1");
+    compact(world);
+    await say(world, "Linux next.");
+    await endTurn(world);
 
-  expect(boundariesOf(world)).toHaveLength(1);
-  const summary = summaryTextOf(world);
-  expect(summary).toContain("1. Run the suites");
-  expect(summary).toContain("Mac passed.");
-  expect(summary).not.toContain("Linux next.");
+    expect(boundariesOf(world), label).toHaveLength(1);
+    expect(transcriptRecords(world).find((line) => line.uuid === "u-1")?.isMeta, label).toBe(
+      firstMarks.isSynthetic,
+    );
+    const summary = summaryTextOf(world);
+    expect(summary, label).toContain("1. Run the suites");
+    expect(summary, label).toContain("Mac passed.");
+    expect(summary, label).not.toContain("Linux next.");
+  }
 });
 
 test("an older server's thread/compacted compacts too, and the item that follows it is the same compaction", async () => {

@@ -115,16 +115,29 @@ function messageTextOf(message: JsonRecord | undefined): string | undefined {
   return texts.join("\n");
 }
 
+/** Who a message's transcript line says wrote it. */
+interface RecordedAuthor {
+  readonly origin: JsonRecord | undefined;
+  readonly isMeta: boolean | undefined;
+}
+
 /**
- * The origin a message's transcript line carries: its own, and for one its line says no person wrote (`isSynthetic`)
- * the kind Claude Code records such a message under, so a reader of the transcript can tell it from the person's.
+ * Who a message's transcript line says wrote it: the line's own `origin` and `isMeta`, and for one its line says no
+ * person wrote (`isSynthetic`) what Claude Code records such a message under, `isMeta` and the origin kind
+ * `unclassified`. `isSynthetic` itself is never written down, and Claude Desktop draws a transcript's user line as
+ * words the person typed unless `isMeta` or an origin kind it knows says otherwise. So without `isMeta` a program's
+ * notice, which Desktop does not draw while the session runs, comes back as a typed message wherever the transcript
+ * is read again: the session reopened, or a fork of it.
  */
-function recordedOriginOf(line: JsonRecord): JsonRecord | undefined {
+function recordedAuthorOf(line: JsonRecord): RecordedAuthor {
   const origin = recordField(line, "origin");
   if (line.isSynthetic === true) {
-    return { kind: "unclassified", ...origin };
+    return { origin: { kind: "unclassified", ...origin }, isMeta: true };
   }
-  return origin;
+  if (line.isMeta === true) {
+    return { origin, isMeta: true };
+  }
+  return { origin, isMeta: undefined };
 }
 
 function queueOperationLineOf(input: QueueOperationInput): string {
@@ -208,6 +221,6 @@ export {
   parseAgyTranscriptHead,
   parseAgyTranscriptUsage,
   queueOperationLineOf,
-  recordedOriginOf,
+  recordedAuthorOf,
   transcriptLineOf,
 };

@@ -161,19 +161,19 @@ async function openSession(stores: Stores, codexes: readonly StoppedCodex[]): Pr
   return { emitted, stdin, running };
 }
 
-function userLine(uuid: string): JsonRecord {
-  return { type: "user", uuid, message: { role: "user", content: `message ${uuid}` } };
+function userLine(uuid: string, marks: JsonRecord = {}): JsonRecord {
+  return { type: "user", uuid, ...marks, message: { role: "user", content: `message ${uuid}` } };
 }
 
 function resultsOf(session: Session): readonly JsonRecord[] {
   return session.emitted.filter((line) => line.type === "result");
 }
 
-/** Hold the first busy write so Stop wins before the combined turn is sent. */
-async function stopBeforeStart(session: Session, codex: StoppedCodex): Promise<void> {
+/** Hold the first busy write so Stop wins before the combined turn is sent; `marks` are those of `u-1`'s line. */
+async function stopBeforeStart(session: Session, codex: StoppedCodex, marks: JsonRecord = {}): Promise<void> {
   const held = { reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
   codex.beforeBusy = held;
-  session.stdin.push(userLine("u-1"));
+  session.stdin.push(userLine("u-1", marks));
   await held.reached.promise;
   session.stdin.push(controlLine("stop", { subtype: "interrupt" }));
   await waitUntil(() => resultsOf(session).length === 1, "u-1 answered");
