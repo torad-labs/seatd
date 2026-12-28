@@ -194,7 +194,10 @@ function enqueueScheduleWake(state: AcpSessionState, task: OwnedSchedule, iterat
   admitOwnMessage(
     state,
     { kind: SCHEDULE_ORIGIN, taskId: task.id },
-    `Seatd schedule ${task.id} fired (iteration ${iteration}). Saved prompt:\n\n${task.prompt}`,
+    {
+      author: "wakeup",
+      content: `Seatd schedule ${task.id} fired (iteration ${iteration}). Saved prompt:\n\n${task.prompt}`,
+    },
   );
 }
 
@@ -212,9 +215,7 @@ function stopOwnedSchedule(state: AcpSessionState, id: string): boolean {
   withdrawQueuedWhere(
     state,
     (action) =>
-      action.kind === "user" &&
-      action.origin?.kind === SCHEDULE_ORIGIN &&
-      stringField(recordField(action.line, "origin"), "taskId") === id,
+      action.kind === "user" && action.origin?.kind === SCHEDULE_ORIGIN && action.origin.taskId === id,
   );
   endOwnedSchedule(state, id, "stopped");
   return true;

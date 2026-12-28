@@ -15,6 +15,7 @@ import type {
   UserSessionTitle,
 } from "../acp/acp.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
+import type { RecordedAuthor } from "../acp/acp-user-author.policy.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
@@ -180,8 +181,8 @@ interface CodexInFlight {
 interface StoppedUnrecorded {
   readonly uuid: string;
   readonly message: JsonRecord;
-  readonly origin: JsonRecord | undefined;
-  readonly isMeta: boolean | undefined;
+  /** Who its transcript row says wrote it, read from its line when it was stopped. */
+  readonly author: RecordedAuthor;
 }
 
 /** What the person is asked, put to Desktop, until it is answered or no longer asked. */

@@ -6,10 +6,11 @@ import { compactBoundaryFrame, compactingStatusFrame } from "../acp/acp-compacti
 import { mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
 import { UNSUPPORTED_CODE } from "../acp/acp-desktop-commands.policy.ts";
 import { hookCallbackRequest } from "../acp/acp-desktop-hooks.policy.ts";
-import { systemInitFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { systemInitFrame } from "../acp/acp-frames.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import { notificationFrame } from "../acp/acp-notifications.policy.ts";
+import { ownShownLine, userReplayFrame } from "../acp/acp-user-author.policy.ts";
 import { cancelCardFrame } from "./desktop-translator.policy.ts";
 import type { DesktopHost } from "./desktop-translator.types.ts";
 import { echoOf, messageBoundary } from "./desktop-translator-live.service.ts";
@@ -135,28 +136,23 @@ function compactionNotices(host: DesktopHost, { parents, payload }: AdapterFact)
   return frames;
 }
 
-/** A socket peer's echo is a display only. It neither creates a client action nor marks input as read. */
+/**
+ * A message Desktop sent is echoed as Desktop wrote it. One it never sent, a socket peer's or a wake-up of the
+ * session's own schedule, is shown as the session says of it (`ownShownOf`): a display only, which neither creates a
+ * client action nor marks input as read.
+ */
 function shownInput(host: DesktopHost, payload: Fields): string[] {
   if (!isName(payload.input)) {
     return [];
   }
   const message = host.messages.get(payload.input);
-  const { peer } = payload;
-  if (message !== undefined || !isJsonRecord(peer)) {
+  if (message !== undefined) {
     return echoOf(host, message, true);
   }
-  const origin = recordField(peer, "origin");
-  if (origin?.kind !== "peer" || typeof peer.content !== "string") {
+  const line = ownShownLine(payload.input, payload);
+  if (line === undefined) {
     return [];
   }
-  const line = wireObject([
-    ["type", "user"],
-    ["isMeta", true],
-    ["parent_tool_use_id", null],
-    ["priority", "next"],
-    ["message", { role: "user", content: peer.content }],
-    ["origin", origin],
-  ]);
   return [framedWire(userReplayFrame(host.sessionId, line, { uuid: payload.input }))];
 }
 

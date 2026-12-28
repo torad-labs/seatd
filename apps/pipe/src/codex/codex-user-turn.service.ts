@@ -1,5 +1,5 @@
-import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
-import { recordedAuthorOf } from "../acp/acp-transcript.policy.ts";
+import { errorResultFrame } from "../acp/acp-frames.policy.ts";
+import { recordedAuthorOf, userReplayFrame } from "../acp/acp-user-author.policy.ts";
 import type { CodexInFlight, CodexState, LiveCodex, QueuedCodexAction } from "./codex.types.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";

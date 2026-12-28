@@ -1,6 +1,6 @@
-import type { JsonRecord } from "./acp.types.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import type { QueuedOrigin, QueuedUserAction } from "./acp-turn-steer.types.ts";
+import { type OwnMessage, ownUserLine } from "./acp-user-author.policy.ts";
 
 /*
  * The one writer of the translator's queue (`AcpSessionState.queuedActions`): what waits for `agy`, in the order it
@@ -59,17 +59,18 @@ function admitToQueue(
 }
 
 /**
- * The translator's own message for `agy`, in no words of the person's: `origin` says what it is of, and `isSynthetic`
- * keeps Claude Desktop from drawing it as a message the person typed, while the session runs and from the transcript.
+ * The translator's own message for `agy`, in no words of the person's. `origin` says what the queued action is of,
+ * for the queue's own readers; what Claude Desktop is told of its author, while the session runs and from the
+ * transcript, is on the line `ownUserLine` makes.
  */
-function admitOwnMessage(state: AcpSessionState, origin: JsonRecord & QueuedOrigin, content: string): void {
+function admitOwnMessage(state: AcpSessionState, origin: QueuedOrigin, own: OwnMessage): void {
   const uuid = state.deps.uuid();
   admitToQueue(state, {
     kind: "user",
     uuid,
     isQueued: state.isTurnRunning,
     origin,
-    line: { type: "user", uuid, isSynthetic: true, origin, message: { role: "user", content } },
+    line: ownUserLine(uuid, own),
   });
   state.kickActions();
 }

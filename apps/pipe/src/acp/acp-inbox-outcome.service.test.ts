@@ -12,6 +12,7 @@ import {
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
 import { openHandoffOf } from "./acp-open-handoff.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -65,15 +66,29 @@ test("an inbox message sent for later starts its own turn after the running one 
   expect(promptCalls(agy)).toHaveLength(SECOND);
 });
 
-/** What a line says of a message no person wrote, and the origin kind its transcript row is recorded under. */
-const NOT_TYPED: readonly { readonly marks: JsonRecord; readonly kind: string }[] = [
-  { marks: { isSynthetic: true }, kind: "unclassified" },
+/**
+ * What an inbox message's line says of its author, and what its transcript row then says. Claude Desktop reads the row
+ * when the session is opened again, and takes any `origin` it does not know for a message nobody typed.
+ */
+const INBOX_AUTHORS: readonly { readonly marks: JsonRecord; readonly recorded: JsonRecord }[] = [
+  // The person's own words, sent through the seat: the row names no origin, as the frame names none.
+  { marks: {}, recorded: {} },
+  { marks: { isSynthetic: true }, recorded: { isMeta: true, origin: { kind: "unclassified" } } },
   // Another session's message as Desktop and the daemon hand it over: an origin and no mark beside it.
-  { marks: { origin: { kind: "peer", from: "local_sender" } }, kind: "peer" },
+  {
+    marks: { origin: { kind: "peer", from: "local_sender" } },
+    recorded: { isMeta: true, origin: { kind: "peer", from: "local_sender" } },
+  },
 ];
+const AUTHOR_MARKS: readonly string[] = ["isSynthetic", "isMeta", "origin", "wakeupSource"];
 
-test("an inbox message its line says no person wrote is recorded as Claude Code records one", async () => {
-  for (const { marks, kind } of NOT_TYPED) {
+/** What a frame or a transcript row says of its message's author. */
+function authorMarksOf(line: JsonRecord | undefined): JsonRecord {
+  return wireObject(AUTHOR_MARKS.map((mark) => [mark, line?.[mark]] as const));
+}
+
+test("an inbox message is shown and recorded under the author its line names, seatd's note apart from it", async () => {
+  for (const { marks, recorded } of INBOX_AUTHORS) {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const secondPrompt = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
@@ -87,10 +102,12 @@ test("an inbox message its line says no person wrote is recorded as Claude Code 
     secondPrompt.resolve(END);
     await close(world);
 
+    const shown = world.harness.emitted.find((line) => line.type === "user" && line.uuid === A);
     const [typed, sent] = transcriptRecords(world).filter((line) => line.type === "user");
-    expect(sent).toMatchObject({ uuid: A, isMeta: true, origin: { kind, seatdInbox: true } });
-    expect(typed).not.toHaveProperty("origin");
-    expect(typed).not.toHaveProperty("isMeta");
+    expect(authorMarksOf(shown)).toEqual(marks);
+    expect(authorMarksOf(sent)).toEqual(recorded);
+    expect(sent).toMatchObject({ uuid: A, seatd: { inbox: true } });
+    expect(authorMarksOf(typed)).toEqual({});
   }
 });
 

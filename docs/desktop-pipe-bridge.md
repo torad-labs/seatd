@@ -83,6 +83,29 @@ asking, the line's bridge was replaced.
 The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
 uncertain, not permission to switch again on a different connection.
 
+## Who wrote a message
+
+Claude Desktop is told who wrote a user message twice: on the frame it is shown while the session runs, and on the row
+of the Claude transcript, which it reads when the session is opened again or forked. It draws both by one rule, so both
+must say the same. One policy holds that for Gemini and Codex (`acp-user-author.policy.ts`): the frame is the message's
+line as a replay, the row's marks are read from the same line, and a line seatd writes itself is made there with the
+marks both read. Its test has one row for each kind of author, with what Desktop draws for the frame and for the row.
+
+- The person's own message has no `origin`, typed in Desktop or sent through the seat inbox. What seatd itself notes
+  on a row (that its inbox delivered the message, to which `agy` conversation, and that `agy` has yet to show it took
+  it in) is in the row's `seatd` field, never in `origin`: Desktop takes an origin of a kind it does not know, or of no
+  kind, for a message nobody typed. Rows written before keep the note in `origin`, and the hand-over and the daemon's
+  profile (`pipeInbox.records.provisional`) read both.
+- A message no person wrote (`isSynthetic` on its line: a program's notice, Desktop's own continuation, a stop request
+  for `agy`) is recorded under `isMeta`, with the origin kind `unclassified` where its line names none. Desktop draws
+  neither the frame nor the row.
+- Another session's message (origin kind `peer`) is recorded under `isMeta` too, and drawn as received both times.
+- A wake-up of the session's own schedule is marked as Claude Code marks one, `isMeta` and `wakeupSource` with no
+  `origin`, which Desktop draws as a trigger line. The schedule it is of is kept on the queued action, not on the line.
+
+Desktop is shown a message it sent as it wrote it. One it never sent, a socket peer's or a wake-up, crosses the record
+wire in the `inputShown` fact with what is needed to draw it, and the `desktop` translator makes the frame from that.
+
 ## Starting agy signed in
 
 `agy` reads its sign-in from the password store. When the store does not answer within 5 seconds, `agy`
@@ -226,6 +249,9 @@ For a routed server the pipe keeps the server name, exposes only the local beare
 the configured upstream headers only to that upstream. Leave the opt-in off for servers needing
 interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`dispatcher`,
 `toolBytes`, `eager`, `guide`) do nothing now, and a file that still has one is told so.
+
+The bridge was started as `seatd-pipe --acp` before it was `--agy`. The old flag is no alias: a launcher that still
+asks for it is told that the command was not found, that the bridge for `agy` is `--agy`, and that it speaks no ACP.
 
 A launcher of `seatd-pipe --agy` can supply its own server registrations with `--mcp-config /absolute/plan.json`.
 The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic

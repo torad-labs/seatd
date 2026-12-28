@@ -146,6 +146,31 @@ function peerQueued(operation: "enqueue" | "dequeue" | "remove", uuid: string, c
   });
 }
 
+/** A user row with what seatd's inbox noted on it, in `marks`. */
+function noted(uuid: string, text: string, marks: object): string {
+  return JSON.stringify({ type: "user", uuid, message: { role: "user", content: text }, ...marks });
+}
+
+/**
+ * Rows seatd's inbox noted, in the field the note has now (`seatd`) and in `origin`, where rows already on disk keep
+ * it: one whose intake was confirmed after it was written, two never confirmed, two the resumed conversation
+ * ("native") was given itself, and one another conversation was given.
+ */
+const NOTED_ROWS: readonly string[] = [
+  noted("n-1", "confirmed later", { seatd: { inbox: true, agySessionId: "other", inboxIntake: "pending" } }),
+  noted("n-2", "never confirmed, noted apart", { seatd: { inbox: true, inboxIntake: "pending" } }),
+  noted("n-3", "never confirmed, noted in origin", { origin: { seatdInbox: true, inboxIntake: "pending" } }),
+  noted("n-4", "resumed already, noted apart", { seatd: { inbox: true, agySessionId: "native" } }),
+  noted("n-5", "resumed already, noted in origin", { origin: { seatdInbox: true, agySessionId: "native" } }),
+  noted("n-6", "given to another conversation", { seatd: { inbox: true, agySessionId: "other" } }),
+  JSON.stringify({
+    type: "queue-operation",
+    operation: "remove",
+    commandUuid: "n-1",
+    reason: "inbox_entered",
+  }),
+];
+
 test("a handoff replays only confirmed inbox and delivered peer messages, once even if shown later", () => {
   const [enqueue] = records.steeredDuringTool;
   expect(handoffPromptOf(JSON.stringify(enqueue))).toBeUndefined();
@@ -188,6 +213,12 @@ test("a handoff replays only confirmed inbox and delivered peer messages, once e
   expect(recovery).toContain("User: the cache is stale");
   expect(recovery.indexOf("run the build")).toBeLessThan(recovery.indexOf("the cache is stale"));
   expect(recovery.indexOf("the cache is stale")).toBeLessThan(recovery.indexOf("Build is running."));
+
+  const resumed = handoffPromptOf(NOTED_ROWS.join("\n"), { resumedAgySessionId: "native" }) ?? "";
+  expect(resumed).toContain("User: confirmed later");
+  expect(resumed).toContain("User: given to another conversation");
+  expect(resumed).not.toContain("never confirmed");
+  expect(resumed).not.toContain("resumed already");
 });
 
 function transferFixture(): { readonly transcript: string; readonly call: object } {

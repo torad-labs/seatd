@@ -3,6 +3,7 @@ import { clipHandoffText, fitHandoffTurns } from "./acp-handoff-budget.policy.ts
 import { historyBlock } from "./acp-history-block.policy.ts";
 import { isJsonRecord, parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
 import { withAnsweredPeerTurns, withOwedPeerTurns } from "./acp-peer-owed.policy.ts";
+import { inboxNoteOf } from "./acp-user-author.policy.ts";
 import type { AttachedFile } from "./agy-connection.types.ts";
 
 /*
@@ -192,12 +193,12 @@ interface HandoffOptions {
   readonly resumedAgySessionId?: string | undefined;
 }
 
+/** A message seatd's inbox gave the conversation being resumed, which holds its words already. */
 function belongsToResumedConversation(record: JsonRecord, sessionId: string | undefined): boolean {
   if (sessionId === undefined || stringField(record, "type") !== "user") {
     return false;
   }
-  const origin = recordField(record, "origin");
-  return origin?.seatdInbox === true && stringField(origin, "agySessionId") === sessionId;
+  return inboxNoteOf(record)?.agySessionId === sessionId;
 }
 
 function inboxIntakeOf(records: readonly JsonRecord[]): ReadonlySet<string> {
@@ -216,10 +217,9 @@ function inboxIntakeOf(records: readonly JsonRecord[]): ReadonlySet<string> {
 }
 
 function isUnconfirmedUserLine(record: JsonRecord, confirmed: ReadonlySet<string>): boolean {
-  const origin = recordField(record, "origin");
   return (
     record.type === "user" &&
-    origin?.inboxIntake === "pending" &&
+    inboxNoteOf(record)?.isIntakePending === true &&
     !confirmed.has(stringField(record, "uuid") ?? "")
   );
 }

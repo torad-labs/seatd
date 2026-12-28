@@ -188,8 +188,8 @@ for (const scenario of [
     await world.running;
 
     expect(
-      transcriptRecords(world).find((line) => line.type === "user" && line.uuid === records.uuid)?.origin,
-    ).toMatchObject({ inboxIntake: "pending" });
+      transcriptRecords(world).find((line) => line.type === "user" && line.uuid === records.uuid),
+    ).toMatchObject({ seatd: { inbox: true, inboxIntake: "pending" } });
     expect(promptCalls(agy)).toHaveLength(2);
     expect(cancelAnswer(world)?.cancelled).toBe(false);
     expect(queueRecords(world).map((record) => record.reason)).toEqual(["inbox_unconfirmed"]);

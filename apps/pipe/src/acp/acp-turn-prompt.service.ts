@@ -1,6 +1,5 @@
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { userReplayFrame } from "./acp-frames.policy.ts";
 import { takeHookContext } from "./acp-hook-admission.policy.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
 import { recordField } from "./acp-json.policy.ts";
@@ -14,10 +13,11 @@ import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf } from "./acp-skill-invocation.policy.ts";
-import { messageTextOf, recordedAuthorOf } from "./acp-transcript.policy.ts";
+import { messageTextOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
+import { inboxNote, recordedAuthorOf, userReplayFrame } from "./acp-user-author.policy.ts";
 import type { AgyContext, AttachedFile } from "./agy-connection.types.ts";
 
 /*
@@ -120,17 +120,14 @@ async function presentUserEntry(
       reason: undefined,
     });
   }
+  // The frame and the row's marks are read from the one line, so Desktop is told the same author both times.
   state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
-  const author = recordedAuthorOf(entry.line);
-  let { origin } = author;
+  let seatd: JsonRecord | undefined;
   if (isInboxEntry(entry)) {
     // A new conversation needs the history; the native conversation that took it already has these words.
-    origin = { ...origin, seatdInbox: true, agySessionId: live.agySessionId };
-    if (entry.isProvisional === true) {
-      origin = { ...origin, inboxIntake: "pending" };
-    }
+    seatd = inboxNote({ agySessionId: live.agySessionId, isIntakePending: entry.isProvisional === true });
   }
-  await live.drawer.persistUser(entry.uuid, message, { origin, isMeta: author.isMeta });
+  await live.drawer.persistUser(entry.uuid, message, { ...recordedAuthorOf(entry.line), seatd });
   replayedUserEntries.add(entry);
 }
 
@@ -238,16 +235,17 @@ function recordEnqueued(
     readonly log?: ((line: string) => void) | undefined;
   },
 ): Promise<void> | undefined {
-  let origin = recordField(queued.parsed, "origin");
+  let seatd: JsonRecord | undefined;
   if (queued.parsed.seatdInbox === true && !queued.isPeer) {
-    origin = { ...origin, seatdInbox: true };
+    seatd = inboxNote({ isIntakePending: false });
   }
   const record: QueueOperationRecord = {
     operation: "enqueue",
     commandUuid: queued.uuid,
     content: messageTextOf(recordField(queued.parsed, "message")),
     reason: undefined,
-    origin,
+    origin: recordField(queued.parsed, "origin"),
+    seatd,
   };
   if (!queued.isPeer) {
     live.drawer.recordQueueOperation(record);

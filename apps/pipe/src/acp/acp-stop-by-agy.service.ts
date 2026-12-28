@@ -4,6 +4,7 @@ import { admitOwnMessage } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { hasEndedWithin } from "./acp-subagent-cancel.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
+import { STOP_ORIGIN } from "./acp-user-author.policy.ts";
 
 /*
  * A Stop only `agy` can make: of a schedule it keeps, a workflow run, a subagent it names nowhere, and of a command
@@ -14,9 +15,6 @@ import { timerOf } from "./acp-timer.service.ts";
 
 /** How long `agy` may take to confirm the end of what it was asked to end: as long as a command's exit is watched for. */
 const DEFAULT_STOP_CONFIRM_MS = 2000;
-/** The origin of a message that has `agy` end a task, in the queue while no `agy` is open to be told at once. */
-const STOP_ORIGIN = "seatd_stop";
-
 function stopConfirmMsOf(state: AcpSessionState): number {
   return state.deps.stopConfirmMs ?? DEFAULT_STOP_CONFIRM_MS;
 }
@@ -67,7 +65,7 @@ function endingCommand(description: string): string {
 /** Has `agy` end a task: at once, or as the first thing it is told when none is open. */
 function tellAgyToEnd(state: AcpSessionState, words: string): void {
   if (state.live === undefined) {
-    admitOwnMessage(state, { kind: STOP_ORIGIN }, words);
+    admitOwnMessage(state, { kind: STOP_ORIGIN }, { author: "stop", content: words });
   } else {
     state.live.connection.act(words);
   }

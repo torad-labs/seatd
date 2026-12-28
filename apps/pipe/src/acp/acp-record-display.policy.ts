@@ -1,5 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { ownShownOf } from "./acp-user-author.policy.ts";
 
 /*
  * Display information the session publishes beside the interaction trace. Only these fields cross the record wire.
@@ -121,14 +122,9 @@ function messageOf(line: JsonRecord): JsonRecord | undefined {
 
 function displayLine(line: JsonRecord): JsonRecord | undefined {
   if (line.type === "user" && line.isReplay === true && typeof line.uuid === "string") {
-    // A steer may be shown before the session knows if it entered. This is no entry evidence.
-    const origin = recordField(line, "origin");
-    const content = stringField(recordField(line, "message"), "content");
-    if (line.isMeta === true && origin?.kind === "peer" && content !== undefined) {
-      // The peer socket, not this client, supplied the message. Its sender and text are part of the display.
-      return { kind: "inputShown", input: line.uuid, peer: { origin, content } };
-    }
-    return { kind: "inputShown", input: line.uuid };
+    // A steer may be shown before the session knows if it entered. This is no entry evidence. A message this client
+    // never sent, a socket peer's or a schedule's wake-up, is displayed from what the session says of it.
+    return { kind: "inputShown", input: line.uuid, ...ownShownOf(line) };
   }
   if (line.type === "assistant" || line.type === "stream_event") {
     return messageOf(line);

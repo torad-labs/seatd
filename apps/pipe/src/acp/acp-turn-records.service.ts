@@ -3,6 +3,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState, QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import { queueRawTranscriptLine, queueTranscript } from "./acp-turn-transcript.service.ts";
+import type { RecordedAuthor } from "./acp-user-author.policy.ts";
 
 /*
  * What the turn drawer writes to the Claude transcript of the messages it is given: a user's line, and the queue
@@ -12,9 +13,9 @@ import { queueRawTranscriptLine, queueTranscript } from "./acp-turn-transcript.s
  * peer's message be written down before `agy` is given it, so a sender told `delivered` has it after a crash.
  */
 
-interface UserRecordOptions {
-  readonly origin?: JsonRecord | undefined;
-  readonly isMeta?: boolean | undefined;
+/** Who the row says wrote the message, and what seatd itself notes on it (`acp-user-author.policy.ts`). */
+interface UserRecordOptions extends RecordedAuthor {
+  readonly seatd?: JsonRecord | undefined;
 }
 
 interface DrawerRecordMethods {
@@ -36,7 +37,7 @@ function queueOperationLine(state: DrawerState, record: QueueOperationRecord): s
 
 function recordMethodsOf(state: DrawerState): DrawerRecordMethods {
   const user = (uuid: string, message: JsonRecord, options?: UserRecordOptions): Promise<void> =>
-    queueTranscript(state, { kind: "user", uuid, message, origin: options?.origin, isMeta: options?.isMeta });
+    queueTranscript(state, { kind: "user", uuid, message, ...options });
   return {
     recordUser: (uuid: string, message: JsonRecord, options?: UserRecordOptions): void => {
       void user(uuid, message, options).catch((error: unknown): void => {

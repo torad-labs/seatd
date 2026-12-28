@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createLineStream,
@@ -60,13 +61,17 @@ interface ScheduleWorld {
   readonly bridge: SdkBridgeHandle;
 }
 
-async function openWorld(): Promise<ScheduleWorld> {
+/**
+ * Opens a session with a clock the test fires. `run` is the bridge session alone, whose frames the `agy` adapter
+ * reads, or the whole way to Claude Desktop (`runAgyDesktop`), whose frames Desktop is shown.
+ */
+async function openWorld(run: typeof runAcpSession = runAcpSession): Promise<ScheduleWorld> {
   const wakeups = new Set<() => void>();
   const agy = createFakeAgy(() => ({ kind: "result", result: ROSTER_RESULT }));
   const harness = createSessionHarness({ agy, argv: [] });
   const stdin = createLineStream();
   let bridge: SdkBridgeHandle | undefined;
-  const running = runAcpSession(
+  const running = run(
     {
       ...harness.deps,
       ownedScheduleClock: {
@@ -111,9 +116,19 @@ function ownedTaskIds(lines: readonly JsonRecord[]): readonly string[] {
   });
 }
 
+const AUTHOR_MARKS: readonly string[] = ["isSynthetic", "isMeta", "origin", "wakeupSource"];
+
+/** What a frame or a transcript row says of its message's author; null when there is no such line. */
+function authorMarksOf(line: JsonRecord | undefined): JsonRecord | null {
+  if (line === undefined) {
+    return null;
+  }
+  return wireObject(AUTHOR_MARKS.map((mark) => [mark, line[mark]] as const));
+}
+
 /**
- * How the wake-up of the schedule whose prompt is `prompt` reached Claude Desktop and the transcript, and whether the
- * message the person did type is recorded as one nobody typed.
+ * What the frame and the transcript row of the wake-up of the schedule whose prompt is `prompt` say of its author,
+ * and whether the message the person did type is recorded as one nobody typed.
  */
 function wakeOf(world: ScheduleWorld, prompt: string): JsonRecord {
   const isWake = (line: JsonRecord): boolean =>
@@ -127,16 +142,19 @@ function wakeOf(world: ScheduleWorld, prompt: string): JsonRecord {
   }
   const typed = recorded.find((line) => JSON.stringify(line.message).includes(FOLLOW_UP));
   return {
-    shown: world.emitted.find(isWake) ?? null,
-    recorded: recorded.find(isWake) ?? null,
+    shown: authorMarksOf(world.emitted.find(isWake)),
+    recorded: authorMarksOf(recorded.find(isWake)),
     isTypedMarkedMeta: typed?.isMeta === true,
   };
 }
 
-/** A wake-up shown and recorded as nobody's typing, beside a typed message that stays the person's. */
-const WAKE_NOT_TYPED: JsonRecord = {
-  shown: { isSynthetic: true },
-  recorded: { isMeta: true, origin: { kind: "seatd_schedule" } },
+/**
+ * A wake-up as Claude Code marks one, which Claude Desktop draws as a trigger line: `isMeta` and what woke the
+ * session, and no `origin`, on the frame and on the transcript row alike. The typed message stays the person's.
+ */
+const WAKE_AS_TRIGGER: JsonRecord = {
+  shown: { isMeta: true, wakeupSource: "schedule_wakeup" },
+  recorded: { isMeta: true, wakeupSource: "schedule_wakeup" },
   isTypedMarkedMeta: false,
 };
 
@@ -192,8 +210,27 @@ test("Desktop can send a message and stop one of two Seatd-owned schedules", asy
     stdin.end();
     await world.running;
   }
-  // The wake-up is the schedule's, not the person's: neither its frame nor its transcript row is drawn as typed.
-  expect(wakeOf(world, "Beta wakeup")).toMatchObject(WAKE_NOT_TYPED);
+  // The wake-up is the schedule's, not the person's: its frame and its transcript row both say so, alike.
+  expect(wakeOf(world, "Beta wakeup")).toEqual(WAKE_AS_TRIGGER);
+});
+
+test("Claude Desktop is shown a schedule's wake-up with the marks its transcript row has", async () => {
+  const world = await openWorld(runAgyDesktop);
+  const { agy, bridge, emitted, stdin, wakeups } = world;
+  try {
+    await armSchedule(bridge, "Gamma wakeup");
+    stdin.push({ type: "user", uuid: "follow-up", message: { role: "user", content: FOLLOW_UP } });
+    await waitUntil(() => emitted.some((line) => line.type === "result"));
+    for (const wake of [...wakeups]) {
+      wake();
+    }
+    await waitUntil(() => agy.calls.filter(({ method }) => method === "prompt").length === TWO_PROMPTS);
+  } finally {
+    stdin.end();
+    await world.running;
+  }
+  // Desktop never sent this message, so what it is shown is made from what the session says of it.
+  expect(wakeOf(world, "Gamma wakeup")).toEqual(WAKE_AS_TRIGGER);
 });
 
 test("a Seatd-owned schedule is shown as a wakeup, never as one of agy's own schedule steps", async () => {
