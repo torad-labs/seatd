@@ -1,8 +1,8 @@
 import { messageText, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { userReplayFrame } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { PressQueue } from "./acp-send-now.types.ts";
+import { userReplayFrame } from "./acp-user-author.policy.ts";
 
 /* The lines a hand-built session-model trace is made of, for testing the checker without the translator. */
 

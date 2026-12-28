@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import records from "../../../../fixtures/acp-steer-records/records.json" with { type: "json" };
+import type { JsonRecord } from "./acp.types.ts";
 import { compactionLinesOf } from "./acp-compaction.policy.ts";
 import { handoffPromptOf } from "./acp-handoff.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -146,6 +147,36 @@ function peerQueued(operation: "enqueue" | "dequeue" | "remove", uuid: string, c
   });
 }
 
+/** A user row with what seatd's inbox noted on it, in `marks`. */
+function noted(uuid: string, text: string, marks: object): string {
+  return JSON.stringify({ type: "user", uuid, message: { role: "user", content: text }, ...marks });
+}
+
+/** The note in the origin of a row the bridge writes now: a typed message that came through the SDK. */
+function sdkNote(note: object): JsonRecord {
+  return { promptSource: "sdk", origin: { kind: "human", seatdInbox: true, ...note } };
+}
+
+/**
+ * Rows seatd's inbox noted, as the bridge writes one now (`sdkNote`) and as rows already on disk hold the note, in
+ * an origin of no kind: one whose intake was confirmed after it was written, two never confirmed, two the resumed
+ * conversation ("native") was given itself, and one another conversation was given.
+ */
+const NOTED_ROWS: readonly string[] = [
+  noted("n-1", "confirmed later", sdkNote({ agySessionId: "other", inboxIntake: "pending" })),
+  noted("n-2", "never confirmed, as written now", sdkNote({ inboxIntake: "pending" })),
+  noted("n-3", "never confirmed, with no kind", { origin: { seatdInbox: true, inboxIntake: "pending" } }),
+  noted("n-4", "resumed already, as written now", sdkNote({ agySessionId: "native" })),
+  noted("n-5", "resumed already, with no kind", { origin: { seatdInbox: true, agySessionId: "native" } }),
+  noted("n-6", "given to another conversation", sdkNote({ agySessionId: "other" })),
+  JSON.stringify({
+    type: "queue-operation",
+    operation: "remove",
+    commandUuid: "n-1",
+    reason: "inbox_entered",
+  }),
+];
+
 test("a handoff replays only confirmed inbox and delivered peer messages, once even if shown later", () => {
   const [enqueue] = records.steeredDuringTool;
   expect(handoffPromptOf(JSON.stringify(enqueue))).toBeUndefined();
@@ -188,6 +219,12 @@ test("a handoff replays only confirmed inbox and delivered peer messages, once e
   expect(recovery).toContain("User: the cache is stale");
   expect(recovery.indexOf("run the build")).toBeLessThan(recovery.indexOf("the cache is stale"));
   expect(recovery.indexOf("the cache is stale")).toBeLessThan(recovery.indexOf("Build is running."));
+
+  const resumed = handoffPromptOf(NOTED_ROWS.join("\n"), { resumedAgySessionId: "native" }) ?? "";
+  expect(resumed).toContain("User: confirmed later");
+  expect(resumed).toContain("User: given to another conversation");
+  expect(resumed).not.toContain("never confirmed");
+  expect(resumed).not.toContain("resumed already");
 });
 
 function transferFixture(): { readonly transcript: string; readonly call: object } {

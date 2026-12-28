@@ -1,10 +1,6 @@
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
-import {
-  confirmedEnd,
-  type ExternalTaskCompletion,
-  lifecycleOfName,
-  logLifecycle,
-} from "./acp-task-lifecycle.service.ts";
+import { confirmedEnd, type ExternalTaskCompletion } from "./acp-task-end.service.ts";
+import { lifecycleOfName, logLifecycle } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { endFrameOf } from "./acp-turn-tasks.service.ts";

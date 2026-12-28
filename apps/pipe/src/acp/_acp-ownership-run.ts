@@ -5,6 +5,7 @@ import type { Call, Step } from "./_acp-ownership-model-ops.ts";
 import type { Stage } from "./_acp-ownership-stage.ts";
 import { CONVERSATION, OPEN_CALL } from "./_acp-reconnect-scene.ts";
 import type { Launched } from "./_acp-reconnect-shells.ts";
+import { shownRowsIn } from "./_acp-task-rows.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
@@ -203,12 +204,14 @@ function skipped(run: Run, why: string): void {
 
 /** Whether Desktop was shown a row the run does not know yet, for a tool use named `named` or a later face of it. */
 function isRowShown(run: Run, desk: DeskState, named: string): boolean {
-  return desk.desk.emitted.some(
-    (line) =>
-      line.subtype === "task_started" &&
-      (stringField(line, "tool_use_id") ?? "").startsWith(named) &&
-      !run.rows.some((row) => row.id === stringField(line, "task_id")),
+  return shownRowsIn(desk.desk.emitted).some(
+    (shown) => shown.name.startsWith(named) && !run.rows.some((row) => row.id === shown.rowId),
   );
+}
+
+/** What Desktop's row `id` is known by: the task `agy` left of a call, else the tool use the row is under. */
+function nameShown(desk: DeskState, id: string): string {
+  return shownRowsIn(desk.desk.emitted).find((shown) => shown.rowId === id)?.name ?? "";
 }
 
 /** The newest use of the call id on the connection. */
@@ -271,7 +274,7 @@ function takeIn(run: Run, desk: DeskState, line: JsonRecord): void {
   const id = stringField(line, "task_id");
   const known = run.rows.find((row) => row.id === id);
   if (line.subtype === "task_started" && id !== undefined && known === undefined) {
-    run.rows.push(rowShownBy(run, desk, { id, toolUseId: stringField(line, "tool_use_id") ?? "" }));
+    run.rows.push(rowShownBy(run, desk, { id, toolUseId: nameShown(desk, id) }));
   } else if (known !== undefined && line.subtype === "task_started") {
     known.isToldOver = false;
   } else if (known !== undefined && line.subtype === "task_notification") {

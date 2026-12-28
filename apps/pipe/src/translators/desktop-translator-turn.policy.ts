@@ -1,6 +1,7 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { toolResultBlockOf } from "../acp/acp-frames.policy.ts";
 import { stoppedResultFieldsOf } from "../acp/acp-stop-reason.policy.ts";
+import { userReplayFrame } from "../acp/acp-user-author.policy.ts";
 import { framedWire, parseWireLine, wireObject } from "./translator-wire.policy.ts";
 
 /* The frames of a turn as Desktop reads it: the messages in it, what its tool calls gave, and how it ended. */
@@ -59,16 +60,9 @@ function toolResultFrame(
   );
 }
 
+/** A message Desktop sent, shown back to it as it wrote it (`acp-user-author.policy.ts`). */
 function userEchoFrame(sessionId: string, line: string, options: { readonly uuid: string }): string {
-  return framedWire({
-    ...(parseWireLine(line) ?? {}),
-    ...wireObject([
-      ["type", "user"],
-      ["uuid", options.uuid],
-      ["session_id", sessionId],
-      ["isReplay", true],
-    ]),
-  });
+  return framedWire(userReplayFrame(sessionId, parseWireLine(line) ?? {}, options));
 }
 
 interface TurnEndingFields {

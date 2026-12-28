@@ -10,6 +10,7 @@ import {
 import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
 import { subagentStepFramesOf } from "../acp/acp-subagent-transcript.policy.ts";
 import type { ActiveTaskSummary, TrackedTaskKind } from "../acp/acp-task.types.ts";
+import { callToldOf, forgetTaskRow } from "./desktop-task-row-call.policy.ts";
 import type { DesktopHost } from "./desktop-translator.types.ts";
 import {
   backgroundTasksChangedFrame,
@@ -29,6 +30,25 @@ function taskOf(host: DesktopHost, target: unknown): DesktopTaskRecord | undefin
 
 function isTaskKind(value: unknown): value is TrackedTaskKind {
   return value === "local_agent" || value === "local_bash" || value === "local_workflow";
+}
+
+/** An end Desktop has a status for. */
+function isToldEnd(outcome: unknown): outcome is "completed" | "failed" | "stopped" {
+  return outcome === "completed" || outcome === "failed" || outcome === "stopped";
+}
+
+/** A row's end as Desktop is told one: a status it has for it, and the end's summary. */
+interface ToldEnd {
+  readonly status: "completed" | "failed" | "stopped";
+  readonly summary: string;
+}
+
+/** The end a row's fact tells, when it is one Desktop has a status for: one, or none. */
+function toldEndOf({ summary, outcome }: Fields): ToldEnd[] {
+  if (typeof summary === "string" && isToldEnd(outcome)) {
+    return [{ status: outcome, summary }];
+  }
+  return [];
 }
 
 function rowOf(row: unknown): ActiveTaskSummary[] {
@@ -63,7 +83,11 @@ function childTools(host: DesktopHost, { task, tools }: Fields): string[] {
   return calls.map(framedWire);
 }
 
-/** The session lists foreground calls, carried work and background tasks. Only the latter's facts grant Stop. */
+/**
+ * The session lists foreground calls, carried work and background tasks. Only the latter's facts grant Stop. Which
+ * tool use Desktop is told a row under is `desktop-task-row-call.policy.ts`'s to say, and a row's end, whatever its
+ * outcome, is where the row leaves that policy's memory.
+ */
 function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): string[] {
   const context = { sessionId: host.sessionId, uuid: (): string => host.nextUuid() };
   if (name === "taskList" && Array.isArray(payload.rows)) {
@@ -72,26 +96,15 @@ function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): strin
   if (name === "taskProgress" && Array.isArray(payload.tools)) {
     return childTools(host, payload);
   }
-  const {
-    row: taskId,
-    call: toolUseId,
-    work: taskType,
-    isBackgrounded,
-    title: description,
-    summary,
-    outcome,
-  } = payload;
-  if (!(isName(taskId) && isName(toolUseId) && isTaskKind(taskType) && typeof isBackgrounded === "boolean")) {
+  const { row: taskId, call, work: taskType, isBackgrounded, title: description, summary } = payload;
+  if (!(isName(taskId) && isName(call) && isTaskKind(taskType) && typeof isBackgrounded === "boolean")) {
     return [];
   }
+  const toolUseId = callToldOf(host.taskCalls, { row: taskId, call, ofCall: payload.ofCall });
   const display = { taskId, toolUseId, taskType, isBackgrounded };
-  if (
-    name === "taskRow" &&
-    payload.status === "ended" &&
-    typeof summary === "string" &&
-    (outcome === "completed" || outcome === "failed" || outcome === "stopped")
-  ) {
-    return [framedWire(ended(context, { ...display, status: outcome, summary }))];
+  if (name === "taskRow" && payload.status === "ended") {
+    forgetTaskRow(host.taskCalls, taskId);
+    return toldEndOf(payload).map((end) => framedWire(ended(context, { ...display, ...end })));
   }
   if (typeof description !== "string" || !isJsonRecord(payload)) {
     return [];

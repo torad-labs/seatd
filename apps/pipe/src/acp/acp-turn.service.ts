@@ -11,7 +11,6 @@ import {
   faceOf,
   lifecycleOfName,
   lifecycleOfRow,
-  noteCallOver,
   noteCallStatus,
   noteLeaveAsked,
   noteReleased,
@@ -23,11 +22,11 @@ import {
   type BackgroundingRequest,
   backgroundingOf,
   isResultOfAnotherCall,
-  showTaskOfResult,
 } from "./acp-task-release.service.ts";
 import { sharedTaskMethodsOf } from "./acp-task-shared.service.ts";
 import { endCallLate, endUnconfirmedCommand } from "./acp-task-unconfirmed.service.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
+import { endCall } from "./acp-turn-call-end.service.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 import { type DrawerLeaveMethods, endRefusedCall, leaveMethodsOf } from "./acp-turn-leave.service.ts";
@@ -38,13 +37,10 @@ import { emitToolResultFrame, flushOpenMessage, keepLocalAgentAlive } from "./ac
 import { type DrawerTaskMethods, subagentDiscoveryTimedOut, taskMethodsOf } from "./acp-turn-stop.service.ts";
 import { appendChunk, createDrawerState, emitToolUse } from "./acp-turn-stream.service.ts";
 import {
-  completeKilledSubagents,
-  completeTrackedTask,
   emitTaskProgress,
   isTerminalToolStatus,
   startTrackedToolTask,
   stopSubagentWatcher,
-  taskStatusOf,
 } from "./acp-turn-tasks.service.ts";
 import { queuePlaceSave } from "./acp-turn-transcript.service.ts";
 
@@ -155,20 +151,7 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "driv
     return;
   }
   stopSubagentWatcher(state, toolCallId);
-  if (!isOutsideTurn) {
-    emitToolResultFrame(state, toolCallId, { text, isError: status !== "completed" });
-  }
-  // A turn's synthetic tool result settles the transcript, not the command. Register its replacement before
-  // retiring the call, even if the answer arrived between prompts.
-  if (status === "completed") {
-    showTaskOfResult(state, { toolCallId, text });
-  }
-  completeKilledSubagents(state, toolCallId, status);
-  const end = { status: taskStatusOf(status), summary: text, shouldRetire: false };
-  if (!completeTrackedTask(state, toolCallId, end)) {
-    state.completedTools.add(toolCallId);
-    noteCallOver(state, toolCallId);
-  }
+  endCall(state, toolCallId, { status, text, isOutsideTurn });
 }
 
 function emitToolCard(state: DrawerState, toolCallId: string, card: ToolCard): void {

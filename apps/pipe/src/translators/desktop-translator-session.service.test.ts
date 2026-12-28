@@ -195,7 +195,9 @@ test("a foreground command has its own visible row before it leaves a different 
     expect(taskRowId(route.shown, task)).not.toBe(command);
     expect(route.shown.find((line) => line.summary === "Building")?.task_id).toBe(command);
   });
-  expect(fields).toEqual([]);
+  // The session names the task's row for the task and says which call it was left of. The translator tells Desktop
+  // the row under that call, so Desktop keeps the one row it drew for the command; the task's name is not told.
+  expect(fields).toEqual(["task_started: ~tool_use_id -of_tool_use_id"]);
   expect(gaps).toEqual([]);
 });
 

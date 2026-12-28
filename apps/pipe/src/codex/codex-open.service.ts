@@ -7,6 +7,7 @@ import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
 import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
+import { taskFrameToldOf } from "../translators/desktop-task-row-call.policy.ts";
 import type { CodexConnection, CodexRoster, CodexState, LiveCodex } from "./codex.types.ts";
 import { tellUntoldQueued } from "./codex-command-lifecycle.service.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
@@ -78,7 +79,8 @@ async function finalizeLiveCodex(
     parentSessionId: options.threadId,
     now: () => state.deps.now(),
     uuid: () => state.deps.uuid(),
-    writeLine: (line: JsonRecord): void => state.deps.writeLine(line),
+    // Codex has no translator: a task's row is put under the call Desktop is told it by as the frame leaves.
+    writeLine: (line: JsonRecord): void => state.deps.writeLine(taskFrameToldOf(state.taskCalls, line)),
   });
   drawer.setParentUuid(lastUuidOfTranscript(existing));
   const { sessionRecord } = state;

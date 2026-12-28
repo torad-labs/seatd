@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { readLaunchRecordSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import {
   CARRIED_TEST_MS,
+  callsLeftOf,
   endsOf,
   leftRunning,
   listedNow,
@@ -46,8 +47,9 @@ test(
         const next = await reopened(scene);
         const later = await leftRunning(scene, { witness: next, started, rows: 2 });
         expect(later.row).not.toBe(row);
-        // The old row was shown once more, under the id it had, and is listed with the new one.
+        // The old row was shown once more, under the id it had and naming its call, and is listed with the new one.
         expect(rowsShownFor(scene, TASK)).toEqual([row, row, later.row]);
+        expect(callsLeftOf(scene, row)).toEqual([OPEN_CALL, OPEN_CALL]);
         expect(listedNow(scene)).toContain(row);
         expect(listedNow(scene)).toContain(later.row);
         expect(endsOf(scene, row)).toEqual([]);

@@ -184,6 +184,13 @@ function taskStartedFrame(
   options: {
     readonly taskId: string;
     readonly toolUseId: string;
+    /**
+     * The drawn tool call a task left of it is of, when the row is named for the task and not for that call. It is
+     * on the session's wire only: `desktop-task-row-call.policy.ts` decides from it the call Desktop's row is under,
+     * for the `desktop` translator on the Gemini route and where Codex's frames leave for Desktop, and Desktop is
+     * sent that call as the row's tool use and never this field.
+     */
+    readonly ofCall?: string | undefined;
     readonly taskType: TrackedTaskKind;
     readonly description: string;
     readonly subagentType: string | undefined;
@@ -195,6 +202,7 @@ function taskStartedFrame(
     ["subtype", "task_started"],
     ["task_id", options.taskId],
     ["tool_use_id", options.toolUseId],
+    ["of_tool_use_id", options.ofCall],
     ["task_type", options.taskType],
     ["description", options.description],
     ["subagent_type", options.subagentType],

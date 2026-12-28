@@ -1,11 +1,12 @@
 import type { JsonRecord, JsonValue, TurnUsage } from "./acp.types.ts";
 import type { AgyTranscriptHead } from "./acp-context.types.ts";
-import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
+import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
 
 /*
  * Claude-format JSONL transcript helpers for `seatd-pipe --agy`: formats user, assistant, tool_result, and
  * queue-operation lines, reads a Desktop message's text, and parses latest token counts from `agy`'s own
- * `transcript.jsonl`. The handoff a model is given when the conversation switches to it is `acp-handoff.policy.ts`.
+ * `transcript.jsonl`. The handoff a model is given when the conversation switches to it is `acp-handoff.policy.ts`,
+ * and who a user line's row says wrote it is `acp-user-author.policy.ts`.
  */
 
 interface TranscriptOwner {
@@ -24,6 +25,10 @@ interface TranscriptLineInput {
   readonly timestamp: string;
   readonly origin?: JsonRecord | undefined;
   readonly isMeta?: boolean | undefined;
+  /** What made a wake-up, on the line of one, as Claude Code records it. */
+  readonly wakeupSource?: string | undefined;
+  /** How the person's message came, on the row of one that came through the SDK, as Claude Code records it. */
+  readonly promptSource?: string | undefined;
   /** A page's data and content, under the names Claude Code gives them, so that Desktop draws it again on replay. */
   readonly mcpMeta?: JsonRecord | undefined;
   readonly toolUseResult?: readonly JsonRecord[] | undefined;
@@ -43,7 +48,9 @@ function transcriptLineOf(input: TranscriptLineInput): string {
     mcpMeta: input.mcpMeta,
     toolUseResult: input.toolUseResult,
     ...(input.isMeta === true && { isMeta: true }),
+    ...(input.wakeupSource !== undefined && { wakeupSource: input.wakeupSource }),
     ...(input.origin !== undefined && { origin: input.origin }),
+    ...(input.promptSource !== undefined && { promptSource: input.promptSource }),
     uuid: input.uuid,
     timestamp: input.timestamp,
   });
@@ -113,33 +120,6 @@ function messageTextOf(message: JsonRecord | undefined): string | undefined {
     return undefined;
   }
   return texts.join("\n");
-}
-
-/** Who a message's transcript line says wrote it. */
-interface RecordedAuthor {
-  readonly origin: JsonRecord | undefined;
-  readonly isMeta: boolean | undefined;
-}
-
-/**
- * Who a message's transcript line says wrote it: the line's own `origin` and `isMeta`, and for one its line says no
- * person wrote (`isSynthetic`) what Claude Code records such a message under, `isMeta` and the origin kind
- * `unclassified`. Another session's message (the origin kind `peer`) is recorded under `isMeta` too, as Claude Code
- * records one, whether its line came with the mark (a peer's over the socket) or without (Desktop's own line and
- * the daemon's). `isSynthetic` itself is never written down, and Claude Desktop draws a transcript's user line as
- * words the person typed unless `isMeta` or an origin kind it knows says otherwise. So without `isMeta` a program's
- * notice, which Desktop does not draw while the session runs, comes back as a typed message wherever the transcript
- * is read again: the session reopened, or a fork of it.
- */
-function recordedAuthorOf(line: JsonRecord): RecordedAuthor {
-  const origin = recordField(line, "origin");
-  if (line.isSynthetic === true) {
-    return { origin: { kind: "unclassified", ...origin }, isMeta: true };
-  }
-  if (line.isMeta === true || origin?.kind === "peer") {
-    return { origin, isMeta: true };
-  }
-  return { origin, isMeta: undefined };
 }
 
 function queueOperationLineOf(input: QueueOperationInput): string {
@@ -223,6 +203,5 @@ export {
   parseAgyTranscriptHead,
   parseAgyTranscriptUsage,
   queueOperationLineOf,
-  recordedAuthorOf,
   transcriptLineOf,
 };

@@ -222,6 +222,11 @@ function updateOf(update: JsonRecord): AgyNews {
   return { kind: "update", update };
 }
 
+/** `agy` begins a `run_command` call under `toolCallId`. */
+function commandCallOf(toolCallId: string): AgyNews {
+  return updateOf({ sessionUpdate: "tool_call", toolCallId, title: "run_command", kind: "execute" });
+}
+
 /** `agy` asks for leave to run the call. */
 function askOf(call: JsonRecord): AgyNews {
   return { kind: "ask", id: stringField(call, "toolCallId") ?? "", call, subagent: undefined };
@@ -240,4 +245,14 @@ function questionOf(id: string, questions: readonly JsonRecord[]): AgyNews {
 }
 
 export type { AgentReply, FakeAgy };
-export { asideAgy, askOf, createFakeAgy, questionOf, ROSTER, ROSTER_RESULT, ROSTER_SESSION_ID, updateOf };
+export {
+  asideAgy,
+  askOf,
+  commandCallOf,
+  createFakeAgy,
+  questionOf,
+  ROSTER,
+  ROSTER_RESULT,
+  ROSTER_SESSION_ID,
+  updateOf,
+};

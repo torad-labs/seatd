@@ -6,7 +6,7 @@ import {
   findControlReply,
   parsedRecord,
 } from "./_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { commandCallOf, createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
@@ -26,7 +26,7 @@ function toolResults(lines: readonly (JsonRecord | undefined)[]): readonly unkno
     .map((block) => [block.tool_use_id, block.is_error, block.content]);
 }
 
-test("Desktop and the transcript fill only the silent failure when two commands fail in one turn", async () => {
+test("Desktop and the transcript fill only the silent failure when two commands fail in one turn, each row ending before its result", async () => {
   const prompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
     if (method === "open") {
@@ -44,22 +44,8 @@ test("Desktop and the transcript fill only the silent failure when two commands 
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
   await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
-  agy.emit(
-    updateOf({
-      sessionUpdate: "tool_call",
-      toolCallId: "cmd-1",
-      title: "run_command",
-      kind: "execute",
-    }),
-  );
-  agy.emit(
-    updateOf({
-      sessionUpdate: "tool_call",
-      toolCallId: "cmd-2",
-      title: "run_command",
-      kind: "execute",
-    }),
-  );
+  agy.emit(commandCallOf("cmd-1"));
+  agy.emit(commandCallOf("cmd-2"));
   agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "failed" }));
   agy.emit(
     updateOf({
@@ -81,4 +67,12 @@ test("Desktop and the transcript fill only the silent failure when two commands 
   ];
   expect(toolResults(written)).toEqual(expected);
   expect(toolResults(shown)).toEqual(expected);
+  // Each command's row ends before its call's error result. Desktop holds a failed end for a call that has no result
+  // yet and drops it when the result is an error; one that came after the result it draws as a background command.
+  const endAt = (call: string): number =>
+    harness.emitted.findIndex((line) => line.subtype === "task_notification" && line.tool_use_id === call);
+  const resultAt = (call: string): number =>
+    harness.emitted.findIndex((line) => toolResults([line]).some(([id]) => id === call));
+  const isRowEndedFirst = ["cmd-1", "cmd-2"].map((call) => endAt(call) > -1 && endAt(call) < resultAt(call));
+  expect(isRowEndedFirst).toEqual([true, true]);
 });

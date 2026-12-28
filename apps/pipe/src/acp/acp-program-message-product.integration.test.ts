@@ -14,6 +14,8 @@ afterAll(endSuite);
  */
 
 const NOTICE = "[rig] work w_1 (build) succeeded on box (exit 0)";
+/** What the person sent the session through the seat's inbox, from another client of seatd. */
+const SENT = "And check the docs build too.";
 const TRANSCRIPTS = new Bun.Glob("**/projects/*/*.jsonl");
 
 /** Every user line of the Claude transcripts under the session's tree. */
@@ -31,7 +33,7 @@ async function userLinesOf(session: Session): Promise<readonly JsonRecord[]> {
   return lines;
 }
 
-test("a program's notice is recorded as Claude Code records one, and the person's own message is not", async () => {
+test("a program's notice is recorded as nobody's, and the person's own messages, typed or sent by the seat inbox, as theirs", async () => {
   await inSession(async (session) => {
     await answer(session, "Started");
     const uuid = crypto.randomUUID();
@@ -44,6 +46,15 @@ test("a program's notice is recorded as Claude Code records one, and the person'
     });
     await held(session, NOTICE);
     await answer(session, "Noted");
+    const sent = crypto.randomUUID();
+    session.world.send({
+      type: "user",
+      uuid: sent,
+      seatdInbox: true,
+      message: { role: "user", content: SENT },
+    });
+    await held(session, SENT);
+    await answer(session, "Seen");
     expect(await closeSession(session)).toBe(0);
 
     const shown = session.world.frames.find((frame) => frame.type === "user" && frame.uuid === uuid);
@@ -53,8 +64,25 @@ test("a program's notice is recorded as Claude Code records one, and the person'
       isMeta: true,
       origin: { kind: "unclassified" },
     });
+    // Desktop counts a message as the person's own turn when it has no `origin`, as the typed one and the frame of
+    // the sent one have none, or when its origin is of the kind `human` and it came through the SDK, as the sent
+    // one's row says with what seatd notes of its inbox.
     const typed = recorded.find((line) => JSON.stringify(line.message).includes("Start the work."));
+    const sentRow = recorded.find((line) => line.uuid === sent);
+    const sentFrame = session.world.frames.find((frame) => frame.type === "user" && frame.uuid === sent);
     expect(typed).toMatchObject({ type: "user" });
-    expect(typed).not.toHaveProperty("isMeta");
+    expect(sentFrame).toMatchObject({ type: "user", isReplay: true });
+    expect(sentRow).toMatchObject({
+      type: "user",
+      promptSource: "sdk",
+      origin: { kind: "human", seatdInbox: true },
+    });
+    expect(sentRow).not.toHaveProperty("seatd");
+    // The sent one's line names no author, so its frame names none; the typed one keeps what its line said.
+    expect(sentFrame).not.toHaveProperty("origin");
+    expect(typed).not.toHaveProperty("promptSource");
+    for (const line of [typed, sentFrame, sentRow]) {
+      expect(line).not.toHaveProperty("isMeta");
+    }
   });
 });

@@ -98,7 +98,10 @@ interface ConnectionLaunches {
 /** A row Desktop is still shown for a command of an earlier connection (`acp-carried-launches.policy.ts`). */
 interface CarriedRow {
   readonly rowId: string;
-  /** The id Desktop knows the row's tool use by. */
+  /**
+   * The name the session knows the row's tool use by: its call's id, or for a task's row the task's own name. A row
+   * shown again by a launcher that did not draw it is told Desktop under this name.
+   */
   readonly toolUseId: string;
   readonly taskType: TrackedTaskKind;
   readonly isBackgrounded: boolean;

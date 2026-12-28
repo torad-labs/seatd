@@ -8,6 +8,7 @@ import {
   createFakeStores,
   type FakeContextOptions,
 } from "./_acp-fake-stores.ts";
+import { rowsShownOf } from "./_acp-task-rows.ts";
 import type {
   AcpMcpServer,
   AcpSessionDeps,
@@ -192,10 +193,9 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
   };
 }
 
-/** The action id on the most recent row Desktop received for this tool use. */
+/** The action id on the most recent row Desktop received for this tool use, or for this task `agy` left of one. */
 function taskRowId(emitted: readonly JsonRecord[], toolUseId: string): string {
-  const row = emitted.findLast((line) => line.subtype === "task_started" && line.tool_use_id === toolUseId);
-  const id = stringField(row, "task_id");
+  const id = rowsShownOf(emitted, toolUseId).at(-1);
   if (id === undefined) {
     throw new Error(`No Desktop task row for ${toolUseId}`);
   }

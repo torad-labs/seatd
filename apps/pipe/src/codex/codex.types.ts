@@ -15,11 +15,14 @@ import type {
   UserSessionTitle,
 } from "../acp/acp.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
+import type { RecordedAuthor } from "../acp/acp-user-author.policy.ts";
+import type { TaskRowCalls } from "../translators/desktop-task-row-call.policy.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 import type { CodexPlace } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
+import type { CodexRestarts } from "./codex-restart.types.ts";
 import type {
   CodexAgent,
   CodexCommand,
@@ -180,8 +183,8 @@ interface CodexInFlight {
 interface StoppedUnrecorded {
   readonly uuid: string;
   readonly message: JsonRecord;
-  readonly origin: JsonRecord | undefined;
-  readonly isMeta: boolean | undefined;
+  /** Who its transcript row says wrote it, read from its line when it was stopped. */
+  readonly author: RecordedAuthor;
 }
 
 /** What the person is asked, put to Desktop, until it is answered or no longer asked. */
@@ -201,34 +204,14 @@ interface PendingCodexAsk {
   closeCard?(text: string, isError: boolean): void;
 }
 
-/** A connector change the person is told of once Codex has restarted with it (`codex-restart.service.ts`). */
-interface RestartWaiter {
-  readonly requestId: string;
-  readonly answer: JsonRecord;
-}
-
-/** The open question whether to end what Codex runs to restart it now, and the running work it named, as it named it. */
-interface RestartQuestion {
-  readonly questionId: string;
-  readonly named: ReadonlyMap<string, string>;
-}
-
-/**
- * The person's answer, and what they answered about: "restart" ends only the work named, "everything" ends whatever
- * runs, "wait" holds one change.
- */
-interface RestartChoice {
-  readonly answer: "restart" | "everything" | "wait";
-  readonly named: ReadonlyMap<string, string>;
-  readonly change: string;
-}
-
-interface CodexState {
+interface CodexState extends CodexRestarts {
   readonly deps: CodexSessionDeps;
   readonly pendingAsks: Map<string, PendingCodexAsk>;
   readonly pendingMcp: Map<string, PendingMcp>;
   /** The end of what each command printed, running or over, by its step and its task (`codex-command-output.service.ts`). */
   readonly outputs: Map<string, CommandOutput>;
+  /** The call Desktop is told each command left running under, kept here so that it outlives a Codex. */
+  readonly taskCalls: TaskRowCalls;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   readonly queued: QueuedCodexAction[];
   inFlight?: CodexInFlight | undefined;
@@ -250,15 +233,6 @@ interface CodexState {
   readonly mcpOff: Set<string>;
   /** What the last Codex opened was given of each server, by name (`codex-mcp-servers.policy.ts`). */
   openedMcp: Map<string, string>;
-  /** Changes to be answered once Codex has restarted with them. */
-  readonly restartWaiters: RestartWaiter[];
-  /**
-   * Codex is being restarted with no message in hand, and a message that comes waits until that is over; and whether
-   * the person's Stop has ended one that waited, as it ends the one a Codex is started for.
-   */
-  restarting: { isStopTaken: boolean } | undefined;
-  restartQuestion: RestartQuestion | undefined;
-  restartChoice: RestartChoice | undefined;
   /** The folder Codex works in, which Desktop can move. */
   cwd: string;
   /** The folders the session was started with or Desktop added, and those of its last `permissions` write. */
@@ -331,6 +305,5 @@ export type {
   PendingCodexAsk,
   PendingMcp,
   QueuedCodexAction,
-  RestartChoice,
   StoppedUnrecorded,
 };

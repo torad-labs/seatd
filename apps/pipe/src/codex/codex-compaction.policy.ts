@@ -123,9 +123,16 @@ function rolloutCompactionOf(rolloutTail: string, turnId: string): CodexCompacti
   return found;
 }
 
-/** A line Claude Code wrote for itself, as a command's caveat: a message somebody sent is recorded with its origin. */
+/**
+ * A line Claude Code wrote for itself, as a command's caveat: a message somebody sent is recorded with its origin,
+ * and a schedule's wake-up, which the model was given, with what woke it.
+ */
 function isOwnNote(record: JsonRecord): boolean {
-  return record.isMeta === true && recordField(record, "origin") === undefined;
+  return (
+    record.isMeta === true &&
+    recordField(record, "origin") === undefined &&
+    typeof record.wakeupSource !== "string"
+  );
 }
 
 /**

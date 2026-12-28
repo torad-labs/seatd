@@ -10,7 +10,8 @@ import {
   parseFrames,
   requireAction,
 } from "./_translator-test-fixtures.ts";
-import { DESKTOP_REQUIREMENTS, desktopTranslator } from "./desktop-translator.service.ts";
+import { DESKTOP_REQUIREMENTS } from "./desktop-translator.policy.ts";
+import { desktopTranslator } from "./desktop-translator.service.ts";
 import { translatorContract } from "./pipe-translator.contract.ts";
 import type { TranslatorSession } from "./pipe-translator.port.ts";
 import { openTranslator } from "./pipe-translator.service.ts";

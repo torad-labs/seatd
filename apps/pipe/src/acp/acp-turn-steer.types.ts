@@ -12,6 +12,8 @@ import type { PromptReads } from "./acp-prompt-reads.policy.ts";
 /** Who queued a user message: absent or `human` for a typed turn, `peer` for a peer message, or another kind. */
 interface QueuedOrigin {
   readonly kind: string;
+  /** The schedule a wake-up is of, by which a stopped schedule's waiting wake-ups are withdrawn. */
+  readonly taskId?: string | undefined;
 }
 
 interface QueuedUserAction {

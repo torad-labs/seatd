@@ -11,7 +11,12 @@ import { report, reportExit } from "./pipe-exit-report.service.ts";
 import { withGroupCpus } from "./pipe-group-cpus.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { runLocal } from "./pipe-local-run.service.ts";
-import { initialLaunchArgvOf, nativeAdapterOf, wrapperOf } from "./pipe-model-launch.policy.ts";
+import {
+  initialLaunchArgvOf,
+  nativeAdapterOf,
+  notFoundTextOf,
+  wrapperOf,
+} from "./pipe-model-launch.policy.ts";
 import { PIPE_USAGE, type PipeOptions, pipeOptionsOf } from "./pipe-options.policy.ts";
 import { keepRegistered, reportStart, type StartReport } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
@@ -288,7 +293,7 @@ async function launch(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
   const options = { ...asked, args: await startArgsOf(deps, asked.args) };
   const executable = deps.resolve(options.command);
   if (executable === undefined) {
-    deps.err(`seatd-pipe: ${options.command}: command not found`);
+    deps.err(notFoundTextOf(options.command));
     return NOT_FOUND_EXIT;
   }
   const input = { options, executable };

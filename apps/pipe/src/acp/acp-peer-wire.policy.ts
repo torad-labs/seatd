@@ -1,6 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import type { PeerOutcome, PeerWireMessage, PeerWireReceipt } from "./acp-peer.types.ts";
+import { ownUserLine } from "./acp-user-author.policy.ts";
 
 const PEER_PROTOCOL = 1;
 const PEER_MAX_LINE_BYTES = 65_536;
@@ -151,9 +152,10 @@ function safePeerName(value: string | undefined): string | undefined {
 }
 
 /**
- * Builds the Claude stream-json `user` line for a `cc-socks` peer message in Claude Code's shape: `isMeta: true`,
- * the idle/working lead-in phrase that sets Desktop's `deliveredWhile`, and `origin.name` / `origin.body` (omitted
- * when blank, unsafe, or above `MAX_ORIGIN_BODY_CHARS`; Desktop falls back to `message.content` when `body` is absent).
+ * The Claude stream-json `user` line for a `cc-socks` peer message in Claude Code's shape: the idle/working lead-in
+ * phrase that sets Desktop's `deliveredWhile`, and `origin.name` / `origin.body` (omitted when blank, unsafe, or above
+ * `MAX_ORIGIN_BODY_CHARS`; Desktop falls back to `message.content` when `body` is absent). Who the line says wrote
+ * it, on its frame and its transcript row alike, is `ownUserLine`'s to mark.
  */
 function peerUserLine(
   message: PeerWireMessage,
@@ -168,24 +170,16 @@ function peerUserLine(
   if (message.text.length <= MAX_ORIGIN_BODY_CHARS) {
     body = message.text;
   }
-  return wireObject([
-    ["type", "user"],
-    ["uuid", uuid],
-    ["isMeta", true],
-    ["parent_tool_use_id", null],
-    ["priority", "next"],
-    ["message", { role: "user", content: `${lead}${peerEnvelope(message)}` }],
-    [
-      "origin",
-      wireObject([
-        ["kind", "peer"],
-        ["msg_id", message.id],
-        ["from", safePeerAttribute(message.address)],
-        ["name", safePeerName(message.name)],
-        ["body", body],
-      ]),
-    ],
-  ]);
+  return ownUserLine(uuid, {
+    author: "peer",
+    content: `${lead}${peerEnvelope(message)}`,
+    origin: wireObject([
+      ["msg_id", message.id],
+      ["from", safePeerAttribute(message.address)],
+      ["name", safePeerName(message.name)],
+      ["body", body],
+    ]),
+  });
 }
 
 function encodePeerReceipt(options: {

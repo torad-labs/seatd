@@ -164,54 +164,6 @@ function siblingRowOf(state: DrawerState, name: string): string | undefined {
   return undefined;
 }
 
-type TaskOutcome = "completed" | "failed" | "stopped";
-
-/**
- * How a task is told to have ended. `unreported` is a task seen gone with no one left to say how it ended: a terminal
- * status would be a claim of that, so its row is told that it no longer runs and leaves the list of running rows.
- */
-type TaskEnd = TaskOutcome | "unreported";
-
-interface ExternalTaskCompletion {
-  readonly status: TaskEnd;
-  readonly summary: string;
-  readonly shouldRetire?: boolean | undefined;
-}
-
-/**
- * How a row ends, or nothing while the command may still be running. A row whose command a stop was seen to end reads
- * stopped. For a launch a stop of this session signalled, a failure `agy` reports is what the signal did, at once or
- * after the stop sees the group gone: the row stays listed until the stop's own watch sees the group gone, which it
- * does even after the turn closes, and then reads stopped. That failure is kept on the rows' records, so that it is told
- * so even when the connection is lost before the group is seen gone (`recordStopOf`). A success `agy` reports is the command's own: it finished
- * before the signal took effect, and its row reads completed.
- */
-function confirmedEnd(
-  state: DrawerState,
-  taskId: string,
-  end: ExternalTaskCompletion,
-): ExternalTaskCompletion | undefined {
-  const row = state.trackedTasks.get(taskId);
-  const sibling = state.trackedTasks.get(siblingRowOf(state, taskId) ?? "");
-  const isStopped = row?.isStopped === true || sibling?.isStopped === true;
-  const record = lifecycleOfName(state, taskId);
-  if (record?.signalledLaunch !== undefined && record.launch === record.signalledLaunch) {
-    if (isStopped || end.status === "unreported") {
-      return { ...end, status: "stopped" };
-    }
-    if (end.status === "failed") {
-      moveLifecycle(record, "interrupted");
-      record.isFailedAfterStop = true;
-      return undefined;
-    }
-  }
-  const isCancelPending = row?.isStopPending === true && row.taskType === "local_agent";
-  if (isStopped || (isCancelPending && end.status !== "completed")) {
-    return { ...end, status: "stopped" };
-  }
-  return end;
-}
-
 /** A row of the invocation ended: the invocation has ended unless the task `agy` left of it is still shown. */
 function noteRowEnded(state: DrawerState, name: string): void {
   const record = lifecycleOfName(state, name);
@@ -300,10 +252,8 @@ function noteTurnEnded(state: DrawerState, faceId: string, how: TurnEnding): boo
   return true;
 }
 
-export type { ExternalTaskCompletion, TaskEnd, TaskOutcome };
 export {
   callOfTask,
-  confirmedEnd,
   createLifecycleLedger,
   faceOf,
   isOwnRow,

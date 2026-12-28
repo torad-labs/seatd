@@ -25,6 +25,8 @@ import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
 
 const AGY_MODE_FLAG = "--agy";
 const CODEX_MODE_FLAG = "--codex";
+/** What the Desktop bridge for `agy` was started as before it was `--agy`; an old launcher still asks for it. */
+const FORMER_AGY_MODE_FLAG = "--acp";
 /** The translator's own hook for `agy`, started by `agy` itself (`acp/acp-launch-witness.adapter.ts`). */
 const ACP_LAUNCH_HOOK_FLAG = "--acp-launch-hook";
 /** The translator's own answer to a launch shim that asks for its start (`acp/acp-launch-start.adapter.ts`). */
@@ -274,6 +276,19 @@ function rollbackArgvOf(
   return [...wrapper, initial.plainExecutable, ...args];
 }
 
+/**
+ * What the launcher says of a command it cannot find. One asked for by the bridge's former flag is told the flag it
+ * has now, and that the bridge is no ACP speaker: the flag is no alias, since a launcher that old knows none of what
+ * the bridge is started with today.
+ */
+function notFoundTextOf(command: string): string {
+  const text = `seatd-pipe: ${command}: command not found`;
+  if (command !== FORMER_AGY_MODE_FLAG) {
+    return text;
+  }
+  return `${text}. The Claude Desktop bridge for agy is ${AGY_MODE_FLAG}, and it does not speak ACP to agy.`;
+}
+
 export {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
@@ -282,6 +297,7 @@ export {
   initialLaunchArgvOf,
   isNativeDesktopProgram,
   nativeAdapterOf,
+  notFoundTextOf,
   replacementArgvOf,
   rollbackArgvOf,
   usesAgyMode,

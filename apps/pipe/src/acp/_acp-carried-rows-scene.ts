@@ -10,6 +10,7 @@ import {
 import { type End, waitFor } from "./_acp-owned-processes.ts";
 import { COMMAND, CONVERSATION, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
+import { rowsShownOf } from "./_acp-task-rows.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgyNews, JsonRecord } from "./acp.types.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
@@ -33,9 +34,7 @@ function backgroundedCall(): AgyNews {
 }
 
 function rowsShownFor(scene: ReconnectScene, toolUseId: string): readonly unknown[] {
-  return scene.emitted
-    .filter((line) => line.subtype === "task_started" && line.tool_use_id === toolUseId)
-    .map((line) => line.task_id);
+  return rowsShownOf(scene.emitted, toolUseId);
 }
 
 function endsOf(scene: ReconnectScene, row: string): readonly JsonRecord[] {
@@ -119,6 +118,13 @@ function shownTimes(scene: ReconnectScene, row: string): number {
   return scene.emitted.filter((line) => line.subtype === "task_started" && line.task_id === row).length;
 }
 
+/** The tool use Desktop was told the row under, at each start of the row in order. */
+function callsLeftOf(scene: ReconnectScene, row: string): readonly unknown[] {
+  return scene.emitted
+    .filter((line) => line.subtype === "task_started" && line.task_id === row)
+    .map((line) => line.tool_use_id);
+}
+
 /** The conversation goes on in a second `agy`, whose turn is open on a call of the same id. */
 async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
   await scene.begin("second");
@@ -134,6 +140,7 @@ async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
 export {
   backgroundedCall,
   CARRIED_TEST_MS,
+  callsLeftOf,
   endsOf,
   leftRunning,
   listedNow,

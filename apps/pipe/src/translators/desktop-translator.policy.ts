@@ -1,11 +1,36 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import type { TranslatorRequirements } from "@seatd/protocol/pipe-translators.types";
 import type { CardOwner } from "../acp/acp-card-decision.policy.ts";
 import { canUseToolRequest } from "../acp/acp-control-frames.policy.ts";
 import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import type { CanUseToolMcpMetadata } from "../acp/acp-mcp-cards.policy.ts";
+import { SESSION_REQUESTS } from "../acp/acp-record-actions.policy.ts";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
+
+/** What the Desktop translator needs of a program, and what it uses of one that offers it. */
+const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
+  translator: "desktop",
+  requiredInterfaces: ["conversation@1"],
+  optionalInterfaces: ["prompt@1", "task@1", "tool@1", "usage@1", "drain@1"],
+  requiredActions: ["input"],
+  optionalActions: [
+    "interrupt",
+    "permission",
+    "question",
+    "set_model",
+    "set_effort",
+    "set_mode",
+    "clear",
+    "stop_task",
+    "stop_carried_task",
+    "interrupt_session",
+    ...SESSION_REQUESTS,
+    "reply_mcp",
+    "reply_hook",
+  ],
+};
 
 const CLEAR_COMMAND_PATTERN = /^\/(?<name>[\w:-]+)(?=\s|$)/u;
 
@@ -199,6 +224,7 @@ export type { DesktopClearRequest };
 export {
   cancelCardFrame,
   canUseToolFrame,
+  DESKTOP_REQUIREMENTS,
   desktopTextOf,
   displayedCallOf,
   noticeFrame,

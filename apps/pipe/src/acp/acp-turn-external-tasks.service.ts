@@ -4,6 +4,7 @@ import type { TrackedTaskKind } from "./acp-task.types.ts";
 import { noteRow } from "./acp-task-launch.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import { linkExternalTask } from "./acp-task-link.service.ts";
+import { leftOfCall } from "./acp-task-row-fields.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 
@@ -74,6 +75,19 @@ function taskTextOf(
 /** What the row of a schedule `agy` keeps says before its own words: it is none of the session's own. */
 const NATIVE_SCHEDULE_LABEL = "agy schedule";
 
+/** What the row of a schedule `agy` keeps shows: the label before the task's words, and no command. */
+function scheduleTextOf(description: string): { readonly description: string; readonly command: undefined } {
+  return { description: `${NATIVE_SCHEDULE_LABEL}: ${description}`, command: undefined };
+}
+
+/** Both a command and a workflow run are named in the same words, and the call says which the task is. */
+function taskTypeOf(task: ExternalTaskRegistration, record: TaskLifecycle): TrackedTaskKind {
+  if (record.kind === "workflow") {
+    return "local_workflow";
+  }
+  return task.taskType;
+}
+
 function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration): void {
   const isKnown = state.trackedTasks.has(task.taskId) || state.completedTools.has(task.taskId);
   if (isKnown && task.isOwnResult !== true) {
@@ -91,21 +105,15 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   if (record === undefined || state.trackedTasks.has(name) || state.completedTools.has(name)) {
     return;
   }
-  const text = taskTextOf(state, task, record);
+  let text = taskTextOf(state, task, record);
   // A schedule is a task of a `schedule` call: the call says so. A description says so only of a task no call or
   // launch is known for (`acp-task-link.service.ts`).
   const isNativeSchedule = record.owner === "native_schedule";
-  let { description } = text;
-  let finalCommand = text.command;
   if (isNativeSchedule) {
-    description = `${NATIVE_SCHEDULE_LABEL}: ${description}`;
-    finalCommand = undefined;
+    text = scheduleTextOf(text.description);
   }
-  // Both a command and a workflow run are named in the same words, and the call says which the task is.
-  let { taskType } = task;
-  if (record.kind === "workflow") {
-    taskType = "local_workflow";
-  }
+  const { description, command } = text;
+  const taskType = taskTypeOf(task, record);
   const rowId = task.rowId ?? state.deps.newTaskRowId?.() ?? name;
   state.trackedTasks.set(name, {
     rowId,
@@ -113,15 +121,18 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     description,
     subagentType: undefined,
     isBackgrounded: task.isBackgrounded,
-    command: finalCommand,
+    command,
     isNativeSchedule,
     scheduleKind: record.scheduleKind,
   });
   noteRow(state, name, { rowId, isTask: true });
+  // The row keeps the task's name here. For a command left running, the call Desktop drew it from goes beside the
+  // name, and `desktop-task-row-call.policy.ts` chooses which of the two Desktop's row is under, on either route.
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, {
       taskId: rowId,
       toolUseId: name,
+      ofCall: leftOfCall(record, name),
       taskType,
       description,
       subagentType: undefined,

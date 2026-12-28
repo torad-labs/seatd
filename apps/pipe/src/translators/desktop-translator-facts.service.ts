@@ -55,9 +55,10 @@ function handleToolFact(
     if (host.openCalls.has(call)) {
       return [];
     }
-    host.openCalls.add(call);
+    const id = displayedCallOf(fact.payload);
+    host.openCalls.set(call, id);
     const { tool: name, input = {} } = fact.payload;
-    const shown = { id: displayedCallOf(fact.payload), name, input };
+    const shown = { id, name, input };
     if (host.activeTurn !== undefined) {
       host.activeTurn.spoken = "";
       host.activeTurn.spokenBefore = 0;

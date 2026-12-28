@@ -14,6 +14,7 @@ import { CONVERSATION, inReconnectScene, OPEN_CALL, type ReconnectScene } from "
 import { startedUnder } from "./_acp-reconnect-shells.ts";
 import { listedRowsOf } from "./_acp-stop-frames.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
+import { rowsShownOf } from "./_acp-task-rows.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
@@ -33,9 +34,7 @@ const STOP_TEST_MS = 30_000;
 const NOT_YET_STOPPED = cameTo("pending");
 
 function rowsShownFor(scene: ReconnectScene, toolUseId: string): readonly unknown[] {
-  return scene.emitted
-    .filter((line) => line.subtype === "task_started" && line.tool_use_id === toolUseId)
-    .map((line) => line.task_id);
+  return rowsShownOf(scene.emitted, toolUseId);
 }
 
 function endsOf(scene: ReconnectScene, row: unknown): readonly JsonRecord[] {

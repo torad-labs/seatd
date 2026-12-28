@@ -7,8 +7,9 @@ import { STOPPED_REASON, stoppedResultFieldsOf } from "./acp-stop-reason.policy.
 import { modelUsageOf, usageCountsOf } from "./acp-usage-fields.policy.ts";
 
 /*
- * Turn and session stream-json frames for `seatd-pipe --agy`: `system init`, `user` replay, `stream_event`,
- * `assistant`, `tool_result`, and `result`. Control and subagent task frames live in `acp-control-frames.policy.ts`.
+ * Turn and session stream-json frames for `seatd-pipe --agy`: `system init`, `stream_event`, `assistant`,
+ * `tool_result`, and `result`. Control and subagent task frames live in `acp-control-frames.policy.ts`, and the
+ * `user` replay frame beside who its transcript row says wrote it in `acp-user-author.policy.ts`.
  */
 
 const OUTPUT_STYLE = "default";
@@ -39,21 +40,6 @@ function systemInitFrame(context: FrameContext, look: SessionLook): JsonRecord {
     ["uuid", context.uuid()],
     ["session_id", context.sessionId],
   ]);
-}
-
-function userReplayFrame(
-  sessionId: string,
-  line: JsonRecord,
-  options: { readonly uuid: string },
-): JsonRecord {
-  return {
-    ...line,
-    ...wireObject([
-      ["uuid", options.uuid],
-      ["session_id", sessionId],
-      ["isReplay", true],
-    ]),
-  };
 }
 
 function streamEventFrame(context: FrameContext, event: JsonRecord): JsonRecord {
@@ -293,5 +279,4 @@ export {
   thinkingTokensFrame,
   toolResultBlockOf,
   toolResultFrame,
-  userReplayFrame,
 };

@@ -6,16 +6,14 @@ import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bind
 import { abandonAwaitedStops, tellAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
-import { noteRow, recordStopOf } from "./acp-task-launch.service.ts";
 import {
   confirmedEnd,
   type ExternalTaskCompletion,
-  lifecycleOfName,
-  noteRowEnded,
-  siblingRowOf,
   type TaskEnd,
   type TaskOutcome,
-} from "./acp-task-lifecycle.service.ts";
+} from "./acp-task-end.service.ts";
+import { noteRow, recordStopOf } from "./acp-task-launch.service.ts";
+import { lifecycleOfName, noteRowEnded, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import { backgroundingOf } from "./acp-task-release.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
@@ -285,7 +283,7 @@ function isTerminalToolStatus(status: string | undefined): status is "completed"
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-export type { ExternalTaskCompletion } from "./acp-task-lifecycle.service.ts";
+export type { ExternalTaskCompletion } from "./acp-task-end.service.ts";
 export {
   backgroundTrackedTasks,
   closeSubagentWatchers,

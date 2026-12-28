@@ -27,7 +27,15 @@ import {
  * and the context Desktop is told of is the size Codex reports for the thread, cached tokens counted once.
  */
 
-const FIRST_MESSAGE_MARKS: readonly JsonRecord[] = [{}, { isSynthetic: true }];
+/**
+ * What the first message's line says of its author, and whether its transcript row is then a meta line: a person's,
+ * a program's notice, and a schedule's wake-up, which names no origin as Claude Code's own notes name none.
+ */
+const FIRST_MESSAGES: readonly { readonly firstMarks: JsonRecord; readonly isMeta: boolean | undefined }[] = [
+  { firstMarks: {}, isMeta: undefined },
+  { firstMarks: { isSynthetic: true }, isMeta: true },
+  { firstMarks: { isMeta: true, wakeupSource: "schedule_wakeup" }, isMeta: true },
+];
 
 test("the transcript and Desktop usage reflect the same Codex compaction, counting cached tokens once", async () => {
   const world = await startTurn(rolloutWithCompaction);
@@ -118,8 +126,8 @@ test("a cumulative thread total without a last call measures neither context nor
 });
 
 test("when the rollout has no line for the compaction yet, it continues from what the bridge itself wrote", async () => {
-  // The first message as a person's, then as a program's notice, which is recorded as a meta line: Codex kept both.
-  for (const firstMarks of FIRST_MESSAGE_MARKS) {
+  // The first message as a person's, then as ones recorded as a meta line: Codex was given each and kept it.
+  for (const { firstMarks, isMeta } of FIRST_MESSAGES) {
     const label = JSON.stringify(firstMarks);
     const world = await startTurn(() => undefined, { firstMarks });
     await say(world, "Mac passed.");
@@ -129,9 +137,7 @@ test("when the rollout has no line for the compaction yet, it continues from wha
     await endTurn(world);
 
     expect(boundariesOf(world), label).toHaveLength(1);
-    expect(transcriptRecords(world).find((line) => line.uuid === "u-1")?.isMeta, label).toBe(
-      firstMarks.isSynthetic,
-    );
+    expect(transcriptRecords(world).find((line) => line.uuid === "u-1")?.isMeta, label).toBe(isMeta);
     const summary = summaryTextOf(world);
     expect(summary, label).toContain("1. Run the suites");
     expect(summary, label).toContain("Mac passed.");

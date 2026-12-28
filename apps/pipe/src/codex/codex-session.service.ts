@@ -16,6 +16,7 @@ import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { settleCodexRestart } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
+import type { CodexRestarts } from "./codex-restart.types.ts";
 import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
 import { handleCodexControlResponse } from "./codex-session-controls.service.ts";
 import { recordUnrecordedStops } from "./codex-stopped.service.ts";
@@ -115,6 +116,11 @@ function addedFoldersOf({ cwd, launch }: CodexSessionDeps): readonly string[] {
   return launch.addDirs.map((folder) => folderFrom(cwd, folder));
 }
 
+/** What a session holds of restarts as it starts: no change waits, none is under way, nothing is asked or answered. */
+function noRestarts(): CodexRestarts {
+  return { restartWaiters: [], restarting: undefined, restartQuestion: undefined, restartChoice: undefined };
+}
+
 function createCodexState(deps: CodexSessionDeps): CodexState {
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
@@ -122,6 +128,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     pendingAsks: new Map(),
     pendingMcp: new Map(),
     outputs: new Map(),
+    taskCalls: new Map(),
     sdkManifests: new Map(),
     queued: [],
     sessionRecord: deps.openSessionRecord(earlySessionId),
@@ -133,10 +140,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     mcpServers: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
     mcpOff: new Set(),
     openedMcp: new Map(),
-    restartWaiters: [],
-    restarting: undefined,
-    restartQuestion: undefined,
-    restartChoice: undefined,
+    ...noRestarts(),
     cwd: deps.cwd,
     addedFolders: addedFoldersOf(deps),
     permissionFolders: [],
