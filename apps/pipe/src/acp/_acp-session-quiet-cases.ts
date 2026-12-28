@@ -182,26 +182,6 @@ const A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED: readonly QuietOp[] = [
 ];
 
 /**
- * Hosted CI's draw (`ACP_QUIET_SEED=18472240`), shrunk: a person's turn ends at a reply the transcript wrote, whose
- * record the translator then awaits, while `agy` holds the prompt; the transcript records a second reply, read with no
- * turn open, which is that record and ends the wait; `agy` answers the prompt, begins a call through the driver it
- * never finishes, says the first reply's first word, and the transcript records a reply of it. Nothing is awaited by
- * then, so that reply is the own turn's and ends it, though its call is open.
- */
-const A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD: readonly QuietOp[] = [
-  { kind: "user" },
-  { kind: "read" },
-  { kind: "reply" },
-  { kind: "quiet" },
-  { kind: "reply" },
-  { kind: "finish", end: "end_turn" },
-  { kind: "update", update: "tool_call" },
-  { kind: "say", word: 0 },
-  { kind: "reply" },
-  { kind: "quiet" },
-];
-
-/**
  * The one turn of `agy`'s own nothing ends on its own: a thought with no prompt held, the transcript read and no step
  * after it. Desktop shows it running until `agy`'s next reply, a person's message, a Stop or an exit.
  */
@@ -356,7 +336,6 @@ export {
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
   A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
-  A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,

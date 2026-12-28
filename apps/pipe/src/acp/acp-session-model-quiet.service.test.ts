@@ -10,7 +10,6 @@ import {
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
   A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
-  A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
@@ -30,6 +29,7 @@ import {
 } from "./_acp-session-quiet-cases.ts";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-exceptions.ts";
+import { A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD } from "./_acp-session-quiet-held-cases.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import { type QuietOp, quietSessionArb } from "./_acp-session-quiet-ops.ts";
 import {
