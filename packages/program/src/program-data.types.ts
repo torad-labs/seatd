@@ -63,6 +63,7 @@ interface Criterion {
 }
 
 interface ExtensionPort {
+  readonly isOpenTopology?: true;
   readonly realmPolicy?: RealmPolicy;
   readonly id: string;
   readonly child: CheckObjective;

@@ -11,7 +11,8 @@ import type { Checker } from "../run/reactions.service.ts";
 import type { Request } from "../run/reactions.types.ts";
 import { checkerForSingle } from "./run-single.ts";
 
-interface SettlementContext extends Pick<ClusterRuntimeContext, "root" | "rows" | "servicePool"> {
+interface SettlementContext
+  extends Pick<ClusterRuntimeContext, "root" | "rows" | "servicePool" | "subprograms"> {
   readonly journal: ReturnType<typeof reactions>;
   readonly host: { readonly signal: AbortSignal; changed(run: string): void };
 }
@@ -97,6 +98,9 @@ function isWithdrawing(row: Lifetime, request: Request, owner: Capability | unde
   // A ticket is a revocable request, not an owned provider. Read the
   // existing evidence without waiting for a result whose delivery is held
   // open by this very connection. Retirement closes only this client.
+  if (owner !== undefined && row.capLives?.[owner.id]?.kind === "subprogram") {
+    return true;
+  }
   const client = owner?.kind === "service" && row.capLives?.[owner.id];
   return (
     (client &&
@@ -118,7 +122,14 @@ async function displacedChecker(
     checker = await checkerForSingle(ctx, { run, key, endpoint: plan.endpoint, deadline }, live, signal);
   } else {
     checker = clusterChecker(
-      { root: ctx.root, rows: ctx.rows, broker: ctx.rows.broker, servicePool: ctx.servicePool, signal },
+      {
+        root: ctx.root,
+        rows: ctx.rows,
+        broker: ctx.rows.broker,
+        servicePool: ctx.servicePool,
+        signal,
+        ...(ctx.subprograms !== undefined && { subprograms: ctx.subprograms }),
+      },
       row,
       live,
       { deadlineOverride: deadline },
@@ -128,9 +139,14 @@ async function displacedChecker(
 }
 
 function isIsolated(row: Lifetime, owner: Capability | undefined): boolean {
+  let liveKind: string | undefined;
+  if (owner !== undefined) {
+    liveKind = row.capLives?.[owner.id]?.kind;
+  }
   return (
     row.plan.endpoint?.confinement?.provider === "isolate" ||
-    (owner !== undefined && row.capLives?.[owner.id]?.kind === "isolate")
+    liveKind === "isolate" ||
+    liveKind === "subprogram"
   );
 }
 async function reconcileRequest(

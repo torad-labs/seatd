@@ -2,6 +2,7 @@ import { compareKey } from "./field-schema.policy.ts";
 import type { Capability, CheckObjective, ServiceCapability } from "./program-data.types.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
+import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
 
 interface Pool {
   readonly capacity: number;
@@ -51,10 +52,23 @@ function pinProvider(cap: ServiceCapability, providers: Map<string, string>): vo
   providers.set(provider, pin);
 }
 
+function assertSubprogramGrants(member: CheckObjective): void {
+  for (const cap of member.caps ?? []) {
+    const needsGrant =
+      cap.kind === "pipe-tool" &&
+      cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER &&
+      cap.endpoint.actions.some((action) => action === "run" || action === "spawnLoop");
+    if (needsGrant && !member.extension?.ports.some((port) => port.id === cap.id)) {
+      throw new Error(`${cap.id}: subprogram capability requires a matching extension port grant`);
+    }
+  }
+}
+
 function checkProviders(goal: CheckObjective): void {
   const providers = new Map<string, string>();
   const queue = [goal];
   for (const member of queue) {
+    assertSubprogramGrants(member);
     const caps = member.caps ?? [];
     for (const cap of caps) {
       if (cap.kind === "service") {

@@ -1,4 +1,4 @@
-import type { Capability, EndpointCapability } from "@seatd/program/capabilities";
+import { type Capability, type EndpointCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { clusterChecker } from "./cluster-runtime.service.ts";
@@ -167,6 +167,13 @@ async function retireOneCapability(
     return;
   }
   if (cap.kind === "daemon-stream") {
+    return;
+  }
+  if (cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER) {
+    await ctx.subprograms?.closeChildrenOf(row.run, {
+      signal: ctx.signal,
+      closingRuns: new Set([row.run]),
+    });
     return;
   }
   if (cap.endpoint.confinement?.provider === "isolate") {

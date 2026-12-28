@@ -51,7 +51,7 @@ function sdkMember(specifier: string, path: readonly string[]): string | undefin
     base === "cap" &&
     path.length === 2 &&
     method &&
-    ["service", "program", "stream", "endpoint"].includes(method)
+    ["service", "program", "subprogram", "stream", "endpoint"].includes(method)
   ) {
     return method;
   }

@@ -11,6 +11,7 @@ import {
   cancellationTarget,
   deadlineForLink,
   hasProvenSettledChild,
+  isReadyChildLink,
   listAttachments,
   settledChildOutcome,
   summary,
@@ -142,6 +143,26 @@ class Attachments {
     }
   }
 
+  wakeChild(child: string): void {
+    if (this.signal.aborted || this.pending.has(child)) {
+      return;
+    }
+    const link = this.links.parent(child);
+    if (link?.state === "running") {
+      void this.drive(link).catch((error: unknown) => this.report(link.id, error));
+    }
+  }
+
+  onChildChanged(child: string): void {
+    if (this.signal.aborted || this.pending.has(child) || !this.rows.read(child)?.settled) {
+      return;
+    }
+    const link = this.links.parent(child);
+    if (link?.state === "running") {
+      void this.deliver(link).catch((error: unknown) => this.report(link.id, error));
+    }
+  }
+
   private drive(link: Link): Promise<void> {
     const { child } = link;
     const prior = this.pending.get(child);
@@ -174,20 +195,10 @@ class Attachments {
     if (this.links.parent(child)?.state !== "running") {
       return;
     }
-    const { cut } = this.journal.read(id);
-    const admission = this.journal.admission(id);
-    const now = Date.now();
-    let canReturn = cut.phase === "waiting";
-    if (link.continuation) {
-      canReturn = cut.phase === "sent" && cut.request?.operation === link.trigger;
-    }
-    if (
-      !canReturn ||
-      now >= deadline ||
-      (!this.rows.read(child) && now + plan.objective.timeoutMs > deadline)
-    ) {
+    if (!isReadyChildLink(link, this.rows, { journal: this.journal })) {
       return this.fail(link);
     }
+    const admission = this.journal.admission(id);
     try {
       const result = this.managed.submit({ id: child, action: "run", plan, subject: admission.input });
       this.schedule(link);

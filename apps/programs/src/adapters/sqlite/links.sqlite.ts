@@ -1,11 +1,17 @@
+import type { Extension } from "@seatd/program/reactions";
 import type { ChildResult } from "../../run/child-result.types.ts";
-import type { Request } from "../../run/reactions.policy.ts";
+import type { Admission, Request } from "../../run/reactions.policy.ts";
 import type { Broker } from "./broker.sqlite.ts";
 import { fingerprint, type LinkCommand, named } from "./link-command.sqlite.ts";
 import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
 import { hashedReservation, populateDynamicProposal } from "./link-proposal.sqlite.ts";
 import { authorize, decode, type Final, type Link, open, type Row, schema } from "./link-state.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
+import {
+  ancestorCeilingOf,
+  readSubprogramEscrowUsage,
+  SUBPROGRAM_SCHEMA,
+} from "./subprogram-schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 class Links {
@@ -15,7 +21,12 @@ class Links {
   constructor(store: WorkflowStore) {
     this.db = store.db;
     this.journal = reactions(store);
-    this.db.transaction(() => this.db.run(schema)).immediate();
+    this.db
+      .transaction(() => {
+        this.db.run(schema);
+        this.db.run(SUBPROGRAM_SCHEMA);
+      })
+      .immediate();
   }
 
   read(id: string, port: string): Link | undefined {
@@ -48,24 +59,15 @@ class Links {
       .map(decode);
   }
 
+  attemptCount(id: string): number {
+    const row = this.db
+      .query<{ total: number }, [string]>("SELECT count(*) AS total FROM extension_attempts WHERE id=?")
+      .get(id);
+    return row?.total ?? 0;
+  }
+
   private ancestors(run: string): number {
-    let deadline = Number.MAX_SAFE_INTEGER;
-    let child = run;
-    while (child.startsWith("child:")) {
-      const row = this.db.query<Row, [string]>("SELECT * FROM extension_links WHERE child=?").get(child);
-      if (row?.state !== "running") {
-        throw new Error("Inactive ancestor attachment");
-      }
-      const link = decode(row);
-      const { cut } = this.journal.read(link.id);
-      waiting(cut, link.port, link.trigger);
-      if (Date.now() >= link.deadline) {
-        throw new Error("Ancestor attachment expired");
-      }
-      deadline = Math.min(deadline, link.deadline);
-      child = link.id;
-    }
-    return deadline;
+    return ancestorCeilingOf(this.db, this.journal, { run });
   }
 
   private register(
@@ -97,17 +99,29 @@ class Links {
   }
 
   private accepted(id: string, key: string, prior: Link | undefined): Link | undefined {
-    const existing = this.db
-      .query<{ accepted: number }, [string, string]>(
-        "SELECT accepted FROM extension_attempts WHERE id=? AND fingerprint=?",
-      )
-      .get(id, key);
+    const sql = "SELECT accepted FROM extension_attempts WHERE id=? AND fingerprint=?";
+    const existing = this.db.query<{ accepted: number }, [string, string]>(sql).get(id, key);
     if (existing?.accepted && prior) {
       return prior;
     }
     if (existing) {
       throw new Error("Attachment proposal previously refused");
     }
+  }
+
+  private availableFor(id: string): {
+    admission: Admission;
+    limits: Extension;
+    available: ReturnType<typeof remaining>;
+  } {
+    const admission = this.journal.admission(id);
+    const limits = admission.plan.objective.extension;
+    if (!limits) {
+      throw new Error("Parent has no extension ports");
+    }
+    const sub = readSubprogramEscrowUsage(this.db, id);
+    const escrows = [...this.list(id).map((link) => link.escrow), ...sub.escrows];
+    return { admission, limits, available: remaining(limits, escrows, this.attemptCount(id) + sub.attempts) };
   }
 
   private attach(
@@ -121,19 +135,7 @@ class Links {
     if (accepted) {
       return accepted;
     }
-    const admission = this.journal.admission(id);
-    const limits = admission.plan.objective.extension;
-    if (!limits) {
-      throw new Error("Parent has no extension ports");
-    }
-    const attempts = this.db
-      .query<{ total: number }, [string]>("SELECT count(*) AS total FROM extension_attempts WHERE id=?")
-      .get(id);
-    const available = remaining(
-      limits,
-      this.list(id).map((link) => link.escrow),
-      attempts?.total ?? 0,
-    );
+    const { admission, limits, available } = this.availableFor(id);
     if (available.proposals < 1) {
       const exhausted = new Error("Attachment proposal budget exhausted");
       if (dynamic) {

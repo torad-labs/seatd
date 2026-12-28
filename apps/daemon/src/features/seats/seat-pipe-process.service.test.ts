@@ -123,5 +123,10 @@ describe("a pipe seat's process", () => {
       expect(world.disposals, phase).toHaveLength(1);
       expect(world.exit(), phase).toBeUndefined();
     }
+    const directStop = running();
+    expect(await directStop.pipe.process.stopTree?.(() => [])).toBe("stopped");
+    await settled();
+    expect(directStop.clock.now()).toBe(0);
+    expect(directStop.exit()).toEqual({ code: undefined, signal: undefined });
   });
 });

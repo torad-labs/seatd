@@ -6,10 +6,11 @@ import type { Observation } from "../run/evidence.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
+import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
-import { createDeferredRetirements } from "./deferred-retirement.ts";
+import { awaitDeferredCallerRow, createDeferredRetirements } from "./deferred-retirement.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
@@ -26,9 +27,9 @@ import {
 import { driveSingle } from "./run-single.ts";
 import {
   activeDeadline,
+  createCoordinatorRestorer,
   isReadablePendingRun,
   registerAbortCleanup,
-  restorePendingRuns,
   scheduleDeadline,
   startRenewal,
 } from "./run-timers.ts";
@@ -47,9 +48,6 @@ interface Context extends SettlementContext {
   host: Host;
 }
 
-function isInternalSubrun(id: string): boolean {
-  return id.startsWith("child:") || id.startsWith("batch:");
-}
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
 }
@@ -59,14 +57,7 @@ async function awaitFinalCallerOutcome(
   id: string,
   options: { readonly signal: AbortSignal; readonly isBackground: boolean },
 ): Promise<unknown> {
-  let latest = currentRow(ctx, id);
-  if (!isInternalSubrun(id) && latest.isRetiring === true) {
-    await ctx.waitDeferredRetirement(id, options.signal);
-    latest = currentRow(ctx, id);
-    if (latest.fault !== undefined && !options.isBackground) {
-      throw new Error(latest.fault);
-    }
-  }
+  const latest = await awaitDeferredCallerRow(ctx, ctx.waitDeferredRetirement, { id, ...options });
   return outcome(ctx, latest);
 }
 
@@ -283,11 +274,16 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   scheduleDeferred = (id: string): void => deferred.schedule(id);
   waitDeferred = (id: string, signal: AbortSignal): Promise<void> => deferred.wait(id, signal);
   registerAbortCleanup(ctx);
-  const restoring = new Map<string, Promise<unknown>>();
-  restorePendingRuns(ctx, pending, restoring);
-  deferred.restore();
+  const { restore, restoring } = createCoordinatorRestorer(ctx, pending, {
+    ...(host.shouldDeferRestore !== undefined && { shouldDefer: host.shouldDeferRestore }),
+    onRestore: () => deferred.restore(),
+  });
   return {
     bindAttachments: binding.resolve,
+    bindSubprograms(subprograms: SubprogramRuntime): void {
+      ctx.subprograms = subprograms;
+    },
+    restore,
     observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
     submit: (command: Command) =>
       restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),

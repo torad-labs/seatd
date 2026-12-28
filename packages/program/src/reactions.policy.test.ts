@@ -127,6 +127,20 @@ test("cleanup duties also need action coverage; ordinary requests cannot claim c
     const goal = { action, timeoutMs: 1000, endpoint: { ...endpoint, actions: [action] } };
     expect(() => compileReactions("control", checkRules(action), { objective: goal })).toThrow("reserved");
   }
+  const wrongPayload = program({
+    name: "bad-literal",
+    initial: {},
+    rules: [
+      on({ id: "start", when: "program.started" }, ({ request }) =>
+        request("submit", {}, { payload: { path: { op: "lit", value: 42 } } }),
+      ),
+      on({ id: "skip", when: "inspected" }, ({ stop }) => stop("failure")),
+      on({ id: "done", when: "printed" }, ({ stop }) => stop("success")),
+    ],
+  });
+  expect(() => compileProgram(wrongPayload, { ...objective, action: "submit" })).toThrow(
+    "invalid request payload path",
+  );
 });
 
 test("reserve the full contract for every slot, not just concurrent slots", () => {

@@ -1,5 +1,5 @@
 import type { Capability, ClusterSpec, EndpointCapability } from "@seatd/program/capabilities";
-import type { CapabilityLive, IsolateLive, Lifetime, Live } from "./lifetime.types.ts";
+import type { CapabilityLive, IsolateLive, Lifetime, Live, SubprogramLive } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
@@ -32,6 +32,20 @@ function isolateLiveOf(row: Lifetime, cap: EndpointCapability, profile: string):
     launchKey,
     profile,
     epoch: row.activeEpoch ?? 1,
+    binding: {
+      launch: launchKey,
+      realm: { run: row.run, id: cap.id, revision: 1 },
+      child: cap.id,
+      generation: 1,
+    },
+  };
+}
+
+function subprogramLiveOf(row: Lifetime, cap: EndpointCapability): SubprogramLive {
+  const launchKey = capLaunchKey(row.key, cap.id);
+  return {
+    kind: "subprogram",
+    launchKey,
     binding: {
       launch: launchKey,
       realm: { run: row.run, id: cap.id, revision: 1 },
@@ -217,5 +231,6 @@ export {
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,
+  subprogramLiveOf,
   teardownOrder,
 };

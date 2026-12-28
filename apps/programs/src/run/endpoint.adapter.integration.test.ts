@@ -55,6 +55,7 @@ interface Work {
   isRetired: boolean;
   shouldDrop?: boolean;
   shouldExpire?: boolean;
+  retireAfterMs?: number;
 }
 
 function taskResult(work: Work, seat: string, id: string, episode: string): JsonObject {
@@ -92,8 +93,18 @@ function assigned(root: string, spec: Spec, work: Work): Disposable {
     assignment: { id, attempt: 1 },
   };
   const result = (): JsonObject => taskResult(work, seat, id, episode);
+  let retiredAt = 0;
   return standIn(root, Object.values(MANAGED_CAPABILITY), {
-    inspect: () => ({ ok: true, result: { ...launch, status: "exited" } }),
+    inspect: () => {
+      let status = "exited";
+      if (retiredAt > 0 && work.retireAfterMs !== undefined) {
+        status = "retiring";
+        if (Date.now() - retiredAt >= work.retireAfterMs) {
+          status = "settled";
+        }
+      }
+      return { ok: true, result: { ...launch, status } };
+    },
     // Fleet uses action instead of the managed op discriminator.
     undefined: ({ action, id: key, attempt }: JsonObject) => {
       if (action === "show" && key === id && attempt === 1) {
@@ -120,7 +131,12 @@ function assigned(root: string, spec: Spec, work: Work): Disposable {
     },
     retire: () => {
       work.isRetired = true;
-      return { ok: true, result: { ...launch, status: "settled" } };
+      retiredAt = Date.now();
+      let status = "settled";
+      if (work.retireAfterMs !== undefined) {
+        status = "retiring";
+      }
+      return { ok: true, result: { ...launch, status } };
     },
   });
 }
@@ -242,4 +258,34 @@ test(
     }
   },
   STALLED_MS,
+);
+
+const ASYNC_SETTLE_DELAY_MS = 180;
+const ASYNC_CLEANUP_BUDGET_MS = 1500;
+const MAX_OBSERVED_RETIRE_MS = 800;
+
+test(
+  "cleanup observes inventory-only launch settlement promptly without directory writes",
+  async () => {
+    using directory = replayDirectory();
+    const spec = specification(directory.path);
+    const work = {
+      state: "verified",
+      attempt: 1,
+      isArchived: false,
+      isRetired: false,
+      retireAfterMs: ASYNC_SETTLE_DELAY_MS,
+    };
+    using _daemon = assigned(directory.path, spec, work);
+    const { signal } = new AbortController();
+    const startedAt = Date.now();
+    await retireEndpoint(
+      directory.path,
+      { ...spec, endpoint: { ...spec.endpoint, cleanupMs: ASYNC_CLEANUP_BUDGET_MS } },
+      signal,
+    );
+    expect(work.isRetired).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(MAX_OBSERVED_RETIRE_MS);
+  },
+  LIMIT_MS,
 );

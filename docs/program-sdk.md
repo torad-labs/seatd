@@ -100,9 +100,10 @@ A program-only consumer can import `connectPrograms` from `@seatd/client/program
 | Persistent peer | `io: "jsonl"` | One line with `id`, `name`, `arguments` and `subject`; reply with the same `id`, an allowed `outcome` and its `fields`. |
 | Terminal or agent | `io: "pty"` or `io: "agent"` | Terminal or turn evidence, not just a successful launch. |
 | Shared catalog | `cap.service` and a scoped client | A ticket and the revision actually served. |
+| Nested loops & child runs | `cap.subprogram` (`run`, `spawnLoop`, `cancelLoop`) | Grant-verified (`extension.ports` matching `cap.id`, shared parent escrow) child run/batch supervision, crash-safe `scope.keyed` wake events, and automatic subtree/service teardown on `cancelLoop` or parent settlement. |
 | Human decision | `mode: "attended"` and a human policy | A selection for the open menu and checkpoint. |
 
-See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts) and [the attended program](../examples/programs/attended.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
+See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts), [the attended program](../examples/programs/attended.ts), and [the living self-evolving organism](../examples/programs/living-organism.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
 
 The stdio driver captures a bounded UTF-8 prefix and reports the complete stream’s `outputBytes` and `outputDigest`. It parses JSON only from complete output. A tool’s own JSON field named `truncated` keeps its value; otherwise that field describes the capture.
 

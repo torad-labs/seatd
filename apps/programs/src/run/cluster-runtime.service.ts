@@ -1,4 +1,4 @@
-import type { Capability, EndpointCapability } from "@seatd/program/capabilities";
+import { type Capability, type EndpointCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
 import { ensureDirectory } from "../adapters/host-files/confined-path.adapter.ts";
 import {
   capLaunchKey,
@@ -8,6 +8,7 @@ import {
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,
+  subprogramLiveOf,
 } from "./cluster-order.policy.ts";
 import {
   acquireLeaseIfExclusive,
@@ -23,6 +24,7 @@ import { assertEnvironmentAvailable } from "./lease-reset.adapter.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker, Claim } from "./reactions.service.ts";
+import { subprogramChecker } from "./subprogram-endpoint.service.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
 import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
@@ -44,6 +46,9 @@ async function openEndpointCap(
   cap: EndpointCapability,
   deadline: number,
 ): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
+  if (cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER) {
+    return { live: subprogramLiveOf(row, cap) };
+  }
   const existing = row.capLives?.[cap.id];
   const workspace = resolveCapWorkspace(cap, row.run);
   if (workspace.isIsolated) {
@@ -107,18 +112,15 @@ async function openOneCapability(
   }
   if (cap.kind === "daemon-stream") {
     const saved = ctx.rows.readStreamCursor(row.run, cap.id);
+    const realm = { run: row.run, id: cap.id, revision: 1 };
+    const binding = { launch: capLaunchKey(row.key, cap.id), realm, child: cap.id, generation: 1 };
     return {
       live: {
         kind: "daemon-stream",
         source: cap.source,
         cursor: saved?.cursor ?? 0,
         ...(saved?.watch !== undefined && { watch: saved.watch }),
-        binding: {
-          launch: capLaunchKey(row.key, cap.id),
-          realm: { run: row.run, id: cap.id, revision: 1 },
-          child: cap.id,
-          generation: 1,
-        },
+        binding,
       },
     };
   }
@@ -176,6 +178,9 @@ async function checkerForCapability(
       { run: row.run, capId: cap.id, key: row.key, endpoint, deadline },
       { live: capLive, signal: ctx.signal },
     );
+  }
+  if (cap.kind !== "service" && cap.kind !== "daemon-stream" && capLive.kind === "subprogram") {
+    return subprogramChecker(ctx, row, { live: capLive });
   }
   if (cap.kind !== "service" && cap.kind !== "daemon-stream" && capLive.kind === "isolate") {
     const ws = resolveCapWorkspace(cap, row.run);

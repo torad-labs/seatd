@@ -2,9 +2,9 @@ import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { EndpointDeadlineError } from "../run/late-cleanup.policy.ts";
 import { DaemonRefusal } from "../run/managed.adapter.ts";
-import { retireRun, type SettlementContext } from "./run-settlement.ts";
+import { currentRow, retireRun, type SettlementContext } from "./run-settlement.ts";
 
-const RETIRE_STEP_MIN_MS = 1000;
+const RETIRE_STEP_MIN_MS = 12_000;
 const RETIRE_RETRY_BACKOFF_MS = 50;
 
 function isRetryableRetirementError(error: unknown): boolean {
@@ -246,5 +246,26 @@ function createDeferredRetirements(ctx: SettlementContext): DeferredRetirements 
   return { schedule, wait, restore };
 }
 
+function isInternalSubrun(id: string): boolean {
+  return id.startsWith("child:") || id.startsWith("batch:");
+}
+
+async function awaitDeferredCallerRow(
+  ctx: SettlementContext,
+  waitDeferred: (id: string, signal: AbortSignal) => Promise<void>,
+  options: { readonly id: string; readonly signal: AbortSignal; readonly isBackground: boolean },
+): Promise<Lifetime> {
+  const { id, isBackground, signal } = options;
+  let latest = currentRow(ctx, id);
+  if (!isInternalSubrun(id) && latest.isRetiring === true) {
+    await waitDeferred(id, signal);
+    latest = currentRow(ctx, id);
+    if (latest.fault !== undefined && !isBackground) {
+      throw new Error(latest.fault);
+    }
+  }
+  return latest;
+}
+
 export type { DeferredRetirements };
-export { createDeferredRetirements, isDeferredSlotRetirement, retireDeferredOnce };
+export { awaitDeferredCallerRow, createDeferredRetirements, isDeferredSlotRetirement, retireDeferredOnce };

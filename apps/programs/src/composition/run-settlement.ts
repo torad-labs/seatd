@@ -4,7 +4,6 @@ import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import {
   cleanupBudgetFor,
   drainClusterFinalizers,
-  fenceSupersededEpoch,
   retireClusterCapabilities,
 } from "../run/cluster-lifecycle.service.ts";
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
@@ -15,8 +14,8 @@ import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
 import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
+import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
-import type { Command } from "./program-router.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
 import { scheduleDeadline } from "./run-timers.ts";
 
@@ -32,6 +31,7 @@ interface SettlementContext {
     failed?(error: unknown): void;
   };
   readonly timers: Map<string, ReturnType<typeof setTimeout>>;
+  subprograms?: SubprogramRuntime;
   onDeferredRetirement?(run: string): void;
 }
 
@@ -40,7 +40,14 @@ function isMultiCap(row: Lifetime): boolean {
 }
 
 function clusterContext(ctx: SettlementContext, signal: AbortSignal): ClusterRuntimeContext {
-  return { root: ctx.root, rows: ctx.rows, broker: ctx.rows.broker, servicePool: ctx.servicePool, signal };
+  return {
+    root: ctx.root,
+    rows: ctx.rows,
+    broker: ctx.rows.broker,
+    servicePool: ctx.servicePool,
+    signal,
+    ...(ctx.subprograms !== undefined && { subprograms: ctx.subprograms }),
+  };
 }
 
 function isCleanDisposition(ctx: SettlementContext, row: Lifetime): boolean {
@@ -118,6 +125,10 @@ async function retireRun(
     isClean: isClean && finalizerError === undefined,
     ...(minCleanupMs !== undefined && { minCleanupMs }),
   });
+  await ctx.subprograms?.closeChildrenOf(row.run, {
+    signal,
+    closingRuns: new Set([row.run]),
+  });
   return finalizerError;
 }
 
@@ -193,41 +204,6 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   }
 }
 
-function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command): Lifetime {
-  const { id, action } = command;
-  if (action === "awakeable" && command.awakeable !== undefined) {
-    const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
-    const { revision } = ctx.journal.read(id);
-    ctx.journal.commit(id, revision, {
-      input: { kind: "awake", token, payload: command.awakeable.payload },
-      at: Date.now(),
-    });
-    ctx.host.changed(id);
-    return row;
-  }
-  if (action === "keyed" && command.keyed !== undefined) {
-    const { scope, key, event, eventId, payload } = command.keyed;
-    const input = {
-      kind: "keyed" as const,
-      scope,
-      key,
-      event,
-      ...(eventId !== undefined && { eventId }),
-      payload,
-    };
-    ctx.journal.commit(id, ctx.journal.read(id).revision, { input, at: Date.now() });
-    const fenced = fenceSupersededEpoch(ctx.rows.broker, row, ctx.journal.read(id).cut);
-    let updated = row;
-    if (fenced.epoch !== (row.activeEpoch ?? 1)) {
-      updated = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
-      ctx.rows.save(updated);
-    }
-    ctx.host.changed(id);
-    return updated;
-  }
-  return row;
-}
-
 const STREAM_POLL_INTERVAL_MS = 10;
 async function waitClusterFrontier(
   ctx: SettlementContext,
@@ -288,7 +264,6 @@ function persistSettlement(
 
 export type { SettlementContext };
 export {
-  applyRunInput,
   clusterContext,
   currentRow,
   isMultiCap,

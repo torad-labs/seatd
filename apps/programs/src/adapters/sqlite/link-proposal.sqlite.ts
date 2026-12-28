@@ -1,5 +1,6 @@
 import {
   type Batch,
+  compileOpenTopologySource,
   compileProgram,
   type ProgramPlan,
   type Source,
@@ -51,6 +52,21 @@ function parseJsonCandidate(raw: JsonValue): JsonValue {
   return raw;
 }
 
+function compileCandidatePlan(
+  candidate: Record<string, JsonValue>,
+  port: NonNullable<ProgramPlan["objective"]["extension"]>["ports"][number],
+): ProgramPlan {
+  if (candidate.version !== undefined) {
+    // The immutable bytes are independently rechecked by verifyLink before registration.
+    return JSON.parse(JSON.stringify(candidate));
+  }
+  if (port.isOpenTopology === true) {
+    return compileOpenTopologySource(candidate, port);
+  }
+  const source: Source = JSON.parse(JSON.stringify(candidate));
+  return compileProgram(source, port.child);
+}
+
 /** Construction here consumes data only. Never import a module or run a proposed handler. */
 function compileBatchProposal(broker: Broker, request: Request, parent: ProgramPlan): CompiledProposal {
   const port = parent.objective.extension?.ports.find(
@@ -69,28 +85,18 @@ function compileBatchProposal(broker: Broker, request: Request, parent: ProgramP
   if (typeof args.artifactId === "string") {
     const committed = brokerRecord(broker, request, args.artifactId);
     candidate = committed.proposal;
-    if (rawBatch === undefined && committed.batch !== undefined) {
-      rawBatch = committed.batch;
-    }
+    rawBatch ??= committed.batch;
   } else {
     candidate = parseJsonCandidate(candidate);
   }
   if (!isJsonObjectValue(candidate)) {
     throw new Error("Expected a data-only child program");
   }
-  let plan: ProgramPlan;
-  if (candidate.version === undefined) {
-    const source: Source = JSON.parse(JSON.stringify(candidate));
-    plan = compileProgram(source, port.child);
-  } else {
-    // The immutable bytes are independently rechecked by verifyLink before registration.
-    plan = JSON.parse(JSON.stringify(candidate));
-  }
+  const plan = compileCandidatePlan(candidate, port);
   if (rawBatch === undefined) {
     return { plan };
   }
-  const parsedBatch = parseJsonCandidate(rawBatch);
-  const verified = verifyBatch(plan, parsedBatch);
+  const verified = verifyBatch(plan, parseJsonCandidate(rawBatch));
   return {
     plan,
     batch: {
