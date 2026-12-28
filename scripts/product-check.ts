@@ -49,8 +49,21 @@ async function checkForm(form: ProductForm, missingFiles: readonly string[]): Pr
   console.log(`product check [${form.label}]: running against ${form.launcher}`);
   const folder = Bun.env.RUNNER_TEMP ?? Bun.env.TMPDIR ?? "/tmp";
   const report = `${folder}/seatd-product-check-${form.label}-${crypto.randomUUID()}.xml`;
+  // Rosetta translates each child. Running all sixteen transport scenarios
+  // together starved even the process monitor on the Intel archive runner.
+  const concurrency: string[] = [];
+  if (process.platform === "darwin") {
+    concurrency.push("--max-concurrency=3");
+  }
   const run = Bun.spawn(
-    [process.execPath, "test", "--reporter=junit", `--reporter-outfile=${report}`, ...PRODUCT_FILES],
+    [
+      process.execPath,
+      "test",
+      ...concurrency,
+      "--reporter=junit",
+      `--reporter-outfile=${report}`,
+      ...PRODUCT_FILES,
+    ],
     {
       env: { ...Bun.env, [PIPE_UNDER_TEST]: form.launcher },
       stdin: "ignore",
