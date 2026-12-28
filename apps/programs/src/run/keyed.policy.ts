@@ -179,6 +179,7 @@ function handleKeyed(
   before: Cut,
   options: {
     readonly input: Extract<Input, { kind: "keyed" }>;
+    readonly isStale: boolean;
     readonly seq: number;
     readonly at: number;
     readonly reduce: ReduceFn;
@@ -200,7 +201,7 @@ function handleKeyed(
   }
   validateContractPayload(admission, event, payload);
   const current = before.keyedScopes?.[scopeId] ?? { epoch: 0, supersededKeys: [] };
-  if (current.supersededKeys.includes(key)) {
+  if (options.isStale) {
     return {
       ...before,
       archivedReplies: [

@@ -218,6 +218,7 @@ interface Cut {
 }
 
 interface Entry {
+  readonly compact?: true;
   readonly seq: number;
   readonly at: number;
   readonly input: Input;

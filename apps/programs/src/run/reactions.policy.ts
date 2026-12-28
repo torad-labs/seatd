@@ -14,6 +14,7 @@ import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
+import { rememberKey, workingSet } from "./reaction-window.policy.ts";
 import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 import { acknowledge } from "./reply-handle.policy.ts";
 
@@ -122,7 +123,7 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
     owner: admission.principal,
   };
 }
-type StepOptions = Omit<Entry, "cut">;
+type StepOptions = Omit<Entry, "cut"> & { isStale?: boolean };
 function dispatch(admission: Admission, before: Cut, seq: number): Cut {
   const { request } = before;
   if (
@@ -142,7 +143,13 @@ function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): C
     return advanceFinalizer(admission, before, input);
   }
   if (input.kind === "keyed") {
-    return handleKeyed(admission, before, { input, seq, at, reduce });
+    return handleKeyed(admission, before, {
+      input,
+      seq,
+      at,
+      reduce,
+      isStale: step.isStale ?? before.keyedScopes?.[input.scope]?.supersededKeys.includes(input.key) ?? false,
+    });
   }
   if (input.kind === "awake") {
     return resolveAwakeable(admission, before, { input, seq, at, reduce });
@@ -234,10 +241,18 @@ interface History {
   readonly entries: readonly Entry[];
 }
 
+function checkpoint(before: Cut, next: Cut, entry: Entry): Cut {
+  if (entry.compact) {
+    return workingSet(before, next);
+  }
+  return next;
+}
+
 /** Data only. Never accept a dispatcher, database connection or executable plan. */
 function replay(history: History): Cut {
   const { admission, started, entries } = history;
   let cut = replayStart(history);
+  const seen = new Set<string>();
   for (const [index, entry] of entries.entries()) {
     if (index === history.clusterThrough) {
       cut = resumeBudget(admission, cut, started, entries.slice(0, index));
@@ -253,7 +268,9 @@ function replay(history: History): Cut {
     if (index < (history.legacyThrough ?? 0)) {
       reducer = { ...admission, isLegacyReduction: true };
     }
-    const expected = advance(reducer, cut, entry);
+    const isStale = rememberKey(seen, cut, entry.input);
+    const next = advance(reducer, cut, { ...entry, isStale });
+    const expected = checkpoint(cut, next, entry);
     if (entry.seq !== index + 1 || JSON.stringify(expected) !== JSON.stringify(entry.cut)) {
       throw new Error(`Diverged after ${index}: ${cut.event} → ${expected.rule}, cause ${cut.cause}`);
     }

@@ -41,9 +41,7 @@ function expand(journal: Journal, payload: JsonObject): JsonObject {
   ) {
     throw new Error("Invalid operation reference");
   }
-  const entry = journal
-    .history(id)
-    .entries.find((row) => row.input.kind === "dispatch" && row.cut.request?.operation === operation);
+  const entry = journal.queries.dispatch(id, operation);
   const request = entry?.cut.request;
   if (!request || Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex") !== requestDigest) {
     throw new Error("Conflicting operation reference");

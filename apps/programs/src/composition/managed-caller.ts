@@ -66,11 +66,7 @@ function acceptCaller(ctx: CallerContext, row: Lifetime, receipt: Receipt): void
     throw new Error("Only the bound endpoint can supply application evidence");
   }
   const { revision, cut } = ctx.journal.read(run);
-  const original = ctx.journal
-    .history(run)
-    .entries.find(
-      (entry) => entry.input.kind === "dispatch" && entry.cut.request?.operation === request.operation,
-    );
+  const original = ctx.journal.queries.dispatch(run, request.operation);
   if (!(original && matchesReceipt(original.cut.request, receipt))) {
     throw new Error("Conflicting caller application evidence");
   }

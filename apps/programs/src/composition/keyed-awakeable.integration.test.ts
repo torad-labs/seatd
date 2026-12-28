@@ -2,9 +2,14 @@ import { expect, test } from "bun:test";
 import { scope } from "@seatd/program/capabilities";
 import { type CheckObjective, on, type ProgramPlan, program, reduce, spec } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
+import { storeDirectory } from "../adapters/sqlite/_tap.ts";
+import { consoleRead } from "../adapters/sqlite/console.sqlite.ts";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { replay } from "../run/reactions.policy.ts";
+import type { Input } from "../run/reactions.types.ts";
+import { causalInspection } from "./causal-inspection.ts";
 
 const TIMEOUT_MS = 10_000;
 const AWAKE_DEADLINE_MS = 500;
@@ -22,7 +27,10 @@ const baseBinding = {
   generation: 1,
 } as const;
 
-function buildKeyedPreview(): { readonly plan: ProgramPlan; readonly objective: CheckObjective } {
+function buildKeyedPreview(isService = false): {
+  readonly plan: ProgramPlan;
+  readonly objective: CheckObjective;
+} {
   const source = program({
     name: "preview-keyed",
     scopes: [
@@ -40,10 +48,12 @@ function buildKeyedPreview(): { readonly plan: ProgramPlan; readonly objective: 
         awakeable("build.ready", {
           deadlineMs: AWAKE_DEADLINE_MS,
           onExpire: stop("failure"),
-          onExit: [
-            onExit("release.lock", { reads: { head: "head" } }),
-            onExit("stop.server", { reads: { head: "head" } }),
-          ],
+          ...(!isService && {
+            onExit: [
+              onExit("release.lock", { reads: { head: "head" } }),
+              onExit("stop.server", { reads: { head: "head" } }),
+            ],
+          }),
         }),
       ),
       on({ id: "on-ready", when: "build.ready" }, ({ stop }) => stop("success")),
@@ -51,6 +61,7 @@ function buildKeyedPreview(): { readonly plan: ProgramPlan; readonly objective: 
     ],
   });
   const objective: CheckObjective = {
+    ...(isService && { mode: "service" as const }),
     action: "watch",
     timeoutMs: TIMEOUT_MS,
     contract: spec({
@@ -65,15 +76,8 @@ function buildKeyedPreview(): { readonly plan: ProgramPlan; readonly objective: 
   return { plan: compileProgram(source, objective), objective };
 }
 
-function setupSupersededHead(
-  journal: ReturnType<typeof reactions>,
-  run: string,
-): {
-  readonly head13Token: string;
-  readonly firstFinId: string;
-  readonly lastFinId: string;
-} {
-  const { plan, objective } = buildKeyedPreview();
+function admitPreview(journal: ReturnType<typeof reactions>, run: string, isService: boolean): void {
+  const { plan, objective } = buildKeyedPreview(isService);
   journal.admit(
     {
       run,
@@ -87,6 +91,17 @@ function setupSupersededHead(
     },
     0,
   );
+}
+
+function setupSupersededHead(
+  journal: ReturnType<typeof reactions>,
+  run: string,
+): {
+  readonly head13Token: string;
+  readonly firstFinId: string;
+  readonly lastFinId: string;
+} {
+  admitPreview(journal, run, false);
   const head13 = journal.commit(run, 0, {
     input: {
       kind: "keyed",
@@ -222,4 +237,63 @@ test("awakeable expiry past deadlineMs routes to onExpire", () => {
   expect(expired?.phase).toBe("closed");
   expect(expired?.disposition).toBe("failure");
   expect(journal.awakeables(run)[0]?.status).toBe("expired");
+});
+
+const turns = 256;
+const half: number = turns / 2;
+const firstVisible: number = turns - half + 1;
+
+function replacement(index: number): Input {
+  const key = String(index);
+  return { kind: "keyed", scope: "heads", key, event: "head.changed", payload: { head: key } } as const;
+}
+
+test("a long service keeps compact entries and fences old keys, stale duplicates and callbacks across restart", () => {
+  using dir = storeDirectory();
+  const path = `${dir.path}/service.sqlite`;
+  const { run } = baseBinding.realm;
+  let first = "";
+  {
+    using store = new WorkflowStore(path);
+    const journal = reactions(store);
+    admitPreview(journal, run, true);
+    for (let i = 0; i < turns; i += 1) {
+      const cut = journal.commit(run, i, { input: replacement(i), at: i + 1 });
+      if (i === 0) {
+        first = Object.keys(cut?.awakeables ?? {})[0] ?? "";
+      }
+    }
+    const size = store.db.query<{ bytes: number }, [string, number, number]>(
+      "SELECT sum(length(entry)) AS bytes FROM reaction_entries WHERE run=? AND seq>? AND seq<=?",
+    );
+    const earlier = size.get(run, 0, half);
+    const later = size.get(run, half, turns);
+    if (!(earlier && later)) {
+      throw new Error("Missing journal");
+    }
+    expect(later.bytes).toBeLessThan(earlier.bytes * 2);
+  }
+  using store = new WorkflowStore(path);
+  expect(new Endpoints(store).read(run)).toBeUndefined();
+  const journal = reactions(store);
+  expect(causalInspection(store, run)).toMatchObject({
+    revision: turns,
+    edgesFromRevision: firstVisible,
+    missingEvidence: ["build.ready"],
+  });
+  expect(consoleRead(store.db, new URLSearchParams({ id: run }))).toMatchObject({
+    keyed: [{ epoch: turns, superseded: turns - 1 }],
+  });
+  expect(journal.awakeables(run)).toHaveLength(turns);
+  expect(() => journal.resolveAwakeable(first, { head: "0" }, { at: turns })).toThrow("settled");
+  for (const index of [0, 1, 0]) {
+    journal.commit(run, journal.read(run).revision, { at: turns, input: replacement(index) });
+  }
+  const { cut, revision } = journal.read(run);
+  expect(revision).toBe(turns + 2);
+  expect(cut.keyedScopes?.heads?.activeKey).toBe(String(turns - 1));
+  const token = Object.values(cut.awakeables ?? {}).find((wake) => wake.status === "pending")?.token ?? "";
+  const settled = journal.resolveAwakeable(token, { head: "ready" }, { at: turns + 1 });
+  expect(settled?.phase).toBe("closed");
+  expect(settled).toEqual(replay(journal.history(run)));
 });
