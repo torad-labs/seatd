@@ -1,8 +1,9 @@
 import { INBOX_ACTION_REFUSAL, type InboxActionAnswer } from "@seatd/protocol/inbox";
+import { serially, writeWhileCurrent } from "./pipe-queue-advance.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
 import { dropped, endUnconfirmed, refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
-import { serially, unwritten, writeWhileCurrent } from "./pipe-queue-write.service.ts";
+import { unwritten } from "./pipe-queue-write.service.ts";
 import type { PipeTaskStop, PipeWrite } from "./pipe-session.port.ts";
 import { unheldReason } from "./turn-queue-admission.service.ts";
 import { emit } from "./turn-queue-answers.service.ts";
@@ -170,10 +171,21 @@ async function writeCancel(
     }
     return refusal(message.cancelIntent, message.id, { reason: tooLate(message) });
   }
-  if (written.kind !== "written" && written.kind !== "unconfirmed") {
+  if (
+    written.kind !== "written" &&
+    written.kind !== "unconfirmed" &&
+    (written.kind !== "noLine" ||
+      message.cancelIntent !== "now" ||
+      message.target?.cancelScope !== undefined ||
+      message.dequeue === "seen")
+  ) {
     return cancelNotWritten(state, message, written);
   }
-  const judgeAt = state.clock.now() + written.settleMs;
+  let settleMs = 0;
+  if (written.kind === "written" || written.kind === "unconfirmed") {
+    ({ settleMs } = written);
+  }
+  const judgeAt = state.clock.now() + settleMs;
   return await new Promise((answer: (answered: InboxActionAnswer) => void) => {
     message.cancel = { judgeAt, answer };
     // Preserve that the cancel may have reached the program; recovery never resends a cancelling row.

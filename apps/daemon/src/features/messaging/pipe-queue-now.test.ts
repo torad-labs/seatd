@@ -95,9 +95,10 @@ test("a Stop at the desk read while a cancel the launcher never took was out end
   expect(world.session.ran()).toEqual([]);
 });
 
-test("with no dequeue shown, now waits the settle time and then judges as before", async () => {
-  const { world } = await queuedWorld();
-  world.session.setShowsDequeue(false);
+test("when a program says nothing on cancel or nothing at all, now never writes a second copy and never refuses", async () => {
+  const { world, caller } = await queuedWorld();
+  world.session.setIgnoresCancel(true);
+  world.session.runTool("toolu-build");
   const asker = world.listener();
 
   await world.send({ kind: "now", id: "m1" }, asker);
@@ -109,7 +110,45 @@ test("with no dequeue shown, now waits the settle time and then judges as before
   world.clock.advance(CANCEL_LOOK_MS);
   await world.settle();
   expect(asker.heard).toEqual([{ now: "m1", receipt: "done" }]);
+  expect(world.session.written()).toEqual([
+    { kind: "message", text: "Ship it after the docs", uuid: "uuid-1", isNow: false },
+    { kind: "cancel", uuid: "uuid-1" },
+    { kind: "detach", toolUse: "toolu-build" },
+    { kind: "interrupt" },
+  ]);
+  expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "held", "entered", "settled"]);
   expect(world.session.ran()).toEqual(["Ship it after the docs"]);
+  world.session.endTurn();
+  await world.tick();
+  expect(world.session.ran()).toEqual(["Ship it after the docs"]);
+
+  const cases = [
+    {
+      hasControlLines: true,
+      expectedWritten: [
+        { kind: "message", text: "Ship it after the docs", uuid: "uuid-1", isNow: false },
+        { kind: "cancel", uuid: "uuid-1" },
+        { kind: "interrupt" },
+      ],
+    },
+    {
+      hasControlLines: false,
+      expectedWritten: [{ kind: "message", text: "Ship it after the docs", uuid: "uuid-1", isNow: false }],
+    },
+  ] as const;
+  for (const { hasControlLines, expectedWritten } of cases) {
+    const silentWorld = pipeQueueWorld();
+    silentWorld.session.setSilent(true);
+    await silentWorld.send(message("m1", "Ship it after the docs"), silentWorld.listener());
+    await silentWorld.tick();
+    silentWorld.session.setHasLines(hasControlLines);
+    const silentAsker = silentWorld.listener();
+    await silentWorld.send({ kind: "now", id: "m1" }, silentAsker);
+    silentWorld.clock.advance(MEMORY_SETTLE_MS);
+    await silentWorld.settle();
+    expect(silentAsker.heard).toEqual([{ now: "m1", receipt: "done" }]);
+    expect(silentWorld.session.written()).toEqual(expectedWritten);
+  }
 });
 
 test("a message the transcript already shows taken is refused already-entered, and no cancel is written", async () => {

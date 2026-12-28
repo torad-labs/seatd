@@ -9,9 +9,8 @@ import type {
   PipeWatch,
   PipeWrite,
 } from "./pipe-session.port.ts";
-import { answerOf, launcherRefusalOf, wrote } from "./pipe-session-launcher.memory.ts";
+import { answerOf, launcherRefusalOf, setupOf, wrote } from "./pipe-session-launcher.memory.ts";
 import type {
-  LauncherMode,
   PipeSessionMemoryControls,
   Queued,
   SessionState,
@@ -66,7 +65,7 @@ function send(state: SessionState, message: PipeMessageLine): PipeWrite {
     return refusal;
   }
   state.lines.push({ kind: "message", ...message });
-  if (state.mode !== "unconfirmedLost") {
+  if (state.mode !== "unconfirmedLost" && !state.isSilent) {
     arrive(state, message);
   }
   return answerOf(state);
@@ -78,6 +77,9 @@ function cancel(state: SessionState, uuid: string): PipeWrite {
     return refusal;
   }
   state.lines.push({ kind: "cancel", uuid });
+  if (state.isCancelIgnored || state.isSilent) {
+    return answerOf(state);
+  }
   const index = state.queue.findIndex((queued) => queued.uuid === uuid);
   if (index >= 0) {
     state.queue.splice(index, 1);
@@ -150,7 +152,9 @@ function interrupt(state: SessionState): PipeWrite {
     return refusal;
   }
   state.lines.push({ kind: "interrupt" });
-  endTurn(state);
+  if (!state.isSilent) {
+    endTurn(state);
+  }
   return answerOf(state);
 }
 
@@ -183,54 +187,6 @@ function portOf(state: SessionState): PipeSession {
   };
 }
 
-/** How the program's profile and launcher are set up, for a test. */
-function setupOf(
-  state: SessionState,
-): Pick<
-  PipeSessionMemory,
-  | "setLauncher"
-  | "setHasLines"
-  | "setTarget"
-  | "setTargetPending"
-  | "setLauncherAsked"
-  | "setShowsDequeue"
-  | "setShowsQueuedWords"
-  | "setShowsCancelRemoval"
-  | "holdNextCancelAnswer"
-> {
-  return {
-    setLauncher: (mode: LauncherMode): void => {
-      state.mode = mode;
-    },
-    setHasLines: (hasLines: boolean): void => {
-      state.hasLines = hasLines;
-    },
-    setTarget: (target: PipeTarget | undefined): void => {
-      state.target = target;
-    },
-    setTargetPending: (isPending: boolean): void => {
-      state.isTargetPending = isPending;
-    },
-    setLauncherAsked: (hasAsked: boolean): void => {
-      state.hasLauncherAsked = hasAsked;
-    },
-    setShowsDequeue: (isShown: boolean): void => {
-      state.isDequeueShown = isShown;
-    },
-    setShowsQueuedWords: (isShown: boolean): void => {
-      state.isQueuedWordsShown = isShown;
-    },
-    setShowsCancelRemoval: (isShown: boolean): void => {
-      state.isCancelRemovalShown = isShown;
-    },
-    holdNextCancelAnswer: (): (() => void) => {
-      const gate = Promise.withResolvers<void>();
-      state.cancelAnswerHeld = gate.promise;
-      return gate.resolve;
-    },
-  };
-}
-
 function createPipeSessionMemory(): PipeSessionMemory {
   const state: SessionState = {
     isWorking: false,
@@ -241,6 +197,8 @@ function createPipeSessionMemory(): PipeSessionMemory {
     isDequeueShown: true,
     isQueuedWordsShown: false,
     isCancelRemovalShown: false,
+    isCancelIgnored: false,
+    isSilent: false,
     cancelAnswerHeld: undefined,
     target: undefined,
     isTargetPending: false,

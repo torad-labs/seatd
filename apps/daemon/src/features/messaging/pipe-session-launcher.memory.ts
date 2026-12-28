@@ -1,5 +1,6 @@
+import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { PipeWrite } from "./pipe-session.port.ts";
-import type { SessionState } from "./pipe-session-memory.types.ts";
+import type { LauncherMode, PipeSessionMemoryControls, SessionState } from "./pipe-session-memory.types.ts";
 
 /* What the memory Claude Code session's launcher answers a line seatd hands it (`pipe-session.memory.ts`). */
 
@@ -45,4 +46,60 @@ function launcherRefusalOf(
   return { reason: NOT_ASKING, failureKind: "launcher-not-asking" };
 }
 
-export { answerOf, launcherRefusalOf, MEMORY_SETTLE_MS, wrote };
+/** How the program's profile and launcher are set up, for a test. */
+function setupOf(
+  state: SessionState,
+): Pick<
+  PipeSessionMemoryControls,
+  | "setLauncher"
+  | "setHasLines"
+  | "setTarget"
+  | "setTargetPending"
+  | "setLauncherAsked"
+  | "setShowsDequeue"
+  | "setShowsQueuedWords"
+  | "setShowsCancelRemoval"
+  | "setIgnoresCancel"
+  | "setSilent"
+  | "holdNextCancelAnswer"
+> {
+  return {
+    setLauncher: (mode: LauncherMode): void => {
+      state.mode = mode;
+    },
+    setHasLines: (hasLines: boolean): void => {
+      state.hasLines = hasLines;
+    },
+    setTarget: (target: PipeTarget | undefined): void => {
+      state.target = target;
+    },
+    setTargetPending: (isPending: boolean): void => {
+      state.isTargetPending = isPending;
+    },
+    setLauncherAsked: (hasAsked: boolean): void => {
+      state.hasLauncherAsked = hasAsked;
+    },
+    setShowsDequeue: (isShown: boolean): void => {
+      state.isDequeueShown = isShown;
+    },
+    setShowsQueuedWords: (isShown: boolean): void => {
+      state.isQueuedWordsShown = isShown;
+    },
+    setShowsCancelRemoval: (isShown: boolean): void => {
+      state.isCancelRemovalShown = isShown;
+    },
+    setIgnoresCancel: (isIgnored: boolean): void => {
+      state.isCancelIgnored = isIgnored;
+    },
+    setSilent: (isSilent: boolean): void => {
+      state.isSilent = isSilent;
+    },
+    holdNextCancelAnswer: (): (() => void) => {
+      const gate = Promise.withResolvers<void>();
+      state.cancelAnswerHeld = gate.promise;
+      return gate.resolve;
+    },
+  };
+}
+
+export { answerOf, launcherRefusalOf, MEMORY_SETTLE_MS, setupOf, wrote };
