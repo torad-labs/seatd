@@ -14,6 +14,21 @@ const TO_XENON: ModelOp = { kind: "set_model", isOffered: false, pick: 0 };
 
 const RESENT_REGRESSIONS: readonly Regression[] = [
   {
+    name: "every copy of a model change queued during startup releases steering after its answer",
+    ops: [
+      SLOW_OPEN,
+      { kind: "user" },
+      { kind: "initialize" },
+      TO_XENON,
+      { kind: "initialize" },
+      { kind: "control_again", pick: 1 },
+      { kind: "finish", end: "end_turn" },
+      { kind: "control_again", pick: 1 },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
     name: "a model change sent while agy opened, queued behind the turn that then ran, holds no message out of that turn",
     ops: [
       SLOW_OPEN,

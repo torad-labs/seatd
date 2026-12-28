@@ -84,10 +84,8 @@ test("a let-go message given again before the one Send now moved is reported, th
     result("user-2"),
   ];
   expect(subjectsOf(trace.toSpliced(next, 0, ...ahead))).toEqual(["a waiting message went ahead of it"]);
-});
-
-test("a returned steer needs an ordinary message waiting before the mode change", async () => {
-  const { trace } = await runModel([
+  // A returned steer needs an ordinary message waiting before the mode change.
+  const { trace: returned } = await runModel([
     USER,
     { kind: "read", isCut: false },
     USER,
@@ -97,8 +95,8 @@ test("a returned steer needs an ordinary message waiting before the mode change"
     SEND_NOW,
     CANCELLED,
   ]);
-  expect(sendNowViolations(trace)).toEqual([]);
-  const altered: Trace = trace.map((event) => {
+  expect(sendNowViolations(returned)).toEqual([]);
+  const altered: Trace = returned.map((event) => {
     if (event.kind !== "control" || event.atPress === undefined) {
       return event;
     }

@@ -236,19 +236,21 @@ function queuedMatchOf(state: AcpSessionState, asked: QueuedControlAction): numb
 
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
-  let action = queuedControlOf(state, asked.requestId, asked.request);
-  let match = queuedMatchOf(state, action);
-  const prior = state.queuedActions[match];
-  if (
-    prior?.kind === "control" &&
-    prior.serving === undefined &&
-    isHeldWhileServed(prior) &&
-    serveReadyControl(state, prior)
-  ) {
-    // The earlier change is now being served and may already have left the queue.
-    action = queuedControlOf(state, asked.requestId, asked.request);
-    match = queuedMatchOf(state, action);
+  const first = queuedControlOf(state, asked.requestId, asked.request);
+  // Several copies may have queued before agy opened. Serving only the last
+  // leaves an older copy holding messages even after Desktop got its answer.
+  for (const prior of [...state.queuedActions]) {
+    if (
+      prior.kind === "control" &&
+      prior.repeatKey === first.repeatKey &&
+      prior.serving === undefined &&
+      isHeldWhileServed(prior)
+    ) {
+      serveReadyControl(state, prior);
+    }
   }
+  const action = queuedControlOf(state, asked.requestId, asked.request);
+  const match = queuedMatchOf(state, action);
   if (!canServeNow(state, name) || isHeldWhileServed(action)) {
     let at = state.queuedActions.length;
     if (match >= 0) {
