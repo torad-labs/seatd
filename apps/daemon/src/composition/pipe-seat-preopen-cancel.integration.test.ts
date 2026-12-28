@@ -26,6 +26,7 @@ import {
 const TARGET = { childId: "opening-bridge", cancelScope: "opening-inbox" };
 const MESSAGE_ID = "preopen-message";
 const WORDS = "Run the report";
+const PAST_SETTLE_MS = 2500;
 const INIT = "desktop-init";
 const TOOL_USE_ID = "tool_use_id";
 
@@ -135,6 +136,9 @@ async function withdrawBeforeOpen(rig: Rig, intent: "cancel" | "now"): Promise<W
   bridge.stdin.push(controlLine(barrier, { subtype: "get_binary_version" }));
   await waitUntil(() => findControlReply(bridge.harness.emitted, barrier) !== undefined);
   const replyBeforeAppend = findControlReply(bridge.harness.emitted, requestId);
+  // A written cancellation is not a withdrawal, even after the native settle deadline.
+  rig.again.next.clock.advance(PAST_SETTLE_MS - TICK_MS);
+  await inbox.tick();
   bridge.allowAppend.resolve();
   await waitUntil(() => findControlReply(bridge.harness.emitted, requestId) !== undefined);
   const response = recordField(
@@ -181,7 +185,7 @@ test("a sender can cancel a prompt that is waiting for its own native open", asy
   );
 });
 
-test("Send now withdraws a prompt queued behind initialize and submits only the priority resend", async () => {
+test("Send now waits for late withdrawal behind initialize and submits only the priority resend", async () => {
   await withPendingWithdrawal(
     "now",
     async ({

@@ -65,7 +65,7 @@ async function cancelling(
   return { actor, next, messageLine: offered.line, cancelLine: line };
 }
 
-test("withdrawal ignores peer dequeues and refuses only after correlated intake", async () => {
+test("only correlated intake completes Send now and makes cancellation too late", async () => {
   for (const intent of ["cancel", "now"] as const) {
     await withRig(async (rig) => {
       const inbox = pipeInboxOf(rig);
@@ -83,9 +83,11 @@ test("withdrawal ignores peer dequeues and refuses only after correlated intake"
       sessionWrites(rig, taken ?? {});
       await inbox.tick();
 
-      expect(actor.heard, intent).toEqual([
-        { [intent]: MESSAGE_ID, receipt: "refused", reason: "already-entered" },
-      ]);
+      const expected = {
+        now: { now: MESSAGE_ID, receipt: "done" },
+        cancel: { cancel: MESSAGE_ID, receipt: "refused", reason: "already-entered" },
+      } as const;
+      expect(actor.heard, intent).toEqual([expected[intent]]);
       expect(caller.receiptsOf(MESSAGE_ID), intent).toEqual([
         "accepted",
         "entering",
@@ -97,7 +99,7 @@ test("withdrawal ignores peer dequeues and refuses only after correlated intake"
   }
 });
 
-test("a tool outlasts the deadline without a UUID verdict: Send now stays uncertain and never resends", async () => {
+test("late intake completes Send now without sending a second prompt", async () => {
   await withRig(async (rig) => {
     const inbox = pipeInboxOf(rig);
     const caller = listenerOf();
@@ -105,21 +107,18 @@ test("a tool outlasts the deadline without a UUID verdict: Send now stays uncert
     // Identical text under a different UUID is not evidence either.
     sessionWrites(rig, { type: "user", uuid: "desktop-message", message: { content: records.words } });
     await ticks(inbox, PAST_THE_CEILING_TICKS);
-    expect(actor.heard).toEqual([
-      expect.objectContaining({ now: MESSAGE_ID, receipt: "refused", reason: "write-unconfirmed" }),
-    ]);
-    expect(caller.heard.at(-1)).toMatchObject({
-      id: MESSAGE_ID,
-      receipt: "uncertain",
-      reason: "write-unconfirmed",
-    });
-
-    // If agy later shows it took the original, the timed-out Send now still does not write a second prompt.
+    expect(actor.heard).toEqual([]);
+    expect(caller.receiptsOf(MESSAGE_ID)).toEqual(["accepted", "entering", "held"]);
+    const repeated = listenerOf();
+    inbox.queue.receive({ kind: "now", id: MESSAGE_ID }, repeated);
+    await inbox.settle();
     const [, taken] = records.steeredDuringTool;
     sessionWrites(rig, taken ?? {});
     await ticks(inbox, PAST_THE_CEILING_TICKS);
     expect(await next).toEqual({ ok: true, value: undefined });
-    expect(caller.receiptsOf(MESSAGE_ID)).toEqual(["accepted", "entering", "held", "uncertain"]);
+    expect(actor.heard).toEqual([{ now: MESSAGE_ID, receipt: "done" }]);
+    expect(repeated.heard).toEqual(actor.heard);
+    expect(caller.receiptsOf(MESSAGE_ID)).toEqual(["accepted", "entering", "held", "entered", "settled"]);
   });
 });
 

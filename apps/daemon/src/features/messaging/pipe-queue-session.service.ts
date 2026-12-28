@@ -71,11 +71,11 @@ function dropped(state: PipeState, message: PipeMessage): void {
 /** Native cancel infers withdrawal; a scoped bridge must confirm it before Send now can send a new UUID. */
 function judgeCancel(state: PipeState, message: PipeMessage): void {
   const { cancel } = message;
-  if (cancel === undefined || (message.dequeue !== "seen" && state.clock.now() < cancel.judgeAt)) {
+  if (cancel === undefined) {
     return;
   }
-  if (message.target?.cancelScope !== undefined && message.dequeue !== "seen") {
-    endUnconfirmed(state, message, "the original bridge did not confirm whether it took the message back");
+  const canInfer = message.target?.cancelScope === undefined && state.clock.now() >= cancel.judgeAt;
+  if (message.dequeue !== "seen" && !canInfer) {
     return;
   }
   message.cancel = undefined;

@@ -106,6 +106,10 @@ function answerAs(
   answer: InboxActionAnswer,
 ): InboxActionAnswer {
   if (answer.receipt === "refused") {
+    // The original won the race. Send now has reached its goal; Cancel has not.
+    if (intent === "now" && message.target?.cancelScope !== undefined && answer.reason === ALREADY_ENTERED) {
+      return { now: message.id, receipt: "done" };
+    }
     return refusal(intent, message.id, { reason: answer.reason, detail: answer.detail });
   }
   if (intent === "now" && "cancel" in answer) {
