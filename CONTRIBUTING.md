@@ -481,10 +481,16 @@ One group of integration tests is a product check: what Stop on a background
 task does in a Claude Desktop session on `agy`.
 
 ```sh
-bun test acp-stop-product
+bun test acp-stop-product acp-desktop-gemini-transport
 ```
 
-It runs the `acp-stop-product*.integration.test.ts` files in
+The delivery scenarios cover the original and translated routes. They check
+that each message reaches agy once, including long and multiline input, and
+that replies arrive intact while a background job runs. A message sent
+during a reply gets its own answer in order. The launcher must keep the
+same owner while the job runs. The check runs
+`acp-desktop-gemini-transport.integration.test.ts` and the
+`acp-stop-product*.integration.test.ts` files in
 `apps/pipe/src/acp/`. They start the packaged `seatd-pipe` the way Desktop
 starts a session, with a stand-in `agy` first on `PATH` and real shell jobs,
 and no daemon. What each Stop did is read from the process table and what
@@ -522,7 +528,7 @@ serially on a host: each already runs concurrent Stop scenarios, and two
 such sets under Rosetta can exceed a real Stop deadline. It prints one line
 per form in argument order after all finish, even when one fails. It
 exits 1 unless, for every form, the launcher named is there, each of the
-check's files is, and exactly its 27 scenarios ran, all passing and none
+check's files is, and exactly its 43 scenarios ran, all passing and none
 skipped. Name the full archive's `seatd-pipe` as it was unpacked: a copy or
 a renamed `seatd` is the other form. The script checks only the forms it
 is named and refuses to run with none; it does not itself require both, so
@@ -847,7 +853,7 @@ by their version alone. So a version names exactly one build:
   it fails between the two, rerun its failed job: a version already in the
   bucket is not uploaded again.
 - The release workflow (`.github/workflows/release.yml`) runs the Desktop
-  Stop product check (see [Tests](#tests)) on every platform it builds,
+  Stop and Gemini delivery product check (see [Tests](#tests)) on every platform it builds,
   with the pinned Bun, against both forms `seatd-pipe` ships in, each as
   unpacked from that platform's archives: the slim archive's file, and the
   full archive's symlink to the multi-call `seatd`, which the workflow
@@ -855,7 +861,7 @@ by their version alone. So a version names exactly one build:
   checked, by either name an install can give it. It runs both through
   `scripts/product-check.ts`, which reports each form under its label and
   fails the release unless, for each, that launcher is there, each of the
-  check's files is, and exactly its 27 scenarios ran, all passing and none
+  check's files is, and exactly its 43 scenarios ran, all passing and none
   skipped. A scenario added or removed changes that number in
   `scripts/product-check-verdict.ts` with it. The Intel Mac archive's
   programs run under Rosetta 2 there, as in its other checks. The release

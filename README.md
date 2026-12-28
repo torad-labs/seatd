@@ -82,7 +82,7 @@ Import from `@seatd/program` (and Layer-2 helpers from `@seatd/gym` and `@seatd/
 
 ## Status and platforms
 
-Seatd is pre-1.0 (version 0.4.0). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
+Seatd is pre-1.0 (version 0.4.1). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
 
 | Release target | Requirements |
 | --- | --- |

@@ -16,6 +16,7 @@ const REPOSITORY = Bun.fileURLToPath(new URL("..", import.meta.url));
 const VERSION = "1.2.3";
 const OTHER_VERSION = "1.2.2";
 const COMMIT = "0000000000000000000000000000000000000000";
+const SHORT_SHA_LENGTH = 7;
 const REFUSED = 1;
 const MANIFESTS = VERSION_PLACES.map(({ path }) => path).filter((path) => path.endsWith("/package.json"));
 const CARGO = "packages/screen-engine/native/Cargo.toml";
@@ -86,13 +87,21 @@ tar -C stage -czf "$out/$slim.tar.gz" seatd-pipe LICENSE THIRD_PARTY_NOTICES.md
 `;
 
 /** Runs the archives' check on a build whose full archive lacks the link `omitted`. */
-async function archiveCheck(omitted = ""): Promise<{ readonly exit: number; readonly stderr: string }> {
+async function archiveCheck(
+  omitted = "",
+  build = VERSION,
+): Promise<{ readonly exit: number; readonly stderr: string }> {
   const bun = `.toolchain/bun-${VERSION}/bin/bun`;
   const files = {
     ".tool-versions": `bun ${VERSION}\n`,
     "scripts/bun-pin.sh": await Bun.file(`${REPOSITORY}scripts/bun-pin.sh`).text(),
     "scripts/build-pinned.sh": BUILD,
-    program: PROGRAM,
+    program: `#!/bin/sh
+if [ "$1" = --version ]; then
+  echo "${build}"
+  echo "${build} (${COMMIT.slice(0, SHORT_SHA_LENGTH)}, Bun 1.2.3)"
+fi
+`,
     [bun]: PROGRAM,
   };
   const script = await stepScript("build", "Build and verify release archives");
@@ -163,4 +172,10 @@ test("the full archive is released only when every applet is a link to seatd", a
       stderr: `release: ${applet} must be a relative symlink to seatd\n`,
     });
   }
+});
+
+test("a stale launcher inside a correctly named archive fails publication", async () => {
+  const result = await archiveCheck("", OTHER_VERSION);
+  expect(result.exit).toBe(REFUSED);
+  expect(result.stderr).toContain("unexpected build");
 });

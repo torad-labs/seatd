@@ -21,6 +21,8 @@ interface PressQueue {
   readonly queue: readonly (string | { readonly control: string })[];
   readonly taken: string | undefined;
   /** The messages a Stop reached, and those being withdrawn. */
+  /** Already promoted messages cannot anchor a returned steer. */
+  readonly promoted?: readonly string[];
   readonly stopped: readonly string[];
   readonly withdrawn: readonly string[];
 }

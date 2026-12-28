@@ -2,7 +2,7 @@
   "name": "@seatd/programs",
   "private": true,
   "type": "module",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "bin": {
     "seatd-workflows": "./src/main.ts"
   },

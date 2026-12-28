@@ -7,15 +7,17 @@ import {
   withdrawnOf,
 } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
+import { lastPromptsOf, noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isOverAtPress,
+  noteReturned,
   type OpenTurn,
   onApplied,
   onTooLate,
   onWithdrawalAnswered,
   precedesChange,
   report,
+  returnedBeforeSettings,
   type SendNowWalk,
   turnOf,
 } from "./_acp-session-send-now-state.ts";
@@ -53,19 +55,6 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * before it: `agy` has not read it, and a Stop for the message sent now makes it the next turn
  * (`settleSteersAtTurnEnd`). A message whose hooks were heard from is left out, since they may hold it behind a change.
  */
-
-/** The last prompt that carried each Desktop message, over the whole run. */
-function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
-  const last = new Map<string, number>();
-  for (const event of trace) {
-    if (event.kind === "prompt" && event.message !== undefined) {
-      for (const message of [event.message, ...(event.joined ?? [])]) {
-        last.set(message, event.prompt);
-      }
-    }
-  }
-  return last;
-}
 
 function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resultOf>>): void {
   const { pressed, open } = walk;
@@ -130,9 +119,6 @@ function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
   }
 }
 
-/**
- * Notes that `event` gives `message`, and those joined to it, and in which turn. Whether it opens that turn.
- */
 function noteGiven(
   walk: SendNowWalk,
   event: Extract<TraceEvent, { readonly kind: "prompt" }>,
@@ -167,11 +153,19 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   if (pressed !== undefined && walk.open === pressed.owedStop) {
     pressed.isStopUnseen = false;
   }
-  // A message given before and let go of unread waits again too: it went ahead if it opens a turn first.
   if (pressed === undefined || !(isOpening || pressed.waiting.has(message))) {
     return;
   }
-  if (precedesChange(pressed, walk.open, message)) {
+  checkNext(walk, pressed, message, isOpening);
+}
+
+function checkNext(
+  walk: SendNowWalk,
+  pressed: NonNullable<SendNowWalk["pressed"]>,
+  message: string,
+  isOpening: boolean,
+): void {
+  if (precedesChange(pressed, walk.open, message) || returnedBeforeSettings(walk, message)) {
     // Keep these messages under their original settings. Still check the owed interrupt and all later messages.
     pressed.waiting.delete(message);
     return;
@@ -261,7 +255,10 @@ function onHooks(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
 function onAgyEvent(walk: SendNowWalk, event: TraceEvent): void {
   if (event.kind === "cancel" && walk.open !== undefined) {
     walk.open.isStopped = true;
+  } else if (event.kind === "read") {
+    walk.read.add(event.prompt);
   } else if (event.kind === "prompt_end") {
+    noteReturned(walk, event);
     if (event.isUngiven === true) {
       walk.ungiven.add(event.prompt);
     }
@@ -304,6 +301,7 @@ function sendNowViolations(trace: Trace): readonly Violation[] {
     barriers: new Map(),
     lastPromptOf: lastPromptsOf(trace),
     sent: [],
+    read: new Set(),
     given: new Set(),
     carried: new Map(),
     promptMessages: new Map(),
