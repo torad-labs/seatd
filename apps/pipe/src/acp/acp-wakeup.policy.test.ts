@@ -163,7 +163,26 @@ test("a read agy cut short is marked so, since part of a message is not the mess
   expect(chatQuestionReadOf(genericStep)).toBeUndefined();
 });
 
-test("failure is determined by the actual sender and result, never task banners quoted inside prose", () => {
+/** What the parser makes of a command's step as `agy` records it: its status, its exit code and its text. */
+function commandStatusOf(step: {
+  readonly status: string;
+  readonly code?: number;
+  readonly text: string;
+}): unknown {
+  const line = JSON.stringify(
+    wireObject([
+      ["type", "GENERIC"],
+      ["source", "MODEL"],
+      ["status", step.status],
+      ["exit_code", step.code],
+      ["content", step.text],
+    ]),
+  );
+  const [parsed] = parseWakeupStepsFromChunk(line);
+  return parsed?.kind === "tool_result" && parsed.status;
+}
+
+test("failure is determined by the actual sender and result and by the exit code agy records, never task banners quoted inside prose or words a command printed", () => {
   const failedLine = JSON.stringify({
     type: "SYSTEM_MESSAGE",
     content:
@@ -196,6 +215,12 @@ test("failure is determined by the actual sender and result, never task banners 
     { kind: "wakeup_message", sender: "sub-3", status: "completed" },
     { kind: "wakeup_message", sender: "subagent-reviewer-1", taskId: undefined, status: "completed" },
   ]);
+
+  // A command's step is failed by the exit code `agy` records beside it, never by what the command printed.
+  const said = "Command exited with code 2.";
+  expect(commandStatusOf({ status: "DONE", code: 2, text: said })).toBe("ERROR");
+  expect(commandStatusOf({ status: "DONE", code: 0, text: `Command output:\n${said}` })).toBe("DONE");
+  expect(commandStatusOf({ status: "DONE", text: said })).toBe("DONE");
 });
 
 test("a usage_update carrying only a used total attributes it to input, not cache or output", () => {

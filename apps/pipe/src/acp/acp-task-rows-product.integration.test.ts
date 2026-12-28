@@ -150,7 +150,7 @@ test("a command that fails while its turn waits for it has its row end before th
     await launch(session, failing);
     await letGo(session, failing);
     await gone(session, failing);
-    await reportFailed(session, failing, "Command exited with code 1.");
+    await reportFailed(session, failing, 1);
     await answer(session, "It failed.");
     expect(await closeSession(session)).toBe(0);
 
@@ -245,7 +245,7 @@ test("a call made again under the id of a command left running is asked of itsel
 
     await letGo(session, waited);
     await gone(session, waited);
-    await reportFailed(session, waited, "Command exited with code 1.");
+    await reportFailed(session, waited, 1);
     await answer(session, "It failed.");
     // The call has its result, so its id is the left command's alone again.
     expect(await backgroundedOf(session, "call-a")).toEqual({ backgrounded: true });

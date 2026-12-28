@@ -37,6 +37,8 @@ import {
  */
 
 const TEST_TIMEOUT_MS = 180_000;
+/** The exit code of a command a terminate signal ended. */
+const TERMINATED = 143;
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
@@ -201,7 +203,7 @@ test("an interrupt ends the turn and the command it waits for, and tells no end 
     await turnEnd(session, before);
 
     await gone(session, running);
-    await reportFailed(session, running, "Command exited with code 143.");
+    await reportFailed(session, running, TERMINATED);
     await turn(session, "Is it still running?");
     expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
@@ -220,7 +222,7 @@ test("an interrupt beside a command left in the background ends the command the 
     await turnEnd(session, before);
 
     await gone(session, running);
-    await reportFailed(session, running, "Command exited with code 143.");
+    await reportFailed(session, running, TERMINATED);
     await beatsAgain(session, left.job);
     await turn(session, "Is the other still running?");
     await beatsAgain(session, left.job);

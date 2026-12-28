@@ -54,7 +54,12 @@ async function runModelCue(world: World, cue: JsonObject): Promise<JsonObject | 
     return await makeCall(world, { ...call, ...(step !== undefined && { step }) });
   }
   if (kind === "result" && step !== undefined) {
-    endCall(world, { step, status: textOf(cue, "status") ?? "DONE", text });
+    endCall(world, {
+      step,
+      status: textOf(cue, "status") ?? "DONE",
+      text,
+      exitCode: numberOf(cue, "exitCode"),
+    });
     return {};
   }
   if (kind === "word") {

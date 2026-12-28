@@ -55,12 +55,16 @@ type FakeAgyCue =
       readonly isUnmarked?: boolean;
       readonly shell?: string;
     }
-  /** What the call at `step` came to. `RUNNING` leaves it in the background. */
+  /**
+   * What the call at `step` came to. `RUNNING` leaves it in the background. A command that ended is `DONE` with its
+   * `exitCode`, whatever the code, as `agy` records it; `ERROR` is a step `agy` itself could not run.
+   */
   | {
       readonly cue: "result";
       readonly step: number;
       readonly status: "DONE" | "RUNNING" | "ERROR";
       readonly text: string;
+      readonly exitCode?: number;
     }
   /** A message to the conversation from a task or a subagent. How a command left running ended, `agy` says itself. */
   | { readonly cue: "word"; readonly sender: string; readonly text: string }

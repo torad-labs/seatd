@@ -64,19 +64,31 @@ function toolCallsFromPlannerRecord(record: JsonRecord): readonly WakeupToolCall
   return calls;
 }
 
+/**
+ * What a step's record says the step came to. `agy` marks a command's step `DONE` whatever the command's exit code
+ * was, and records the code beside it (`exit_code`): one that is not 0 failed, as Claude Code's Bash call does. The
+ * code is read from its own field, never from the step's text, which is the command's to write.
+ */
+function stepStatusOf(record: JsonRecord): "DONE" | "RUNNING" | "ERROR" | "CANCELLED" {
+  const raw = stringField(record, "status")?.toUpperCase() ?? "DONE";
+  if (raw === "RUNNING") {
+    return "RUNNING";
+  }
+  if (raw === "CANCELLED" || raw === "CANCELED") {
+    return "CANCELLED";
+  }
+  const exitCode = numberField(record, "exit_code") ?? 0;
+  if (raw === "ERROR" || raw === "FAILED" || exitCode !== 0) {
+    return "ERROR";
+  }
+  return "DONE";
+}
+
 function parseGenericResult(record: JsonRecord): WakeupTranscriptStep | undefined {
   if (stringField(record, "source") !== "MODEL") {
     return undefined;
   }
-  const rawStatus = stringField(record, "status")?.toUpperCase() ?? "DONE";
-  let status: "DONE" | "RUNNING" | "ERROR" | "CANCELLED" = "DONE";
-  if (rawStatus === "RUNNING") {
-    status = "RUNNING";
-  } else if (rawStatus === "ERROR" || rawStatus === "FAILED") {
-    status = "ERROR";
-  } else if (rawStatus === "CANCELLED" || rawStatus === "CANCELED") {
-    status = "CANCELLED";
-  }
+  const status = stepStatusOf(record);
   const content = stringField(record, "content") ?? "";
   const isTruncated = arrayField(record, "truncated_fields").includes("content");
   let task: ReturnType<typeof backgroundTaskFromText>;
@@ -272,5 +284,6 @@ export {
   fullCheckpointSummaryOf,
   isChatQuestionStep,
   parseWakeupStepsFromChunk,
+  stepStatusOf,
   toolResultUpdateOf,
 };

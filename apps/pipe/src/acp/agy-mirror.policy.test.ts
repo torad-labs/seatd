@@ -115,7 +115,40 @@ test("translates USER_INPUT, PLANNER_RESPONSE (thinking + text + tool_calls), an
   expect(lastTimestampOfTranscript(out.lines.join("\n"))).toBe(Date.parse("2026-11-22T20:00:04Z"));
 });
 
-test("resets pendingToolIds on new USER_INPUT and preserves error details on ERROR steps", () => {
+/** Whether the mirrored result of a command is an error, its step recorded as done with `exitCode` and `content`. */
+function isMirroredCommandError(exitCode: number, content: string): boolean {
+  let seq = 0;
+  const command = [
+    stepLine([
+      ["source", "MODEL"],
+      ["type", "PLANNER_RESPONSE"],
+      ["created_at", "2026-12-28T20:00:00Z"],
+      ["tool_calls", [{ name: "run_command", args: wireObject([["CommandLine", '"ls /none"']]) }]],
+    ]),
+    stepLine([
+      ["source", "MODEL"],
+      ["type", "GENERIC"],
+      ["status", "DONE"],
+      ["exit_code", exitCode],
+      ["created_at", "2026-12-28T20:00:01Z"],
+      ["content", content],
+    ]),
+  ].join("\n");
+  const mirrored = mirrorAgyChunkToClaudeLines(command, {
+    owner: OWNER,
+    initialParentUuid: null,
+    minStepTimestampMs: undefined,
+    initialPendingToolIds: [],
+    mcpServerNames: [],
+    uuid: () => {
+      seq += 1;
+      return `c-${seq}`;
+    },
+  });
+  return JSON.stringify(parseLine(mirrored.lines.at(-1))).includes('"is_error":true');
+}
+
+test("resets pendingToolIds on new USER_INPUT, preserves error details on ERROR steps, and marks a command an error by its recorded exit code", () => {
   let seq = 0;
   const chunk = [
     stepLine([
@@ -163,6 +196,10 @@ test("resets pendingToolIds on new USER_INPUT and preserves error details on ERR
   expect(JSON.stringify(resultRecord)).not.toContain("stale-unpaired-id");
   expect(JSON.stringify(resultRecord)).toContain('"is_error":true');
   expect(JSON.stringify(resultRecord)).toContain("exit status 1");
+
+  // A command's result is an error by the exit code `agy` recorded for its step, never by what the command printed.
+  expect(isMirroredCommandError(2, "Command exited with code 2.")).toBe(true);
+  expect(isMirroredCommandError(0, "Command output:\nCommand exited with code 2.")).toBe(false);
 });
 
 /** A user turn, the `CHECKPOINT` `agy` writes when it compacts, and the next user turn. */
