@@ -1,4 +1,4 @@
-const nodeWidth = 148;
+const nodeWidth = 204;
 const nodeHeight = 64;
 const midHeight = 32;
 const margin = 12;
@@ -276,14 +276,17 @@ function excluded(model) {
   }
   return untaken;
 }
-function alternatives(model, { phase, events, revision, more, disposition }) {
-  const complete = revision && !more && events.length === revision;
-  if (phase !== "closed" || !complete || events.some(({ seq }, i) => seq !== revision - i)) {
+function alternatives(model, { phase, events, revision, more, disposition, hasJournal }) {
+  // A page boundary or gap can hide the very step we are trying to label.
+  const complete = hasJournal && !more && events.length === revision;
+  if (!complete || events.some(({ seq }, i) => seq !== revision - i)) {
     return;
   }
   const untaken = excluded(model);
   for (const node of model.nodes.values()) {
-    if (
+    if (node.state === "unknown" && phase !== "closed") {
+      node.state = "not reached yet";
+    } else if (
       node.state === "unknown" &&
       (untaken.has(node.key) ||
         untaken.has(`event:${node.detail.when}`) ||
@@ -294,4 +297,4 @@ function alternatives(model, { phase, events, revision, more, disposition }) {
   }
 }
 
-export { alternatives, layout };
+export { alternatives, layout, nodeWidth };

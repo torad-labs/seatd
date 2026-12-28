@@ -90,13 +90,19 @@ tar -C stage -czf "$out/$slim.tar.gz" seatd-pipe LICENSE THIRD_PARTY_NOTICES.md
 async function archiveCheck(
   omitted = "",
   build = VERSION,
+  supportsBuild = true,
 ): Promise<{ readonly exit: number; readonly stderr: string }> {
   const bun = `.toolchain/bun-${VERSION}/bin/bun`;
   const files = {
     ".tool-versions": `bun ${VERSION}\n`,
     "scripts/bun-pin.sh": await Bun.file(`${REPOSITORY}scripts/bun-pin.sh`).text(),
     "scripts/build-pinned.sh": BUILD,
+    "examples/workflows/dispatch.sh": await Bun.file(`${REPOSITORY}examples/workflows/dispatch.sh`).text(),
     program: `#!/bin/sh
+if [ "$1" = build ] && [ "${supportsBuild}" = false ]; then
+  echo "unknown command build" >&2
+  exit 1
+fi
 if [ "$1" = --version ]; then
   echo "${build}"
   echo "${build} (${COMMIT.slice(0, SHORT_SHA_LENGTH)}, Bun 1.2.3)"
@@ -172,6 +178,12 @@ test("the full archive is released only when every applet is a link to seatd", a
       stderr: `release: ${applet} must be a relative symlink to seatd\n`,
     });
   }
+});
+
+test("the release rejects a packaged CLI that cannot build the README example", async () => {
+  const result = await archiveCheck("", VERSION, false);
+  expect(result.exit).toBe(REFUSED);
+  expect(result.stderr).toContain("unknown command build");
 });
 
 test("a stale launcher inside a correctly named archive fails publication", async () => {

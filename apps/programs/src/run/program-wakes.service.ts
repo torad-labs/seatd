@@ -90,7 +90,11 @@ function programWakes(
   function restore(fromAlarm = false): void {
     for (const run of journal.unfinished()) {
       if (!(run.startsWith("batch:") || run.startsWith("child:"))) {
-        changed(run, fromAlarm);
+        try {
+          changed(run, fromAlarm);
+        } catch (error) {
+          failed(new Error(`Cannot resume program ${run}: ${String(error)}`));
+        }
       }
     }
   }

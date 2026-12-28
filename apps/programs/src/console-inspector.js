@@ -30,6 +30,9 @@ function decisionText({ role, policyMode }) {
 }
 
 function purpose(node) {
+  if (node.status === "not reached yet") {
+    return "The run has not reached this step yet.";
+  }
   if (node.status === "not taken") {
     return "The run followed a different branch.";
   }
@@ -227,7 +230,7 @@ function showNode(panel, node, openRun) {
   if (node.lastEvent) {
     panel.append(element("strong", "Last activity shown"));
     showEvent(panel, node.lastEvent);
-  } else if (!node.child && node.status !== "not taken") {
+  } else if (!(node.child || ["not taken", "not reached yet"].includes(node.status))) {
     panel.append(element("small", "No matching entry in the history shown."));
   }
   nextSteps(panel, node);

@@ -160,6 +160,9 @@ jobs:
               exit 1
             fi
           done
+          # Run the README from the checkout with the unpacked CLI and the build's pinned Bun.
+          PATH="$proof/${full}:$PWD/.toolchain/bun-$(sh scripts/bun-pin.sh)/bin:$PATH" \
+            bash examples/workflows/dispatch.sh
           # The launcher that ships must stop exactly one background task of a Desktop Gemini session. It ships in
           # two forms, and an install may name either: the slim archive's seatd-pipe, a file of its own, and the full
           # archive's seatd-pipe, the symlink to the multi-call seatd checked just above, which runs its translator

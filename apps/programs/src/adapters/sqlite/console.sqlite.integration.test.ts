@@ -68,6 +68,35 @@ test("the console follows real requests and branches without exposing plan or re
   });
 });
 
+test("a failure stop names the selected rule, not the previous request owner", () => {
+  using store = new WorkflowStore(":memory:");
+  admitPair(store, {});
+  const cut = {
+    phase: "closed",
+    event: "absent",
+    rule: "lookup",
+    selected: "on.absent",
+    disposition: "failure",
+  };
+  store.db.run("UPDATE reaction_runs SET phase='closed',revision=2,snapshot=? WHERE run=?", [
+    JSON.stringify(cut),
+    run,
+  ]);
+  store.db.run("INSERT INTO reaction_entries VALUES (?,1,?)", [
+    run,
+    JSON.stringify({ at: 1, input: { kind: "reduce" }, cut }),
+  ]);
+  store.db.run("INSERT INTO reaction_entries VALUES (?,2,?)", [
+    run,
+    JSON.stringify({ at: 2, input: { kind: "settleCleanup" }, cut }),
+  ]);
+  const result = consoleRead(store.db, new URLSearchParams({ id: run, before: "2" }));
+  expect(result).toMatchObject({
+    rule: "on.absent",
+    events: [{ event: "absent", rule: "on.absent", disposition: "failure" }],
+  });
+});
+
 test("the event cursor excludes its boundary and keeps current metadata on older pages", () => {
   using store = new WorkflowStore(":memory:");
   admitPair(store, {});

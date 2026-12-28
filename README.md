@@ -63,7 +63,7 @@ A pipeline can transform the text. Seatd also tells you **which operation was cl
 
 A **seat** identifies a running program. Terminal seats have a PTY and a readable screen. Pipe seats keep a stream interface. The separate holder can keep its PTYs alive through daemon restarts; pipe launchers can re-register surviving processes. Neither is a promise of survival through reboot.
 
-A **run** records a decision process. It may outlast a worker, borrow a shared service across turns or wait for several producers. One daemon manages both seats and runs. Fixture simulation and replay from files are offline. [Architecture](docs/architecture.md) · [Developer guide](docs/development.md) · [Deployment](docs/deployment.md)
+A **run** records a decision process. It may outlast a worker, borrow a shared service across turns or wait for several producers. One daemon manages both seats and runs. A program store fault leaves terminal seats available. [Upgrading from 0.4.0?](docs/deployment.md) Stop the separate program writer first. Fixture simulation and replay from files are offline. [Architecture](docs/architecture.md) · [Developer guide](docs/development.md) · [Deployment](docs/deployment.md)
 
 ## Write a program
 

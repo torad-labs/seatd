@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { ProgramPlan } from "@seatd/program/reactions";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Cut } from "../../run/reactions.types.ts";
 
@@ -9,8 +10,19 @@ import { cursor, ended, endpointPhase, exists, list, present } from "./console-l
 
 const detailLimit = 50;
 
+function stopRule(cut: Cut): string | undefined {
+  if (
+    cut.phase === "closed" &&
+    !cut.ruleFailure &&
+    (cut.disposition === "failure" || cut.disposition === "exhausted")
+  ) {
+    return cut.selected;
+  }
+}
+
 function current(cut: Cut): JsonObject {
-  const { event, cause, remaining, deadline, rule, reducer, disposition, cleanup, request } = cut;
+  const { event, cause, remaining, deadline, reducer, disposition, cleanup, request } = cut;
+  const rule = stopRule(cut) ?? cut.rule;
   const keyed = Object.entries(cut.keyedScopes ?? {}).map(([scope, state]) => ({
     scope,
     epoch: state.epoch,
@@ -113,6 +125,21 @@ function batchSummary(slot: BatchItem): JsonObject {
   });
 }
 
+function markStop(page: JsonObject, selected: string | undefined): JsonObject {
+  // Cleanup and late receipts can follow the closing reduction. Only the
+  // closing reduction records the controller that selected this stop.
+  if (selected === undefined || !Array.isArray(page.events)) {
+    return page;
+  }
+  const events = page.events.map((entry) => {
+    if (isJsonObjectValue(entry) && entry.phase === "closed" && entry.kind === "reduce") {
+      return { ...entry, rule: selected };
+    }
+    return entry;
+  });
+  return { ...page, events };
+}
+
 function detail(db: Database, { id, query }: { id: string; query: URLSearchParams }): JsonObject {
   const row = db
     .query<{ plan: string; snapshot: string; phase: string; revision: number; started: number }, [string]>(
@@ -145,6 +172,9 @@ function detail(db: Database, { id, query }: { id: string; query: URLSearchParam
     return { unchanged: true };
   }
   const plan: ProgramPlan = JSON.parse(source);
+  const cut: Cut | undefined = row && JSON.parse(row.snapshot);
+  const page = historyPage(db, { id, before });
+
   return {
     ...(slot && batchSummary(slot)),
     id,
@@ -155,10 +185,10 @@ function detail(db: Database, { id, query }: { id: string; query: URLSearchParam
     started: row?.started ?? endpoint?.started ?? 0,
     stamp,
     ...graph(plan),
-    ...historyPage(db, { id, before }),
+    ...markStop(page, cut && stopRule(cut)),
     ...links,
     ...(row && ended(db, { id, phase: row.phase, revision: row.revision })),
-    ...(row && current(JSON.parse(row.snapshot))),
+    ...(cut && current(cut)),
   };
 }
 

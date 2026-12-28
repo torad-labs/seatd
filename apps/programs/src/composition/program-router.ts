@@ -8,7 +8,13 @@
 import type { Batch, Fields, ProgramPlan, Ticket } from "@seatd/program/reactions";
 import { privateProgramRoot, verifyRoot } from "../adapters/host-files/program-files.adapter.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
-import { fenceDrainedInPlace, fenced, historical, inventory } from "../adapters/sqlite/drain.sqlite.ts";
+import {
+  fenceDrainedInPlace,
+  fenced,
+  historical,
+  inventory,
+  requireDrained,
+} from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -174,6 +180,7 @@ async function preparePrograms(path: string): Promise<void> {
     if (fenced(db)) {
       return;
     }
+    requireDrained(db);
   }
   using store = new WorkflowStore(path);
   fenceDrainedInPlace(store);

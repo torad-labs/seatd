@@ -393,8 +393,8 @@ admission. Treat uncertain cleanup as outstanding work and investigate before re
 
 A managed launch with `scoped: true` requires negotiated admission and is bound to the
 launcher's process lifetime. The launcher waits for durable registration before starting
-work. This mode delegates no socket authority to the program. Known scoped connectors
-cannot become host by presenting another token. Workflow and web control require daemon
+work. By default this mode delegates no socket authority to the program. Known scoped
+connectors cannot become host by presenting another token. Workflow and web control require daemon
 verification of the live connector. Upgrade the daemon before these services. Keep adapter
 executables trusted: same-account process attribution is not an OS sandbox. The ordinary
 terminal and unscoped launch contracts are unchanged.
@@ -406,9 +406,13 @@ authority, the daemon or program host returns a structured `RealmRefusal` naming
 an authorized caller can grant or perform the operation.
 
 **Current scope and limitations of scoped realms:**
-- Only zero-grant `scoped: true` managed endpoints are exposed on launch today. Per-realm
-  delegated `realmPolicy` grants (narrowed verb/target grants issued at launch or via a grant
-  operation) are not yet available; callers are either in the root realm or zero-grant scoped.
+- Only a verified owner can supply `realmPolicy.grants` on a `scoped: true` managed launch.
+  Admission requires live peer identification. Each grant names an exact seat and binding
+  mode, never a wildcard or `host`. Only `partitioned` grants take a partition and must name
+  it explicitly. A managed endpoint has no implicit control of its own launcher.
+- Grants belong to the admitted connector for that launch, not to whoever holds its token.
+  The daemon intersects token and connector authority. A stronger token or a repeated launch
+  cannot widen a grant, and a managed credential cannot carry it to another connector.
 - Parent-walk lineage identifies descendants whose process ancestry still chains back to the
   recorded scoped launcher. A detached or reparented child whose parent is PID 1 is not
   currently distinguished from root by parent-walk lineage alone. When running untrusted code
@@ -417,7 +421,7 @@ an authorized caller can grant or perform the operation.
 
 Transfer of an attachment is limited to starting one verified child. A successor role cannot
 inspect the parent or select new executable bytes. The parent host fixes the child launch and
-action envelope at admission. No delegation extends the authority of a scoped process.
+action envelope at admission. An attachment does not widen the scoped process’s launch grants.
 
 Program observation grants name one run, subscriber revision, reader role and exact fields.
 Treat annotation addresses, operation names and keys as visible metadata. Keep secrets out

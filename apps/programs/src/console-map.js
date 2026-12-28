@@ -1,10 +1,10 @@
 import { graph } from "./console-graph.js";
+import { nodeWidth as width } from "./console-layout.js";
 import { byId } from "./console-view.js";
 
 const percent = 100;
 const inset = 12;
 const heading = 19;
-const width = 148;
 const height = 64;
 const half = 2;
 const readable = 0.57;

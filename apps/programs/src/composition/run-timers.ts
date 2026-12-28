@@ -59,22 +59,47 @@ function scheduleDeadline(
   ctx.timers.set(run, timer);
 }
 
-function startLeaseRenewals(
-  ctx: TimerContext,
-  runId: string,
-  signal: AbortSignal,
-  onFault: () => void,
-): ReturnType<typeof setInterval> {
-  return setInterval(() => {
-    if (signal.aborted) {
+interface RenewalContext extends TimerContext {
+  host: { signal: AbortSignal; failed(error: unknown): void };
+  active: ReadonlyMap<string, { stop: AbortController }>;
+  renewals: Map<string, ReturnType<typeof setInterval>>;
+  wake(id: string): void;
+}
+
+function stopRenewal(ctx: RenewalContext, id: string, error: unknown): void {
+  clearInterval(ctx.renewals.get(id));
+  ctx.renewals.delete(id);
+  ctx.host.failed(new Error(`Cannot renew program ${id}: ${String(error)}`));
+}
+
+function leaseFault(ctx: RenewalContext, id: string, error: unknown): void {
+  if (ctx.host.signal.aborted) {
+    return;
+  }
+  const current = ctx.rows.read(id);
+  if (current !== undefined && !current.settled) {
+    ctx.rows.save({ ...current, fault: String(error) });
+    const active = ctx.active.get(id);
+    if (active) {
+      active.stop.abort();
+    } else {
+      ctx.wake(id);
+    }
+  }
+}
+
+function renew(ctx: RenewalContext, id: string): void {
+  const { signal } = ctx.host;
+  if (signal.aborted) {
+    return;
+  }
+  try {
+    const latest = ctx.rows.read(id);
+    if (!latest || latest.settled || latest.cancelled || latest.fault !== undefined) {
       return;
     }
-    const latest = ctx.rows.read(runId);
-    if (!latest || latest.settled || latest.cancelled) {
-      return;
-    }
-    const cut = latest.live && ctx.journal.read(runId).cut;
-    if (latest.fault !== undefined || cut?.phase === "closed") {
+    const cut = latest.live && ctx.journal.read(id).cut;
+    if (cut?.phase === "closed") {
       return;
     }
     const due = cut?.deadline ?? latest.started + latest.plan.objective.timeoutMs;
@@ -83,38 +108,20 @@ function startLeaseRenewals(
       void verifyAndRenewLease(ctx.root, lease, {
         ttlMs: Math.max(MIN_LEASE_TTL_MS, due - Date.now() + cleanupBudgetFor(latest)),
         limit: { deadline, signal },
-      }).catch((error: unknown) => {
-        if (!signal.aborted) {
-          const current = ctx.rows.read(runId);
-          if (current !== undefined && !current.settled) {
-            ctx.rows.save({ ...current, fault: String(error) });
-            onFault();
-          }
-        }
-      });
+      })
+        .catch((error: unknown) => leaseFault(ctx, id, error))
+        .catch((error: unknown) => stopRenewal(ctx, id, error));
     }
-  }, LEASE_RENEW_INTERVAL_MS);
+  } catch (error) {
+    stopRenewal(ctx, id, error);
+  }
 }
 
-function startRenewal(
-  ctx: TimerContext & {
-    active: ReadonlyMap<string, { stop: AbortController }>;
-    renewals: Map<string, ReturnType<typeof setInterval>>;
-    wake(id: string): void;
-  },
-  id: string,
-): void {
+function startRenewal(ctx: RenewalContext, id: string): void {
   if (!ctx.renewals.has(id)) {
     ctx.renewals.set(
       id,
-      startLeaseRenewals(ctx, id, ctx.host.signal, () => {
-        const active = ctx.active.get(id);
-        if (active) {
-          active.stop.abort();
-        } else {
-          ctx.wake(id);
-        }
-      }),
+      setInterval(() => renew(ctx, id), LEASE_RENEW_INTERVAL_MS),
     );
   }
 }

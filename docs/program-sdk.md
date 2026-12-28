@@ -149,6 +149,8 @@ Here `({}) => send.from({ subject: "topic" })` and `({ request }) => request(sen
 
 A constructor factory may take an immutable configuration object, port or declared tool handle. Every call site must supply a value the compiler can inspect. An SDK action named `push` or `set` is a request, not a write to the handle. Writes through containers or destructured aliases still invalidate a capture.
 
+Use `for (const tool of [first, second])` to build rules that call SDK actions in a loop. The compiler checks every element of the literal array. For a computed iterable, pass declared handles directly to a factory instead. A `var` initializer that reuses a captured parameter name counts as a write, even inside a loop.
+
 If another application already owns a side effect, keep that ownership. The [campaign](../integrations/campaign/) requests checked work on a pinned tree. The [research program](../integrations/research/) waits for independent approval and a final receipt. Neither should infer acceptance from a worker exiting. Return the original request, stable application identity, outcome and matching fields. After a lost reply reconcile by operation identity; replay never dispatches a write.
 
 The daemon admits worklists, handovers and observers on the same socket as individual runs.
