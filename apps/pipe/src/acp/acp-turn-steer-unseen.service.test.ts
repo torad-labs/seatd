@@ -8,7 +8,7 @@ import {
   type SeenAgy,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
-import { shownOf } from "./_acp-steer-read-shown.ts";
+import { echoesAndWarningsOf, shownOf } from "./_acp-steer-read-shown.ts";
 
 /*
  * A read seen decides; with none, a Stop, an exit or a failure gives a message again, to the same `agy` only once
@@ -18,6 +18,8 @@ import { shownOf } from "./_acp-steer-read-shown.ts";
  */
 
 const ASIDE = "An aside";
+const NOT_READ =
+  "agy did not show that it read the message above, so it was not given a third time. It is yours to send again.";
 const LONG_REPEATS = 3;
 const LONG =
   "Please go through every file in the repository and write a summary of what each module does, ".repeat(
@@ -90,6 +92,11 @@ function echoCount(scene: ReadScene, uuid: string): number {
   return shownOf(scene).filter((line) => line === `echo ${uuid}`).length;
 }
 
+/** What the person is shown of message `uuid` and of `agy` not having read a message, in order. */
+function shownUnreadOf(scene: ReadScene, uuid: string): readonly string[] {
+  return echoesAndWarningsOf(scene).filter((line) => line === `echo ${uuid}` || line === NOT_READ);
+}
+
 test("without a read from the relaunched agy, even a late prior step leaves a steer given and shown once through three Stops", async () => {
   for (const transcript of ["silent", "late result from the previous agy"]) {
     const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
@@ -150,7 +157,7 @@ test("a message sent early in a turn that a Stop or an exit ends before agy is g
   }
 });
 
-test("a relaunched agy that read its first prompt and then shows no more is given a steered message again at the first Stop only, however many Stops follow", async () => {
+test("a relaunched agy that read its first prompt and then shows no more is given a steered message again at the first Stop only, and the second shows it once as unread, however many Stops follow", async () => {
   const scene = await startReadScene(THREE_AGYS, { uuid: "u-1", text: "Count tilings" });
   agyAt(scene, 0).finish(1, END_TURN);
   await scene.quiet();
@@ -170,8 +177,9 @@ test("a relaunched agy that read its first prompt and then shows no more is give
 
   expect(perStop).toEqual([2, 2, 2]);
   expect(afterExit).toBe(2);
-  // Never read, it is never shown as taken in: the stopped turn's result answers it.
-  expect(echoCount(scene, "u-2")).toBe(0);
+  // Never read, it is not given a third time, and it does not vanish: the second Stop shows it once as the person's
+  // own, with the line saying `agy` did not show that it read it, and the third Stop and the exit show nothing more.
+  expect(shownUnreadOf(scene, "u-2")).toEqual(["echo u-2", NOT_READ]);
 });
 
 /**
@@ -198,7 +206,8 @@ test("a message a watched agy exited holding, given again to a relaunched agy wh
 
   expect(perStop).toEqual([beforeStops + 1, beforeStops + 1, beforeStops + 1]);
   expect(shownAfterStops.some((line) => line.startsWith("result "))).toBe(true);
-  expect(echoCount(stopped, "u-2")).toBe(0);
+  // Let go of unread at the second Stop too, it is shown once with the line under it, however many Stops follow.
+  expect(shownUnreadOf(stopped, "u-2")).toEqual(["echo u-2", NOT_READ]);
 
   const scene = await startReadScene(THREE_AGYS, { uuid: "u-1", text: "Count tilings" });
   const afterExit = await heldThroughRelaunch(scene);

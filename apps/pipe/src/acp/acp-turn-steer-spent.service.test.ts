@@ -1,27 +1,37 @@
 import { expect, test } from "bun:test";
+import { parsedRecord } from "./_acp-fake.ts";
 import {
   CANCELLED,
+  END_TURN,
   promptsOf,
   type ReadScene,
   type SeenAgy,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
-import { isEchoOf, queueRecordsOf } from "./_acp-steer-read-shown.ts";
+import { echoesAndWarningsOf, queueRecordsOf } from "./_acp-steer-read-shown.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import { handoffPromptOf } from "./acp-handoff.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * What a person sees of two messages they typed while `agy` worked, which `agy` let go of unread, were given back to it
  * in one prompt, and were let go of unread again: neither is given a third time, and each is answered and leaves the
  * queue. The first is the turn it was given back as, and its result answers it; the second is answered after that
- * result, as stopped when the turn was stopped, by the person or by `agy`, and as not run past a failure. Neither is
- * shown: `agy` showed no read of either.
+ * result, as stopped when the turn was stopped, by the person or by `agy`, and as not run past a failure. Past a
+ * failure neither is shown, and the result says why it was not run. At a Stop the result says only that it was
+ * stopped, so neither may vanish: each is shown once as the person's own message, live and in the transcript, with one
+ * line under it saying `agy` did not show that it read it. That line is the person's alone: no prompt of `agy`'s and
+ * no hand-over holds it, and a read `agy` shows later adds no second showing.
  */
 
 const THIRD_PROMPT = 3;
 const FOURTH_PROMPT = 4;
 const FAILED: AgentAnswer = { kind: "refused", message: "Internal error" };
+const NOT_READ =
+  "agy did not show that it read the message above, so it was not given a third time. It is yours to send again.";
+/** What the person is shown of the two messages at a Stop: each once as their own, the line under each. */
+const SHOWN_UNREAD: readonly string[] = ["echo u-2", NOT_READ, "echo u-3", NOT_READ];
 function agyOf(scene: ReadScene): SeenAgy {
   const [seen] = scene.agys;
   if (seen === undefined) {
@@ -58,21 +68,53 @@ async function givenBackScene(
   return scene;
 }
 
-async function settled(scene: ReadScene): Promise<void> {
+async function answered(scene: ReadScene): Promise<void> {
   await waitUntil(() => resultsOf(scene, "u-3").length > 0, "the second message answered");
   await scene.quiet();
+}
+
+async function settled(scene: ReadScene): Promise<void> {
+  await answered(scene);
   await scene.end();
 }
 
-function unshownAndGone(scene: ReadScene): readonly unknown[] {
+/** The transcript's rows of the two messages, as the person's own: one for each that was shown. */
+function rowsOf(scene: ReadScene): readonly unknown[] {
+  return scene.harness.transcriptLines
+    .map((line) => parsedRecord(line))
+    .filter((row) => row?.type === "user" && (row.uuid === "u-2" || row.uuid === "u-3"))
+    .map((row) => row?.uuid);
+}
+
+/**
+ * What became of the two messages: what the person was shown of them, in order; their rows in the transcript;
+ * whether each left Desktop's queue as taken (`dequeue`) or as gone unshown (`remove`); and how often each was
+ * answered.
+ */
+function fateOf(scene: ReadScene): Readonly<Record<string, readonly unknown[]>> {
   const records = queueRecordsOf(scene);
-  return [
-    scene.harness.emitted.filter((line) => isEchoOf("u-2")(line) || isEchoOf("u-3")(line)).length,
-    records.includes("remove u-2"),
-    records.includes("remove u-3"),
-    resultsOf(scene, "u-2").length,
-    resultsOf(scene, "u-3").length,
-  ];
+  const followed = new Set(SHOWN_UNREAD);
+  return {
+    shown: echoesAndWarningsOf(scene).filter((line) => followed.has(line)),
+    rows: rowsOf(scene),
+    taken: [records.includes("dequeue u-2"), records.includes("dequeue u-3")],
+    gone: [records.includes("remove u-2"), records.includes("remove u-3")],
+    answers: [resultsOf(scene, "u-2").length, resultsOf(scene, "u-3").length],
+  };
+}
+
+const UNSHOWN_AND_GONE = { shown: [], rows: [], taken: [false, false], gone: [true, true], answers: [1, 1] };
+const SHOWN_AND_ANSWERED = {
+  shown: SHOWN_UNREAD,
+  rows: ["u-2", "u-3"],
+  taken: [true, true],
+  gone: [false, false],
+  answers: [1, 1],
+};
+
+/** Everything any `agy` was given, as one text. */
+function givenToAgy(scene: ReadScene): string {
+  return JSON.stringify(scene.agys.flatMap((seen) => seen.agy.calls));
 }
 
 test("two messages agy let go of unread at a Stop and then failed when given back are each answered once and leave the queue, the second as not run", async () => {
@@ -81,12 +123,12 @@ test("two messages agy let go of unread at a Stop and then failed when given bac
   await settled(scene);
 
   expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
-  expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
+  expect(fateOf(scene)).toEqual(UNSHOWN_AND_GONE);
   expect(endOf(resultsOf(scene, "u-3")[0])[0]).toBe(true);
   expect(String(resultsOf(scene, "u-3")[0]?.result)).toContain("not sent a third time");
 });
 
-test("a message agy let go of unread twice leaves the queue at its turn's end, though agy exits before its answer is written", async () => {
+test("messages agy let go of unread twice are each shown once at the Stop with the line under them and leave the queue at the turn's end, though agy exits before the second's answer is written", async () => {
   const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"), 2);
   // `agy` exits as the given-back turn's result is written, before the runner reaches the second message's answer.
   scene.atLine(
@@ -96,11 +138,18 @@ test("a message agy let go of unread twice leaves the queue at its turn's end, t
   await stop(scene, "stop-2");
   await settled(scene);
 
-  expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
+  expect(fateOf(scene)).toEqual(SHOWN_AND_ANSWERED);
   expect(scene.agys.flatMap((seen) => promptsOf(seen.agy))).toHaveLength(FOURTH_PROMPT);
+  // The line is the person's alone. The messages' own words are rows like any shown message's: a later hand-over
+  // tells them as what was said before, and never the line.
+  expect(givenToAgy(scene)).not.toContain(NOT_READ);
+  const handedOver = handoffPromptOf(scene.harness.transcriptLines.join("\n"));
+  expect(handedOver).toContain("User: Also check linux");
+  expect(handedOver).toContain("User: And the docs");
+  expect(handedOver).not.toContain(NOT_READ);
 });
 
-test("messages given again to the agy started after an exit, in a turn that fails and then in one that is stopped, are spent", async () => {
+test("messages given again to the agy started after an exit, in a turn that fails and then in one that is stopped, are spent and shown once, also when agy shows their read in a later turn", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Run the suite" });
   const [first, second] = scene.agys;
   if (first === undefined || second === undefined) {
@@ -117,9 +166,21 @@ test("messages given again to the agy started after an exit, in a turn that fail
   second.finish(1, FAILED);
   await waitUntil(() => promptsOf(second.agy).length === 2, "both given back");
   second.finish(2, CANCELLED);
-  await settled(scene);
+  await answered(scene);
 
   expect(promptsOf(second.agy)).toHaveLength(2);
-  expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
+  expect(fateOf(scene)).toEqual(SHOWN_AND_ANSWERED);
   expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
+
+  // In the next turn `agy`'s transcript shows it read the prompt that gave both back, long after they were answered.
+  scene.send("u-4", "One more");
+  await waitUntil(() => promptsOf(second.agy).length === THIRD_PROMPT, "the next message given");
+  scene.read(1, 2);
+  await scene.quiet();
+  second.finish(THIRD_PROMPT, END_TURN);
+  await waitUntil(() => resultsOf(scene, "u-4").length > 0, "the next turn answered");
+  await scene.end();
+
+  expect(fateOf(scene)).toEqual(SHOWN_AND_ANSWERED);
+  expect(givenToAgy(scene)).not.toContain(NOT_READ);
 });

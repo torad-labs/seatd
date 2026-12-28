@@ -1,9 +1,12 @@
 import type { AgentAnswer } from "./acp.types.ts";
+import { describeError } from "./acp-error.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { warnPerson } from "./acp-person-notice.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { requeueInSendOrder } from "./acp-requeue.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { recordUnshownGone } from "./acp-stop-unsent.service.ts";
+import { isPersonsMessage, recordUnshownGone } from "./acp-stop-unsent.service.ts";
+import { presentUserEntry } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -13,7 +16,8 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * unless that one is lost first, is that one. An `agy` started in place of one that exited holding it has not been
  * given it, and is, as the opening message of a turn `agy` was lost in is: whether it exited before the turn's end or
  * after, before the message reached it, the record names the one that exited, so the one in its place is given it at
- * most twice. A message it lets go of unread again is answered in place of a third give (`answerSpent`).
+ * most twice. A message it lets go of unread again is answered in place of a third give (`answerSpent`), and one the
+ * person typed is shown to them all the same when the turn was stopped (`settleUnread`).
  */
 
 /** The turn at whose end a message may be given again: the `agy` it ran on and how it ended. */
@@ -75,24 +79,63 @@ function noteGivenBack(
 
 const NOT_RUN_REASON =
   "agy was sent this message twice and showed no sign of reading it either time, so it was not sent a third time";
+/** The line under a message of the person's that is shown though `agy` showed no read of it (`settleUnread`). */
+const NOT_READ_NOTICE =
+  "agy did not show that it read the message above, so it was not given a third time. It is yours to send again.";
+
+/** Whether the turn was stopped, by the person or by `agy`: what it let go of unread is answered as stopped. */
+function wasStopped(state: AcpSessionState, answer: AgentAnswer): boolean {
+  const isCancelled = answer.kind === "result" && answer.result.stopReason === "cancelled";
+  return isCancelled || state.promptStop?.isStopped === true;
+}
+
+/**
+ * `entry`, which `agy` let go of unread once more, is answered in place of a third give, and `true` says the person
+ * is shown it. A message the person typed must not vanish at a Stop, where the result says only that it was stopped:
+ * Desktop is shown it as the person's own message, live and in the transcript, as one `agy` read is
+ * (`presentUserEntry`), and under it one line saying `agy` did not show that it read it. The line goes to the person
+ * alone, as a warning frame: it is in no prompt and no transcript row, so `agy` is never given it and no hand-over,
+ * export or compaction holds it. The message's own words are a user row like any shown message's, which a later
+ * hand-over tells as what was said before, never as a new prompt. Any other message is not shown and leaves
+ * Desktop's queue (`recordUnshownGone`): past a failure its result says why it was not run.
+ */
+function settleUnread(state: AcpSessionState, turn: GiveBackTurn, entry: QueuedUserAction): boolean {
+  if (!(wasStopped(state, turn.answer) && isPersonsMessage(entry))) {
+    recordUnshownGone(state, entry);
+    return false;
+  }
+  // As a steered message is shown: what `agy` said before it is committed first.
+  turn.live.drawer.flushOpenMessage("pause_turn");
+  presentUserEntry(state, turn.live, entry).catch((error: unknown): void =>
+    state.deps.log(`seatd-pipe: could not write an unread message's line: ${describeError(error)}`),
+  );
+  warnPerson(state, NOT_READ_NOTICE);
+  return true;
+}
 
 /**
  * The messages `agy` let go of unread again once given back (`spent`), answered behind the turn's result as a Stop's
- * are (`isAnsweredAsStopped`): stopped when the turn was, by the person or `agy`, else not run. Never shown, each
- * leaves Desktop's queue now, while the `agy` given it is live (`isGivenBackHere`), not when the runner reaches it.
+ * are (`isAnsweredAsStopped`): stopped when the turn was, by the person or `agy`, else not run. Each leaves Desktop's
+ * queue now, while the `agy` given it is live (`isGivenBackHere`), not when the runner reaches it: shown, when it is
+ * the person's and the turn was stopped (`settleUnread`), and so never shown again, else unshown.
  */
-function answerSpent(state: AcpSessionState, spent: readonly QueuedUserAction[], answer: AgentAnswer): void {
-  const isCancelled = answer.kind === "result" && answer.result.stopReason === "cancelled";
+function answerSpent(state: AcpSessionState, spent: readonly QueuedUserAction[], turn: GiveBackTurn): void {
   let notRunReason: string | undefined = NOT_RUN_REASON;
-  if (isCancelled || state.promptStop?.isStopped === true) {
+  if (wasStopped(state, turn.answer)) {
     notRunReason = undefined;
   }
   for (const entry of spent) {
-    recordUnshownGone(state, entry);
+    const isReplayed = settleUnread(state, turn, entry) || entry.isReplayed;
     state.stoppedMessages ??= new Set();
     state.stoppedMessages.add(entry.uuid);
-    requeueInSendOrder(state, { ...entry, isGivenAgain: undefined, isQueued: false, notRunReason });
+    requeueInSendOrder(state, {
+      ...entry,
+      isGivenAgain: undefined,
+      isQueued: false,
+      isReplayed,
+      notRunReason,
+    });
   }
 }
 
-export { answerSpent, holderOf, isGivenBackHere, noteGivenBack };
+export { answerSpent, holderOf, isGivenBackHere, NOT_READ_NOTICE, noteGivenBack, settleUnread };

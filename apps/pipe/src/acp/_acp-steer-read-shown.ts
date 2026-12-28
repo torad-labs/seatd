@@ -38,6 +38,22 @@ function shownOf(scene: Shown): readonly string[] {
   });
 }
 
+/**
+ * The echoes and the warnings Desktop was sent, in order: `echo <uuid>` for a message shown as the person's own, and
+ * the words of each warning line under it.
+ */
+function echoesAndWarningsOf(scene: Shown): readonly string[] {
+  return scene.harness.emitted.flatMap((line): string[] => {
+    if (line.type === "user" && line.isReplay === true) {
+      return [`echo ${stringField(line, "uuid")}`];
+    }
+    if (line.type === "system" && line.subtype === "informational" && line.level === "warning") {
+      return [stringField(line, "content") ?? ""];
+    }
+    return [];
+  });
+}
+
 function queueRecordsOf(scene: Shown): readonly string[] {
   return scene.harness.transcriptLines
     .map((line) => parsedRecord(line))
@@ -45,4 +61,4 @@ function queueRecordsOf(scene: Shown): readonly string[] {
     .map((line) => `${stringField(line, "operation")} ${stringField(line, "commandUuid")}`);
 }
 
-export { echoesOf, isEchoOf, queueRecordsOf, shownOf };
+export { echoesAndWarningsOf, echoesOf, isEchoOf, queueRecordsOf, shownOf };

@@ -262,7 +262,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   inbox: [
     ["inbox", "send", "agent", "please run the tests"],
     ["inbox", "send", "agent", "--wait", "please run the tests"],
-    ["inbox", "pending", "agent", "--json"],
+    ["inbox", "status", "agent", "review-1"],
   ],
 };
 /**

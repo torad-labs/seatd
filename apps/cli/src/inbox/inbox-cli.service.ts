@@ -1,63 +1,34 @@
-import {
-  type InboxClientFailure,
-  inboxSocketPathIn,
-  listInboxPending,
-  runInboxAction,
-  sendInboxTurn,
-} from "@seatd/client/inbox";
+import { inboxSocketPathIn, listInboxPending, runInboxAction } from "@seatd/client/inbox";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
+import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { EXIT_CODE, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { printFamilyHelp } from "../cli/help-run.service.ts";
 import { familyHelpBlock } from "../cli/help-view.policy.ts";
-import { printErr, printOut } from "../cli/report.service.ts";
+import { printErr } from "../cli/report.service.ts";
 import { terminalSafeOutput } from "../cli/terminal-safe.policy.ts";
 import { markLine } from "../style/blocks.policy.ts";
-import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import { looksFor, styledOutput } from "../style/styled-output.policy.ts";
 import { type InboxCommand, type InboxCommandFailure, parseInboxCommand } from "./inbox-command.policy.ts";
+import {
+  exitFailureOf,
+  type InboxDrawn,
+  reportInboxError,
+  reportInboxOk,
+  textFieldOf,
+} from "./inbox-report.service.ts";
+import { executeSend } from "./inbox-send.service.ts";
+import { executeStatus } from "./inbox-status.service.ts";
 
 /*
  * Executes `seatd inbox <action>` against `<root>/inbox/<seat>.sock`, formatting structured JSON under `--json`
- * and concise human status lines otherwise.
+ * and concise human status lines otherwise. `status` alone asks the daemon's store over `seatd.sock`, so it
+ * answers for a seat that has no inbox socket any more.
  */
 
 interface InboxCliResult {
   readonly isHandled: boolean;
   readonly exitCode: number;
-}
-
-async function resolveSendText(command: InboxCommand, environment: CliEnvironment): Promise<string> {
-  const { textWords } = command;
-  if (textWords.length === 0 || (textWords.length === 1 && textWords[0] === "-")) {
-    return await environment.readStdin();
-  }
-  return textWords.join(" ");
-}
-
-function reportInboxError(input: {
-  readonly command: InboxCommand;
-  readonly failure: { readonly error: string; readonly reason: string; readonly exitCode: number };
-  readonly output: Output;
-  readonly look: Look;
-}): number {
-  const { command, failure, output, look } = input;
-  if (command.isJson) {
-    output.out(
-      JSON.stringify({
-        ok: false,
-        command: "inbox",
-        action: command.action,
-        error: failure.error,
-        reason: failure.reason,
-      }),
-    );
-    return failure.exitCode;
-  }
-  printErr(output, markLine({ look, isDone: false, text: [toned("bad", failure.reason)] }));
-  return failure.exitCode;
 }
 
 function reportUsageError(environment: CliEnvironment, failure: InboxCommandFailure): number {
@@ -73,102 +44,10 @@ function reportUsageError(environment: CliEnvironment, failure: InboxCommandFail
   return EXIT_CODE.usage;
 }
 
-function exitFailureOf(failure: InboxClientFailure): {
-  readonly error: string;
-  readonly reason: string;
-  readonly exitCode: number;
-} {
-  let exitCode: number = EXIT_CODE.refused;
-  if (failure.code === "REFUSED" && failure.answer?.receipt === "uncertain") {
-    exitCode = EXIT_CODE.deliveryFailed;
-  }
-  return { error: failure.code, reason: failure.reason, exitCode };
-}
-
-function textFieldOf(record: JsonObject, key: string): string {
-  const field = record[key];
-  if (typeof field === "string") {
-    return field;
-  }
-  return "";
-}
-
-function reportInboxOk(input: {
-  readonly command: InboxCommand;
-  readonly result: JsonObject;
-  readonly lines: readonly ReturnType<typeof markLine>[];
-  readonly output: Output;
-}): typeof EXIT_CODE.ok {
-  const { command, result, lines, output } = input;
-  if (command.isJson) {
-    output.out(JSON.stringify({ ok: true, command: "inbox", action: command.action, result }));
-    return EXIT_CODE.ok;
-  }
-  for (const line of lines) {
-    printOut(output, line);
-  }
-  return EXIT_CODE.ok;
-}
-
-async function executeSend(input: {
-  readonly command: InboxCommand;
-  readonly socketPath: string;
-  readonly environment: CliEnvironment;
-  readonly output: Output;
-  readonly outLook: Look;
-  readonly errLook: Look;
-}): Promise<number> {
-  const { command, socketPath, environment, output, outLook, errLook } = input;
-  const text = await resolveSendText(command, environment);
-  if (text.trim().length === 0) {
-    return reportInboxError({
-      command,
-      failure: { error: "USAGE", reason: "inbox send text must not be blank", exitCode: EXIT_CODE.usage },
-      output,
-      look: errLook,
-    });
-  }
-  const id = command.messageId ?? crypto.randomUUID();
-  const sent = await sendInboxTurn({
-    socketPath,
-    id,
-    text,
-    from: command.fromLabel,
-    isProgram: command.isProgram,
-    isNow: command.isNow,
-    isWaiting: command.isWaiting,
-  });
-  if (!sent.ok) {
-    return reportInboxError({ command, failure: exitFailureOf(sent.error), output, look: errLook });
-  }
-  const { receipt, ahead, holds } = sent.value;
-  return reportInboxOk({
-    command,
-    result: {
-      seat: command.seat,
-      id,
-      receipt,
-      ahead: ahead ?? null,
-      holds: [...holds],
-    },
-    lines: [
-      markLine({
-        look: outLook,
-        isDone: true,
-        text: [toned("name", command.seat), ` ${receipt} `, toned("dim", `(${id})`)],
-      }),
-    ],
-    output,
-  });
-}
-
 /** What an inbox control action is given: the command, its socket, and where and how it prints. */
-interface InboxControlInput {
+interface InboxControlInput extends InboxDrawn {
   readonly command: InboxCommand;
   readonly socketPath: string;
-  readonly output: Output;
-  readonly outLook: Look;
-  readonly errLook: Look;
 }
 
 /** `inbox pending`: the count of waiting messages, then a line for each with its id, receipt and reason. */
@@ -234,6 +113,10 @@ async function executeControl(input: InboxControlInput): Promise<number> {
 async function runParsedInbox(command: InboxCommand, environment: CliEnvironment): Promise<number> {
   const looks = looksFor(environment, command);
   const output = styledOutput(terminalSafeOutput(environment.output), looks);
+  const drawn = { output, outLook: looks.out, errLook: looks.err };
+  if (command.action === "status") {
+    return await executeStatus({ command, environment, ...drawn });
+  }
   const placed = await resolveRuntimeRoot({ rootFlag: command.root, env: environment.env });
   if (!placed.ok) {
     return reportInboxError({ command, failure: rootFailureOf(placed.error), output, look: looks.err });
@@ -253,7 +136,6 @@ async function runParsedInbox(command: InboxCommand, environment: CliEnvironment
       look: looks.err,
     });
   }
-  const drawn = { output, outLook: looks.out, errLook: looks.err };
   if (command.action === "send") {
     return await executeSend({ command, socketPath, environment, ...drawn });
   }

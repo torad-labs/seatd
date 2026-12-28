@@ -13,7 +13,11 @@
  * hold several connections at once (docs/cli-reference.md §6), so this short-lived connection never
  * takes the token from another host client.
  *
- * Exit codes: 0 the text was typed; 2 bad invocation; 3 the daemon has no such seat
+ * With `--inbox` the text goes through the seat's Turn Inbox instead, and a success is only `accepted`: seatd took
+ * the message, the seat's program has not read it yet. So it prints the message's id and the command that shows how
+ * it ended, on standard output.
+ *
+ * Exit codes: 0 the text was typed, or accepted; 2 bad invocation; 3 the daemon has no such seat
  * (UNKNOWN_SEAT, on a direct write); 4 anything else went wrong (the root could not be placed, the host token is
  * missing or cannot be read, the daemon could not be reached, the token was refused, or the write
  * was refused otherwise).
@@ -28,6 +32,7 @@ import { daemonSocket } from "../adapters/host-files/daemon-address.adapter.ts";
 import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
 import { noTokenFailure } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
+import { isWaitingReceipt, statusHint } from "../cli/inbox-outcome.policy.ts";
 import { terminalSafeOutput } from "../cli/terminal-safe.policy.ts";
 
 const EXIT_TYPED = 0;
@@ -42,6 +47,8 @@ someone at the keyboard had typed it: without --inbox, this is not a message or
 notice channel and the text lands wherever the cursor currently is. With
 --inbox, enters <text> through the seat's Turn Inbox (<root>/inbox/<seat>.sock)
 instead so drafts and dialogs hold safely without overwriting the prompt.
+It returns once seatd has accepted the message, which is not yet read, and
+prints the message's id and the command that shows how it ended.
 Options go before <seat>; after -- the next word is the seat even when it
 starts with a dash. Every word after <seat> is text.
 
@@ -138,12 +145,14 @@ async function sendThroughInbox(input: {
     }
     return EXIT_FAILED;
   }
-  const sent = await sendInboxTurn({
-    socketPath,
-    id: crypto.randomUUID(),
-    text: input.text,
-  });
+  const id = crypto.randomUUID();
+  const sent = await sendInboxTurn({ socketPath, id, text: input.text });
   if (sent.ok) {
+    const { receipt } = sent.value;
+    input.output.out(`${input.seat} ${receipt} (${id})`);
+    if (isWaitingReceipt(receipt)) {
+      input.output.out(statusHint({ root: undefined, isJson: false, seat: input.seat, id }));
+    }
     return EXIT_TYPED;
   }
   input.output.err(`seatd-send: ${sent.error.reason}`);

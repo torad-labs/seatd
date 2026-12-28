@@ -6,7 +6,6 @@ import {
   createLineStream,
   createSessionHarness,
   findControlReply,
-  parsedRecord,
 } from "../../../pipe/src/acp/_acp-fake.ts";
 import type { FakeAgy } from "../../../pipe/src/acp/_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "../../../pipe/src/acp/_acp-fake-stores.ts";
@@ -15,15 +14,8 @@ import { waitUntil } from "../../../pipe/src/acp/_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, TranscriptStore } from "../../../pipe/src/acp/acp.types.ts";
 import { recordField } from "../../../pipe/src/acp/acp-json.policy.ts";
 import { runAgyDesktop } from "../../../pipe/src/stream/pipe-agy-desktop.service.ts";
-import {
-  CLAUDE,
-  launcherAsks,
-  pipeInboxOf,
-  type Rig,
-  sessionWrites,
-  TICK_MS,
-  withRig,
-} from "./_pipe-inbox-rig.ts";
+import { CLAUDE, pipeInboxOf, sessionWrites, TICK_MS, withRig } from "./_pipe-inbox-rig.ts";
+import { recordOf, startRelayPump } from "./_pipe-launcher-relay.ts";
 
 /*
  * End to end, the real `seatd-pipe --agy` bridge (`runAgyDesktop`) and the real daemon pipe turn inbox on the shipped
@@ -63,36 +55,6 @@ interface Sent {
   readonly row: JsonRecord | undefined;
 }
 
-function recordOf(line: string): JsonRecord {
-  const record = parsedRecord(line);
-  if (record === undefined) {
-    throw new Error("the line is not a JSON record");
-  }
-  return record;
-}
-
-/** The seat's launcher: each line the daemon hands it goes to the bridge, and it asks for the next. */
-function startRelayPump(rig: Rig, stdin: ReturnType<typeof createLineStream>): () => void {
-  let isStopped = false;
-  const step = async (written?: string): Promise<void> => {
-    if (isStopped) {
-      return;
-    }
-    const taken = await launcherAsks(rig, { ...TARGET, ...(written !== undefined && { written }) });
-    if (isStopped || !taken.ok || taken.value === undefined) {
-      return;
-    }
-    stdin.push(recordOf(taken.value.line));
-    await step(taken.value.id);
-  };
-  void step().catch((error: unknown) => {
-    reportError(error);
-  });
-  return (): void => {
-    isStopped = true;
-  };
-}
-
 /**
  * A Desktop session and the seat's inbox. `agy` has shown it read the first turn's prompt, and holds that turn open
  * or has ended it, as `sent` says; it holds every later prompt until the turn is stopped.
@@ -130,7 +92,7 @@ async function withSession(sent: Sent, check: (scene: Scene) => Promise<void>): 
       await waitUntil(() => harness.emitted.some((line) => line.type === "result"), "the first turn's end");
     }
     const inbox = pipeInboxOf(rig, () => crypto.randomUUID());
-    const stopRelay = startRelayPump(rig, stdin);
+    const stopRelay = startRelayPump(rig, TARGET, stdin);
     rig.again.next.clock.advance(TICK_MS);
     const stopTurn = (): void => {
       firstPrompt.resolve(STOPPED);

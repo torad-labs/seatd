@@ -1,6 +1,6 @@
 import type { AgentAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { answerSpent, isGivenBackHere, noteGivenBack } from "./acp-give-back.service.ts";
+import { answerSpent, isGivenBackHere, noteGivenBack, settleUnread } from "./acp-give-back.service.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
 import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -9,7 +9,6 @@ import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { isHeldMessage, requeueUntaken } from "./acp-requeue.service.ts";
 import { takeQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
-import { recordUnshownGone } from "./acp-stop-unsent.service.ts";
 import { notePromptAnswer } from "./acp-turn-end.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
@@ -37,8 +36,10 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from
  * once more, stopped by the person or by itself or gone (`isLetGo`), gives it again, and a failure ends it with the
  * failure's result. To the `agy` a message would go to at the turn's end (`recipientOf`), it is given back only once
  * without a read of that `agy`'s own seen since (`givenBack`); one it lets go of unread again is answered in place of
- * a third give (`answerSpent`). The transcript is evidence of reads alone: a message steered for the first time to an
- * `agy` that has shown no read of its own prompts yet (`isAgyWatched`) is shown as it is given and not given again,
+ * a third give (`answerSpent`), and when the person typed it and the turn was stopped it is shown to them, with a line
+ * saying `agy` did not show that it read it (`settleUnread`). The transcript is evidence of reads alone: a message
+ * steered for the first time to an `agy` that has shown no read of its own prompts yet (`isAgyWatched`) is shown as it
+ * is given and not given again,
  * and while no `agy` of the session has shown a read of its own (`isReadWatchable`) every message is, as before reads
  * were read. A turn that ended before `agy` was given a message (`isUngiven`) says nothing of it: steered into that turn,
  * it waits in its place as one just sent does; joined to the turn's own message, it is the next turn
@@ -211,11 +212,12 @@ function settleSteersAtTurnEnd(
   );
   const own = unread.find((entry) => entry.uuid === uuid);
   if (own !== undefined && !isGivenBack) {
-    // Given again and never shown, as `agy` did not read it: its turn's result answers it, and it leaves the queue.
-    recordUnshownGone(state, own);
+    // Given again and `agy` did not read it: its turn's result answers it, and it leaves the queue, shown to the
+    // person when it is theirs and the turn was stopped, else unshown.
+    settleUnread(state, { live, answer }, own);
   }
   const spent = unread.filter((entry) => entry.uuid !== uuid && !again.includes(entry));
-  answerSpent(state, spent, answer);
+  answerSpent(state, spent, { live, answer });
   requeueHeld(state, again);
   noteGivenBack(state, live, { unread, again });
   if (again.length > 0) {

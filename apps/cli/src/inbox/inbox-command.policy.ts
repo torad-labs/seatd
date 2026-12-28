@@ -8,7 +8,7 @@ import type { ColorChoice } from "../style/look.policy.ts";
  * Pure argv parser for `seatd inbox <action> ...` (docs/harness-profiles.md).
  */
 
-type InboxAction = "send" | "pending" | "cancel" | "now" | "stop";
+type InboxAction = "send" | "pending" | "status" | "cancel" | "now" | "stop";
 
 interface InboxDrawing {
   readonly isJson: boolean;
@@ -36,7 +36,9 @@ interface InboxCommand extends InboxDrawing {
 }
 
 const INBOX_VALUE_OPTIONS: ReadonlySet<string> = new Set(["--id", "--from"]);
-const ACTIONS: ReadonlySet<string> = new Set(["send", "pending", "cancel", "now", "stop"]);
+const ACTIONS: ReadonlySet<string> = new Set(["send", "pending", "status", "cancel", "now", "stop"]);
+/** The actions that name one message: a seat and the message's id. */
+const MESSAGE_ACTIONS: ReadonlySet<string> = new Set(["status", "cancel", "now"]);
 
 function isInboxAction(word: string): word is InboxAction {
   return ACTIONS.has(word);
@@ -179,9 +181,8 @@ function buildActionCommand(
   }
   // After `--` every word is an operand, so a seat or an id that starts with a dash is named there.
   const operands = [...words, ...context.tail];
-  const needsId = action === "cancel" || action === "now";
   let expectedCount = 1;
-  if (needsId) {
+  if (MESSAGE_ACTIONS.has(action)) {
     expectedCount = 2;
   }
   if (operands.length !== expectedCount) {

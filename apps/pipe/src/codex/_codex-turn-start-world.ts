@@ -26,6 +26,10 @@ interface StartWorldOptions {
   readonly onInterrupt: OnInterrupt;
   /** The transcript of a conversation another model ran, which the session resumes. */
   readonly earlier?: string;
+  /** The Desktop session's id, for a test that names it; else the world's own. */
+  readonly sessionId?: string;
+  /** Called with each record the session writes to its Claude transcript, for a test that follows them. */
+  readonly onRecord?: (line: string) => void;
 }
 
 interface StartWorld {
@@ -93,12 +97,14 @@ function startWorldCodex(
 
 function sessionDeps(
   world: Pick<StartWorld, "codex" | "emitted" | "logs">,
-  earlier: string | undefined,
+  options: StartWorldOptions,
 ): CodexSessionDeps {
+  const { earlier, onRecord } = options;
+  const sessionId = options.sessionId ?? "desktop-turn-start";
   let seq = 0;
-  let session = "--session-id=desktop-turn-start";
+  let session = `--session-id=${sessionId}`;
   if (earlier !== undefined) {
-    session = "--resume=desktop-turn-start";
+    session = `--resume=${sessionId}`;
   }
   return {
     cwd: "/workspace/project",
@@ -122,7 +128,10 @@ function sessionDeps(
       Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
     openTranscript: () => ({
       readExisting: () => Promise.resolve(earlier),
-      appendLine: (): Promise<void> => Promise.resolve(),
+      appendLine: (line: string): Promise<void> => {
+        onRecord?.(line);
+        return Promise.resolve();
+      },
     }),
     openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
   };
@@ -132,7 +141,7 @@ function openStartWorld(options: StartWorldOptions): StartWorld {
   const answers = new Map<number, PromiseWithResolvers<void>>();
   const parts = { codex: startWorldCodex(options, answers), emitted: [], logs: [] };
   const stdin = createLineStream();
-  const running = runCodexSession(sessionDeps(parts, options.earlier), stdin.iterable);
+  const running = runCodexSession(sessionDeps(parts, options), stdin.iterable);
   const answerTurnStart = (turn: number): void => answers.get(turn)?.resolve();
   return { ...parts, stdin, running, answerTurnStart };
 }
