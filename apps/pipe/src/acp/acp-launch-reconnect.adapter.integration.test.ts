@@ -24,6 +24,7 @@ import {
   runtimeEnvOf,
 } from "./_acp-reconnect-scene.ts";
 import { startedUnder } from "./_acp-reconnect-shells.ts";
+import { rowsShownOf } from "./_acp-task-rows.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgyNews, JsonRecord } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
@@ -135,7 +136,7 @@ interface Bound {
  */
 async function answeredBeforeItsShellReads(
   answer: AgyNews,
-  isHeard: (line: JsonRecord) => boolean,
+  isHeard: (emitted: readonly JsonRecord[]) => boolean,
 ): Promise<{ readonly call: Bound; readonly later: Bound; readonly names: readonly string[] }> {
   let result: Awaited<ReturnType<typeof answeredBeforeItsShellReads>> | undefined;
   await inReconnectScene(async (scene) => {
@@ -144,7 +145,7 @@ async function answeredBeforeItsShellReads(
       const { next } = await resumedConnection(scene);
       const line = await commandAllowedBySession(next, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
       scene.agySays(answer);
-      await waitUntil(() => scene.emitted.some(isHeard), "the session to hear the answer");
+      await waitUntil(() => isHeard(scene.emitted), "the session to hear the answer");
       const resumed = startedUnder(next, started, { command: line });
       await waitReady(resumed);
       await recorded(next, OPEN_CALL);
@@ -173,15 +174,16 @@ async function answeredBeforeItsShellReads(
 test(
   "a resumed call and the later call keep their own shell even if agy answered before the shell read",
   async () => {
+    // Desktop is shown the task's row under its call, so the row is found by the task the call's result named.
+    const isTaskShown = (emitted: readonly JsonRecord[]): boolean => rowsShownOf(emitted, TASK).length > 0;
+    const isCallEnded = (emitted: readonly JsonRecord[]): boolean =>
+      emitted.some((line) => line.subtype === "task_notification" && line.tool_use_id === OPEN_CALL);
     const answers = [
-      [backgroundedCall(), "task_started", TASK],
-      [commandEnd(OPEN_CALL, "done"), "task_notification", OPEN_CALL],
+      [backgroundedCall(), "task_started", isTaskShown],
+      [commandEnd(OPEN_CALL, "done"), "task_notification", isCallEnded],
     ] as const;
-    for (const [answer, subtype, name] of answers) {
-      const bound = await answeredBeforeItsShellReads(
-        answer,
-        (line) => line.subtype === subtype && line.tool_use_id === name,
-      );
+    for (const [answer, subtype, isHeard] of answers) {
+      const bound = await answeredBeforeItsShellReads(answer, isHeard);
       expect(bound.call.attributed, subtype).toBe(bound.call.shell);
       expect(bound.names, subtype).toEqual([OPEN_CALL, TASK].toSorted());
       expect(bound.later.attributed, subtype).toBe(bound.later.shell);

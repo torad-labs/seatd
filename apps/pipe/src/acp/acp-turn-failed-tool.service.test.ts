@@ -26,7 +26,7 @@ function toolResults(lines: readonly (JsonRecord | undefined)[]): readonly unkno
     .map((block) => [block.tool_use_id, block.is_error, block.content]);
 }
 
-test("Desktop and the transcript fill only the silent failure when two commands fail in one turn", async () => {
+test("Desktop and the transcript fill only the silent failure when two commands fail in one turn, each row ending before its result", async () => {
   const prompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
     if (method === "open") {
@@ -81,4 +81,12 @@ test("Desktop and the transcript fill only the silent failure when two commands 
   ];
   expect(toolResults(written)).toEqual(expected);
   expect(toolResults(shown)).toEqual(expected);
+  // Each command's row ends before its call's error result. Desktop holds a failed end for a call that has no result
+  // yet and drops it when the result is an error; one that came after the result it draws as a background command.
+  const endAt = (call: string): number =>
+    harness.emitted.findIndex((line) => line.subtype === "task_notification" && line.tool_use_id === call);
+  const resultAt = (call: string): number =>
+    harness.emitted.findIndex((line) => toolResults([line]).some(([id]) => id === call));
+  const isRowEndedFirst = ["cmd-1", "cmd-2"].map((call) => endAt(call) > -1 && endAt(call) < resultAt(call));
+  expect(isRowEndedFirst).toEqual([true, true]);
 });

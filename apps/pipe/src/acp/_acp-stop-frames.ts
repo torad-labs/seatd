@@ -1,3 +1,4 @@
+import { rowsShownOf } from "./_acp-task-rows.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
@@ -110,9 +111,7 @@ function isSystem(frame: JsonRecord, subtype: string): boolean {
 
 /** The rows Desktop was shown for a tool use (`agy`'s call id, or the task `agy` made of a call), oldest first. */
 function rowsOf(frames: readonly JsonRecord[], toolUseId: string): readonly string[] {
-  return frames
-    .filter((frame) => isSystem(frame, "task_started") && frame.tool_use_id === toolUseId)
-    .flatMap((frame) => stringField(frame, "task_id") ?? []);
+  return rowsShownOf(frames, toolUseId);
 }
 
 /** Whether Desktop was ever shown the row `rowId`. */

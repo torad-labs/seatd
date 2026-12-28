@@ -23,6 +23,7 @@ import type {
   PendingControl,
   SdkCall,
   SessionStateTold,
+  ToldTaskCall,
   TurnUse,
 } from "./desktop-translator.types.ts";
 import { handleDesktopControlResponse, handlePromptFact } from "./desktop-translator-cards.service.ts";
@@ -91,6 +92,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   readonly openCards = new Map<string, OpenPromptCard>();
   readonly sdkCalls = new Map<string, SdkCall>();
   readonly tasks = new Map<string, DesktopTaskRecord>();
+  readonly taskCalls = new Map<string, ToldTaskCall>();
   readonly pendingControls = new Map<string, PendingControl>();
   spendUsd = 0;
   contextTokens: number | undefined;
@@ -264,6 +266,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
       if (!isPending && notice.generation === clear.fromGeneration + 1) {
         this.pendingClear = undefined;
         this.tasks.clear();
+        this.taskCalls.clear();
         this.sessionId = `${clear.oldSessionId}:g${notice.generation}`;
         const session = { newSessionId: this.sessionId, nextUuid: (): string => this.nextUuid() };
         frames.push(

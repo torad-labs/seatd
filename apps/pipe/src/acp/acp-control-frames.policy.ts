@@ -184,6 +184,11 @@ function taskStartedFrame(
   options: {
     readonly taskId: string;
     readonly toolUseId: string;
+    /**
+     * The drawn tool call a task left of it is of, when the row is named for the task and not for that call. It is
+     * told to the client's translator, which decides the call the client's row is under; no client is sent it.
+     */
+    readonly ofCall?: string | undefined;
     readonly taskType: TrackedTaskKind;
     readonly description: string;
     readonly subagentType: string | undefined;
@@ -195,6 +200,7 @@ function taskStartedFrame(
     ["subtype", "task_started"],
     ["task_id", options.taskId],
     ["tool_use_id", options.toolUseId],
+    ["of_tool_use_id", options.ofCall],
     ["task_type", options.taskType],
     ["description", options.description],
     ["subagent_type", options.subagentType],

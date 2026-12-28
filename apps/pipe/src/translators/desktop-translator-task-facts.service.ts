@@ -63,6 +63,36 @@ function childTools(host: DesktopHost, { task, tools }: Fields): string[] {
   return calls.map(framedWire);
 }
 
+/**
+ * The tool call Desktop is told a task's row is under: the one place that decides it. A command left running is
+ * still the Bash call Desktop drew, so its row is told under that call and Desktop keeps the one row it has: it
+ * draws a row of its own only for a task whose call it never drew. The program goes on knowing the task by its own
+ * name, which Desktop is never told. Only the row's start names the call it was left of, and a row shown again after
+ * the program was replaced names the task alone, so the call is kept with the row until the row ends.
+ */
+function callToldOf(
+  host: DesktopHost,
+  { row, call, ofCall }: { readonly row: string; readonly call: string; readonly ofCall: unknown },
+): string {
+  if (isName(ofCall)) {
+    host.taskCalls.set(row, { told: ofCall, own: call });
+  }
+  return host.taskCalls.get(row)?.told ?? call;
+}
+
+/**
+ * The program's own name for what Desktop names by a tool use: the task whose open row Desktop was told under that
+ * call, else the tool use itself. Desktop knows such a task by its call alone, and the program by the task's name.
+ */
+function ownNameOf(host: DesktopHost, toolUse: string): string {
+  for (const { told, own } of host.taskCalls.values()) {
+    if (told === toolUse) {
+      return own;
+    }
+  }
+  return toolUse;
+}
+
 /** The session lists foreground calls, carried work and background tasks. Only the latter's facts grant Stop. */
 function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): string[] {
   const context = { sessionId: host.sessionId, uuid: (): string => host.nextUuid() };
@@ -72,18 +102,11 @@ function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): strin
   if (name === "taskProgress" && Array.isArray(payload.tools)) {
     return childTools(host, payload);
   }
-  const {
-    row: taskId,
-    call: toolUseId,
-    work: taskType,
-    isBackgrounded,
-    title: description,
-    summary,
-    outcome,
-  } = payload;
-  if (!(isName(taskId) && isName(toolUseId) && isTaskKind(taskType) && typeof isBackgrounded === "boolean")) {
+  const { row: taskId, call, work: taskType, isBackgrounded, title: description, summary, outcome } = payload;
+  if (!(isName(taskId) && isName(call) && isTaskKind(taskType) && typeof isBackgrounded === "boolean")) {
     return [];
   }
+  const toolUseId = callToldOf(host, { row: taskId, call, ofCall: payload.ofCall });
   const display = { taskId, toolUseId, taskType, isBackgrounded };
   if (
     name === "taskRow" &&
@@ -91,6 +114,7 @@ function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): strin
     typeof summary === "string" &&
     (outcome === "completed" || outcome === "failed" || outcome === "stopped")
   ) {
+    host.taskCalls.delete(taskId);
     return [framedWire(ended(context, { ...display, status: outcome, summary }))];
   }
   if (typeof description !== "string" || !isJsonRecord(payload)) {
@@ -163,4 +187,4 @@ function handleTaskFact(
   ];
 }
 
-export { handleTaskFact, taskDisplayOf };
+export { handleTaskFact, ownNameOf, taskDisplayOf };

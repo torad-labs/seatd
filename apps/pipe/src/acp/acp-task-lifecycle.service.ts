@@ -178,6 +178,26 @@ interface ExternalTaskCompletion {
   readonly shouldRetire?: boolean | undefined;
 }
 
+/** A stop was seen to end the row's command, under the row itself or the other row of its invocation. */
+function isRowStopped(state: DrawerState, taskId: string): boolean {
+  const row = state.trackedTasks.get(taskId);
+  const sibling = state.trackedTasks.get(siblingRowOf(state, taskId) ?? "");
+  return row?.isStopped === true || sibling?.isStopped === true;
+}
+
+/** A stop of this session signalled the launch the invocation still has. */
+function isSignalled(record: TaskLifecycle | undefined): record is TaskLifecycle {
+  return record?.signalledLaunch !== undefined && record.launch === record.signalledLaunch;
+}
+
+/**
+ * Whether a failure `agy` reports of the row is not yet the row's end (`confirmedEnd`): a stop signalled its command
+ * and nothing has seen the command gone. The row stays, so its call's result is told before the row is listed again.
+ */
+function isFailureWithheld(state: DrawerState, taskId: string): boolean {
+  return isSignalled(lifecycleOfName(state, taskId)) && !isRowStopped(state, taskId);
+}
+
 /**
  * How a row ends, or nothing while the command may still be running. A row whose command a stop was seen to end reads
  * stopped. For a launch a stop of this session signalled, a failure `agy` reports is what the signal did, at once or
@@ -192,10 +212,9 @@ function confirmedEnd(
   end: ExternalTaskCompletion,
 ): ExternalTaskCompletion | undefined {
   const row = state.trackedTasks.get(taskId);
-  const sibling = state.trackedTasks.get(siblingRowOf(state, taskId) ?? "");
-  const isStopped = row?.isStopped === true || sibling?.isStopped === true;
+  const isStopped = isRowStopped(state, taskId);
   const record = lifecycleOfName(state, taskId);
-  if (record?.signalledLaunch !== undefined && record.launch === record.signalledLaunch) {
+  if (isSignalled(record)) {
     if (isStopped || end.status === "unreported") {
       return { ...end, status: "stopped" };
     }
@@ -306,6 +325,7 @@ export {
   confirmedEnd,
   createLifecycleLedger,
   faceOf,
+  isFailureWithheld,
   isOwnRow,
   lifecycleOfName,
   lifecycleOfRow,

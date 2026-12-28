@@ -118,10 +118,17 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     scheduleKind: record.scheduleKind,
   });
   noteRow(state, name, { rowId, isTask: true });
+  // The row keeps the task's name here. For a command left running, the call Desktop drew it from goes beside the
+  // name, and the client's translator chooses which of the two the client's row is under.
+  let ofCall: string | undefined;
+  if (record.hasCall && record.kind === "command") {
+    ofCall = record.faceId;
+  }
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, {
       taskId: rowId,
       toolUseId: name,
+      ofCall,
       taskType,
       description,
       subagentType: undefined,

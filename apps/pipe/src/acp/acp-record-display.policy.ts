@@ -84,6 +84,7 @@ function taskDisplay(line: JsonRecord): JsonRecord | undefined {
         kind: "taskRow",
         status: "started",
         ...row,
+        ofCall: stringField(line, "of_tool_use_id"),
         title,
         subagent: stringField(line, "subagent_type"),
       };

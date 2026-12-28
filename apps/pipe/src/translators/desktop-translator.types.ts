@@ -96,6 +96,12 @@ interface SdkCall {
 
 type SessionStateTold = "idle" | "running" | "requires_action";
 
+/** The drawn tool call Desktop is told a task's row is under, and the program's own name for that row's task. */
+interface ToldTaskCall {
+  readonly told: string;
+  readonly own: string;
+}
+
 /** What the translator knows of one Desktop session, for the parts that speak for it. */
 interface DesktopHost {
   readonly options: DesktopTranslatorOptions;
@@ -108,6 +114,8 @@ interface DesktopHost {
   /** The tool calls Desktop was shown that have no result yet. */
   readonly openCalls: Set<string>;
   readonly tasks: Map<string, DesktopTaskRecord>;
+  /** For each open task row that was left of a drawn tool call, that call (`desktop-translator-task-facts`). */
+  readonly taskCalls: Map<string, ToldTaskCall>;
   readonly pendingControls: Map<string, PendingControl>;
   pendingClear: DesktopClearRequest | undefined;
   /** Clears asked while that one is under way, which it answers too. */
@@ -157,5 +165,6 @@ export type {
   PendingControl,
   SdkCall,
   SessionStateTold,
+  ToldTaskCall,
   TurnUse,
 };

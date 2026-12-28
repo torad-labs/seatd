@@ -1,0 +1,98 @@
+import type { JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
+
+/*
+ * Which rows Claude Desktop was shown for a name, read from the frames it was sent. Every row is started under a tool
+ * use. The row of a task `agy` left of a call is under the task's own name on the session's wire, and under the
+ * call's tool use in what the `desktop` translator sends Desktop (`desktop-translator-task-facts.service.ts`), where
+ * the task's name is never told. So a test that asks for a task's row by the task's name is answered here on either:
+ * a call's result names the task it left, and the first backgrounded row then started under that call is the task's.
+ * This is the one place that reads a task's row by name, so no scenario knows which of the two it reads.
+ */
+
+/** A row Desktop was shown, and what it is known by: the task its call's result named, else the row's tool use. */
+interface ShownRow {
+  readonly rowId: string;
+  readonly name: string;
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  return content
+    .filter(isJsonRecord)
+    .map((part) => stringField(part, "text") ?? "")
+    .join("\n");
+}
+
+/** The task each tool result of the frame says its call left running, with the tool use of that call. */
+function tasksLeftIn(frame: JsonRecord): readonly (readonly [string, string])[] {
+  const left: [string, string][] = [];
+  if (frame.type !== "user") {
+    return left;
+  }
+  for (const block of arrayField(recordField(frame, "message"), "content").filter(isJsonRecord)) {
+    const toolUse = stringField(block, "tool_use_id");
+    const task = backgroundTaskFromText(textOf(block.content))?.taskId;
+    if (block.type === "tool_result" && toolUse !== undefined && task !== undefined) {
+      left.push([toolUse, task]);
+    }
+  }
+  return left;
+}
+
+/**
+ * What a row first shown by `frame` under `toolUse` is known by. `left` holds the task each call's result named whose
+ * row is not seen yet, and gives it up to the row that takes the name.
+ */
+function nameOfNewRow(left: Map<string, string>, frame: JsonRecord, toolUse: string): string {
+  const task = left.get(toolUse);
+  if (task !== undefined && frame.is_backgrounded === true) {
+    left.delete(toolUse);
+    return task;
+  }
+  // A row under the task's own name is that task's: no later row of its call is taken for it.
+  for (const [call, named] of left) {
+    if (named === toolUse) {
+      left.delete(call);
+    }
+  }
+  return toolUse;
+}
+
+/** Each time Desktop was shown a row, oldest first; a row shown again is given again, under the name it had. */
+function shownRowsIn(frames: readonly JsonRecord[]): readonly ShownRow[] {
+  const left = new Map<string, string>();
+  const names = new Map<string, string>();
+  const shown: ShownRow[] = [];
+  for (const frame of frames) {
+    for (const [toolUse, task] of tasksLeftIn(frame)) {
+      left.set(toolUse, task);
+    }
+    const rowId = stringField(frame, "task_id");
+    const toolUse = stringField(frame, "tool_use_id");
+    if (frame.subtype === "task_started" && rowId !== undefined && toolUse !== undefined) {
+      const name = names.get(rowId) ?? nameOfNewRow(left, frame, toolUse);
+      names.set(rowId, name);
+      shown.push({ rowId, name });
+    }
+  }
+  return shown;
+}
+
+/**
+ * The rows Desktop was shown for `name` (a call's tool use, or the task `agy` made of a call), oldest first, once
+ * for each time one was shown.
+ */
+function rowsShownOf(frames: readonly JsonRecord[], name: string): readonly string[] {
+  return shownRowsIn(frames)
+    .filter((row) => row.name === name)
+    .map((row) => row.rowId);
+}
+
+export { rowsShownOf, shownRowsIn };

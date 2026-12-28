@@ -9,6 +9,7 @@ import { bindLaunch, openInvocation } from "./acp-task-launch.service.ts";
 import {
   callOfTask,
   faceOf,
+  isFailureWithheld,
   lifecycleOfName,
   lifecycleOfRow,
   noteCallOver,
@@ -110,6 +111,44 @@ const MODEL_DRAWN_UPDATES: ReadonlySet<string> = new Set([
   "tool_call",
 ]);
 
+/**
+ * Tells the result of a call `agy` ended and ends the call's row. A call that completed is answered first. One that
+ * failed or was cancelled has its row end before its result: Desktop holds a failed or stopped end on a call with no
+ * result yet and drops it when the result is an error, where an end that comes after the result is drawn as a
+ * background command of its own beside the call. A failure that is not yet the row's end (`isFailureWithheld`)
+ * leaves the row, so that call is answered first too.
+ */
+function endCall(
+  state: DrawerState,
+  toolCallId: string,
+  call: { readonly status: string; readonly text: string; readonly isOutsideTurn: boolean },
+): void {
+  const { status, text } = call;
+  const outcome = taskStatusOf(status);
+  const isRowFirst = outcome === "stopped" || (outcome === "failed" && !isFailureWithheld(state, toolCallId));
+  const tellResult = (): void => {
+    if (!call.isOutsideTurn) {
+      emitToolResultFrame(state, toolCallId, { text, isError: status !== "completed" });
+    }
+  };
+  if (!isRowFirst) {
+    tellResult();
+  }
+  // A turn's synthetic tool result settles the transcript, not the command. Register its replacement before
+  // retiring the call, even if the answer arrived between prompts.
+  if (status === "completed") {
+    showTaskOfResult(state, { toolCallId, text });
+  }
+  completeKilledSubagents(state, toolCallId, status);
+  if (!completeTrackedTask(state, toolCallId, { status: outcome, summary: text, shouldRetire: false })) {
+    state.completedTools.add(toolCallId);
+    noteCallOver(state, toolCallId);
+  }
+  if (isRowFirst) {
+    tellResult();
+  }
+}
+
 function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "driver" | "outside"): void {
   const text = toolResultTextOf(update);
   const status = stringField(update, "status");
@@ -155,20 +194,7 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "driv
     return;
   }
   stopSubagentWatcher(state, toolCallId);
-  if (!isOutsideTurn) {
-    emitToolResultFrame(state, toolCallId, { text, isError: status !== "completed" });
-  }
-  // A turn's synthetic tool result settles the transcript, not the command. Register its replacement before
-  // retiring the call, even if the answer arrived between prompts.
-  if (status === "completed") {
-    showTaskOfResult(state, { toolCallId, text });
-  }
-  completeKilledSubagents(state, toolCallId, status);
-  const end = { status: taskStatusOf(status), summary: text, shouldRetire: false };
-  if (!completeTrackedTask(state, toolCallId, end)) {
-    state.completedTools.add(toolCallId);
-    noteCallOver(state, toolCallId);
-  }
+  endCall(state, toolCallId, { status, text, isOutsideTurn });
 }
 
 function emitToolCard(state: DrawerState, toolCallId: string, card: ToolCard): void {

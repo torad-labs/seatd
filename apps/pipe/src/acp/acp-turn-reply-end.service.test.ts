@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { controlLine } from "./_acp-fake.ts";
+import { controlLine, taskRowId } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch } from "./_acp-fake-stores.ts";
 import {
@@ -227,8 +227,7 @@ test("a background command closes only its task; interrupt still reaches the hel
   // The suite's end wakes agy, which works from that step on: its own turn, which drew nothing and gave no result.
   expect(resultsOf(world)).toHaveLength(1);
   expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
-  const suiteEnds = emitted.filter(
-    (line) => line.subtype === "task_notification" && line.tool_use_id === BACKGROUND_TASK,
-  );
+  const suite = taskRowId(emitted, BACKGROUND_TASK);
+  const suiteEnds = emitted.filter((line) => line.subtype === "task_notification" && line.task_id === suite);
   expect(suiteEnds).toEqual([expect.objectContaining({ status: "completed" })]);
 });

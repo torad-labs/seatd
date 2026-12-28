@@ -23,6 +23,7 @@ import {
   settingsReplyFrame,
   usageReplyFrame,
 } from "./desktop-translator-replies.policy.ts";
+import { ownNameOf } from "./desktop-translator-task-facts.service.ts";
 import { interruptAction } from "./desktop-translator-turns.service.ts";
 import { sessionUsageOf } from "./desktop-translator-usage.service.ts";
 import { emptyTranslatorOutput, framedWire, wireObject } from "./translator-wire.policy.ts";
@@ -183,7 +184,10 @@ function sessionRequestOf(
   if (name === "apply_flag_settings" && isEffortAlone(recordField(request, "settings"))) {
     return undefined;
   }
-  const payload = requestFieldsOf(name, request);
+  let payload = requestFieldsOf(name, request);
+  if (name === "background_tasks" && isName(payload.tool_use_id)) {
+    payload = { ...payload, tool_use_id: ownNameOf(host, payload.tool_use_id) };
+  }
   const id = host.nextActionId("request");
   host.pendingControls.set(id, { requestId, subtype: name });
   return { frames: [], actions: [host.makeAction(id, name, { payload })] };
