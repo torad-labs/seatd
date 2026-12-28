@@ -56,6 +56,27 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "finish", end: "cancelled" },
     ],
   },
+  {
+    invariant: "Desktop is told a message could not run only when agy could not start",
+    subject: "an error result for a message agy did not hold, though agy never failed to start",
+    verdict: "intended",
+    why:
+      "A message given back to agy as a turn's own, whose prompt the same agy then fails with nothing read since, " +
+      "is not given a third time: the turn ends with the failure's result, which names it though Desktop was " +
+      "shown it only then, with the line saying agy showed no read of it. It would otherwise go back to the " +
+      "queue, and given at every further failure, it would run once more each time.",
+    cite: "unreadAtEnd, givenBack",
+    holdsFor: isGivenBackSpent,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "failed" },
+    ],
+  },
   ...CONFIG_EXCEPTIONS,
 ];
 
