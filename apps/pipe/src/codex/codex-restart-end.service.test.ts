@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { parseJsonRecordLine, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { notice, type RunningCommand, THREAD_ID } from "./_codex-restart-fake.ts";
 import {
   AGENT_ID,
@@ -75,6 +75,18 @@ function warningsOf(world: RestartWorld): readonly (string | undefined)[] {
 /** The ids of the commands the first Codex still ran when it was let go. */
 function outlivingFirst(world: RestartWorld): readonly string[] {
   return [...(world.started[0]?.commands.values() ?? [])].map(({ id }) => id);
+}
+
+/** The transcript rows one drawer wrote from the row `first` on: that row, and every row chained to it. */
+function rowsFrom(world: RestartWorld, first: string): readonly string[] {
+  const rows = [first];
+  for (const line of world.transcript) {
+    const row = parseJsonRecordLine(line);
+    if (rows.includes(stringField(row, "parentUuid") ?? "")) {
+      rows.push(stringField(row, "uuid") ?? "");
+    }
+  }
+  return rows;
 }
 
 test("Restart now ends the running command, and its row says once what was seen of it", async () => {
@@ -289,4 +301,22 @@ test("Codex is closed before the transcript is written, so nothing starts meanwh
   expect(JSON.stringify(next.input)).not.toContain("Work");
   expect(JSON.stringify(next.input)).not.toContain("On it");
   await closeWorld(world);
+
+  // A Codex lost in its turn is not waited for: the next opens and takes a turn before the lost one's rows are
+  // written. From then on the thread's place is the next one's to say, and none the lost one asked for is saved.
+  const lost = await openRestartWorld();
+  const unwritten = gate();
+  lost.writing = unwritten;
+  await beginTurn(lost, "Work");
+  lastCodex(lost).closeIncoming();
+  await waitUntil(() => lost.emitted.some((line) => line.type === "result"), "the lost turn over");
+  await beginTurn(lost, "Again");
+  unwritten.open();
+  await endTurn(lost);
+  const ofLost = rowsFrom(lost, "u-Work");
+  const places = lost.mapped.map((mapping) => mapping.lastSyncedUuid);
+  expect(lost.transcript.join("\n")).toContain("u-Work");
+  expect(places).toContain("u-Again");
+  expect(places.filter((place) => place !== null && ofLost.includes(place))).toEqual([]);
+  await closeWorld(lost);
 });

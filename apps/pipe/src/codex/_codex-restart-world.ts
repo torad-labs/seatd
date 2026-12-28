@@ -31,6 +31,8 @@ interface RestartWorld extends RestartFakes {
   unmovable: string | undefined;
   /** The lines of the session's transcript. */
   readonly transcript: string[];
+  /** What the session map was told a thread holds, each time it was written. */
+  readonly mapped: AcpSessionMapping[];
   /** Codex cannot be started while this is set, for the reason it gives. */
   failure: string | undefined;
   /** A Codex being started waits here. */
@@ -93,6 +95,7 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
       read: (id: string) => Promise.resolve(mappings.get(id)),
       write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
         mappings.set(id, mapping);
+        world.mapped.push(mapping);
         return Promise.resolve();
       },
     },
@@ -111,6 +114,7 @@ async function openRestartWorld(args: readonly string[] = []): Promise<RestartWo
     filesMovedTo: [],
     unmovable: undefined,
     transcript: [],
+    mapped: [],
     failure: undefined,
     opening: undefined,
     writing: undefined,

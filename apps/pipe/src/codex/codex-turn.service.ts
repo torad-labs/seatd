@@ -95,15 +95,17 @@ function turnInputOf(state: CodexState, message: JsonRecord): JsonRecord[] {
  * Saves that the thread holds the transcript through its last row, once the rows queued so far are written
  * (`TurnDrawer.savePlace`): a place read in the tick a turn ends stops one reply short, and the next open hands
  * Codex that reply as another model's turn. Asked and never waited for, so Codex is closed, and the turn over, before
- * the transcript is written; whatever opens the next Codex waits for the transcript, and so for this. Not while the
- * thread is owed a handoff or stopped messages, when its place stays where the open left it (`codex-owed.policy.ts`).
+ * the transcript is written. A restart waits for the transcript before it opens the next Codex, and so for this; the
+ * Codex opened after one was lost does not (`ensureLiveCodex`), and a place of the lost one that lands once it is live
+ * is dropped. Not while the thread is owed a handoff or stopped messages, when its place stays where the open left it
+ * (`codex-owed.policy.ts`).
  */
 function saveThreadPlace(state: CodexState, live: LiveCodex): void {
   if (state.pendingHandoff !== undefined || state.stoppedAhead.length > 0) {
     return;
   }
   live.drawer.savePlace((place: string | null): Promise<void> | undefined => {
-    // A Codex opened since this one was let go holds the map now, and may be on another thread.
+    // A Codex opened since this one was let go says the thread's place now, and may be on another thread.
     if (state.live !== undefined && state.live !== live) {
       return undefined;
     }
