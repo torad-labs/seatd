@@ -29,6 +29,7 @@ import {
 } from "./_acp-session-quiet-cases.ts";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-exceptions.ts";
+import { A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD } from "./_acp-session-quiet-held-cases.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import { type QuietOp, quietSessionArb } from "./_acp-session-quiet-ops.ts";
 import {
@@ -139,6 +140,14 @@ const LATE_STEPS: readonly [string, readonly QuietOp[], string, readonly string[
     A_STOP_MID_SELF_TURN_AFTER_SAME_REPLY,
     "idle",
     ["a Stop", "texts said"],
+  ],
+  [
+    // The second reply is the record the ended turn awaited: left awaited, it took `agy`'s own reply for that record,
+    // and the turn of its own, its call open, was shown running with nothing left to end it.
+    "seed 18472240: agy's own reply after a second reply read while it held the prompt",
+    A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD,
+    "idle",
+    ["texts said"],
   ],
 ];
 // Check the state before the model closes its input. Teardown would otherwise hide an open card or turn.

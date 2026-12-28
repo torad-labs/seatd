@@ -5,7 +5,14 @@ import type { AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { forkedLaunchOf } from "../acp/acp-fork.service.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
-import { type CodexEventsWorld, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
+import {
+  type CodexEventsWorld,
+  notifyFrom,
+  openCodexWorld,
+  resultsOf,
+  userLine,
+} from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
@@ -16,6 +23,8 @@ import type { CodexAnswer } from "./codex-connection.types.ts";
  */
 
 const SESSION = "desktop-codex-events";
+/** The turns the person began in the rewind test: each ends once, a repeated end of one included. */
+const TURNS_SAID = 3;
 
 /** A Codex whose thread is `threadId`, which answers each message with "Answered: " and its last words. */
 function repeatingCodex(threadId: string): FakeRpc {
@@ -66,19 +75,46 @@ function lastTold(codex: FakeRpc): string {
   return JSON.stringify(codex.calls.findLast(({ method }) => method === "turn/start")?.params.input);
 }
 
+/**
+ * Waits until the session map's place is the row of Codex's answer to `words`, the last row of that turn: a place one
+ * row short of it has the next open hand Codex its own answer as another model's turn.
+ */
+async function placeIsAnswerTo(
+  kept: { readonly transcript: readonly string[]; readonly mappings: ReadonlyMap<string, AcpSessionMapping> },
+  words: string,
+): Promise<void> {
+  const isThere = (): boolean => {
+    const answer = kept.transcript.findLast((line) => line.includes(`Answered: ${words}`));
+    const place = kept.mappings.get(SESSION)?.lastSyncedUuid;
+    return answer !== undefined && place === lastUuidOfTranscript(answer);
+  };
+  await waitUntil(isThere, `the map's place is the answer to "${words}"`);
+}
+
 test("a rewound conversation goes on from before the message, with a Codex never told of what was taken back", async () => {
   const first = repeatingCodex("thread-a");
   const second = repeatingCodex("thread-b");
   const mappings = new Map<string, AcpSessionMapping>();
-  const world = await openCodexWorld([first, second], [], { transcript: [], mappings });
+  const transcript: string[] = [];
+  const world = await openCodexWorld([first, second], [], { transcript, mappings });
+  // Each turn's end leaves the map at that turn's own answer, the first and every one after it.
   await say(world, "u-1", "Port the parser");
+  await placeIsAnswerTo({ transcript, mappings }, "Port the parser");
+  // That turn's end told once more ends nothing again: the next message is the second answered.
+  notifyFrom(first, "turn/completed", {
+    threadId: "thread-a",
+    turn: { id: "thread-a-turn-1", status: "completed" },
+  });
   await say(world, "u-2", "Now the lexer");
+  await placeIsAnswerTo({ transcript, mappings }, "Now the lexer");
   const answer = await rewindTo(world, "u-2", wireObject([["last_seen_user_message_uuid", "u-2"]]));
   await say(world, "u-3", "Now the printer");
+  await placeIsAnswerTo({ transcript, mappings }, "Now the printer");
   world.stdin.end();
   await world.running;
 
   expect(answer).toEqual({ rewound: true });
+  expect(resultsOf(world)).toHaveLength(TURNS_SAID);
   expect(second.calls.map(({ method }) => method)).not.toContain("thread/resume");
   expect(lastTold(second)).toContain("Port the parser");
   expect(lastTold(second)).toContain("Now the printer");

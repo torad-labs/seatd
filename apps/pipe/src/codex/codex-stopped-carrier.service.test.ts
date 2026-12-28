@@ -9,6 +9,7 @@ import {
   openSession,
   resultsOf,
   type StoppedCodex,
+  type Stores,
   stopBeforeStart,
   stoppedCodex,
   stopReasonsOf,
@@ -29,6 +30,11 @@ import {
 const FULL_HANDOFF = "You are continuing an existing conversation that switched from another model.";
 const U2_CARRYING_U1 = "message u-1 | [Request interrupted by user] | message u-2";
 const STOPPED_MESSAGE_MARKS: readonly JsonRecord[] = [{}, { isSynthetic: true }];
+
+/** What the session map says each conversation's thread holds. */
+function placesOf(stores: Stores): readonly (string | null)[] {
+  return [...stores.mappings.values()].map((mapping) => mapping.lastSyncedUuid);
+}
 
 function handoffOf(codex: StoppedCodex, turn: number): string {
   return codex.given[turn - 1] ?? "";
@@ -65,7 +71,7 @@ test("Codex dies while idle after a stop: the next Codex is given the stopped me
   }
 });
 
-test("a new process resuming the conversation gives the stopped message once, as the person's own", async () => {
+test("a new process gives a stopped message once, and a message Codex had already taken never again", async () => {
   const stores = storesHolding(EARLIER_CONVERSATION);
   const first = stoppedCodex("a");
   const before = await openSession(stores, [first]);
@@ -86,6 +92,27 @@ test("a new process resuming the conversation gives the stopped message once, as
   expect(resumed.given[0]).toContain("Prior prompt");
   expect(resumed.given[0]).toEndWith(U2_CARRYING_U1);
   expect(timesGiven([first, resumed], "message u-1")).toBe(1);
+
+  // A process lost in a turn Codex had taken: the thread holds that message, so the next process gives only the new
+  // one, with nothing of the conversation before it.
+  const kept = storesHolding(EARLIER_CONVERSATION);
+  const lost = stoppedCodex("c");
+  const dying = await openSession(kept, [lost]);
+  dying.stdin.push(userLine("u-1"));
+  await waitUntil(() => placesOf(kept).includes("u-1"), "the thread's place saved at u-1");
+  const next = stoppedCodex("d");
+  const later = await openSession(kept, [next]);
+  later.stdin.push(userLine("u-2"));
+  await waitUntil(() => next.given.length === 1, "u-2 given to the next Codex");
+  next.endTurn(1);
+  lost.endTurn(1);
+  await waitUntil(() => resultsOf(later).length + resultsOf(dying).length === 2, "both turns answered");
+  later.stdin.end();
+  dying.stdin.end();
+  await Promise.all([later.running, dying.running]);
+
+  expect(lost.given).toHaveLength(1);
+  expect(next.given).toEqual(["message u-2"]);
 });
 
 test("a model switch after a stop: the next message's turn carries the stopped message once", async () => {

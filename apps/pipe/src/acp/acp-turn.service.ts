@@ -46,13 +46,18 @@ import {
   stopSubagentWatcher,
   taskStatusOf,
 } from "./acp-turn-tasks.service.ts";
+import { queuePlaceSave } from "./acp-turn-transcript.service.ts";
 
 /* Coordinates turn drawing and task updates (`local_agent`, `local_bash`), in a turn and after its `result`. */
 
 interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeaveMethods {
   readonly apps: DrawerState["apps"];
-  readonly parentUuid: string | null;
   setParentUuid(uuid: string | null): void;
+  /**
+   * Has `save` given the last row the transcript holds, once every row queued so far is written. The place is told
+   * nowhere else: a delivery cursor read as a turn ends would stop short of the rows on their way (`queuePlaceSave`).
+   */
+  savePlace(save: (place: string | null) => Promise<void> | undefined): void;
   setMcpServerNames(names: readonly string[]): void;
   /** The model a `set_model` switched to, for the rest of the turn too. */
   setModel(model: string): void;
@@ -233,12 +238,11 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
   );
   return {
     apps: state.apps,
-    get parentUuid(): string | null {
-      return state.parentUuid;
-    },
     setParentUuid: (uuid: string | null): void => {
       state.parentUuid = uuid;
     },
+    savePlace: (save: (place: string | null) => Promise<void> | undefined): void =>
+      queuePlaceSave(state, save),
     setMcpServerNames: (names: readonly string[]): void => {
       state.mcpServerNames = names;
     },

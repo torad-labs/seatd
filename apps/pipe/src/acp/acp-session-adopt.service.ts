@@ -8,7 +8,7 @@ import type { LiveSession, OpenedAcpResult } from "./acp-open.service.ts";
 import { showOwnedSchedules } from "./acp-owned-schedule-mcp.service.ts";
 import { pendingHistoryOf } from "./acp-pinned-servers.policy.ts";
 import { abandonOpenedAcpSession } from "./acp-session-detach.service.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { AcpSessionState, SessionMapStage } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 
 /*
@@ -71,20 +71,22 @@ function publishedCursorEntry(
 }
 
 /**
- * Publishes the delivery cursor once adoption succeeded: the newest staged cursor (a completed self-turn or the
- * rollback's own teardown), else the open's entry; the pinned flags and `agy`'s id come from the open. Only when
- * this exact generation still holds `live`.
+ * Publishes the delivery cursor once adoption succeeded: the newest staged cursor (a self-turn that ended while the
+ * adoption waited, its rows written), else the open's entry; the pinned flags and `agy`'s id come from the open.
+ * Only when this exact generation still holds `live`. From then on its cursors go to the durable map, one whose
+ * rows are written only later included (`acp-session-cursor.service.ts`).
  */
 async function publishSessionMapEntry(
   state: AcpSessionState,
-  live: LiveSession,
+  stage: SessionMapStage,
   opening: OpenedAcpResult["sessionMapEntry"],
-  staged: AcpSessionMapping | undefined,
 ): Promise<void> {
+  const { live } = stage;
   if (state.live !== live || state.isClosed) {
     return;
   }
-  const entry = publishedCursorEntry(opening, staged);
+  stage.isPublished = true;
+  const entry = publishedCursorEntry(opening, stage.latest);
   if (entry === undefined) {
     return;
   }
@@ -154,19 +156,20 @@ async function adoptOrRollback(
   },
 ): Promise<void> {
   const { live } = options.opened;
-  state.sessionMapStage = { live, latest: undefined };
+  const stage: SessionMapStage = { live, latest: undefined, isPublished: false };
+  state.sessionMapStage = stage;
   try {
     await adoptOpenedSession(state, wakeup, { live, ...options.snapshot });
   } catch (error: unknown) {
     rollbackFailedAdoption(state, options.opened, options.snapshot);
-    // The stage is discarded only after the teardown, which may itself have staged a cursor.
+    // Discarded with whatever it held, the teardown's own closing turn's cursor included: staged, or still waiting
+    // for its rows to be written, it is never published.
     state.sessionMapStage = undefined;
     throw error;
   }
-  // Adoption succeeded: release the stage synchronously, then enqueue the newest staged cursor (or the open's).
-  const stage = state.sessionMapStage;
+  // Adoption succeeded: release the stage synchronously, then publish the newest staged cursor (or the open's).
   state.sessionMapStage = undefined;
-  await publishSessionMapEntry(state, live, options.opened.sessionMapEntry, stage?.latest);
+  await publishSessionMapEntry(state, stage, options.opened.sessionMapEntry);
 }
 
 export type { OpenedSnapshot };

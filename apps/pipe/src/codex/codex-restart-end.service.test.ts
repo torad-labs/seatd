@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { recordField, wireObject } from "../acp/acp-json.policy.ts";
 import { notice, type RunningCommand, THREAD_ID } from "./_codex-restart-fake.ts";
+import { outlivingFirst, rowsFrom, rowsLeft, toldOf, warningsOf } from "./_codex-restart-told.ts";
 import {
   AGENT_ID,
   AGENT_TURN,
@@ -52,29 +53,6 @@ async function restartNow(world: RestartWorld): Promise<void> {
   await ask(world, setServers({ desk: DESK }));
   answer(world, await questionAfter(world), "Restart now");
   await waitUntil(() => world.started.length === 2, "Codex restarted");
-}
-
-/** What the person was told of the background row `id` after it was shown. */
-function toldOf(world: RestartWorld, id: string): readonly JsonRecord[] {
-  return world.emitted.filter(
-    (line) =>
-      line.task_id === id && (line.subtype === "task_notification" || line.subtype === "task_progress"),
-  );
-}
-
-function rowsLeft(world: RestartWorld): unknown {
-  return world.emitted.findLast((line) => line.subtype === "background_tasks_changed")?.tasks;
-}
-
-function warningsOf(world: RestartWorld): readonly (string | undefined)[] {
-  return world.emitted
-    .filter((line) => line.subtype === "informational" && line.level === "warning")
-    .map((line) => stringField(line, "content"));
-}
-
-/** The ids of the commands the first Codex still ran when it was let go. */
-function outlivingFirst(world: RestartWorld): readonly string[] {
-  return [...(world.started[0]?.commands.values() ?? [])].map(({ id }) => id);
 }
 
 test("Restart now ends the running command, and its row says once what was seen of it", async () => {
@@ -275,11 +253,36 @@ test("Codex is closed before the transcript is written, so nothing starts meanwh
   await beginTurn(world, "Work");
   await ask(world, setServers({ desk: DESK }));
   expect(writing.isReached()).toBe(true);
+  lastCodex(world).emit(notice("item/agentMessage/delta", { threadId: THREAD_ID, delta: "On it" }));
   await endTurn(world);
   await lastCodex(world).connection.exited;
   await Bun.sleep(A_WHILE_MS);
   expect(world.started).toHaveLength(1);
   writing.open();
   await waitUntil(() => world.started.length === 2, "Codex restarted");
+  // The turn ended with none of its rows written, and the thread's place was saved behind them: the next Codex, on
+  // the same thread, is told neither the message nor its own answer again.
+  const next = await runTurn(world, "Go on");
+  expect(next.threadId).toBe(THREAD_ID);
+  expect(JSON.stringify(next.input)).not.toContain("Work");
+  expect(JSON.stringify(next.input)).not.toContain("On it");
   await closeWorld(world);
+
+  // A Codex lost in its turn is not waited for: the next opens and takes a turn before the lost one's rows are
+  // written. From then on the thread's place is the next one's to say, and none the lost one asked for is saved.
+  const lost = await openRestartWorld();
+  const unwritten = gate();
+  lost.writing = unwritten;
+  await beginTurn(lost, "Work");
+  lastCodex(lost).closeIncoming();
+  await waitUntil(() => lost.emitted.some((line) => line.type === "result"), "the lost turn over");
+  await beginTurn(lost, "Again");
+  unwritten.open();
+  await endTurn(lost);
+  const ofLost = rowsFrom(lost, "u-Work");
+  const places = lost.mapped.map((mapping) => mapping.lastSyncedUuid);
+  expect(lost.transcript.join("\n")).toContain("u-Work");
+  expect(places).toContain("u-Again");
+  expect(places.filter((place) => place !== null && ofLost.includes(place))).toEqual([]);
+  await closeWorld(lost);
 });

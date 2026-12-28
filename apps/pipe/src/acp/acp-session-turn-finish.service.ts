@@ -6,7 +6,7 @@ import { finishInboxPrompt, recordInboxOutcome, watchInboxResult } from "./acp-i
 import type { LiveSession } from "./acp-open.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
-import { advanceSessionCursor } from "./acp-session-cursor.service.ts";
+import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import {
   detachDeadAcpSession,
   dropCards,
@@ -42,6 +42,18 @@ function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession, isAnswe
   if (isAnswered) {
     tellSessionState(state, live);
   }
+}
+
+/**
+ * Saves `agy`'s place at the end of a person's turn and waits until the turn's rows and that cursor are written: the
+ * session reads as resting, and the next message starts, only after that. An `agy` that ended in the turn has been let
+ * go by now (`flushPendingDeadAcpSession`), so for it this saves nothing, on purpose: within a person's turn the cursor
+ * moves past the prompt and past each step `agy`'s own transcript recorded, and what a lost `agy` drew after those is
+ * handed to the one opened next (`beginPromptTurn`, `openHandoffOf`).
+ */
+async function saveTurnPlace(state: AcpSessionState, live: LiveSession): Promise<void> {
+  writeSessionCursor(state, live);
+  await live.drawer.flushTranscript();
 }
 
 async function finishPromptTurn(
@@ -88,8 +100,7 @@ async function finishPromptTurn(
       state.wakeup?.onUserTurnEnded({ isAnswered });
       flushPendingDeadAcpSession(state);
     }
-    await live.drawer.flushTranscript();
-    await advanceSessionCursor(state, live);
+    await saveTurnPlace(state, live);
     await state.sessionRecord.setWorking("prompt", false);
     hasClearedBusy = true;
     await state.wakeup?.afterUserTurn();

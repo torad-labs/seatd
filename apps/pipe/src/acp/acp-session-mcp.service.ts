@@ -63,6 +63,13 @@ interface QueuedControlAction {
 
 type QueuedAction = QueuedControlAction | QueuedUserAction;
 
+/** One `agy` generation's delivery cursor while it is adopted (`AcpSessionState.sessionMapStage`). */
+interface SessionMapStage {
+  readonly live: LiveSession;
+  latest: AcpSessionMapping | undefined;
+  isPublished: boolean;
+}
+
 interface AcpSessionState {
   readonly deps: AcpSessionDeps;
   ownedSchedules?: OwnedSchedules | undefined;
@@ -125,8 +132,9 @@ interface AcpSessionState {
   /**
    * The delivery cursor of the `agy` generation currently being adopted, kept apart until adoption settles: a
    * self-turn that ends during open writes here instead of the durable map, so a failed adoption loses nothing.
+   * `isPublished` once the adoption put it in the durable map, where that generation's cursors then go.
    */
-  sessionMapStage?: { readonly live: LiveSession; latest: AcpSessionMapping | undefined } | undefined;
+  sessionMapStage?: SessionMapStage | undefined;
   /**
    * Every `agy` this bridge started that is not its live one: one still answering `initialize`, and one whose open
    * failed. Closing a connection ends the child, so an exit of any kind closes these, and no `agy` outlives the
@@ -319,5 +327,5 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
   };
 }
 
-export type { AcpSessionState, QueuedAction, QueuedControlAction };
+export type { AcpSessionState, QueuedAction, QueuedControlAction, SessionMapStage };
 export { mcpViewOf, noteServing, ownServersOf, queuedControlOf, storeManifests, trackImmediate };

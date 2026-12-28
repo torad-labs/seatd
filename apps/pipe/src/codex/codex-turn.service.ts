@@ -91,6 +91,44 @@ function turnInputOf(state: CodexState, message: JsonRecord): JsonRecord[] {
   return input;
 }
 
+/**
+ * Saves that the thread holds the transcript through its last row, once the rows queued so far are written
+ * (`TurnDrawer.savePlace`): a place read in the tick a turn ends stops one reply short, and the next open hands
+ * Codex that reply as another model's turn. Asked and never waited for, so Codex is closed, and the turn over, before
+ * the transcript is written. A restart waits for the transcript before it opens the next Codex, and so for this; the
+ * Codex opened after one was lost does not (`ensureLiveCodex`), and a place of the lost one that lands once it is live
+ * is dropped. Not while the thread is owed a handoff or stopped messages, when its place stays where the open left it
+ * (`codex-owed.policy.ts`).
+ */
+function saveThreadPlace(state: CodexState, live: LiveCodex): void {
+  if (state.pendingHandoff !== undefined || state.stoppedAhead.length > 0) {
+    return;
+  }
+  live.drawer.savePlace((place: string | null): Promise<void> | undefined => {
+    // A Codex opened since this one was let go says the thread's place now, and may be on another thread.
+    if (state.live !== undefined && state.live !== live) {
+      return undefined;
+    }
+    return state.deps.sessionMap
+      ?.write(live.sessionId, { agySessionId: live.threadId, lastSyncedUuid: place })
+      .catch((error: unknown): void => {
+        state.deps.log(`seatd-pipe --codex: session map write failed: ${describeError(error)}`);
+      });
+  });
+}
+
+/**
+ * Codex accepted the turn: even interrupted, it is in this thread, with the handoff and the stopped messages its input
+ * carried, where a refused start received nothing. The thread's place is saved now, so a Codex killed in the turn is
+ * not handed its message again by the next open.
+ */
+function noteTurnAccepted(state: CodexState, live: LiveCodex, place: CodexPlace): void {
+  state.pendingHandoff = undefined;
+  state.stoppedAhead = [];
+  live.place = place;
+  saveThreadPlace(state, live);
+}
+
 function endOwnTurn(ownTurn: CodexState["inFlight"]): void {
   if (ownTurn !== undefined) {
     ownTurn.stage = "after-turn";
@@ -133,10 +171,7 @@ async function runTurnOnCodex(
       }
       return { status: "failed", error };
     }
-    // Once accepted, even an interrupted turn is in this thread. A refused start received nothing.
-    state.pendingHandoff = undefined;
-    state.stoppedAhead = [];
-    live.place = place;
+    noteTurnAccepted(state, live, place);
     if (state.activeTurnDone === done) {
       nameStartedTurn(state, stringField(recordField(started.result, "turn"), "id"));
       if (state.activeTurnDone === undefined) {
@@ -185,17 +220,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       window: state.contextWindow,
     });
     endTurnSteps(state, live, { agent: undefined, isStopped: end.stopReason === "cancelled" });
-    if (state.pendingHandoff !== undefined || state.stoppedAhead.length > 0) {
-      return;
-    }
-    await state.deps.sessionMap
-      ?.write(live.sessionId, {
-        agySessionId: live.threadId,
-        lastSyncedUuid: live.drawer.parentUuid,
-      })
-      .catch((error: unknown) => {
-        state.deps.log(`seatd-pipe --codex: session map write failed: ${describeError(error)}`);
-      });
+    saveThreadPlace(state, live);
   } finally {
     withdrawTurnAsks(state);
     await live.sessionRecord.write({ isBusy: false, sessionId: live.sessionId }).catch((error: unknown) => {
