@@ -1,9 +1,11 @@
-import { button, byId, element, planRows, fields as renderFields, status } from "./console-view.js";
+import { clearActions, controls, isActing } from "./console-actions.js";
+import { historyView } from "./console-history.js";
+import { resetMap } from "./console-map.js";
+import { button, byId, describeRun, element, fields as renderFields, status } from "./console-view.js";
 
 const fields = (record) => renderFields(record, openRun);
 const secret = location.hash.slice(1);
-history.replaceState(null, "", location.pathname);
-const dialog = document.querySelector("dialog");
+
 const searchDelay = 200;
 const updateDelay = 5000;
 const pageSize = 50;
@@ -12,7 +14,7 @@ let active = "";
 let cursors = [];
 let generation = 0;
 let busy = false;
-let changing = false;
+let frozen = false;
 let shown = "";
 let listing = "";
 
@@ -36,22 +38,46 @@ function inspect(record) {
   panel.dataset.pinned = "true";
   panel.replaceChildren(fields(record));
   panel.scrollTop = 0;
-  if (record.seq && record.cause > 0 && record.cause < record.seq) {
-    panel.append(button(`Go to cause #${record.cause}`, () => page([...cursors, record.cause + 1])));
+  const cause = record.triggerSeq ?? record.dispatch ?? record.cause;
+  if (record.seq && cause > 0 && cause < record.seq) {
+    panel.append(button(`Go to cause #${cause}`, () => page([...cursors, cause + 1])));
   }
   if (!record.outcome && record.operation) {
     panel.append(element("p", "No outcome on this record. Do not assume it is safe to repeat."));
   }
-  panel.scrollIntoView({ block: "nearest" });
+  if (record.seq) {
+    byId("map").scrollIntoView({ block: "nearest" });
+  }
 }
 function openRun(id) {
   active = id;
+  resetMap();
+  for (const control of ["time", "back", "forward", "older", "newer", "latest"]) {
+    const node = byId(control);
+    node.disabled = true;
+    node.oninput = null;
+    node.onclick = null;
+  }
+  byId("cursor").textContent = "Loading…";
+  clearActions();
+  frozen = false;
   byId("inspect").dataset.pinned = "";
   cursors = [];
   shown = "";
   listing = "";
   byId("title").textContent = id;
-  for (const target of ["summary", "inspect", "events", "current", "choice", "actions", "plan", "notice"]) {
+  for (const target of [
+    "summary",
+    "inspect",
+    "events",
+    "current",
+    "choice",
+    "actions",
+    "map",
+    "notice",
+    "explain",
+    "safety",
+  ]) {
     byId(target).replaceChildren();
   }
   byId("title").focus();
@@ -59,6 +85,9 @@ function openRun(id) {
 }
 function page(next) {
   cursors = next;
+  clearActions();
+  frozen = false;
+  shown = "";
   byId("inspect").dataset.pinned = "";
   byId("events").scrollTop = 0;
   void refresh();
@@ -66,7 +95,7 @@ function page(next) {
 function displayRuns(data) {
   byId("prev").disabled = offset === 0;
   byId("next").disabled = !data.more;
-  const key = JSON.stringify([data, active, offset]);
+  const key = JSON.stringify([data, active, offset, Math.floor(Date.now() / updateDelay)]);
   if (key === listing) {
     return;
   }
@@ -78,11 +107,7 @@ function displayRuns(data) {
     const node = button("", () => openRun(run.id));
     node.dataset.run = run.id;
     node.setAttribute("aria-current", String(run.id === active));
-    node.append(
-      element("b", run.id),
-      status(run.phase),
-      element("small", `${run.batch ?? "Revision"} / ${run.revision}`),
-    );
+    describeRun(node, run);
     runs.append(node);
     if (run.id === focused) {
       node.focus({ preventScroll: true });
@@ -92,110 +117,9 @@ function displayRuns(data) {
     runs.textContent = "No runs here. Check the filters or start a program.";
   }
 }
-async function change(id, label, body) {
-  if (changing) {
-    return;
-  }
-  byId("confirm").textContent = label;
-  byId("target").textContent = `Run: ${id}. This changes running work.`;
-  byId("accept").textContent = label;
-  dialog.returnValue = "";
-  dialog.showModal();
-  await new Promise((resolve) => {
-    dialog.onclose = resolve;
-  });
-  if (dialog.returnValue !== "yes" || active !== id) {
-    return;
-  }
-  changing = true;
-  byId("notice").textContent = "Sending…";
-  try {
-    await request("/action", body);
-    if (active === id) {
-      byId("choice").replaceChildren();
-      byId("notice").textContent = "Request accepted. Check the recorded state below.";
-    }
-  } catch (error) {
-    if (active === id) {
-      byId("notice").textContent = `${error.message} Check history before trying again.`;
-    }
-  } finally {
-    changing = false;
-    void refresh();
-  }
-}
-async function menu(id, revision) {
-  const area = byId("choice");
-  area.textContent = "Reading options…";
-  const key = shown;
-  try {
-    const {
-      run,
-      decision,
-      checkpoint,
-      options,
-      context,
-      revision: version,
-    } = await request("/action", { action: "menu", id });
-    if (active !== id || key !== shown) {
-      return;
-    }
-    if (run !== id || version !== revision) {
-      throw new Error("Decision changed. Refresh to see the latest options.");
-    }
-    area.replaceChildren(fields({ decision, checkpoint, context }));
-    for (const option of options) {
-      const selection = { run, decision, checkpoint, revision: version, option };
-      area.append(
-        button(`Choose ${option}`, () => change(id, `Choose ${option}`, { action: "select", id, selection })),
-      );
-    }
-  } catch (error) {
-    if (active === id && key === shown) {
-      area.textContent = error.message;
-    }
-  }
-}
-function controls({ id, phase, revision, hasJournal }) {
-  const actions = byId("actions");
-  actions.replaceChildren();
-  if (phase === "choosing") {
-    actions.append(button("View choices", () => menu(id, revision)));
-  }
-  if (hasJournal && phase !== "closed") {
-    const stop = button("Stop run", () => change(id, "Stop run", { action: "cancel", id }));
-    stop.id = "stop";
-    actions.append(stop);
-  }
-}
-function historyRows(events, more) {
-  const list = byId("events");
-  list.replaceChildren();
-  for (const event of events) {
-    const row = button("", () => inspect(event));
-    row.append(
-      element("code", `#${event.seq}`),
-      element("span", [event.kind, event.action ?? event.event].filter(Boolean).join(" / ")),
-      element("em", "→"),
-      status(event.outcome ?? event.disposition ?? event.phase ?? "Unknown"),
-    );
-    list.append(row);
-  }
-  if (events.length === 0) {
-    list.textContent = "No events recorded on this page.";
-  }
-  byId("older").disabled = !more;
-  byId("older").onclick = () => page([...cursors, events.at(-1).seq]);
-  byId("latest").disabled = cursors.length === 0;
-  byId("newer").disabled = cursors.length === 0;
-}
 function displayRun(data) {
-  const { id, name, revision, phase, disposition, nodes, events, more, ...current } = data;
-  const key = JSON.stringify([id, revision, phase, cursors, current, disposition]);
-  if (key === shown) {
-    return;
-  }
-  shown = key;
+  const { id, name, revision, phase, disposition, events, stamp, nodes, outcomes, more, ...current } = data;
+  shown = stamp;
   byId("title").textContent = name ?? id;
   byId("summary").replaceChildren(
     element("code", id),
@@ -206,7 +130,7 @@ function displayRun(data) {
     ` / Revision ${revision}`,
   );
   byId("choice").replaceChildren();
-  controls(data);
+
   const details = byId("current");
   details.replaceChildren();
   const scalar = {};
@@ -220,10 +144,44 @@ function displayRun(data) {
     }
   }
   details.prepend(fields(scalar));
-  planRows(nodes, inspect, events, current);
-  historyRows(events, more);
-  if (!byId("inspect").dataset.pinned && events.length > 0) {
-    byId("inspect").replaceChildren(fields(events[0]));
+  const select = historyView(
+    data,
+    (before) => page([...cursors, before]),
+    inspect,
+    (seq) => {
+      frozen = seq !== null;
+      byId("latest").disabled = !frozen;
+      if (frozen) {
+        clearActions();
+      } else {
+        controls(data, request, refresh);
+      }
+    },
+  );
+  byId("latest").onclick = () => page([]);
+  byId("newer").onclick = () => page(cursors.slice(0, -1));
+  byId("newer").disabled = cursors.length === 0;
+  if (cursors.length > 0 && events.length > 0) {
+    select(events[0]);
+  } else {
+    select(null);
+    byId("inspect").replaceChildren(fields(events[0] ?? { status: "No journal events" }));
+  }
+}
+async function refreshRun(version) {
+  const params = new URLSearchParams({ id: active });
+  if (cursors.length > 0) {
+    params.set("before", String(cursors.at(-1)));
+  }
+  if (shown) {
+    params.set("known", shown);
+  }
+  const run = await request(`/api?${params}`);
+  if (version !== generation) {
+    return;
+  }
+  if (!(run.unchanged || frozen || isActing())) {
+    displayRun(run);
   }
 }
 async function refresh() {
@@ -244,23 +202,14 @@ async function refresh() {
       active = data.runs[0].id;
     }
     displayRuns(data);
-    if (active) {
-      const params = new URLSearchParams({ id: active });
-      if (cursors.length > 0) {
-        params.set("before", String(cursors.at(-1)));
-      }
-      const run = await request(`/api?${params}`);
-      if (version !== generation) {
-        return;
-      }
-      displayRun(run);
+    if (active && !frozen) {
+      await refreshRun(version);
     }
     byId("sync").textContent = `Updated ${new Date().toLocaleTimeString()}`;
   } catch (error) {
     if (version === generation) {
       byId("sync").textContent = `Stale / ${error.message}`;
-      byId("actions").replaceChildren();
-      byId("choice").replaceChildren();
+      clearActions();
       shown = "";
     }
   } finally {
@@ -280,8 +229,6 @@ byId("next").onclick = () => {
   void refresh();
 };
 byId("refresh").onclick = refresh;
-byId("latest").onclick = () => page([]);
-byId("newer").onclick = () => page(cursors.slice(0, -1));
 let timer;
 function search() {
   clearTimeout(timer);
@@ -294,7 +241,7 @@ byId("search").oninput = search;
 byId("filter").onchange = search;
 void refresh();
 setInterval(() => {
-  if (secret && !document.hidden && !busy && !changing && !dialog.open) {
+  if (secret && !document.hidden && !busy && !isActing()) {
     void refresh();
   }
 }, updateDelay);

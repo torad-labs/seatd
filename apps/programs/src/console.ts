@@ -2,6 +2,7 @@ import { ProgramClientError } from "@seatd/client/program-exchange";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { consoleRead } from "./adapters/sqlite/console.sqlite.ts";
 import { consoleReader } from "./adapters/sqlite/console-reader.sqlite.ts";
+import { consoleAssets } from "./console-assets.adapter.ts" with { type: "macro" };
 import { consoleAccess, consoleAction, perform } from "./control/console-access.adapter.ts";
 
 const BAD_REQUEST = 400;
@@ -24,13 +25,15 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
 };
-const assets = new Map([
-  ["/", "console.html"],
-  ["/console.html", "console.html"],
-  ["/console.js", "console.js"],
-  ["/console-view.js", "console-view.js"],
-  ["/console.css", "console.css"],
-]);
+function assetResponse(path: string, body: string): Response {
+  let type = "text/javascript";
+  if (path.endsWith(".html")) {
+    type = "text/html";
+  } else if (path.endsWith(".css")) {
+    type = "text/css";
+  }
+  return new Response(body, { headers: { ...headers, "Content-Type": `${type}; charset=utf-8` } });
+}
 
 function failure(status: number, error: string): Response {
   return Response.json({ error }, { headers, status });
@@ -64,12 +67,15 @@ async function post(request: Request, args: readonly string[]): Promise<Response
   }
 }
 
-async function route(
-  request: Request,
-  host: string,
-  bearer: string,
-  args: readonly string[],
-): Promise<Response> {
+interface RouteOptions {
+  readonly host: string;
+  readonly bearer: string;
+  readonly assets: ReadonlyMap<string, string>;
+  readonly args: readonly string[];
+}
+
+async function route(request: Request, options: RouteOptions): Promise<Response> {
+  const { host, bearer, assets, args } = options;
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
   const expected = `http://${host}`;
@@ -79,9 +85,13 @@ async function route(
   ) {
     return failure(FORBIDDEN, "Invalid host or origin.");
   }
-  const asset = assets.get(url.pathname);
+  let path = url.pathname;
+  if (path === "/") {
+    path = "/console.html";
+  }
+  const asset = assets.get(path);
   if (request.method === "GET" && asset !== undefined) {
-    return new Response(Bun.file(`${import.meta.dir}/${asset}`), { headers });
+    return assetResponse(path, asset);
   }
   if (request.headers.get("authorization") !== `Bearer ${bearer}`) {
     return failure(UNAUTHORIZED, "Open the private URL printed by the console.");
@@ -108,13 +118,14 @@ async function startConsole(args: readonly string[]): Promise<ConsoleSession> {
   using _db = consoleReader(access.root);
   const pinned = [access.root, ...args.slice(1)];
   const bearer = crypto.getRandomValues(new Uint8Array(SECRET_BYTES)).toHex();
+  const assets = new Map(Object.entries(await consoleAssets()));
   const server = Bun.serve({
     hostname: HOST,
     port: 0,
     development: false,
     maxRequestBodySize: MAX_BODY,
     fetch(request: Request, listener: Bun.Server<undefined>): Promise<Response> {
-      return route(request, `${HOST}:${listener.port}`, bearer, pinned);
+      return route(request, { host: `${HOST}:${listener.port}`, bearer, assets, args: pinned });
     },
     error(): Response {
       return failure(SERVICE_UNAVAILABLE, "The console could not reach the program or read its journal.");
@@ -128,9 +139,9 @@ async function startConsole(args: readonly string[]): Promise<ConsoleSession> {
   };
 }
 
-if (Bun.main === import.meta.path) {
+async function runConsole(args: readonly string[]): Promise<void> {
   try {
-    await using session = await startConsole(Bun.argv.slice(2));
+    await using session = await startConsole(args);
     const stopping = Promise.withResolvers<void>();
     process.once("SIGTERM", stopping.resolve);
     process.once("SIGINT", stopping.resolve);
@@ -140,11 +151,19 @@ if (Bun.main === import.meta.path) {
     if (!(error instanceof Error)) {
       throw error;
     }
-    await Bun.stderr.write(
-      "Usage: bun run apps/programs/src/console.ts /absolute/ROOT [ROLE]\nThe console requires a running daemon, a private root and owner credentials.\n",
-    );
+    await Bun.stderr.write("The console requires a running daemon, a private root and owner credentials.\n");
     process.exitCode = 1;
   }
 }
 
-export { startConsole };
+if (Bun.main === import.meta.path && !import.meta.dir.startsWith("/$bunfs/")) {
+  const args = Bun.argv.slice(2);
+  if (args[0]?.startsWith("/") !== true || args.length > 2) {
+    await Bun.stderr.write("Usage: bun run apps/programs/src/console.ts /absolute/ROOT [ROLE]\n");
+    process.exitCode = 1;
+  } else {
+    await runConsole(args);
+  }
+}
+
+export { runConsole, startConsole };

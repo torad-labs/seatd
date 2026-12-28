@@ -5,6 +5,12 @@ import { printFamilyHelp } from "./help-run.service.ts";
 
 const PROGRAM_HELP = new Map([
   [
+    "console",
+    "seatd console [--root DIR] [--role ROLE]\n" +
+      "Serve the program console on loopback until Ctrl-C. Use the daemon owner's login and the default root or an absolute DIR. --role selects the decision credential, not a restricted view.\n" +
+      "Keep the printed URL private. Its fragment grants access and stays in the address bar for reloads. Browser history and terminal scrollback may retain it. Stop the console to revoke it.",
+  ],
+  [
     "run",
     "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--objective FILE]",
   ],
@@ -167,7 +173,7 @@ function programCommand(
     environment.output.out(usage);
     return 0;
   }
-  if (!actionArgs(command, args)) {
+  if (command !== "console" && !actionArgs(command, args)) {
     environment.output.err(usage);
     return 2;
   }
@@ -206,14 +212,34 @@ async function runProgramCli(
   if (prefix.root !== undefined && !options.some((arg) => arg === "--root" || arg.startsWith("--root="))) {
     globals.push("--root", prefix.root);
   }
-  const child = Bun.spawn([...workflowsProgram(), "client", ...globals, ...args], {
+  let entry = "client";
+  if (command === "console") {
+    entry = "console";
+  }
+  const child = Bun.spawn([...workflowsProgram(), entry, ...globals, ...args], {
     cwd: environment.cwd,
     env: { ...environment.env },
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
   });
-  return await child.exited;
+  if (command !== "console") {
+    return await child.exited;
+  }
+  // Terminating the CLI must also revoke the URL, even without a foreground terminal group.
+  const stop = (): void => {
+    child.kill("SIGTERM");
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  process.on("SIGHUP", stop);
+  try {
+    return await child.exited;
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    process.off("SIGHUP", stop);
+  }
 }
 
 export { executableAt, runProgramCli };

@@ -279,4 +279,4 @@ async function remote(words: string[], options: RemoteOptions): Promise<unknown>
   return programs.call(action, fieldsOf(fields));
 }
 
-export { client, rootOf, USAGE };
+export { client, flag, rootOf, USAGE };

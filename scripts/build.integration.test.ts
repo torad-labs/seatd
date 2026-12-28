@@ -3,6 +3,7 @@ import { testsOn } from "../packages/host/src/_platform-tests.ts";
 import { SEATED_PLATFORMS } from "../packages/host/src/host-platform.ts";
 import { LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { APPLETS, serviceFilesOf } from "./_build-files.ts";
+import { consoleSession } from "./_console-session.ts";
 import { RUNNING_BUN_ENV } from "./_temp-tree.ts";
 
 /**
@@ -83,6 +84,10 @@ describe("the single-file build", () => {
       const target = await run(["readlink", `${out}/${applet}`], HOST_ENV);
       expect(target, applet).toEqual({ exitCode: 0, stdout: "seatd\n", stderr: "" });
     }
+  });
+
+  test("the multicall console serves its complete UI from a private root", async () => {
+    expect(await consoleSession([`${out}/seatd`], "default")).toEqual({ exit: 0, stderr: "", menu: null });
   });
 
   test("workflow relays the installed client's streams and exit status for invalid plans", async () => {

@@ -69,6 +69,7 @@ test("the one-screen summary locates every topic and executable in order", () =>
     "test",
     "replay",
     "ps",
+    "console",
     "inspect",
     "send",
     "choose",

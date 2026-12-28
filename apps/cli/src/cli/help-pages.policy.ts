@@ -47,6 +47,7 @@ const PROGRAM_TOPICS = [
   ["link", "attach a child or hand over its trigger"],
   ["tap", "grant, annotate or revoke an observation stream"],
   ["ps", "list seats and programs"],
+  ["console", "open a private local program console"],
   ["inspect", "explain waits, ownership and missing evidence"],
   ["send", "message a seat"],
   ["choose", "view a menu or submit a selection"],
