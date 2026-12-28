@@ -121,7 +121,8 @@ function unansweredViolations(messages: readonly string[]): readonly Violation[]
 /**
  * The messages of `opener`'s turn, which just ended, that a stopped answer may be given in place of a third give: when
  * the translator stopped the turn (`isStopped`) or the turn's last prompt ended
- * `cancelled`, each it had not read that the same `agy` took twice (`answerSpent`). A stopped answer is never a claim
+ * `cancelled` or `refused`, each it had not read that the same `agy` took twice (`answerSpent`): the person is shown
+ * such a message with a line saying `agy` showed no read of it, so its answer says only that it ended. A stopped answer is never a claim
  * that `agy` read it, and a message taken once is still owed to `agy` again.
  */
 function letGoTwiceOf(
@@ -130,7 +131,8 @@ function letGoTwiceOf(
 ): readonly string[] {
   const { opener } = turn;
   const last = (turns.turnPrompts.get(opener) ?? []).at(-1);
-  if (last === undefined || !(turn.isStopped || turns.endings.get(last.prompt) === "cancelled")) {
+  const ending = turns.endings.get(last?.prompt ?? -1);
+  if (last === undefined || !(turn.isStopped || ending === "cancelled" || ending === "refused")) {
     return [];
   }
   const isTakenTwice = (message: string): boolean => {

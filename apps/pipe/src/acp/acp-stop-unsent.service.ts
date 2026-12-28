@@ -62,8 +62,8 @@ function recordUnshownGone(state: AcpSessionState, entry: QueuedUserAction): voi
  * Called at each step before `agy` is given `entry`: a message a Stop reached is answered, once, with a result saying
  * it was stopped, and the caller goes no further with it. One taken from Desktop's queue and not yet shown is
  * recorded as gone from it, as a withdrawn one is. A message `agy` let go of unread past the bound on giving it back
- * (`settleSteersAtTurnEnd`) is answered so too, or, past a failure, with an error result saying it was not run
- * (`notRunReason`).
+ * (`settleSteersAtTurnEnd`) is answered so too, or, past a failure and not shown to the person, with an error result
+ * saying it was not run (`notRunReason`).
  */
 function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): boolean {
   if (state.stoppedMessages?.delete(entry.uuid) !== true) {

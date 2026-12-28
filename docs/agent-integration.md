@@ -65,7 +65,8 @@ branch on `ok`, then on `error`. Use the exit code as a second signal:
 | 2 | Usage error; no command verb was sent | Fix the command line. |
 | 3 | Unknown seat / message id / unresolved reference | Seat is gone or misnamed. |
 | 4 | Refused, or daemon unreachable | Read `error` and `reason`. `DECLARATION_EXISTS` means "name taken". |
-| 5 | `wait` timed out; delivery failed, was unverifiable, or did not settle; or inbox send reported `uncertain` | Check status later; don't blindly resend. |
+| 5 | `wait` timed out; delivery failed, was unverifiable, or did not settle | Check status later; don't blindly resend. |
+| 6 | An inbox message may not have been read (`inbox send`, `inbox status` ended on `uncertain`) | seatd does not send it again by itself. Run the command the output names (`result.resend` under `--json`) to send it again under a new id. |
 
 Notes for robust parsing:
 
@@ -707,7 +708,7 @@ There are four paths, and they mean different things:
 | Keystrokes | `seatd type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | Bytes into the PTY right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
 | Draft submit | `seatd submit-draft` (capability `submit-draft`) | Two calls bound to the exact text. `submit-draft SEAT` looks and presses nothing: it returns the box's text, its id (first 16 hex digits of the text's SHA-256) and whether the box is scrolled past the draft's start, and is how an agent finds out what the draft is. `submit-draft SEAT --draft ID` presses Enter at most once, only if on the frame it looked at the box was drawn, held the text with that id, and no dialog had focus; other text is `draftChanged`, returned with its own id, and nothing is pressed. Types, edits and clears nothing. `submitted` means the box emptied, not that the program started a turn or whose text it was; `seatEnded` means the seat ended after the Enter. Each press with a matching id is one more Enter, so after `notCleared` look again rather than repeat. Limits: bytes another writer sent that the program has not drawn yet are not covered; the id covers the rows shown, and seatd can tell only one way a box hides text: a box scrolled past its text's start, read only as far as the rows shown, which the reply marks with `draft.scrolledPastStart: true` (false when it is not, absent from an older daemon: not known); rows a box hides below what it shows, if any, are not read either, so false never means the whole draft; a draft starting with `/` with its completion menu open runs what the menu highlights, which seatd does not treat as a dialog (not verified against live programs). |
 | Fleet outbox | `seatd sendMessage`, `deliveryStatus`, `withdraw-message` | Agent-to-agent message: stored, normally stamped with the sender, delivered by the daemon, state tracked. |
-| Turn inbox | `seatd inbox send/pending/cancel/now/stop`, `seatd-send --inbox` | A whole prompt is queued and entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
+| Turn inbox | `seatd inbox send/pending/status/cancel/now/stop`, `seatd-send --inbox` | A whole prompt is queued and entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
 
 ### Fleet outbox
 
@@ -783,9 +784,16 @@ it also handles renamed seats.
 ```sh
 seatd inbox send worker-1 --id review-1 --from reviewer --wait - < prompt.md
 seatd --json inbox pending worker-1
+seatd inbox status worker-1 review-1   # how one message stands or ended, also after the seat ended
 seatd inbox now worker-1 review-1      # request promotion ahead of the running turn
 seatd inbox stop worker-1              # interrupt the running turn (the seat keeps running)
 ```
+
+Without `--wait`, `inbox send` and `seatd-send --inbox` return once the message is `accepted`. That means seatd took
+it, not that the seat's program read it, so both print the message's id and the `inbox status` command that shows how
+it ended (`seatd-send --inbox` on standard error, in one line). A message that ends `uncertain` was handed over and may not have been read. seatd does not send it again by
+itself. `inbox send --wait` and `inbox status` then exit 6 and name the one command that sends it again under a new
+id; `inbox send --wait` also prints the message back. See [inbox](cli-reference.md#inbox).
 
 On a pipe seat on an `agy` model with no turn running, `inbox stop` also reaches each message the person sent that the
 translator holds and has not given `agy` yet: it gets one result saying it was stopped and does not run. Inbox and peer

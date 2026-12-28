@@ -25,10 +25,16 @@ export const EXIT_CODE = {
   refused: 4,
   /**
    * The outcome the command waited for did not come: `sendMessage --wait` ended with the message failed,
-   * unverifiable or unsettled, `inbox send` with an uncertain receipt, `wait` timed out (WAIT_TIMEOUT), or
-   * `submit-draft` did not see the draft submitted, or its look found none.
+   * unverifiable or unsettled, `wait` timed out (WAIT_TIMEOUT), or `submit-draft` did not see the draft
+   * submitted, or its look found none.
    */
   deliveryFailed: 5,
+  /**
+   * An inbox message was handed over and seatd cannot tell whether the seat's program read it: `inbox send` or
+   * `inbox status` ended on an `uncertain` receipt. seatd does not send it again by itself, so the message says
+   * so and names the command that does (`inbox-outcome.policy.ts`).
+   */
+  maybeUnread: 6,
 } as const;
 
 /**

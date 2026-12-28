@@ -136,7 +136,8 @@ see which socket was chosen.
 | `2` | Usage: invalid command, flags or standard input. No command verb was sent (a connection may already have been attempted). |
 | `3` | Unknown seat (`UNKNOWN_SEAT`), unknown message id, or a `resolve` reference that names no seat. |
 | `4` | Any other refusal; no root, no token, unreachable daemon, protocol failure; failed `doctor`; any failed row in `recover`; lost `wait`/`subscribe` connection; `wait --capacity` against a daemon that went away (`DAEMON_LOST`), quiesced for a restart (`QUIESCED`) or does not offer it (`UNSUPPORTED`); missing inbox. |
-| `5` | `wait` timed out (`WAIT_TIMEOUT`), on a seat or for a slot; delivery failed, was unverifiable, or did not settle (`sendMessage --wait`); or inbox send reported `uncertain`. |
+| `5` | `wait` timed out (`WAIT_TIMEOUT`), on a seat or for a slot; delivery failed, was unverifiable, or did not settle (`sendMessage --wait`). |
+| `6` | An inbox message may not have been read: `inbox send` or `inbox status` ended on `uncertain`. The output names the command that sends it again under a new id. |
 | `255` / other | With `--remote`: SSH could not be started (255, with no JSON envelope), otherwise the remote command's exit status as SSH reports it. |
 
 Some programs keep their own conventions; they are listed in their sections (`seatd-attach`, `seatd-send`,
@@ -164,7 +165,7 @@ With `--json` placed before the command, an ordinary invocation prints one envel
   `"command":"start"`.
 - `error` is the daemon's error code (`UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `PRINCIPAL_DENIED`,
   `MALFORMED`, `DECLARATION_EXISTS`) or a CLI code. Examples: `USAGE`, `NO_ROOT`, `NO_TOKEN`, `TOKEN_UNREADABLE`,
-  `NAME_CONFLICT`, `UNREACHABLE`, `DAEMON_LOST`, `QUIESCED`, `UNSUPPORTED`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
+  `NAME_CONFLICT`, `UNREACHABLE`, `DAEMON_LOST`, `QUIESCED`, `UNSUPPORTED`, `PROTOCOL`, `REFUSED`, `UNCERTAIN`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
   `DELIVERY_UNSETTLED`, `DOCTOR_FAILED`, `LEGACY_START_FAILED`, `LEGACY_FAILED`, and the named `resolve` and inbox
   refusals. The list is not exhaustive: read the code first and the `reason` for detail.
 - An `UNKNOWN_SEAT` refusal of a seat the daemon has forgotten after it ended says how in its `reason` sentence and in
@@ -1530,6 +1531,12 @@ Types the words (joined with spaces) and one Enter into the seat's terminal, aut
 word after `SEAT` is text, including ones starting with `-`; options go before the seat. No stdin and no JSON.
 
 `--inbox` instead posts the text to the seat's [turn inbox](#inbox) with a generated id and returns once accepted.
+Accepted means seatd took the message. It does not mean the seat's program read it. So it prints one line on standard
+error, with the id and the command that shows how the message ended. Standard output stays empty:
+
+```
+worker-1 accepted (4c1d2a7e-6f0b-4e59-9a3c-0d5b8e2f7a61). To see how it ended: seatd inbox status worker-1 4c1d2a7e-6f0b-4e59-9a3c-0d5b8e2f7a61
+```
 
 | Exit | Meaning |
 |---|---|
@@ -1640,6 +1647,7 @@ answers the same.
 ```
 seatd inbox send SEAT [--id KEY] [--from LABEL] [--program] [--now] [--wait] [TEXT... | -]
 seatd inbox pending SEAT
+seatd inbox status SEAT ID
 seatd inbox cancel SEAT ID
 seatd inbox now SEAT ID
 seatd inbox stop SEAT
@@ -1654,7 +1662,12 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
   stdin to EOF. Blank text is exit 2. `--program` says a program wrote the message, not a person: a pipe seat's program
   is told so where its profile says how, and a PTY seat is typed the same words either way. The entire LF-delimited JSON request, including metadata, must fit in 65,536 UTF-8 bytes excluding the LF. Normally returns on `accepted`;
   `--wait` returns on `entered` or an earlier final receipt (not on the agent's reply). `--now` requests promotion
-  ahead of the running turn after acceptance; it can be refused while leaving the item queued.
+  ahead of the running turn after acceptance; it can be refused while leaving the item queued. `accepted` means seatd
+  took the message, not that the seat's program read it: the line under it names the `inbox status` command that shows
+  how the message ended, and `--json` carries that command as `result.status`.
+- **status**: how one message stands or ended. It reads the daemon's store over `seatd.sock`, so it answers after the
+  seat ended too. It prints every answer seatd gave for the message, oldest first, and says whether the message is
+  over. Exit 0 for any message seatd holds, exit 3 for an id it does not hold, exit 6 for one that ended `uncertain`.
 - **pending**: `count` counts non-final items; `messages` holds receipt records and can contain more entries.
 - **cancel** an item, request promotion with **now**, or ask the running turn to stop with **stop** (an interrupt
   through the inbox; the seat keeps running). On a pipe seat on an `agy` model with no turn running, **stop** also
@@ -1666,14 +1679,42 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
   here: see [Turn inbox](agent-integration.md#turn-inbox).
 
 ```json
-{"ok":true,"command":"inbox","action":"send","result":{"seat":"worker-1","id":"review-1","receipt":"accepted","ahead":0,"holds":[]}}
+{"ok":true,"command":"inbox","action":"send","result":{"seat":"worker-1","id":"review-1","receipt":"accepted","ahead":0,"holds":[],"status":["seatd","--json","inbox","status","worker-1","review-1"]}}
 {"ok":true,"command":"inbox","action":"pending","result":{"seat":"worker-1","count":1,"messages":[{"...":"..."}]}}
+{"ok":true,"command":"inbox","action":"status","result":{"seat":"worker-1","id":"review-1","answers":[{"...":"..."}],"receipt":"settled"}}
 ```
 
 Item receipts include `accepted`, `held`, `entering`, `entered`, `returned`, and finals `settled`, `unconfirmed`,
-`uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every receipt. An `uncertain`
-outcome is exit 5. A `held` receipt has a `reason`; a pipe seat's message waits as `launcher-busy` or
-`launcher-not-asking` until the seat's launcher takes it.
+`uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every receipt. A `held` receipt
+has a `reason`; a pipe seat's message waits as `launcher-busy` or `launcher-not-asking` until the seat's launcher
+takes it.
+
+`uncertain` means seatd handed the message over and cannot tell whether the seat's program read it. seatd does not
+send it again by itself, because the program may have read it. `inbox send --wait` then exits 6 and prints, on
+standard error, what happened, the message, and the one command that sends it again under a new id:
+
+```
+✗ worker-1 may not have read message review-1
+  seatd handed it to worker-1's program and saw no sign that the program read it.
+  The message:
+    Review the last commit
+  To send it again under a new id:
+    seatd inbox send --wait -- worker-1 'Review the last commit'
+```
+
+The second line depends on the reason the daemon gave: the seat ended, it stopped taking turns, its terminal stopped
+taking keys, or the input box could not be read after Enter. Where sending again can only work later, the last
+sentence says when. None of these lines is given to the seat.
+
+With `--json` the same is one object. `result.resend` is the argv that sends the message again, text included:
+
+```json
+{"ok":false,"command":"inbox","action":"send","error":"UNCERTAIN","reason":"write-unconfirmed","hint":"To send it again under a new id: seatd --json inbox send --wait -- worker-1 'Review the last commit'","result":{"seat":"worker-1","id":"review-1","receipt":"uncertain","reason":"write-unconfirmed","detail":null,"text":"Review the last commit","resend":["seatd","--json","inbox","send","--wait","--","worker-1","Review the last commit"]}}
+```
+
+`inbox status` says the same of a message that ended `uncertain`, also exit 6, without the text: seatd keeps no text
+of a message that is over. Its command has `<text>` where the words go, and its `result.resend` ends at the seat, for
+the caller to add the text.
 
 A seat whose run has recorded its [`done`](#done) is ending: a new message is refused with `reason` `seat-closing`
 and nothing is typed or stored, while an id the inbox already took answers as before.

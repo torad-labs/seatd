@@ -57,6 +57,13 @@ takes it. Once the hook takes it, the daemon waits for that UUID's outcome, even
 window. Intake completes Send now without a second copy. Only a confirmed withdrawal permits a fresh
 priority UUID. Losing the bridge without a verdict still leaves delivery uncertain.
 
+A seat inbox message that `agy` was given, in a turn stopped before `agy` showed that it read it, is not
+given again, because `agy` may have read it. Its sender is told `uncertain` (`write-unconfirmed`).
+`seatd inbox send --wait` then exits 6, prints the message back and names the one command that sends it
+again under a new id. `seatd inbox status SEAT ID` says the same later, without the text
+([inbox](cli-reference.md#inbox)). On a Codex model the sender is told `entered`: Codex is given a
+message's words in the request that asks for its turn, and the message's row is written then.
+
 A failed turn writes a system `turn_duration` record with the reason as well as its live result, so a
 transcript reader need not infer ongoing work from the last tool result. Silence alone ends no turn.
 
@@ -313,8 +320,18 @@ prompt is not given to the `agy` opened in its place, which stays open, idle, fo
 Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A message sent into the
 turn that `agy` read ends with the turn. One it did not read, because the turn was stopped, failed,
 or ended before `agy` was given the message, is the next turn; an `agy` that let the same message go
-unread twice is not given it a third time, and the message gets a result of its own: stopped after a
-Stop, and after a failure an error that says so. Stop while no turn runs reaches every message the
+unread twice is not given it a third time, and the message gets a result of its own. A message the
+person typed must not vanish, stopped or failed. Desktop shows it once as the person's own message,
+live and in the transcript, and its result says only that it was stopped. A message that is not the
+person's is not shown: after a Stop its result says it was stopped, and after a failure an error
+says it was not sent a third time. Under it one warning line says: "agy did not show
+that it read the message above, so it was not given a third time. It is yours to send again." That
+line is for the person alone. It is a notice on the live stream (`acp-give-back.service.ts`), in no
+prompt and in no transcript row, so `agy` is never given it and no hand-over, export or compaction
+holds it. A reopened session shows the message without the line. The message's own words are a user
+row like any other. A later hand-over to another model tells them as what was said before, never as
+a new prompt. Another Stop, or a read `agy` shows later, shows nothing a second time. Stop while no
+turn runs reaches every message the
 person sent that `agy` has not been given, wherever it waits: behind an open of `agy`, a
 `UserPromptSubmit` hook, a change of mode, or the steps before its prompt. Each gets one result in
 its place in the queue, saying it was stopped as a stopped turn's does (stop reason `cancelled`),

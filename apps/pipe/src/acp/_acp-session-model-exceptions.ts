@@ -1,4 +1,5 @@
 import { closeAndSettle } from "./_acp-model-close.ts";
+import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
@@ -44,6 +45,7 @@ const EXCEPTIONS: readonly Exception[] = [
     why:
       "A message given back to agy, which the same agy lets go of unread again with nothing read since, is not given " +
       "a third time: it is answered with its own result, where it would otherwise go back to the queue with none. " +
+      "The person is shown it with a line saying agy showed no read of it, so that result says only that it ended. " +
       "Given at every further Stop or failure, it would run once more each time.",
     cite: "unreadAtEnd, givenBack",
     holdsFor: isGivenBackSpent,
@@ -60,20 +62,28 @@ const EXCEPTIONS: readonly Exception[] = [
     subject: "an error result for a message agy did not hold, though agy never failed to start",
     verdict: "intended",
     why:
-      "A message given back to agy, whose prompt the same agy then fails with nothing read since, is not given a " +
-      "third time: as its turn's own message, the turn ends with the failure's result; given with it, it is " +
-      "answered after that result with an error saying it was not sent a third time. Either would otherwise go " +
-      "back to the queue, and given at every further failure, it would run once more each time.",
+      "A message given back to agy as a turn's own, whose prompt the same agy then fails with nothing read since, " +
+      "is not given a third time: the turn ends with the failure's result, which names it though Desktop was " +
+      "shown it only then, with the line saying agy showed no read of it. It would otherwise go back to the " +
+      "queue, and given at every further failure, it would run once more each time.",
     cite: "unreadAtEnd, givenBack",
     holdsFor: isGivenBackSpent,
+    // The turn's own message, given again to the `agy` opened after an exit and stopped there by a Send now.
+    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: undefined },
     minimal: [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
+      { kind: "exit" },
       { kind: "user" },
-      { kind: "user" },
+      { kind: "user", priority: "later" },
       { kind: "finish", end: "cancelled" },
+      { kind: "user" },
+      { kind: "send_now", pick: 0 },
       { kind: "finish", end: "failed" },
+      { kind: "finish", end: "failed" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "send_now", pick: 3 },
     ],
   },
   ...CONFIG_EXCEPTIONS,

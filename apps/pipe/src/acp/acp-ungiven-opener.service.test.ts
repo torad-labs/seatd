@@ -62,9 +62,11 @@ function results(scene: ReadScene, count: number): Promise<void> {
 }
 
 test("a message joined to one agy was never given is the next turn, whether its turn is stopped or fails", async () => {
-  for (const [end, shown] of [
-    [CANCELLED, "cancelled"],
-    [FAILED, "error"],
+  // The turn's own message was given before and let go of unread, so it is not given a third time. Stopped or
+  // failed, it is shown as the person's own before its result, with the line saying `agy` showed no read of it.
+  for (const [end, shown, own] of [
+    [CANCELLED, "cancelled", ["echo u-2", "result u-2 cancelled"]],
+    [FAILED, "error", ["echo u-2", "result u-2 error"]],
   ] as const) {
     const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" });
     const seen = agyAt(scene, 0);
@@ -84,10 +86,10 @@ test("a message joined to one agy was never given is the next turn, whether its 
 
     expect(promptTextOf(seen.agy, AGAIN), shown).toContain("Second aside");
     expect(promptTextOf(seen.agy, ALONE), shown).toBe("Second aside");
-    expect(shownOf(scene)).toEqual([
+    expect(shownOf(scene), shown).toEqual([
       "echo u-1",
       "result u-1 cancelled",
-      `result u-2 ${shown}`,
+      ...own,
       "echo u-3",
       "result u-3 end_turn",
     ]);

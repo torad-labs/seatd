@@ -146,7 +146,7 @@ describe("a bad invocation", () => {
 });
 
 describe("seatd-send --inbox", () => {
-  test("a missing inbox is named even for a dash-prefixed seat; after it comes up --help is text", async () => {
+  test("a missing inbox is named even for a dash-prefixed seat; after it comes up --help is text, and the message is accepted with its id and status command", async () => {
     await inFreshRoot(async (root) => {
       const argv = ["--inbox", "--", "-w", "--help", "me"];
       const missing = await send({ argv, root });
@@ -169,9 +169,15 @@ describe("seatd-send --inbox", () => {
       try {
         const run = await send({ argv, root });
         expect(run.code).toBe(0);
-        expect(run.err).toEqual([]);
         expect(received).toHaveLength(1);
-        expect(JSON.parse(received[0] ?? "{}")).toMatchObject({ v: 1, text: "--help me" });
+        const asked = JSON.parse(received[0] ?? "{}");
+        expect(asked).toMatchObject({ v: 1, text: "--help me" });
+        // Accepted is not read: one line on standard error with the id and the command that shows how the message
+        // ended, and no word saying it was delivered or read. Standard output is empty, as it always was.
+        expect(run.out).toEqual([]);
+        expect(run.err).toEqual([
+          `-w accepted (${asked.id}). To see how it ended: seatd inbox status -- -w ${asked.id}`,
+        ]);
       } finally {
         listener.stop(true);
       }

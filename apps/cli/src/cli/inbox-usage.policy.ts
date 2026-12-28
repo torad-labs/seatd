@@ -11,11 +11,15 @@ const INBOX_USAGE_LINE: readonly [synopsis: string, summary: string] = [
 const INBOX_ACTIONS: readonly (readonly [synopsis: string, summary: string])[] = [
   [
     "send <seat> [--id <key>] [--from <label>] [--program] [--now] [--wait] [<text...>|-]",
-    "enter a whole turn into the seat's box without clobbering drafts or dialogs; --program says a program wrote it, not a person; --now jumps ahead of the running turn; --wait blocks until the box takes the turn",
+    "enter a whole turn into the seat's box without clobbering drafts or dialogs; --program says a program wrote it, not a person; --now jumps ahead of the running turn; --wait blocks until the box takes the turn; without --wait it returns once the message is accepted, which is not yet read; a message seatd cannot tell was read is exit 6, with its text and the command that sends it again",
   ],
   [
     "pending <seat>",
     "list queued, held, entering and returned messages on the seat's turn inbox; not send-message's messages, and not text sitting in the box",
+  ],
+  [
+    "status <seat> <id>",
+    "show how one message stands or ended: every answer seatd gave for it, read from the daemon's store, also after the seat ended; exit 3 for an id seatd does not hold, exit 6 for one it cannot tell was read",
   ],
   [
     "cancel <seat> <id>",

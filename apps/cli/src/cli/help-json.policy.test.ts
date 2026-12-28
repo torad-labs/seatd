@@ -167,6 +167,7 @@ test("each family lists its page actions and the example argv selects the advert
   expect(recordsOf(helpFamilyJson("inbox").actions).map((action) => action.name)).toEqual([
     "send",
     "pending",
+    "status",
     "cancel",
     "now",
     "stop",

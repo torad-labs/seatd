@@ -1,6 +1,7 @@
 import { echoedOf, type PromptEnding, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { NOT_READ_NOTICE } from "./acp-give-back.service.ts";
 
 /*
  * From Desktop's side: a person's message given to `agy` while a turn runs is shown as taken in (its echo, the
@@ -13,6 +14,11 @@ import type { JsonRecord } from "./acp.types.ts";
  * opening message then given to the next `agy`), ends without showing it; it is then given again, which the outcome
  * rules hold. The echo of a message no prompt `agy` took carried yet, the one that
  * opens a turn, is not about a read.
+ *
+ * One echo comes with no read: a message `agy` let go of unread twice is not given a third time, and the person is
+ * shown it all the same, so that it does not vanish. Its echo stands only with the line right after it that
+ * says `agy` did not show that it read it (`NOT_READ_NOTICE`), so the person is never told `agy` has it. That line
+ * comes under such an echo and nowhere else, and the message is not given to `agy` again.
  */
 
 const INVARIANT =
@@ -51,6 +57,10 @@ interface ReadWalk {
   readonly watched: Set<number>;
   readonly heldForRead: Set<string>;
   readonly echoed: Set<string>;
+  /** A message just echoed with no read of `agy`'s: it stands only if the next line says `agy` showed no read of it. */
+  unreadEcho: string | undefined;
+  /** The messages shown so, which `agy` is not given again. */
+  readonly shownUnread: Set<string>;
   open: OpenTurn | undefined;
   readonly found: Violation[];
 }
@@ -107,8 +117,33 @@ function onEcho(walk: ReadWalk, message: string): void {
   walk.echoed.add(message);
   const given = [...walk.messageOf.keys()];
   if (walk.heldForRead.has(message) && isTaken(walk, message, given) && !walk.read.has(message)) {
-    walk.found.push({ invariant: INVARIANT, subject: "an echo before agy read the message", about: message });
+    walk.unreadEcho = message;
   }
+}
+
+/** Whether a line tells the person that `agy` did not show a read of the message above it. */
+function isNotReadNotice(event: TraceEvent | undefined): boolean {
+  return event?.kind === "frame" && event.line.type === "system" && event.line.content === NOT_READ_NOTICE;
+}
+
+/**
+ * Called with each event before it is walked, and with none at the trace's end: an echo with no read stands only when
+ * `next` is the line saying so, and that line stands only right under such an echo.
+ */
+function settleUnreadEcho(walk: ReadWalk, next: TraceEvent | undefined): void {
+  const message = walk.unreadEcho;
+  walk.unreadEcho = undefined;
+  if (message === undefined) {
+    if (isNotReadNotice(next)) {
+      walk.found.push({ invariant: INVARIANT, subject: "a not-read line under no message shown unread" });
+    }
+    return;
+  }
+  if (isNotReadNotice(next)) {
+    walk.shownUnread.add(message);
+    return;
+  }
+  walk.found.push({ invariant: INVARIANT, subject: "an echo before agy read the message", about: message });
 }
 
 /**
@@ -143,6 +178,13 @@ function onResult(walk: ReadWalk, turn: OpenTurn): void {
 function onPrompt(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
   if (event.message === undefined) {
     return;
+  }
+  for (const message of [event.message, ...(event.joined ?? [])].filter((m) => walk.shownUnread.has(m))) {
+    walk.found.push({
+      invariant: INVARIANT,
+      subject: "a message shown as not read was given to agy again",
+      about: message,
+    });
   }
   // Every message given to an `agy` whose reads can be seen waits for its read, first or joined, whenever it was
   // first given: one first given unseen was shown then, and an echo of it again before this `agy` reads it is early.
@@ -220,12 +262,16 @@ function readViolations(trace: Trace): readonly Violation[] {
     watched: new Set(),
     heldForRead: new Set(),
     echoed: new Set(),
+    unreadEcho: undefined,
+    shownUnread: new Set(),
     open: undefined,
     found: [],
   };
   for (const event of trace) {
+    settleUnreadEcho(walk, event);
     onEvent(walk, event);
   }
+  settleUnreadEcho(walk, undefined);
   return walk.found;
 }
 
