@@ -1,5 +1,5 @@
 import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
-import { recordedOriginOf } from "../acp/acp-transcript.policy.ts";
+import { recordedAuthorOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexInFlight, CodexState, LiveCodex, QueuedCodexAction } from "./codex.types.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
@@ -98,7 +98,7 @@ async function giveCodexUserTurn(
   inFlight.stage = "told";
   state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
   tellCodexCommandLifecycle(state, { line: entry.line, uuid: entry.uuid, lifecycle: "started" });
-  live.drawer.recordUser(entry.uuid, message, { origin: recordedOriginOf(entry.line) });
+  live.drawer.recordUser(entry.uuid, message, recordedAuthorOf(entry.line));
   await executeUserTurn(state, live, message);
   if (isStoppedBeforeTurn(state)) {
     // Stopped after it was recorded, while its turn waited to start.

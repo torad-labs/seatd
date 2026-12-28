@@ -123,10 +123,18 @@ function rolloutCompactionOf(rolloutTail: string, turnId: string): CodexCompacti
   return found;
 }
 
-/** A user line of the Claude transcript that is a message of the user's: no tool result, summary or meta line. */
+/** A line Claude Code wrote for itself, as a command's caveat: a message somebody sent is recorded with its origin. */
+function isOwnNote(record: JsonRecord): boolean {
+  return record.isMeta === true && recordField(record, "origin") === undefined;
+}
+
+/**
+ * A user line of the Claude transcript that is a message Codex was given: no tool result, summary or note of Claude
+ * Code's own. A peer's message and a program's notice are recorded as meta lines too, and Codex keeps both.
+ */
 function userMessageTextOf(record: JsonRecord): string | undefined {
   const content = recordField(record, "message")?.content;
-  if (record.isCompactSummary === true || record.isMeta === true) {
+  if (record.isCompactSummary === true || isOwnNote(record)) {
     return undefined;
   }
   const blocks = Array.isArray(content) && content.filter(isJsonRecord);

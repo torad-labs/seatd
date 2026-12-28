@@ -181,6 +181,7 @@ interface StoppedUnrecorded {
   readonly uuid: string;
   readonly message: JsonRecord;
   readonly origin: JsonRecord | undefined;
+  readonly isMeta: boolean | undefined;
 }
 
 /** What the person is asked, put to Desktop, until it is answered or no longer asked. */

@@ -84,7 +84,7 @@ function harnessDeps(options: {
 
 async function startTurn(
   rollout: () => string | undefined,
-  options?: { readonly isStartHeld: boolean },
+  options?: { readonly isStartHeld?: boolean; readonly firstMarks?: JsonRecord },
 ): Promise<CodexWorld> {
   const turn = Promise.withResolvers<CodexAnswer>();
   const codex = createFakeCodex((method) => {
@@ -101,7 +101,12 @@ async function startTurn(
   const stdin = createLineStream();
   const running = runCodexSession(harnessDeps({ codex, rollout, emitted, transcriptLines }), stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run the suites" } });
+  stdin.push({
+    type: "user",
+    uuid: "u-1",
+    ...options?.firstMarks,
+    message: { role: "user", content: "Run the suites" },
+  });
   await waitUntil(() => codex.calls.some((call) => call.method === "turn/start"));
   const answerTurnStart = (): void => {
     turn.resolve({ kind: "result", result: { turn: { id: "turn-1" } } });

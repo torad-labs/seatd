@@ -80,8 +80,9 @@ test("an inbox message its line says no person wrote is recorded as Claude Code 
   await close(world);
 
   const [typed, sent] = transcriptRecords(world).filter((line) => line.type === "user");
-  expect(sent).toMatchObject({ uuid: A, origin: { kind: "unclassified", seatdInbox: true } });
+  expect(sent).toMatchObject({ uuid: A, isMeta: true, origin: { kind: "unclassified", seatdInbox: true } });
   expect(typed).not.toHaveProperty("origin");
+  expect(typed).not.toHaveProperty("isMeta");
 });
 
 test("a native open failure publishes a rejection in the bridge transcript before it has a drawer", async () => {

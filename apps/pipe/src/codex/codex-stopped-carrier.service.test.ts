@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
+import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
 import {
   EARLIER_CONVERSATION,
   hasRecordedStop,
@@ -26,34 +28,41 @@ import {
 
 const FULL_HANDOFF = "You are continuing an existing conversation that switched from another model.";
 const U2_CARRYING_U1 = "message u-1 | [Request interrupted by user] | message u-2";
+const STOPPED_MESSAGE_MARKS: readonly JsonRecord[] = [{}, { isSynthetic: true }];
 
 function handoffOf(codex: StoppedCodex, turn: number): string {
   return codex.given[turn - 1] ?? "";
 }
 
 test("Codex dies while idle after a stop: the next Codex is given the stopped message once, in u-2's turn", async () => {
-  const stores = storesHolding(EARLIER_CONVERSATION);
-  const first = stoppedCodex("a");
-  const second = stoppedCodex("b");
-  const session = await openSession(stores, [first, second]);
-  await stopBeforeStart(session, first);
-  await waitUntil(() => hasRecordedStop(stores), "u-1 recorded as stopped");
-  first.die();
-  await Bun.sleep(1);
+  // The stopped message as a person's, then as a program's notice, which is recorded as nobody's typing.
+  for (const marks of STOPPED_MESSAGE_MARKS) {
+    const label = JSON.stringify(marks);
+    const stores = storesHolding(EARLIER_CONVERSATION);
+    const first = stoppedCodex("a");
+    const second = stoppedCodex("b");
+    const session = await openSession(stores, [first, second]);
+    await stopBeforeStart(session, first, marks);
+    await waitUntil(() => hasRecordedStop(stores), "u-1 recorded as stopped");
+    first.die();
+    await Bun.sleep(1);
 
-  session.stdin.push(userLine("u-2"));
-  await waitUntil(() => second.given.length === 1, "u-2 given to the second Codex");
-  second.endTurn(1);
-  await waitUntil(() => resultsOf(session).length === 2, "u-2 answered");
-  session.stdin.end();
-  await session.running;
+    session.stdin.push(userLine("u-2"));
+    await waitUntil(() => second.given.length === 1, "u-2 given to the second Codex");
+    second.endTurn(1);
+    await waitUntil(() => resultsOf(session).length === 2, "u-2 answered");
+    session.stdin.end();
+    await session.running;
 
-  expect(first.given).toHaveLength(0);
-  expect(handoffOf(second, 1)).toContain("Prior prompt");
-  expect(handoffOf(second, 1)).toContain("Prior reply");
-  expect(second.given[0]).toEndWith(U2_CARRYING_U1);
-  expect(timesGiven([first, second], "message u-1")).toBe(1);
-  expect(stopReasonsOf(session)).toEqual(["cancelled", "end_turn"]);
+    const recorded = stores.transcript.map((line) => parseJsonRecordLine(line));
+    expect(recorded.find((line) => line?.uuid === "u-1")?.isMeta, label).toBe(marks.isSynthetic);
+    expect(first.given, label).toHaveLength(0);
+    expect(handoffOf(second, 1), label).toContain("Prior prompt");
+    expect(handoffOf(second, 1), label).toContain("Prior reply");
+    expect(second.given[0], label).toEndWith(U2_CARRYING_U1);
+    expect(timesGiven([first, second], "message u-1"), label).toBe(1);
+    expect(stopReasonsOf(session), label).toEqual(["cancelled", "end_turn"]);
+  }
 });
 
 test("a new process resuming the conversation gives the stopped message once, as the person's own", async () => {

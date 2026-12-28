@@ -1,6 +1,6 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
-import { recordedOriginOf } from "../acp/acp-transcript.policy.ts";
+import { recordedAuthorOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexState, LiveCodex, QueuedCodexAction, StoppedUnrecorded } from "./codex.types.ts";
 import { stoppedMarkMessage } from "./codex-owed.policy.ts";
 
@@ -20,7 +20,7 @@ function recordStoppedLines(
   stopped: StoppedUnrecorded & { readonly isRecorded: boolean },
 ): void {
   if (!stopped.isRecorded) {
-    live.drawer.recordUser(stopped.uuid, stopped.message, { origin: stopped.origin });
+    live.drawer.recordUser(stopped.uuid, stopped.message, { origin: stopped.origin, isMeta: stopped.isMeta });
   }
   live.drawer.recordUser(state.deps.uuid(), stoppedMarkMessage());
   state.stoppedAhead.push(stopped.message);
@@ -52,12 +52,7 @@ function stoppedOf(
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
   isRecorded: boolean,
 ): StoppedUnrecorded & { readonly isRecorded: boolean } {
-  return {
-    uuid: entry.uuid,
-    message: messageOf(entry),
-    origin: recordedOriginOf(entry.line),
-    isRecorded,
-  };
+  return { uuid: entry.uuid, message: messageOf(entry), ...recordedAuthorOf(entry.line), isRecorded };
 }
 
 function messageOf(entry: Extract<QueuedCodexAction, { readonly kind: "user" }>): JsonRecord {
