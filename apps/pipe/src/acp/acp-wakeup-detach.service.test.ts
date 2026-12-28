@@ -3,6 +3,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import { countingWakeupPort, openDetachHarness } from "./_acp-wakeup-detach-harness.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 
 /*
  * Verifies `WakeupCoordinator.detachLive()` when `agy` dies during an active unsolicited self-turn:
@@ -48,7 +49,16 @@ test("detachDeadAcpSession emits the owed turn's final result and idle even whil
   expect(stateChanges).toEqual(["running", "idle"]);
   await waitUntil(() => harness.records.at(-1)?.isBusy === false);
   expect(harness.records.at(-1)?.isBusy).toBe(false);
-  // The session map's delivery cursor advanced to the drawer's place, as it does when a turn ends.
-  expect(harness.sessionMappings.get("claude-sess-prior")?.lastSyncedUuid).toBe("a-1");
+  // The session map's delivery cursor names the closing turn's own reply, which the detach wrote after asking for it.
+  await waitUntil(() => harness.sessionMappings.get("claude-sess-prior") !== undefined, "the cursor");
+  const reply = harness.transcriptLines.find((line) => line.includes("Unsolicited step from a dying agy."));
+  const cursor = lastUuidOfTranscript(reply);
+  expect(harness.sessionMappings.get("claude-sess-prior")?.lastSyncedUuid).toBe(cursor);
+  // The exit told again, as when the prompt's end and the connection's both say it, ends nothing a second time and
+  // leaves the cursor where the one end put it.
+  detachDeadAcpSession(state, live.connection);
+  await live.drawer.flushTranscript();
+  expect(harness.emitted.filter((line) => line.type === "result")).toHaveLength(1);
+  expect(harness.sessionMapWrites.map((write) => write.mapping.lastSyncedUuid)).toEqual([cursor]);
   expect(logs.lines.some((line) => line.includes("detach step"))).toBe(false);
 });

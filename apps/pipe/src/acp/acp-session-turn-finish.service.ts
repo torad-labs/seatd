@@ -6,7 +6,7 @@ import { finishInboxPrompt, recordInboxOutcome, watchInboxResult } from "./acp-i
 import type { LiveSession } from "./acp-open.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
-import { advanceSessionCursor } from "./acp-session-cursor.service.ts";
+import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import {
   detachDeadAcpSession,
   dropCards,
@@ -88,8 +88,7 @@ async function finishPromptTurn(
       state.wakeup?.onUserTurnEnded({ isAnswered });
       flushPendingDeadAcpSession(state);
     }
-    await live.drawer.flushTranscript();
-    await advanceSessionCursor(state, live);
+    writeSessionCursor(state, live);
     await state.sessionRecord.setWorking("prompt", false);
     hasClearedBusy = true;
     await state.wakeup?.afterUserTurn();

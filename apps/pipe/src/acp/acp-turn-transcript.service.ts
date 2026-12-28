@@ -2,7 +2,10 @@ import { describeError } from "./acp-error.policy.ts";
 import { type TranscriptLineInput, transcriptLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
-/* Appends each completed turn or queue-operation line to the Claude JSONL transcript, one after another. */
+/*
+ * Appends each completed turn or queue-operation line to the Claude JSONL transcript, one after another, and saves
+ * where the transcript then stands for whoever keeps a cursor on it (`queuePlaceSave`).
+ */
 
 /** Last parent UUID committed by `queueTranscript` per drawer, so compaction jumps are preserved while failures never advance `parentUuid`. */
 const committedParentByDrawer = new WeakMap<DrawerState, string | null>();
@@ -80,4 +83,14 @@ function recordTranscript(
   });
 }
 
-export { queueRawTranscriptLine, queueTranscript, recordTranscript };
+/**
+ * Queues `save` behind every row queued so far, and gives it the last row the transcript holds once they are written.
+ * A row becomes the drawer's place only when its append lands, so only here is the place known to hold them: read
+ * where a turn ends, it stops short of the reply still on its way. Whatever waits for the transcript waits for
+ * `save` too, which answers for its own failure.
+ */
+function queuePlaceSave(state: DrawerState, save: (place: string | null) => Promise<void> | undefined): void {
+  state.transcriptChain = state.transcriptChain.then(() => save(state.parentUuid));
+}
+
+export { queuePlaceSave, queueRawTranscriptLine, queueTranscript, recordTranscript };

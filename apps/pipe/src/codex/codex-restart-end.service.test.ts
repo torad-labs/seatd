@@ -275,11 +275,18 @@ test("Codex is closed before the transcript is written, so nothing starts meanwh
   await beginTurn(world, "Work");
   await ask(world, setServers({ desk: DESK }));
   expect(writing.isReached()).toBe(true);
+  lastCodex(world).emit(notice("item/agentMessage/delta", { threadId: THREAD_ID, delta: "On it" }));
   await endTurn(world);
   await lastCodex(world).connection.exited;
   await Bun.sleep(A_WHILE_MS);
   expect(world.started).toHaveLength(1);
   writing.open();
   await waitUntil(() => world.started.length === 2, "Codex restarted");
+  // The turn ended with none of its rows written, and the thread's place was saved behind them: the next Codex, on
+  // the same thread, is told neither the message nor its own answer again.
+  const next = await runTurn(world, "Go on");
+  expect(next.threadId).toBe(THREAD_ID);
+  expect(JSON.stringify(next.input)).not.toContain("Work");
+  expect(JSON.stringify(next.input)).not.toContain("On it");
   await closeWorld(world);
 });
