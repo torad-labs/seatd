@@ -93,7 +93,12 @@ function buildRunMethods(
     batch: (request: ProgramBatchRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
       call(
         "batch",
-        { id: request.id, plan: request.plan, objective: request.objective, batch: request.batch },
+        {
+          id: request.id,
+          plan: request.plan,
+          ...(request.objective !== undefined && { objective: request.objective }),
+          batch: request.batch,
+        },
         options,
       ),
     observe: (request: ProgramObserveRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
@@ -137,6 +142,14 @@ function buildQueryMethods(call: CallFn): Pick<ProgramClient, "show" | "list" | 
   };
 }
 
+function withSlot(id: string, slotId: string | undefined, extra?: ProgramJsonObject): ProgramJsonObject {
+  return {
+    id,
+    ...extra,
+    ...(slotId !== undefined && { slotId }),
+  };
+}
+
 function buildGovernanceMethods(
   call: CallFn,
 ): Pick<
@@ -152,26 +165,29 @@ function buildGovernanceMethods(
   | "resetWorkspace"
 > {
   return {
-    menu: (request: ProgramMenuRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
-      call("menu", { id: request.id }, options),
-    select: (request: ProgramSelectRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+    menu: (req: ProgramMenuRequest, opt?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("menu", withSlot(req.id, req.slotId), opt),
+    select: (req: ProgramSelectRequest, opt?: ProgramCallOptions): Promise<ProgramJsonValue> =>
       call(
         "select",
-        {
-          id: request.id,
-          selection: request.selection,
-          ...(request.servedCheckpoint !== undefined && { servedCheckpoint: request.servedCheckpoint }),
-        },
-        options,
+        withSlot(req.id, req.slotId, {
+          selection: req.selection,
+          ...(req.servedCheckpoint !== undefined && { servedCheckpoint: req.servedCheckpoint }),
+        }),
+        opt,
       ),
-    decisions: (request: ProgramDecisionsRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
-      call("decisions", { id: request.id }, options),
-    subscribe: (request: ProgramSubscribeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
-      call("subscribe", { id: request.id, profile: request.profile }, options),
-    annotate: (request: ProgramAnnotateRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
-      call("annotate", { id: request.id, record: request.record }, options),
-    revoke: (request: ProgramRevokeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
-      call("revoke", { id: request.id, subscriber: request.subscriber, revision: request.revision }, options),
+    decisions: (req: ProgramDecisionsRequest, opt?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("decisions", withSlot(req.id, req.slotId), opt),
+    subscribe: (req: ProgramSubscribeRequest, opt?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("subscribe", withSlot(req.id, req.slotId, { profile: req.profile }), opt),
+    annotate: (req: ProgramAnnotateRequest, opt?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call("annotate", withSlot(req.id, req.slotId, { record: req.record }), opt),
+    revoke: (req: ProgramRevokeRequest, opt?: ProgramCallOptions): Promise<ProgramJsonValue> =>
+      call(
+        "revoke",
+        withSlot(req.id, req.slotId, { subscriber: req.subscriber, revision: req.revision }),
+        opt,
+      ),
     awakeable: (request: ProgramAwakeableRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> =>
       call(
         "awakeable",

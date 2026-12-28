@@ -1,4 +1,11 @@
-import { type Extension, linkCost, type ProgramPlan, verifyLink } from "@seatd/program/reactions";
+import {
+  type Batch,
+  type Extension,
+  linkCost,
+  type ProgramPlan,
+  verifyBatch,
+  verifyLink,
+} from "@seatd/program/reactions";
 import { checkChildGrants } from "../../run/attachment-realm.policy.ts";
 import type { Cut } from "../../run/reactions.policy.ts";
 
@@ -13,10 +20,19 @@ interface Proposal {
   port: string;
   trigger: string;
   child?: ProgramPlan;
+  batch?: Batch;
 }
 
-function reserve(plan: ProgramPlan): Escrow {
+function reserve(plan: ProgramPlan, batch?: Batch): Escrow {
   const { extension } = plan.objective;
+  if (batch !== undefined) {
+    const attempts = batch.slots.length + (batch.completion?.maxReplacements ?? 0);
+    return {
+      actions: batch.maxActions + attempts * (extension?.maxActions ?? 0),
+      children: 1 + attempts * (extension?.maxChildren ?? 0),
+      proposals: attempts * (extension?.maxProposals ?? 0),
+    };
+  }
   return {
     actions: linkCost(plan) + (extension?.maxActions ?? 0),
     children: 1 + (extension?.maxChildren ?? 0),
@@ -38,15 +54,19 @@ function remaining(limits: Extension, siblings: readonly Escrow[], attempts: num
   return { actions, children, proposals };
 }
 
-function reserveWithin(plan: ProgramPlan, available: Escrow, maxDepth: number): Escrow {
-  const cost = reserve(plan);
+function reserveWithin(
+  plan: ProgramPlan,
+  available: Escrow,
+  options: { readonly maxDepth: number; readonly batch?: Batch },
+): Escrow {
+  const cost = reserve(plan, options.batch);
   if (cost.actions > available.actions || cost.children > available.children) {
     throw new Error("Insufficient child or action budget");
   }
   if (cost.proposals >= available.proposals) {
     throw new Error("Insufficient proposal budget for descendants");
   }
-  if ((plan.objective.extension?.maxDepth ?? 0) >= maxDepth) {
+  if ((plan.objective.extension?.maxDepth ?? 0) >= options.maxDepth) {
     throw new Error("Extension depth exceeded");
   }
   return cost;
@@ -81,6 +101,7 @@ interface Parent {
 
 interface Reservation {
   plan: ProgramPlan;
+  batch?: Batch;
   revision: number;
   deadline: number;
   escrow: Escrow;
@@ -95,8 +116,16 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   }
   waiting(cut, port.id, proposal.trigger);
   const plan = verifyLink(parent.plan, port.id, proposal.child);
+  let batch: Batch | undefined;
+  if (proposal.batch !== undefined) {
+    const verified = verifyBatch(plan, proposal.batch);
+    batch = { ...verified, completion: verified.completion ?? {} };
+  }
   checkChildGrants(parent.plan.objective, port, plan);
-  const escrow = reserveWithin(plan, available, limits.maxDepth);
+  const escrow = reserveWithin(plan, available, {
+    maxDepth: limits.maxDepth,
+    ...(batch !== undefined && { batch }),
+  });
   // Owned endpoints drain sequentially. A client withdraws its own ticket, never the provider.
   let cleanup = plan.endpoint?.cleanupMs ?? 0;
   for (const cap of plan.caps ?? []) {
@@ -110,7 +139,14 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   }
   const deadline = horizon - port.reserveMs - cleanup;
   checkTime(plan, deadline);
-  return { plan, revision, deadline, escrow, ...(port.successor && { successor: port.successor }) };
+  return {
+    plan,
+    ...(batch !== undefined && { batch }),
+    revision,
+    deadline,
+    escrow,
+    ...(port.successor && { successor: port.successor }),
+  };
 }
 
 function wakeAt(

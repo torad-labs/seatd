@@ -1,6 +1,9 @@
 import { MAX_PROGRAM_PLAN_BYTES as MAX_PLAN_BYTES } from "@seatd/client/program-frames";
+import type { ProgramJsonObject } from "@seatd/client/program-types";
 import { type CheckObjective, type ProgramPlan, verifyReactions } from "@seatd/program/reactions";
 import { validOutput } from "@seatd/program/schema";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { type Command, programs, simulateProgram } from "../composition/program-router.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { compile } from "./author.adapter.ts";
@@ -32,6 +35,24 @@ async function submit(options: Options, request: Command): Promise<unknown> {
     return await options.send(request);
   }
   return await programs(required(options.root), request);
+}
+
+async function jsonOrInlineObject(raw: string | undefined): Promise<ProgramJsonObject> {
+  const input = required(raw);
+  const trimmed = input.trim();
+  let parsed: JsonValue;
+  if (trimmed.startsWith("{")) {
+    if (new TextEncoder().encode(trimmed).byteLength > MAX_PLAN_BYTES) {
+      throw new Error("Program input too large");
+    }
+    parsed = JSON.parse(trimmed);
+  } else {
+    parsed = await json<JsonValue>(input);
+  }
+  if (!isJsonObjectValue(parsed)) {
+    throw new Error("Expected a JSON object payload");
+  }
+  return parsed;
 }
 
 const FIXTURE_ARITY = 3;
@@ -256,4 +277,4 @@ async function tapRequest(words: string[], role: string | undefined): Promise<Re
   return key;
 }
 
-export { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest };
+export { jsonOrInlineObject, LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest };

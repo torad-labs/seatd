@@ -18,16 +18,27 @@ function parse(payload: JsonObject): Command {
   }
   return selected(payload, id);
 }
+function parseBatchCommand(payload: JsonObject, id: string): Command {
+  let { objective } = payload;
+  if (objective === undefined && isJsonObjectValue(payload.plan)) {
+    ({ objective } = payload.plan);
+  }
+  if (!isJsonObjectValue(objective)) {
+    throw new Error("Expected a program, launch objective and batch manifest");
+  }
+  const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(objective)));
+  requireFit(plan);
+  requireBoundServices(plan);
+  return { action: "batch", id, plan, batch: verifyBatch(plan, payload.batch) };
+}
+
 function selected(payload: JsonObject, id: string): Command {
   const { action } = payload;
   if (action === "abandon" && typeof payload.slotId === "string" && typeof payload.originalRun === "string") {
     return { action, id, slotId: payload.slotId, originalRun: payload.originalRun };
   }
-  if (action === "batch" && isJsonObjectValue(payload.objective)) {
-    const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(payload.objective)));
-    requireFit(plan);
-    requireBoundServices(plan);
-    return { action, id, plan, batch: verifyBatch(plan, payload.batch) };
+  if (action === "batch") {
+    return parseBatchCommand(payload, id);
   }
   if (action === "project" && isJsonObjectValue(payload.projection)) {
     return {

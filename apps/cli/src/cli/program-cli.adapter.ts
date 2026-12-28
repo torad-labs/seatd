@@ -1,3 +1,4 @@
+import { runReviewWorkerCli } from "@seatd/gym/review-worker";
 import { ownInstall } from "../adapters/host-files/install-folder.adapter.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import { type GlobalTake, takeGlobalOptions } from "./global-options.policy.ts";
@@ -24,16 +25,22 @@ const PROGRAM_HELP = new Map([
   ],
   [
     "tap",
-    "seatd tap subscribe ID PROFILE | read ID SUBSCRIBER REVISION AFTER LIMIT | ack ID SUBSCRIBER REVISION THROUGH | annotate ID RECORD | revoke ID SUBSCRIBER REVISION",
+    "seatd tap subscribe ID PROFILE | read ID SUBSCRIBER REVISION AFTER LIMIT | ack ID SUBSCRIBER REVISION THROUGH | annotate ID RECORD | revoke ID SUBSCRIBER REVISION [--slot SLOT]",
   ],
-  ["decisions", "seatd decisions ID"],
+  ["decisions", "seatd decisions ID [--slot SLOT]"],
   ["cancel", "seatd cancel PROGRAM-ID"],
   ["build", "seatd build PROGRAM.ts [-o PLAN.json] [--map MAP.json]"],
   ["check", "seatd check PROGRAM.ts|PLAN.json [--objective FILE]"],
   ["test", "seatd test PROGRAM.ts|PLAN.json FIXTURES.json"],
   ["replay", "seatd replay RUN-ID | seatd replay PLAN.json HISTORY.json"],
   ["inspect", "seatd inspect ID"],
-  ["choose", "seatd choose ID [SELECTION.json] [--role ROLE]"],
+  ["choose", "seatd choose ID [SELECTION.json] [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT]"],
+  ["awake", "seatd awake ID TOKEN PAYLOAD [--awakeable-id ID]"],
+  ["keyed", "seatd keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID]"],
+  [
+    "review",
+    "seatd review [--jsonl] --cwd DIR --sealed PATH [--tries PATH] [--logs PATH] [--data PATH] [--mlflow URI] [--history PATH] [--trigger EVENT] [--summary TEXT] [--skill PATH] [--model MODEL] [--effort LEVEL] [--max-turns N] [--timeout-ms MS]",
+  ],
   [
     "events",
     "seatd events ID [deltas] SUBSCRIBER REVISION AFTER LIMIT | seatd events ID ack SUBSCRIBER REVISION THROUGH",
@@ -196,6 +203,10 @@ async function runProgramCli(
     if (result !== "send") {
       return result;
     }
+  }
+  if (command === "review") {
+    await runReviewWorkerCli(prefix.rest.slice(1));
+    return 0;
   }
   // Workflow results are already JSON. Leading color switches affect help only, never a case or file name.
   const globals: string[] = [];

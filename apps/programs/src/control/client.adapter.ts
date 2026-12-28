@@ -1,17 +1,34 @@
 import { connectPrograms } from "@seatd/client/program-client";
-import type { ProgramClient, ProgramJsonObject } from "@seatd/client/program-types";
+import type { ProgramClient } from "@seatd/client/program-types";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
 import { type Command, IDENTIFIER } from "../composition/program-router.ts";
 import { programAddress } from "../run/daemon-address.adapter.ts";
 import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
-import { LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest } from "./program.adapter.ts";
+import { fieldsOf, runRemoteCommand } from "./client-remote.adapter.ts";
+import { programClient, TAP_ARITY } from "./program.adapter.ts";
 
 const CLIENT_DEADLINE = 180_000;
 
 const USAGE =
-  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE / annotate ID RECORD / revoke ID SUBSCRIBER REVISION / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--role ROLE] / menu ID [--role ROLE] / select ID SELECTION [--role ROLE] / decisions ID | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | awake ID TOKEN PAYLOAD [--awakeable-id ID] [--root DIR] | keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID] [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE [--slot SLOT] / annotate ID RECORD [--slot SLOT] / revoke ID SUBSCRIBER REVISION [--slot SLOT] / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--slot SLOT] [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--slot SLOT] [--role ROLE] / menu ID [--slot SLOT] [--role ROLE] / select ID SELECTION [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT] / decisions ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+
+interface Route {
+  slotId: string | undefined;
+  role: string | undefined;
+  path: string | undefined;
+  programRoot: string | undefined;
+  spec: string | undefined;
+  id: string | undefined;
+  output: string | undefined;
+}
+
+interface ExtraFlags {
+  servedCheckpoint: string | undefined;
+  eventId: string | undefined;
+  awakeableId: string | undefined;
+}
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -46,30 +63,9 @@ function need(word: string | undefined): string {
   return word;
 }
 
-function validateCommand(words: string[], action: string, options: RemoteOptions): void {
-  const { id, output } = options;
-  const arity: Record<string, number> = {
-    ...LINK_ARITY,
-    ...TAP_ARITY,
-    list: 1,
-    show: 2,
-    inspect: 2,
-    cancel: 2,
-    "reset-workspace": 2,
-  };
-  if (arity[action] !== words.length || output !== undefined || id !== undefined) {
-    throw new Error(USAGE);
-  }
-}
-
 async function programsAt(path: string | undefined, role?: string): Promise<ProgramClient> {
   const root = await rootOf(path);
   return connectPrograms(programAddress(root), await credential(root, role), { timeoutMs: CLIENT_DEADLINE });
-}
-
-// Compiled plans use domain types rather than a JSON index signature.
-function fieldsOf(fields: object): ProgramJsonObject {
-  return JSON.parse(JSON.stringify(fields));
 }
 
 async function announceRun(id: string, path: string | undefined): Promise<void> {
@@ -125,7 +121,14 @@ function served(words: string[]): boolean {
 
 function selectSlot(words: string[], spec: string | undefined): void {
   const [action = ""] = words;
-  const arity: Record<string, number> = { observe: 3, project: 3, cursors: 2, show: 2, replay: 2 };
+  const arity: Record<string, number> = {
+    ...TAP_ARITY,
+    observe: 3,
+    project: 3,
+    cursors: 2,
+    show: 2,
+    replay: 2,
+  };
   if (spec !== undefined || arity[action] !== words.length) {
     throw new Error(USAGE);
   }
@@ -157,6 +160,9 @@ async function sendCommand(
 
 function needsProgram(words: string[], options: Route): boolean {
   const [action = ""] = words;
+  if (Object.hasOwn(TAP_ARITY, action)) {
+    return false;
+  }
   return (
     options.slotId !== undefined ||
     options.programRoot !== undefined ||
@@ -175,60 +181,16 @@ function launchObjective(args: string[]): string | undefined {
   return independent ?? legacy;
 }
 
-async function client(argv: readonly string[]): Promise<unknown> {
-  const args = [...argv];
-  const separator = args.indexOf("--");
-  let command: string[] | undefined;
-  if (separator >= 0) {
-    command = args.splice(separator).slice(1);
+function forbidExtraFlags(extras: ExtraFlags): void {
+  if (
+    extras.servedCheckpoint !== undefined ||
+    extras.eventId !== undefined ||
+    extras.awakeableId !== undefined
+  ) {
+    throw new Error(USAGE);
   }
-  const path = flag(args, "--root");
-  const role = flag(args, "--role");
-  const id = flag(args, "--id");
-  const output = flag(args, "-o");
-  const programRoot = flag(args, "--program-root");
-  const spec = launchObjective(args);
-  const slotId = flag(args, "--slot");
-  const modules = flag(args, "--modules");
-  const map = flag(args, "--map");
-  const words = args.filter((word) => word !== "--json");
-  const [action] = words;
-  if (action === undefined || action === "--help" || action === "-h") {
-    return USAGE;
-  }
-  if (words.some((word) => word.startsWith("--"))) {
-    throw new Error("unrecognized workflow option");
-  }
-  const route = { role, path, programRoot, spec, id, output, slotId };
-  if (command !== undefined) {
-    return await sendCommand(words, command, route, { modules, map });
-  }
-  if (action === "build") {
-    if (role !== undefined || slotId !== undefined || words.length !== 2) {
-      throw new Error(USAGE);
-    }
-    return author(need(words[1]), { modules, map, spec, output });
-  }
-  if (modules !== undefined || map !== undefined) {
-    throw new Error("Authoring modules and maps are build-only");
-  }
-  if (slotId !== undefined) {
-    selectSlot(words, spec);
-  }
-  if (needsProgram(words, route)) {
-    return await routeProgram(words, route);
-  }
-  return await remote(words, { id, output, path, role });
 }
-interface Route {
-  slotId: string | undefined;
-  role: string | undefined;
-  path: string | undefined;
-  programRoot: string | undefined;
-  spec: string | undefined;
-  id: string | undefined;
-  output: string | undefined;
-}
+
 async function routeProgram(words: string[], options: Route): Promise<unknown> {
   const { role, path, programRoot: root, spec, id, output, slotId } = options;
   if (role !== undefined || (root !== undefined && path !== undefined)) {
@@ -248,35 +210,89 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
   }
   return await programClient(words, { root, spec, id, output });
 }
-interface RemoteOptions {
-  id: string | undefined;
-  output: string | undefined;
-  path: string | undefined;
-  role: string | undefined;
+
+function parseClientFlags(args: string[]): {
+  readonly route: Route;
+  readonly extras: ExtraFlags;
+  readonly build: { modules: string | undefined; map: string | undefined };
+} {
+  const route: Route = {
+    path: flag(args, "--root"),
+    role: flag(args, "--role"),
+    id: flag(args, "--id"),
+    output: flag(args, "-o"),
+    programRoot: flag(args, "--program-root"),
+    spec: launchObjective(args),
+    slotId: flag(args, "--slot"),
+  };
+  const extras: ExtraFlags = {
+    servedCheckpoint: flag(args, "--served-checkpoint"),
+    eventId: flag(args, "--event-id"),
+    awakeableId: flag(args, "--awakeable-id"),
+  };
+  const build = {
+    modules: flag(args, "--modules"),
+    map: flag(args, "--map"),
+  };
+  return { route, extras, build };
 }
 
-async function remote(words: string[], options: RemoteOptions): Promise<unknown> {
-  const [action = "", first] = words;
-  const { path, role } = options;
-  validateCommand(words, action, options);
-  if (action === "reset-workspace") {
-    if (role !== undefined) {
-      throw new Error("Workspace reset requires host credentials");
+async function dispatchParsedClient(
+  words: string[],
+  command: string[] | undefined,
+  parsed: ReturnType<typeof parseClientFlags>,
+): Promise<unknown> {
+  const { route, extras, build } = parsed;
+  if (command !== undefined) {
+    forbidExtraFlags(extras);
+    return await sendCommand(words, command, route, build);
+  }
+  if (words[0] === "build") {
+    forbidExtraFlags(extras);
+    if (route.role !== undefined || route.slotId !== undefined || words.length !== 2) {
+      throw new Error(USAGE);
     }
-    return (await programsAt(path)).resetWorkspace({ workspace: need(first) });
+    return author(need(words[1]), { ...build, spec: route.spec, output: route.output });
   }
-  let request: Record<string, unknown> = { id: first };
-  if (Object.hasOwn(LINK_ARITY, action)) {
-    request = await linkRequest(words, role);
-  } else if (Object.hasOwn(TAP_ARITY, action)) {
-    request = await tapRequest(words, role);
+  if (build.modules !== undefined || build.map !== undefined) {
+    throw new Error("Authoring modules and maps are build-only");
   }
-  const programs = await programsAt(path, role);
-  const { action: override, ...fields } = request;
-  if (override === "cancel") {
-    return programs.call("cancel", fieldsOf(fields));
+  if (route.slotId !== undefined) {
+    selectSlot(words, route.spec);
   }
-  return programs.call(action, fieldsOf(fields));
+  if (needsProgram(words, route)) {
+    forbidExtraFlags(extras);
+    return await routeProgram(words, route);
+  }
+  return await runRemoteCommand(words, {
+    id: route.id,
+    output: route.output,
+    path: route.path,
+    role: route.role,
+    slotId: route.slotId,
+    ...extras,
+    usage: USAGE,
+    programsAt,
+  });
+}
+
+async function client(argv: readonly string[]): Promise<unknown> {
+  const args = [...argv];
+  const separator = args.indexOf("--");
+  let command: string[] | undefined;
+  if (separator >= 0) {
+    command = args.splice(separator).slice(1);
+  }
+  const parsed = parseClientFlags(args);
+  const words = args.filter((word) => word !== "--json");
+  const [action] = words;
+  if (action === undefined || action === "--help" || action === "-h") {
+    return USAGE;
+  }
+  if (words.some((word) => word.startsWith("--"))) {
+    throw new Error("unrecognized workflow option");
+  }
+  return await dispatchParsedClient(words, command, parsed);
 }
 
 export { client, rootOf, USAGE };

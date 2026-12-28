@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@seatd/client": "workspace:*",
+    "@seatd/gym": "workspace:*",
     "@seatd/host": "workspace:*",
     "@seatd/protocol": "workspace:*",
     "@seatd/screen-engine": "workspace:*"

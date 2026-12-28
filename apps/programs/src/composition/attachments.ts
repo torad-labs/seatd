@@ -1,3 +1,4 @@
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
@@ -8,6 +9,8 @@ import type { ChildResult } from "../run/child-result.types.ts";
 import type { Request } from "../run/reactions.policy.ts";
 import { claimChild, returnChild } from "./attachment-continuation.ts";
 import { cancellationTarget, listAttachments, summary } from "./attachment-selection.ts";
+import { cancelAttachmentSubtree, driveBatchAttachment, evaluateSettledBatch } from "./batch-attachment.ts";
+import type { BatchRunner } from "./batch-runner.ts";
 import type { Command } from "./program-router.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
 
@@ -16,6 +19,8 @@ const MAX_DELAY = 2_147_483_647;
 class Attachments {
   private readonly store: WorkflowStore;
   private readonly managed: ReturnType<typeof runCoordinator>;
+  private readonly groups: BatchRunner | undefined;
+  private readonly batches: Batches;
   private readonly links: Links;
   private readonly journal: ReturnType<typeof reactions>;
   private readonly rows: Endpoints;
@@ -26,10 +31,12 @@ class Attachments {
   constructor(
     store: WorkflowStore,
     managed: ReturnType<typeof runCoordinator>,
-    options: { signal: AbortSignal; failed(error: unknown): void },
+    options: { signal: AbortSignal; failed(error: unknown): void; groups?: BatchRunner },
   ) {
     this.store = store;
     this.managed = managed;
+    this.groups = options.groups;
+    this.batches = new Batches(store);
     this.links = new Links(store);
     this.journal = reactions(store);
     this.rows = new Endpoints(store);
@@ -55,12 +62,11 @@ class Attachments {
   }
 
   private report(run: string, error: unknown): void {
-    if (this.signal.aborted) {
-      return;
-    }
-    const row = this.rows.read(run);
-    if (row && !row.settled) {
-      this.rows.save({ ...row, fault: String(error) });
+    if (!this.signal.aborted) {
+      const row = this.rows.read(run);
+      if (row && !row.settled) {
+        this.rows.save({ ...row, fault: String(error) });
+      }
     }
   }
 
@@ -83,8 +89,7 @@ class Attachments {
   private schedule(link: Link): void {
     const { child } = link;
     this.unschedule(child);
-    const row = this.rows.read(child);
-    const deadline = wakeAt(link.deadline, row);
+    const deadline = wakeAt(link.deadline, this.rows.read(child));
     const timer = setTimeout(
       () => {
         this.timers.delete(child);
@@ -156,6 +161,22 @@ class Attachments {
   }
 
   private async start(link: Link): Promise<void> {
+    if (link.batch !== undefined) {
+      await driveBatchAttachment(
+        {
+          links: this.links,
+          batches: this.batches,
+          journal: this.journal,
+          groups: this.groups,
+          signal: this.signal,
+          schedule: (batchLink: Link): void => this.schedule(batchLink),
+          fail: (batchLink: Link): Promise<void> => this.fail(batchLink),
+          deliver: (batchLink: Link): Promise<void> => this.deliver(batchLink),
+        },
+        link,
+      );
+      return;
+    }
     const { child, id, plan, deadline } = link;
     if (this.links.parent(child)?.state !== "running") {
       return;
@@ -185,7 +206,6 @@ class Attachments {
       }
       const row = this.rows.read(child);
       if (row?.live && this.journal.read(child).cut.phase === "sent" && Date.now() < deadline) {
-        // A claim may already have applied. The original trigger can only look it up.
         this.schedule(link);
         return;
       }
@@ -197,8 +217,16 @@ class Attachments {
 
   private async deliver(link: Link): Promise<void> {
     const { child, deadline } = link;
-    const current = this.links.parent(child);
-    if (current?.state !== "running") {
+    if (this.links.parent(child)?.state !== "running") {
+      return;
+    }
+    if (link.batch !== undefined) {
+      const batchOutcome = evaluateSettledBatch(link, this.batches);
+      if (batchOutcome === "pending") {
+        this.schedule(link);
+        return;
+      }
+      await this.finish(link, batchOutcome);
       return;
     }
     const row = this.rows.read(child);
@@ -222,8 +250,6 @@ class Attachments {
     }
     const { id } = link;
     if (link.continuation && this.pending.has(link.child)) {
-      // The awaiting driver advances its own cut. Re-entering it here would
-      // await the parent from inside the very child it is waiting for.
       return;
     }
     await this.managed.submit({ action: "recover", id });
@@ -239,48 +265,27 @@ class Attachments {
     this.timers.delete(child);
   }
 
-  private freeze(id: string, stops: string[]): void {
-    for (const link of this.links.list(id)) {
-      this.unschedule(link.child);
-      this.freeze(link.child, stops);
-    }
-    this.links.cancel(id);
-    const row = this.rows.read(id);
-    if (row && !row.settled) {
-      this.rows.cancel(row, this.journal);
-      stops.push(id);
-    }
-  }
-
   private async cancel(id: string): Promise<unknown> {
-    const stops: string[] = [];
-    this.store.db
-      .transaction(() => {
-        this.freeze(id, stops);
-      })
-      .immediate();
-    // Freeze the tree atomically above, then release children before their providers.
-    const errors: unknown[] = [];
-    await stops.reduce(async (prior, run) => {
-      await prior;
-      try {
-        await this.managed.submit({ id: run, action: "cancel" });
-      } catch (error) {
-        errors.push(error);
-      }
-    }, Promise.resolve());
-    if (errors.length > 0) {
-      throw new AggregateError(errors, "Attachment cleanup failed");
-    }
-    this.signal.throwIfAborted();
-    return this.managed.submit({ action: "show", id });
+    return await cancelAttachmentSubtree(
+      {
+        store: this.store,
+        links: this.links,
+        batches: this.batches,
+        rows: this.rows,
+        journal: this.journal,
+        groups: this.groups,
+        managed: this.managed,
+        signal: this.signal,
+        unschedule: (child: string): void => this.unschedule(child),
+      },
+      id,
+    );
   }
 
   private async fail(link: Link, status: "cancelled" | "incomplete" = "incomplete"): Promise<void> {
     if (this.links.parent(link.child)?.state !== link.state) {
       return;
     }
-    // Only a direct parent cancellation freezes siblings. This branch owns its subtree.
     await this.cancel(link.child);
     const stopped = this.rows.read(link.child);
     if (stopped?.fault !== undefined) {
