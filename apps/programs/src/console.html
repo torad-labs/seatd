@@ -5,12 +5,13 @@
 <title>Programs • Seatd</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/console.css">
+<link rel="stylesheet" href="/console-graph.css">
 <script type="module" src="/console.js"></script>
 <header><b>Seatd / Programs</b><span id="sync" role="status">Connecting…</span><button type="button" id="refresh">Refresh</button></header>
 <main>
 <nav aria-label="Program runs">
 <h2>Runs</h2>
-<input id="search" type="search" aria-label="Find a run or batch" placeholder="Find run or batch">
+<input id="search" type="search" aria-label="Find a run or batch" placeholder="Find program, run or batch">
 <select id="filter" aria-label="Phase"><option value="">All phases</option><option value="choosing">Needs input</option><option>waiting</option><option>pending</option><option>committed</option><option>sent</option><option>answered</option><option>closed</option><option>starting</option><option>settling</option><option>queued</option></select>
 <div id="runs"></div>
 <footer><button type="button" disabled id="prev">Previous</button><button type="button" disabled id="next">Next</button></footer>
@@ -21,13 +22,21 @@
 <div id="actions"></div>
 <div id="notice" role="status"></div>
 <div id="choice"></div>
-<div id="current"></div>
-<div id="split">
-<section><h2>Plan</h2><div id="plan"></div></section>
-<section><h2>Inspector</h2><div id="inspect">Choose a rule or event to see its evidence.</div></section>
+<p id="explain"></p><p id="safety"></p>
+<div id="tools">
+<button type="button" id="minus" aria-label="Zoom out">−</button><output id="scale"></output><button type="button" id="plus" aria-label="Zoom in">+</button>
+<button type="button" id="fit">Fit</button><button type="button" id="collapse">Focus path</button>
+<input type="search" id="find" placeholder="Node name" aria-label="Find node"><button type="button" id="locate">Locate</button><small id="count"></small>
 </div>
+<div id="split">
+<section aria-label="Process map"><svg id="map"  aria-label="Process map. Drag or use arrows to pan, plus and minus to zoom, Home to fit."></svg></section>
+<section><h2>Inspector</h2><div id="inspect">Select a node or event.</div></section>
+</div>
+<div id="trace"><button type="button" id="back" aria-label="Earlier event">‹</button><input id="time" type="range" aria-label="Recorded event" min="0"><button type="button" id="forward" aria-label="Later event">›</button><output id="cursor">Live</output><button type="button" id="latest">Live</button></div>
+<p id="legend">Blue lines show recorded transitions on this page through the cursor. Gray lines show possible paths. Unknown means there is no evidence here.</p>
+<details><summary>Current run details</summary><div id="current"></div></details>
 <h2>Recorded history</h2>
-<footer><button type="button" id="latest">Latest</button><button type="button" id="newer">Newer</button><button type="button" id="older">Older</button></footer>
+<footer><button type="button" id="newer">Newer</button><button type="button" id="older">Older</button></footer>
 <div id="events"></div>
 </article>
 </main>

@@ -1,0 +1,163 @@
+@layer console {
+  :root {
+    --map-panel: white;
+    --map-line: rgb(206 216 226);
+    --map-ink: rgb(24 42 64);
+    --map-mark: rgb(225 237 255);
+    --map-blue: rgb(33 89 176);
+    --map-fail: rgb(172 49 71);
+    --map-ok: rgb(8 116 99);
+    --map-warn: rgb(153 80 0);
+    --map-paper: rgb(245 247 250);
+    --wire: rgb(123 145 167);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --map-panel: rgb(26 42 63);
+      --map-line: rgb(65 84 106);
+      --map-ink: rgb(223 235 250);
+      --map-mark: rgb(40 63 93);
+      --map-blue: rgb(148 202 255);
+      --map-fail: rgb(255 158 172);
+      --map-ok: rgb(112 223 206);
+      --map-warn: rgb(255 208 115);
+      --map-paper: rgb(19 32 48);
+    }
+  }
+  #tools,
+  #trace {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  #tools button,
+  #trace button {
+    padding: 6px 10px;
+  }
+  #find {
+    inline-size: 9em;
+    margin: 0;
+  }
+  #map {
+    background: var(--map-panel);
+    border: 1px solid var(--map-line);
+    display: block;
+    inline-size: 100%;
+    block-size: clamp(350px, 52vh, 760px);
+    touch-action: none;
+    cursor: grab;
+  }
+  #map text {
+    font: 600 13px system-ui;
+    fill: var(--map-ink);
+  }
+  #map g {
+    cursor: pointer;
+  }
+  #map g text:nth-of-type(2) {
+    font-size: 14px;
+  }
+  #map g text:last-child {
+    font-weight: 400;
+  }
+  #map g rect {
+    fill: var(--map-panel);
+    stroke: var(--wire);
+    stroke-width: 1.5;
+  }
+  #map g[data-state="unknown"] rect {
+    stroke-dasharray: 5 3;
+  }
+  #map g[data-state="observed"] rect {
+    stroke: var(--map-blue);
+  }
+  #map g[data-state="done"] rect {
+    stroke: var(--map-ok);
+    stroke-width: 3;
+  }
+  #map g[data-state="failed"] rect {
+    stroke: var(--map-fail);
+    stroke-width: 3;
+  }
+  #map g[data-state="uncertain"] rect,
+  #map g[data-state="waiting"] rect {
+    stroke: var(--map-warn);
+    stroke-width: 3;
+  }
+  #map g[data-state="current"] rect,
+  #map g[data-state="sent"] rect {
+    stroke: var(--map-blue);
+    fill: var(--map-mark);
+    stroke-width: 4;
+  }
+  #map g:is(:hover, :focus-visible, [aria-pressed="true"]) rect {
+    stroke: var(--map-ink);
+    stroke-width: 4;
+    fill: var(--map-mark);
+  }
+  #map path[data-active="true"] {
+    stroke-width: 3;
+  }
+  #map path[data-active="false"] {
+    stroke-width: 1.4;
+  }
+  #map path[data-current="true"] {
+    stroke-width: 5;
+    stroke: var(--map-ok);
+  }
+  #map path:hover {
+    stroke-width: 5;
+  }
+
+  #time {
+    flex: 1;
+    min-inline-size: 90px;
+    margin: 0;
+    padding: 0;
+  }
+  #legend,
+  #safety {
+    font-size: 14px;
+  }
+  #safety {
+    margin-block-start: 2px;
+  }
+  #explain {
+    font-weight: 600;
+    margin-block-end: 2px;
+  }
+  #current {
+    margin-block-start: 12px;
+  }
+  #runs code {
+    font-size: 12px;
+    opacity: 0.8;
+  }
+  #choice label,
+  #choice textarea {
+    display: block;
+    inline-size: 100%;
+  }
+  #choice textarea {
+    min-block-size: 72px;
+    padding: 10px;
+    color: var(--map-ink);
+    background: var(--map-paper);
+    font: 14px monospace;
+  }
+  #target {
+    white-space: pre-wrap;
+  }
+  #run > details {
+    margin-block-end: 18px;
+  }
+  @media (max-width: 950px) {
+    #inspect {
+      max-block-size: 22vh;
+    }
+    #map {
+      block-size: 44vh;
+    }
+  }
+}

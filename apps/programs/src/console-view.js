@@ -25,49 +25,46 @@ function fields(record, openRun) {
     if (typeof value === "object") {
       cell.textContent = JSON.stringify(value, null, 2);
     }
-    if (key === "child" && record.hasJournal) {
+    if (key === "child" && record.hasJournal && openRun) {
       cell.replaceChildren(button(value, () => openRun(value)));
     }
     list.append(label, cell);
   }
   return list;
 }
-function actionLabel({ cap, action }) {
-  if (cap && !action.startsWith(`${cap}.`)) {
-    return `${cap}.${action}`;
+
+const second = 1000;
+const minute = 60;
+const hour = 3600;
+function duration(run) {
+  if (!run.started || (run.phase === "closed" && !run.ended)) {
+    return "Duration unknown";
   }
-  return action;
+  const seconds = Math.floor(((run.ended ?? Date.now()) - run.started) / second);
+  if (seconds >= hour) {
+    return `${Math.floor(seconds / hour)}h ${Math.floor((seconds % hour) / minute)}m`;
+  }
+  if (seconds >= minute) {
+    return `${Math.floor(seconds / minute)}m ${seconds % minute}s`;
+  }
+  return `${seconds}s`;
 }
-function matchesNode(node, event) {
-  if (node.kind === "reducer") {
-    return event.reducer === node.id;
+function describeRun(node, run) {
+  node.append(
+    element("b", run.name ?? run.id),
+    element("code", run.id),
+    status(run.disposition ?? run.phase),
+    element("small", duration(run)),
+  );
+  if (run.batch) {
+    node.append(element("small", `Batch: ${run.batch}`));
   }
-  return Boolean(node.paths) && event.rule === node.id;
-}
-function planRows(nodes, inspect, events, current) {
-  const list = byId("plan");
-  list.replaceChildren();
-  for (const node of nodes) {
-    const matches = events.filter((event) => matchesNode(node, event));
-    const recorded = matches.map((event) => event.seq);
-    const row = button("", () => inspect({ ...node, "Events on page": recorded }));
-    if (matchesNode(node, current)) {
-      row.setAttribute("aria-current", "true");
-      row.append(element("small", "Current rule"));
-    } else if (recorded.length > 0) {
-      row.append(element("small", `Recorded #${recorded[0]}`));
-    }
-    row.append(
-      element("span", node.when ?? node.id),
-      element("em", "→"),
-      element("span", node.paths?.map(actionLabel).join(" / ") || node.actions?.join(" / ") || node.kind),
-    );
-    row.title = node.id;
-    list.append(row);
+  if (run.parent) {
+    node.append(element("small", `Parent: ${run.parent}`));
   }
-  if (nodes.length === 0) {
-    list.textContent = "No declared rules available.";
+  if (run.children?.length > 0) {
+    node.append(element("small", `Children: ${run.children.join(", ")}`));
   }
 }
 
-export { button, byId, element, fields, planRows, status };
+export { button, byId, describeRun, element, fields, status };

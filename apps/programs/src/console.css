@@ -80,7 +80,7 @@
     border-inline-end: 1px solid var(--line);
   }
   article {
-    padding: 24px 3vw;
+    padding: 18px 2vw;
   }
   h1,
   h2 {
@@ -134,8 +134,7 @@
     margin: 12px 0;
   }
   #runs button,
-  #events button,
-  #plan button {
+  #events button {
     display: grid;
     inline-size: 100%;
     gap: 6px;
@@ -148,29 +147,23 @@
   }
   #split {
     display: grid;
-    grid-template-columns: 1.35fr 1fr;
-    gap: 22px;
-    margin: 24px 0;
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 26%);
+    gap: 12px;
+    margin: 12px 0;
   }
-  #plan,
   #events,
   #inspect,
   #current {
     max-block-size: 48vh;
     overflow: auto;
   }
-  #plan,
   #events {
     padding-inline-start: 12px;
     border-inline-start: 2px solid var(--blue);
   }
-  #plan button,
   #events button {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     margin-block-end: 5px;
-  }
-  #events button {
     grid-template-columns: 5em minmax(0, 1fr) auto minmax(0, 1fr);
   }
   #inspect,
@@ -261,10 +254,6 @@
     }
   }
 
-  #plan small {
-    grid-column: 1 / -1;
-    color: var(--blue);
-  }
   #choice dl {
     flex-basis: 100%;
   }

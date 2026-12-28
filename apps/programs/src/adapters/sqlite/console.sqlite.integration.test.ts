@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { admitPair, binding, run } from "./_causal.ts";
 import { Batches } from "./batches.sqlite.ts";
 import { consoleRead } from "./console.sqlite.ts";
@@ -7,8 +8,25 @@ import { reactions } from "./reactions.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const excludedFields = /document|primary|argv|payload|checkpoint|fingerprint/iu;
+const excludedGraphFields = /argv|private-path|servedCheckpoint/u;
 const eventPageSize = 25;
 const runPageSize = 50;
+
+function pageStamp({ stamp }: JsonObject): string {
+  if (typeof stamp !== "string") {
+    throw new Error("Expected a page stamp");
+  }
+  return stamp;
+}
+
+test("the console rejects negative run offsets and fractional history boundaries", () => {
+  using store = new WorkflowStore(":memory:");
+  admitPair(store, {});
+  expect(() => consoleRead(store.db, new URLSearchParams({ offset: "-1" }))).toThrow("Invalid offset");
+  expect(() => consoleRead(store.db, new URLSearchParams({ id: run, before: "1.5" }))).toThrow(
+    "Invalid before",
+  );
+});
 
 test("the console follows real requests and branches without exposing plan or request data", () => {
   using store = new WorkflowStore(":memory:");
@@ -45,7 +63,7 @@ test("the console follows real requests and branches without exposing plan or re
   expect(consoleRead(store.db, query)).toEqual(result);
   expect(consoleRead(store.db, new URLSearchParams("phase=sen"))).toEqual({ runs: [], more: false });
   expect(consoleRead(store.db, new URLSearchParams({ q: "AIR", phase: "sent" }))).toEqual({
-    runs: [{ id: run, phase: "sent", revision: 2, started: 0 }],
+    runs: [{ id: run, name: "paired", phase: "sent", revision: 2, started: 0 }],
     more: false,
   });
 });
@@ -118,7 +136,7 @@ test("queued slots page in admission order and expose the batch plan but not slo
     throw new Error("Missing first slot");
   }
   expect(consoleRead(store.db, query)).toEqual({
-    runs: [{ id: first.run, batch: "work", phase: "queued", started: 0, revision: 0 }],
+    runs: [{ id: first.run, name: "paired", batch: "work", phase: "queued", started: 0, revision: 0 }],
     more: false,
   });
   const result = consoleRead(store.db, new URLSearchParams({ id: first.run }));
@@ -149,4 +167,78 @@ test("an endpoint before binding is visible without projecting credentials or cl
   expect(result).toMatchObject({ phase: "starting", hasJournal: false, events: [] });
   expect(JSON.stringify(result)).not.toContain("private-key");
   expect(consoleRead(store.db, new URLSearchParams({ phase: "starting" })).runs).toHaveLength(1);
+});
+
+test("a matching page stamp skips a refresh but callback, link and batch changes invalidate it", () => {
+  using store = new WorkflowStore(":memory:");
+  admitPair(store, {});
+  const query = new URLSearchParams({ id: run });
+  const initial = consoleRead(store.db, query);
+  query.set("known", pageStamp(initial));
+  expect(consoleRead(store.db, query)).toEqual({ unchanged: true });
+  store.db.run(schema);
+  store.db.run("INSERT INTO extension_links VALUES(?, 'left','child','private-pin','host',1,'attached')", [
+    run,
+  ]);
+  const linked = consoleRead(store.db, query);
+  expect(linked).toMatchObject({ revision: 0, attached: [{ child: "child", state: "attached" }] });
+  query.set("known", pageStamp(linked));
+  store.db.run("UPDATE extension_links SET state='running'");
+  const running = consoleRead(store.db, query);
+  expect(running).toMatchObject({ attached: [{ state: "running" }] });
+  query.set("known", pageStamp(running));
+  store.db.run("INSERT INTO reaction_awakeables VALUES(?,?,'ready','wait',1,NULL,100,'pending',NULL)", [
+    "private-callback",
+    run,
+  ]);
+  const waiting = consoleRead(store.db, query);
+  expect(waiting).toMatchObject({ pending: [{ port: "ready" }] });
+  expect(JSON.stringify(waiting)).not.toContain("private-");
+  query.set("known", pageStamp(waiting));
+  query.set("before", "1");
+  expect(consoleRead(store.db, query).stamp).not.toBe(waiting.stamp);
+  const batch = new Batches(store).admit("work", reactions(store).admission(run).plan, {
+    version: 1,
+    capacity: 1,
+    maxActions: 1,
+    slots: [{ id: "first", subject: "private-subject" }],
+  });
+  const [first] = batch.slots;
+  if (!first) {
+    throw new Error("Missing queued run");
+  }
+  const slot = new URLSearchParams({ id: first.run });
+  slot.set("known", pageStamp(consoleRead(store.db, slot)));
+  store.db.run("UPDATE batch_items SET state='cancelled', disposition='early-stop'");
+  expect(consoleRead(store.db, slot)).toMatchObject({
+    revision: 0,
+    state: "cancelled",
+    disposition: "early-stop",
+  });
+});
+
+test("graph exposes outcome names and cluster membership without effect shapes or launch data", () => {
+  using store = new WorkflowStore(":memory:");
+  admitPair(store, {});
+  const { plan } = reactions(store).admission(run);
+  const caps = [
+    { id: "writer", kind: "pipe-tool", mode: "exclusive", endpoint: plan.endpoint, dependsOn: ["source"] },
+    { id: "source", kind: "daemon-stream", mode: "observe", events: ["ready"], source: "private-path" },
+  ];
+  const wires = [{ from: "source", to: "writer", port: "ready" }];
+  const clusters = [{ name: "pair", caps: ["source", "writer"], ruleIds: ["edit"], wires }];
+  store.db.run(
+    "UPDATE reaction_runs SET admission=json_set(admission,'$.plan.caps',json(?),'$.plan.clusters',json(?))",
+    [JSON.stringify(caps), JSON.stringify(clusters)],
+  );
+  const result = consoleRead(store.db, new URLSearchParams({ id: run }));
+  expect(result.nodes).toContainEqual(
+    expect.objectContaining({
+      id: "writer",
+      dependsOn: ["source"],
+      outcomes: { prepare: ["ready"], finish: ["finished"], inspect: ["verified"] },
+    }),
+  );
+  expect(result.nodes).toContainEqual(expect.objectContaining({ id: "pair", ruleIds: ["edit"], wires }));
+  expect(JSON.stringify(result)).not.toMatch(excludedGraphFields);
 });

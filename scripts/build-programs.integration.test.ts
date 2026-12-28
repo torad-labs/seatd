@@ -1,5 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
+import { consoleSession } from "./_console-session.ts";
 import { runToEnd, setUp, withTree } from "./_temp-tree.ts";
 
 const BUILD_TIMEOUT_MS = 120_000;
@@ -7,6 +8,8 @@ setDefaultTimeout(BUILD_TIMEOUT_MS);
 
 const BUILD = Bun.fileURLToPath(new URL("build.ts", import.meta.url));
 const CLI = Bun.fileURLToPath(new URL("../apps/cli/src/cli/seatd-entry.ts", import.meta.url));
+const CONSOLE_ERROR = /Usage: seatd console|expected one value/u;
+const CONSOLE_ENTRY = Bun.fileURLToPath(new URL("../apps/programs/src/console.ts", import.meta.url));
 const SOURCE = `
 import { on, program } from "@seatd/program";
 export default program({
@@ -106,6 +109,7 @@ test("the standalone archive builds with its SDK and replays a plan after its li
     });
     await setUp(["tar", "-xzf", "standalone.tar.gz"], { cwd });
     const program = `${cwd}/standalone/seatd-workflows`;
+    expect(await consoleSession([program], "default")).toEqual({ exit: 0, stderr: "", menu: null });
     expect(await Bun.file(`${cwd}/standalone/${LIBRARY_FILE_NAME}`).exists()).toBe(false);
     const options = { cwd, env: {} };
     await setUp([program, "client", "build", INPUT, "--spec", SPEC, "-o", PLAN], options);
@@ -132,4 +136,39 @@ test("the source CLI runs the same client outside the checkout and preserves lit
     await setUp([...program, "check", PLAN, "--spec", SPEC], options);
     await setUp([...program, "check", INPUT, "--objective", SPEC], options);
   });
+});
+
+test("the source console honors an explicit root and role outside the checkout", async () => {
+  expect(await consoleSession([process.execPath, CLI], "explicit")).toEqual({
+    exit: 0,
+    stderr: "",
+    menu: { options: ["publish"] },
+  });
+});
+
+test("the direct source console requires an absolute root before connecting", async () => {
+  const result = await runToEnd([process.execPath, CONSOLE_ENTRY, "."], { cwd: import.meta.dir, env: {} });
+  expect(result.exit).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("Usage: bun run apps/programs/src/console.ts /absolute/ROOT [ROLE]");
+});
+
+test("console help and invalid options do not require a daemon", async () => {
+  const cli = [process.execPath, CLI];
+  const options = { cwd: import.meta.dir, env: {} };
+  for (const words of [
+    ["help", "console"],
+    ["console", "--help"],
+  ]) {
+    const result = await runToEnd([...cli, ...words], options);
+    expect(result.exit).toBe(0);
+    expect(result.stdout).toContain("seatd console [--root DIR] [--role ROLE]");
+    expect(result.stdout).toContain("Browser history");
+  }
+  for (const words of [["extra"], ["--root", "."], ["--role"], ["--role=x", "--role=y"]]) {
+    const result = await runToEnd([...cli, "console", ...words], options);
+    expect(result.exit).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(CONSOLE_ERROR);
+  }
 });
