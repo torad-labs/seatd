@@ -24,7 +24,7 @@ interface ProfilesFile {
 
 const HARNESS_PROFILES_FILE = "harness-profiles.json";
 /** The profiles seatd ships, each known by its provider and its executable's name, which a file entry may patch. */
-const BUILT_IN_NAMES: readonly string[] = ["claude", "codex", "openclaw"];
+const BUILT_IN_NAMES: readonly string[] = ["claude", "codex", "openclaw", "agy"];
 /** A provider's name, as the daemon reads it (`readName`): a plain name of at most 64 characters. */
 const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const EVERY_FOLDER = "*";

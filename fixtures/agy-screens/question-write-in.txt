@@ -1,0 +1,24 @@
+────────────────────────────────────────────────────────────
+> Use your ask question tool to ask me: tea or coffee? with those two choices.
+
+▸ Thought for 4s, 285 tokens
+  Previous interaction was interrupted, but explicit instruction requests qu...
+
+? tea or coffee?
+
+Question
+────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: tea or coffee?
+
+  1. tea
+  2. coffee
+> 3. Write-in...
+
+  Your answer:
+
+
+
+
+  enter Submit · esc Back
+esc to cancel                 Gemini Neon · xhigh · ⚑ 1 needs you · alt+[ agents

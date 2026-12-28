@@ -19,6 +19,7 @@ import {
   boxOf,
   frameOf,
   isWorking,
+  pastedTextOf,
   rowsNeededOf,
   ruleOf,
   type TurnFrame,
@@ -154,8 +155,9 @@ async function enterTyped(
   const isSeatIdle = !isWorking(turn);
   const { service, taken } = serviceFor(bridge, request);
   const outcome = await service.enterInHeldTurn(seat, {
-    text: request.text,
+    text: pastedTextOf(turn, request.text),
     fold: ruleOf(turn),
+    echoPattern: turn.box.echoPattern,
     settleMs: turn.box.pasteFold?.settleMs ?? 0,
     hiddenPrefix: hiddenPrefixOf(turn, request.text),
     resumeAt: request.resumeAt,

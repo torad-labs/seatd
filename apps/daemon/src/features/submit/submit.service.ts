@@ -16,6 +16,7 @@ import type {
   SubmitLimits,
   SubmitOutcome,
   SubmitReceipt,
+  SubmitRequest,
   SubmitState,
 } from "./submit.types.ts";
 
@@ -188,7 +189,7 @@ async function runLoop(
   let state: SubmitState = { kind: "idle" };
   let input: SubmitInput = {
     kind: "submitRequested",
-    request: { text, limits: deps.limits, echoPattern: deps.echoPatternOf?.(seat) },
+    request: { text, limits: deps.limits, ...deps.pasteRulesOf?.(seat) },
   };
   let waiting: Waiting | undefined;
   for (;;) {
@@ -246,8 +247,8 @@ export interface SubmitServiceDeps {
   readonly screen: ScreenObserver;
   readonly clock: Clock;
   readonly limits: SubmitLimits;
-  /** Optional profile data for a program that summarizes long pasted input. */
-  echoPatternOf?(seat: SeatName): RegExp | undefined;
+  /** Optional profile data for a program that summarizes long pasted input, or needs something after the text. */
+  pasteRulesOf?(seat: SeatName): Pick<SubmitRequest, "echoPattern" | "pasteEnding">;
   /** The one gate every writer to a seat shares, so no other writer's keys land inside a loop. */
   readonly seatInput: SeatInputGate;
 }

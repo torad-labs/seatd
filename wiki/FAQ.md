@@ -54,7 +54,7 @@ under Rosetta 2 before release, so that one is built but unproven on real hardwa
 
 ### Does it only work with Claude Code?
 
-No. Any program runs. seatd ships profiles for `claude`, `codex` and `openclaw` that add program-specific knowledge
+No. Any program runs. seatd ships profiles for `claude`, `codex`, `openclaw` and `agy` that add program-specific knowledge
 (busy detection, dialogs, resuming sessions, where transcripts are). You can add or override profiles in
 `<root>/harness-profiles.json` without a new release; see [Harness
 profiles](https://github.com/torad-labs/seatd/blob/main/docs/harness-profiles.md). Unknown programs get a plain

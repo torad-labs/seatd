@@ -113,7 +113,7 @@ test("executable aliases are reloadable data, never wildcard recognition or laun
   expect(catalog.profileOfLaunch({ executable: "/opt/claude-unknown", isShell: false })).toBeUndefined();
   expect(catalog.profileOfLaunch({ executable: "/opt/new-head", isShell: true })).toBeUndefined();
   expect(catalog.profileOf("new-head")).toBeUndefined();
-  expect(catalog.allowlist).toEqual(["claude", "codex"]);
+  expect(catalog.allowlist).toEqual(["claude", "codex", "agy"]);
   expect(catalog.profileOf("claude")?.warnings).toEqual([]);
   expect(
     catalogWith({ provider: "claude", executableAliases: null }).profileOfLaunch({

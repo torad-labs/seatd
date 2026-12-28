@@ -14,6 +14,7 @@ const MAX_ATTEMPTS = 3;
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
 const PASTE_KEYS = `${PASTE_START}hello${PASTE_END}`;
+const COUNTED_PASTE = /^\[Pasted (?:(?<chars>\d+) chars|(?<lines>\d+) lines)\]$/u;
 const COLLAPSED_PASTE = /^paste receipt \d+$/u;
 
 const limits: SubmitLimits = { maxAttempts: MAX_ATTEMPTS, waitMs: 2000, pollMs: 5 };
@@ -48,6 +49,20 @@ describe("profile-defined paste acknowledgments", () => {
     expect(transitionSubmit(beforePaste, observed("paste receipt 1")).effects).toEqual([]);
     const afterPaste: SubmitState = { kind: "awaitingEcho", request: configured };
     expect(transitionSubmit(afterPaste, observed("paste receipt 1")).effects).toEqual([pressEnter]);
+    const counted = { ...request, text: "one\ntwo", pasteEnding: " ", echoPattern: COUNTED_PASTE };
+    expect(transitionSubmit({ kind: "awaitingEmpty", request: counted }, observed("")).effects).toEqual([
+      { kind: "sendKeys", keys: `${PASTE_START}one\ntwo ${PASTE_END}` },
+    ]);
+    // A marker that counts must count this paste, its ending included.
+    const countedPaste: SubmitState = { kind: "awaitingEcho", request: counted };
+    for (const [marker, effects] of [
+      ["[Pasted 8 chars]", [pressEnter]],
+      ["[Pasted 2 lines]", [pressEnter]],
+      ["[Pasted 7 chars]", []],
+      ["[Pasted 3 lines]", []],
+    ] as const) {
+      expect(transitionSubmit(countedPaste, observed(marker)).effects, marker).toEqual([...effects]);
+    }
   });
 
   test("an unconfigured or unrelated summary never causes Enter", () => {

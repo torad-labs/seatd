@@ -1,4 +1,5 @@
 import type { TurnEntryRequest, TurnErase, TurnInterrupt } from "#features/messaging/turn-entry.port.ts";
+import { isPasteMarkerOf } from "#features/submit/paste-echo.policy.ts";
 import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
 import { createTurnEntryService, type TurnEntryService } from "#features/submit/turn-entry.service.ts";
 import { splitTurnText, squeezed } from "#features/submit/turn-pieces.policy.ts";
@@ -6,7 +7,7 @@ import { type InputRefusal, refusalEffect } from "#kernel/input-refusal.ts";
 import { err } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { Bridge } from "./turn-bridge-state.ts";
-import { boxOf, frameOf, isWorking, ruleOf, type TurnFrame, viewOf } from "./turn-frame.ts";
+import { boxOf, frameOf, isWorking, pastedTextOf, ruleOf, type TurnFrame, viewOf } from "./turn-frame.ts";
 
 const encoder = new TextEncoder();
 
@@ -22,10 +23,11 @@ interface EraseOf {
  */
 function eraseTarget(turn: TurnFrame, of: EraseOf): string {
   const rule = ruleOf(turn);
+  const text = pastedTextOf(turn, of.text);
   if (of.typedPieces === undefined || rule === undefined) {
-    return of.text;
+    return text;
   }
-  const pieces = splitTurnText(of.text, rule) ?? [of.text];
+  const pieces = splitTurnText(text, rule) ?? [text];
   return pieces.slice(0, of.typedPieces).join("");
 }
 
@@ -99,7 +101,12 @@ async function eraseExact(bridge: Bridge, seat: SeatName, of: EraseOf): Promise<
   const isSame = shown.kind === "text" && squeezed(shown.text) === squeezed(target);
   const isPartialEnd =
     shown.kind === "text" && shown.isPartial && squeezed(target).endsWith(squeezed(shown.text));
-  if (!(isSame || isPartialEnd)) {
+  // A program whose pastes are not cut may show the text as its own marker.
+  const isMarker =
+    ruleOf(turn) === undefined &&
+    shown.kind === "text" &&
+    isPasteMarkerOf(shown.text, { text: target, echoPattern: turn.box.echoPattern });
+  if (!(isSame || isPartialEnd || isMarker)) {
     return notErased("the box holds more than that text");
   }
   const { service, taken } = serviceFor(bridge);

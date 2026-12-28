@@ -3,13 +3,8 @@ import type { InputBox } from "#kernel/input-box.ts";
 import claudeTyping from "../../../../../fixtures/screen-corpus/frames/claude-typing.json" with {
   type: "json",
 };
-import {
-  hasEchoed,
-  INPUT_UNAVAILABLE,
-  isInputEmpty,
-  readInputLine,
-  showsInputBox,
-} from "./input-line.policy.ts";
+import { INPUT_UNAVAILABLE, isInputEmpty, readInputLine, showsInputBox } from "./input-line.policy.ts";
+import { hasEchoed } from "./paste-echo.policy.ts";
 import type { InputCell, InputCells } from "./submit.types.ts";
 
 /** Claude Code 2.1.302 at 80 by 24, a sentence typed into its input box and erased, never submitted. */

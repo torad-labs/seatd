@@ -9,7 +9,14 @@ function readInputDecorations(
 ): Result<
   Pick<
     InputBox,
-    "placeholder" | "placeholderStyle" | "rulePattern" | "scrolledRule" | "echoPattern" | "suggestion"
+    | "placeholder"
+    | "placeholderStyle"
+    | "rulePattern"
+    | "scrolledRule"
+    | "scrolledRow"
+    | "unfocused"
+    | "echoPattern"
+    | "suggestion"
   >,
   string
 > {
@@ -33,6 +40,14 @@ function readInputDecorations(
   if (!scrolledRule.ok) {
     return scrolledRule;
   }
+  const scrolledRow = optional(box.scrolledRow, (present) => readPattern(present, "inputBox.scrolledRow"));
+  if (!scrolledRow.ok) {
+    return scrolledRow;
+  }
+  const unfocused = optional(box.unfocused, (present) => readPattern(present, "inputBox.unfocused"));
+  if (!unfocused.ok) {
+    return unfocused;
+  }
   const echoPattern = optional(box.echoPattern, (present) => readPattern(present, "inputBox.echoPattern"));
   if (!echoPattern.ok) {
     return echoPattern;
@@ -43,6 +58,8 @@ function readInputDecorations(
     placeholderStyle,
     rulePattern: rulePattern.value,
     scrolledRule: scrolledRule.value,
+    scrolledRow: scrolledRow.value,
+    unfocused: unfocused.value,
     echoPattern: echoPattern.value,
   });
 }
@@ -109,22 +126,62 @@ function readVisibleRows(raw: unknown): Result<VisibleRows, string> {
   return ok({ minRows: minRows.value, screenDivisor: screenDivisor.value, reservedRows: reservedRows.value });
 }
 
-/** The first characters the program takes as a mode: each one character that is not a space, none repeated. */
-function readModePrefixes(raw: unknown): Result<readonly string[], string> {
+/** What the program shows or takes for a mode: each one character that is not a space, none repeated. */
+function readModeMarks(raw: unknown, at: string): Result<readonly string[], string> {
   if (!Array.isArray(raw)) {
-    return err("inputBox.modePrefixes must be a list of one-character strings");
+    return err(`${at} must be a list of one-character strings`);
   }
-  const prefixes: string[] = [];
+  const marks: string[] = [];
   for (const entry of raw) {
     if (typeof entry !== "string" || Array.from(entry).length !== 1 || entry.trim().length === 0) {
-      return err("inputBox.modePrefixes must be a list of one-character strings that are not a space");
+      return err(`${at} must be a list of one-character strings that are not a space`);
     }
-    if (prefixes.includes(entry)) {
-      return err(`inputBox.modePrefixes repeats '${entry}'`);
+    if (marks.includes(entry)) {
+      return err(`${at} repeats '${entry}'`);
     }
-    prefixes.push(entry);
+    marks.push(entry);
   }
-  return ok(prefixes);
+  return ok(marks);
+}
+
+/** Only whitespace: it is pasted into every message, whose words stay the sender's. */
+function readPasteEnding(raw: unknown): Result<string, string> {
+  if (typeof raw !== "string" || raw.length === 0 || raw.trim().length > 0) {
+    return err("inputBox.pasteEnding must be one or more spaces");
+  }
+  return ok(raw);
+}
+
+/** What the program makes of a message's first and last characters, and what it shows in another mode. */
+function readEntryMarks(
+  box: Fields,
+): Result<Pick<InputBox, "modePrefixes" | "modePrompts" | "continuationSuffix" | "pasteEnding">, string> {
+  const modePrefixes = optional(box.modePrefixes, (present) =>
+    readModeMarks(present, "inputBox.modePrefixes"),
+  );
+  if (!modePrefixes.ok) {
+    return modePrefixes;
+  }
+  const modePrompts = optional(box.modePrompts, (present) => readModeMarks(present, "inputBox.modePrompts"));
+  if (!modePrompts.ok) {
+    return modePrompts;
+  }
+  const continuationSuffix = optional(box.continuationSuffix, (present) =>
+    readText(present, "inputBox.continuationSuffix"),
+  );
+  if (!continuationSuffix.ok) {
+    return continuationSuffix;
+  }
+  const pasteEnding = optional(box.pasteEnding, readPasteEnding);
+  if (!pasteEnding.ok) {
+    return pasteEnding;
+  }
+  return ok({
+    modePrefixes: modePrefixes.value,
+    modePrompts: modePrompts.value,
+    continuationSuffix: continuationSuffix.value,
+    pasteEnding: pasteEnding.value,
+  });
 }
 
 export function readInputBox(raw: unknown): Result<InputBox, string> {
@@ -159,15 +216,9 @@ export function readInputBox(raw: unknown): Result<InputBox, string> {
   if (!pasteFold.ok) {
     return pasteFold;
   }
-  const modePrefixes = optional(box.modePrefixes, readModePrefixes);
-  if (!modePrefixes.ok) {
-    return modePrefixes;
-  }
-  const continuationSuffix = optional(box.continuationSuffix, (present) =>
-    readText(present, "inputBox.continuationSuffix"),
-  );
-  if (!continuationSuffix.ok) {
-    return continuationSuffix;
+  const entry = readEntryMarks(box);
+  if (!entry.ok) {
+    return entry;
   }
   const visibleRows = optional(box.visibleRows, readVisibleRows);
   if (!visibleRows.ok) {
@@ -178,9 +229,8 @@ export function readInputBox(raw: unknown): Result<InputBox, string> {
     prompt: prompt.value,
     indent,
     pasteFold: pasteFold.value,
-    modePrefixes: modePrefixes.value,
-    continuationSuffix: continuationSuffix.value,
     visibleRows: visibleRows.value,
+    ...entry.value,
     ...decorations.value,
   });
 }

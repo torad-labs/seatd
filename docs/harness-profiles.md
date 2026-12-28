@@ -19,6 +19,7 @@ needs a matching profile or one of its `executableAliases`.
 | `claude` | Claude Code session pinning (`--session-id`), resume (`--resume`), and naming (`--name`); composer and dialog recognition; transcript and live-session discovery; native peer messaging (pipe seats) and pipe integrations. |
 | `codex` | Codex session and directory argument recognition, `resume {session}`, screen-state rules, and transcript and session-name lookup. |
 | `openclaw` | OpenClaw terminal rules and an optional `OPENAI_BASE_URL` endpoint. Its executable rule is `localHarness` with basename `openclaw`. |
+| `agy` | Antigravity CLI composer, question and menu recognition in a terminal, the working line, and Escape to stop a turn. Its pipe seats and sessions are described in [Pipe drivers](pipe-drivers.md). |
 
 `shell` and `local` are not built-ins. For a shell, launch the executable itself, for example
 `seat sh`.
@@ -179,8 +180,13 @@ at admission, not a global lock against another process starting later.
 - `rule` is the border glyph and `prompt` is the prompt text; both are required. `indent` is the
   number of leading spaces for wrapped input rows (default `0`).
 - `rulePattern` recognizes a more complex border row; `scrolledRule` recognizes the top border
-  of a scrolled composer whose beginning is out of view; `echoPattern` recognizes text echoed
-  after submission.
+  of a scrolled composer whose beginning is out of view; `scrolledRow` recognizes, after the prompt,
+  the first row of a composer that counts its hidden rows there and keeps its prompt.
+- `echoPattern` recognizes the marker shown in place of a long paste. A named group `chars` or `lines`
+  must equal the pasted text's own count, so the marker of another paste is not taken for it. Without
+  `pasteFold` a message goes in as one paste, and this marker is how a long one is seen.
+- `unfocused` is matched on the whole frame and says the keyboard is elsewhere though the composer is
+  drawn, as in a list beside it or a menu under it. No key is sent while it matches.
 - `placeholder` matches static hint text. `placeholderStyle` may be `"dim"` to require dim styling
   or `"pattern"` to use the pattern alone. `suggestion` recognizes suggested input, treated as empty
   only with dim styling on the suggestion text.
@@ -190,8 +196,11 @@ at admission, not a global lock against another process starting later.
   `min(maxNewlines, screenRows - reservedRows)`), and `settleMs` (wait after a piece whose text
   cannot be observed, such as whitespace). The last three are nonnegative integers.
 - `modePrefixes` lists distinct single characters the program consumes as a leading mode
-  switch. `continuationSuffix` marks a suffix that makes Enter insert a newline instead
-  of submitting.
+  switch. `modePrompts` lists what the program draws in place of `prompt` while in such a mode; a
+  composer showing one never reads as empty. `continuationSuffix` marks a suffix that makes Enter
+  insert a newline instead of submitting.
+- `pasteEnding` is whitespace pasted after every message, for a program that takes Enter for a
+  completion when a message ends in a word it completes.
 - `visibleRows` lets seatd split long messages so each piece can be observed before the next.
   Supply `minRows`, `screenDivisor` (both positive integers) and `reservedRows`
   (nonnegative). The capacity is `max(minRows, floor(screenRows / screenDivisor) - reservedRows)`.

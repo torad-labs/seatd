@@ -1,0 +1,21 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.4
+     ▀▀▀▀▀▀       person@example.com (Google AI Basic)
+    ▀▀▀▀▀▀▀▀      Gemini Neon (XHigh)
+   ▄▀▀    ▀▀▄     /home/person/projects/lamp
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Say only: hello
+
+  hello
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Tasks
+  No background tasks.
+
+Keyboard: ↑/↓ Navigate  ←/→ Page  enter View output  k Kill Task  x Remove Task
+
+                                                             Gemini Neon · xhigh

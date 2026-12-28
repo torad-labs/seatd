@@ -44,8 +44,8 @@ export const SEATS_CEILING = 256;
 /** The memory the host is told it has, so a setting that is a share of it has a size: 64 GiB. */
 export const HOST_MEMORY_BYTES = 68_719_476_736;
 
-/** Optional defaults for actual programs: claude, codex and openclaw. */
-export const BUILT_IN_PROFILES = 3;
+/** Optional defaults for actual programs: claude, codex, openclaw and agy. */
+export const BUILT_IN_PROFILES = 4;
 
 export function absolute(raw: string): AbsolutePath {
   const parsed = parseAbsolutePath(raw);

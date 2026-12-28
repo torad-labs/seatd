@@ -13,8 +13,23 @@ export interface InputBox {
    * one that counts the rows above. Such a box draws no prompt row: every row it shows takes the indent.
    */
   readonly scrolledRule?: RegExp | undefined;
+  /**
+   * Optional shape of the first row, after the prompt, of a box that keeps its prompt when it scrolls and counts the
+   * rows above there (`> ↑ 16 more lines`). That row is no part of the text.
+   */
+  readonly scrolledRow?: RegExp | undefined;
+  /**
+   * What the whole frame shows while the keyboard is in another part of the program though the box is drawn, such as
+   * a list beside it or a menu under it. No key is sent then.
+   */
+  readonly unfocused?: RegExp | undefined;
   /** What the box's first row starts with. One space or no-break space after it is part of it. */
   readonly prompt: string;
+  /**
+   * What the program draws in place of `prompt` while the box is in another mode, such as `!` for a shell command. The
+   * box then reads with it, so it is never empty and a message waits: what is typed would not be a message.
+   */
+  readonly modePrompts?: readonly string[] | undefined;
   /** The most spaces the box's later rows are indented by, under the prompt. */
   readonly indent: number;
   /**
@@ -26,7 +41,10 @@ export interface InputBox {
   readonly suggestion?: RegExp | undefined;
   /** Pattern-only recognition supports terminals that omit dim styling. Defaults to dim. */
   readonly placeholderStyle?: "dim" | "pattern" | undefined;
-  /** Optional input rendering that acknowledges a collapsed or summarized paste. */
+  /**
+   * Optional input rendering that acknowledges a collapsed or summarized paste. A `chars` or `lines` group must
+   * match the pasted text's own count, so a marker of another paste is not taken for it.
+   */
   readonly echoPattern?: RegExp | undefined;
   /** When the program folds a paste into a marker, and so when a message must go in as several pastes. */
   readonly pasteFold?: PasteFold | undefined;
@@ -40,6 +58,11 @@ export interface InputBox {
    * message that ends with it cannot be entered, and is refused before anything is typed.
    */
   readonly continuationSuffix?: string | undefined;
+  /**
+   * What is pasted after every message, such as a space: a program that completes the word before the cursor takes
+   * Enter for the completion when a message ends in one (`@file`), and one with a continuation suffix for a newline.
+   */
+  readonly pasteEnding?: string | undefined;
   /** How many rows the box shows before it scrolls, which follows the screen's height when the program says so. */
   readonly visibleRows?: VisibleRows | undefined;
 }

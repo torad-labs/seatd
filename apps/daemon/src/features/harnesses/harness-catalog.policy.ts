@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "#kernel/result.ts";
+import { AGY_PROFILE } from "./agy.policy.ts";
 import { CLAUDE_CODE_PROFILE } from "./claude-code.policy.ts";
 import { CODEX_PROFILE } from "./codex.policy.ts";
 import { mergeProfileFields, profileFromDefinition } from "./configured-profile.policy.ts";
@@ -6,7 +7,12 @@ import type { HarnessProfile, LaunchedCommand } from "./harness.types.ts";
 import { OPENCLAW_PROFILE } from "./openclaw.policy.ts";
 
 /** Optional defaults, including their UI aliases, come entirely from reloadable profile data. */
-const BUILT_IN_PROFILES: readonly HarnessProfile[] = [CLAUDE_CODE_PROFILE, CODEX_PROFILE, OPENCLAW_PROFILE];
+const BUILT_IN_PROFILES: readonly HarnessProfile[] = [
+  CLAUDE_CODE_PROFILE,
+  CODEX_PROFILE,
+  OPENCLAW_PROFILE,
+  AGY_PROFILE,
+];
 
 /** What a launch says of the harness it started: the executable's path, and whether trust started it as a login shell. */
 interface LaunchIdentity {

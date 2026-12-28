@@ -189,3 +189,16 @@ test("a seat that ends loses its socket, and a connection following a message is
     { what: "the connection ended" },
   );
 });
+
+test("a numbered list that Claude Code moves back into its box is called returned, not taken for a question", async () => {
+  const scene = await bootScene(["builder-a"]);
+  const list = "1. fix the test\n2. run it";
+  scene.program("builder-a").setWorking(true);
+  const socket = await connectTo(scene, "builder-a");
+  socket.send({ id: "m1", text: list });
+  await untilReceipt(scene.daemon, socket, { id: "m1", receipt: "entered" });
+  scene.program("builder-a").setWorking(false);
+  scene.program("builder-a").moveQueuedBack();
+  await untilReceipt(scene.daemon, socket, { id: "m1", receipt: "returned" });
+  expect(scene.program("builder-a").box()).toBe(list);
+});

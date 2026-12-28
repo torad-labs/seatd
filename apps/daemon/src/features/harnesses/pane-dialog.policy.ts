@@ -1,3 +1,4 @@
+import { isInputUnfocused } from "#kernel/input-focus.ts";
 import { builtInProfileOf } from "./configured-profile.policy.ts";
 import type { HarnessProfile, PaneDialog } from "./harness.types.ts";
 
@@ -39,14 +40,17 @@ export function isWorkingShown(frame: string, profile: Pick<HarnessProfile, "sta
 }
 
 /**
- * Whether a dialog holds a paste on this frame: a held-paste dialog shows and the working line does not. A program
- * does not draw its working line while it asks a question, so with that line showing, a dialog's words near the
- * bottom are printed text.
+ * Whether a dialog holds a paste on this frame: the keyboard is not in the box, or a held-paste dialog shows and the
+ * working line does not. A program does not draw its working line while it asks a question, so with that line showing,
+ * a dialog's words near the bottom are printed text.
  */
 export function isDialogHolding(
   frame: string,
-  profile: Pick<HarnessProfile, "heldPasteDialogs" | "status">,
+  profile: Pick<HarnessProfile, "heldPasteDialogs" | "inputBox" | "status">,
 ): boolean {
+  if (isInputUnfocused(frame, profile.inputBox)) {
+    return true;
+  }
   if (isWorkingShown(frame, profile)) {
     return false;
   }

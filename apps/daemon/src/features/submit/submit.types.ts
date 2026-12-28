@@ -69,6 +69,8 @@ export interface SubmitRequest {
   readonly text: string;
   readonly limits: SubmitLimits;
   readonly echoPattern?: RegExp | undefined;
+  /** What is pasted after the text, in the same paste. */
+  readonly pasteEnding?: string | undefined;
 }
 
 /**

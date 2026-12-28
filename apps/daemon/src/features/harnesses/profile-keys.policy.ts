@@ -103,6 +103,8 @@ export const INPUT_BOX_KEYS: readonly string[] = [
   "rule",
   "rulePattern",
   "scrolledRule",
+  "scrolledRow",
+  "unfocused",
   "echoPattern",
   "prompt",
   "indent",
@@ -111,7 +113,9 @@ export const INPUT_BOX_KEYS: readonly string[] = [
   "suggestion",
   "pasteFold",
   "modePrefixes",
+  "modePrompts",
   "continuationSuffix",
+  "pasteEnding",
   "visibleRows",
 ];
 export const CHOICE_FLAG_KEYS: readonly string[] = ["model", "effort"];

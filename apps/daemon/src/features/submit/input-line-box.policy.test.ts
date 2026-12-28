@@ -4,13 +4,13 @@ import claudeTyping from "../../../../../fixtures/screen-corpus/frames/claude-ty
   type: "json",
 };
 import {
-  hasEchoed,
   INPUT_UNAVAILABLE,
   isInputBoxScrolled,
   isInputEmpty,
   readInputLine,
   showsInputBox,
 } from "./input-line.policy.ts";
+import { hasEchoed } from "./paste-echo.policy.ts";
 
 // Whether a frame shows the input box a seat's harness profile names, which a paste waits for
 // (15-fleet-commands.md section 4.5): Claude Code draws none for a few seconds after it starts.

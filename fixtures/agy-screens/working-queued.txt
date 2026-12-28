@@ -1,0 +1,24 @@
+    ▀▀▀▀▀▀▀▀      Gemini Neon (XHigh)
+   ▄▀▀    ▀▀▄     /home/person/projects/lamp
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Say only: hello
+
+  hello
+
+> /tasks
+  ⎿  Exited /tasks command
+
+> /agents
+  ⎿  Exited /agents command
+
+────────────────────────────────────────────────────────────
+> Write a story of 900 words about a lamp. Use no tools.
+⣷ Target length sits near 900 words. A brass desk lamp serves as the focal... 1s
+└ Tip: Use /model to switch between available models.
+▸ Say only: second (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                           Gemini Neon · xhigh
