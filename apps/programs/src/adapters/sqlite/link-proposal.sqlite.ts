@@ -15,13 +15,14 @@ import type { Broker } from "./broker.sqlite.ts";
 interface CompiledProposal {
   readonly plan: ProgramPlan;
   readonly batch?: Batch;
+  readonly subject?: string;
 }
 
 function brokerRecord(
   broker: Broker,
   request: Request,
   artifactId: string,
-): { readonly proposal: JsonValue; readonly batch?: JsonValue } {
+): { readonly proposal: JsonValue; readonly batch?: JsonValue; readonly subject?: JsonValue } {
   const producer = request.attachment?.producer;
   if (producer === undefined || producer.length === 0) {
     throw new Error("No proposal-producing operation");
@@ -42,6 +43,7 @@ function brokerRecord(
   return {
     proposal: record.proposal,
     ...(record.batch !== undefined && { batch: record.batch }),
+    ...(record.subject !== undefined && { subject: record.subject }),
   };
 }
 
@@ -82,19 +84,25 @@ function compileBatchProposal(broker: Broker, request: Request, parent: ProgramP
   const args = body.arguments;
   let candidate: JsonValue = args.proposal ?? args;
   let rawBatch: JsonValue | undefined = args.batch;
+  let rawSubject: JsonValue | undefined = args.subject;
   if (typeof args.artifactId === "string") {
     const committed = brokerRecord(broker, request, args.artifactId);
     candidate = committed.proposal;
     rawBatch ??= committed.batch;
+    rawSubject ??= committed.subject;
   } else {
     candidate = parseJsonCandidate(candidate);
   }
   if (!isJsonObjectValue(candidate)) {
     throw new Error("Expected a data-only child program");
   }
+  if (rawSubject !== undefined && typeof rawSubject !== "string") {
+    throw new Error("Expected string subject for attachment");
+  }
+  const subject = rawSubject;
   const plan = compileCandidatePlan(candidate, port);
   if (rawBatch === undefined) {
-    return { plan };
+    return { plan, ...(subject !== undefined && { subject }) };
   }
   const verified = verifyBatch(plan, parseJsonCandidate(rawBatch));
   return {
@@ -103,18 +111,27 @@ function compileBatchProposal(broker: Broker, request: Request, parent: ProgramP
       ...verified,
       completion: verified.completion ?? {},
     },
+    ...(subject !== undefined && { subject }),
   };
 }
 
-function hashedReservation(reservation: { readonly plan: ProgramPlan; readonly batch?: Batch }): unknown {
-  if (reservation.batch === undefined) {
+function hashedReservation(reservation: {
+  readonly plan: ProgramPlan;
+  readonly batch?: Batch;
+  readonly subject?: string;
+}): unknown {
+  if (reservation.batch === undefined && reservation.subject === undefined) {
     return reservation.plan;
   }
-  return { plan: reservation.plan, batch: reservation.batch };
+  return {
+    plan: reservation.plan,
+    ...(reservation.batch !== undefined && { batch: reservation.batch }),
+    ...(reservation.subject !== undefined && { subject: reservation.subject }),
+  };
 }
 
 function populateDynamicProposal(
-  command: { child?: ProgramPlan; batch?: Batch },
+  command: { child?: ProgramPlan; batch?: Batch; subject?: string },
   dynamic: { readonly request: Request; readonly broker: Broker },
   parentPlan: ProgramPlan,
 ): void {
@@ -122,6 +139,9 @@ function populateDynamicProposal(
   command.child = compiled.plan;
   if (compiled.batch !== undefined) {
     command.batch = compiled.batch;
+  }
+  if (compiled.subject !== undefined) {
+    command.subject = compiled.subject;
   }
 }
 

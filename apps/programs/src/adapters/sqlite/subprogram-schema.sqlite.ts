@@ -54,6 +54,16 @@ function readSubprogramEscrowUsage(
   };
 }
 
+function hasBatchItemsTable(db: WorkflowStore["db"]): boolean {
+  return (
+    db
+      .query<{ ok: number }, []>(
+        "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='batch_items' LIMIT 1",
+      )
+      .get() !== null
+  );
+}
+
 function hasForeignRunReference(db: WorkflowStore["db"], id: string): boolean {
   const linkRow = db
     .query<{ ok: number }, [string]>("SELECT 1 AS ok FROM extension_links WHERE child=? LIMIT 1")
@@ -61,13 +71,7 @@ function hasForeignRunReference(db: WorkflowStore["db"], id: string): boolean {
   if (linkRow !== null) {
     return true;
   }
-  const hasBatches =
-    db
-      .query<{ ok: number }, []>(
-        "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='batch_items' LIMIT 1",
-      )
-      .get() !== null;
-  if (!hasBatches) {
+  if (!hasBatchItemsTable(db)) {
     return false;
   }
   return (
@@ -91,6 +95,17 @@ function stepAncestorOf(
       throw new Error("Ancestor attachment expired");
     }
     return { next: link.id, deadline: link.deadline };
+  }
+  if (current.startsWith("batch:") && hasBatchItemsTable(db)) {
+    const slotRow = db
+      .query<{ client: string; state: string }, [string]>("SELECT client, state FROM batch_items WHERE run=?")
+      .get(current);
+    if (slotRow !== null) {
+      if (slotRow.state !== "active") {
+        throw new Error("Inactive ancestor batch slot");
+      }
+      return { next: slotRow.client, deadline: Number.MAX_SAFE_INTEGER };
+    }
   }
   const loopRow = db
     .query<{ parent: string; state: string; deadline: number }, [string]>(

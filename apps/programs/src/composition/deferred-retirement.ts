@@ -1,4 +1,4 @@
-import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { EndpointDeadlineError } from "../run/late-cleanup.policy.ts";
 import { DaemonRefusal } from "../run/managed.adapter.ts";
@@ -15,42 +15,6 @@ function isRetryableRetirementError(error: unknown): boolean {
     return false;
   }
   return error.message.includes("daemon connection unavailable");
-}
-
-function isChildUnretired(childRow: Lifetime | undefined): boolean {
-  if (childRow === undefined || childRow.fault !== undefined) {
-    return false;
-  }
-  return !childRow.settled || childRow.isRetiring === true || childRow.isRetired === false;
-}
-
-function isDeferredSlotRetirement(
-  links: Links,
-  leases: Endpoints,
-  options: { readonly run: string; readonly lifetime: Lifetime | undefined },
-): boolean {
-  const { lifetime, run } = options;
-  if (!lifetime?.settled || lifetime.fault !== undefined) {
-    return false;
-  }
-  if (lifetime.isRetiring === true) {
-    return true;
-  }
-  const queue = links.list(run).map((link) => link.child);
-  const visited = new Set<string>();
-  while (queue.length > 0) {
-    const childId = queue.shift();
-    if (childId !== undefined && !visited.has(childId)) {
-      visited.add(childId);
-      if (isChildUnretired(leases.read(childId))) {
-        return true;
-      }
-      for (const nested of links.list(childId)) {
-        queue.push(nested.child);
-      }
-    }
-  }
-  return false;
 }
 
 function notifyRetiredAncestors(ctx: SettlementContext, run: string): void {
@@ -268,4 +232,4 @@ async function awaitDeferredCallerRow(
 }
 
 export type { DeferredRetirements };
-export { awaitDeferredCallerRow, createDeferredRetirements, isDeferredSlotRetirement, retireDeferredOnce };
+export { awaitDeferredCallerRow, createDeferredRetirements, retireDeferredOnce };

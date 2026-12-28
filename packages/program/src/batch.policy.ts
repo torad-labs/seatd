@@ -25,6 +25,7 @@ interface Completion {
   readonly maxReplacements?: number;
   readonly minimumSuccesses?: number;
   readonly stopAfterSuccesses?: number;
+  readonly shouldPreemptOnStop?: boolean;
 }
 
 interface Batch {
@@ -87,8 +88,8 @@ function requests(objective: CheckObjective): number {
 }
 
 function completionFor(value: unknown, objective: CheckObjective): Completion {
-  fields(value, ["maxReplacements", "minimumSuccesses", "stopAfterSuccesses"]);
-  const { maxReplacements, minimumSuccesses, stopAfterSuccesses } = value;
+  fields(value, ["maxReplacements", "minimumSuccesses", "stopAfterSuccesses", "shouldPreemptOnStop"]);
+  const { maxReplacements, minimumSuccesses, stopAfterSuccesses, shouldPreemptOnStop } = value;
   if (maxReplacements !== undefined && !count(maxReplacements, 0)) {
     throw new Error("Expected a finite replacement allowance");
   }
@@ -98,10 +99,17 @@ function completionFor(value: unknown, objective: CheckObjective): Completion {
   if (stopAfterSuccesses !== undefined && (!count(stopAfterSuccesses) || objective.contract?.members)) {
     throw new Error("Early stop requires a positive target and no mandatory member list");
   }
+  if (shouldPreemptOnStop !== undefined && typeof shouldPreemptOnStop !== "boolean") {
+    throw new Error("Expected a boolean shouldPreemptOnStop");
+  }
+  if (shouldPreemptOnStop === true && stopAfterSuccesses === undefined) {
+    throw new Error("Preemptive early stop requires stopAfterSuccesses");
+  }
   return {
     ...(maxReplacements !== undefined && { maxReplacements }),
     ...(minimumSuccesses !== undefined && { minimumSuccesses }),
     ...(stopAfterSuccesses !== undefined && { stopAfterSuccesses }),
+    ...(shouldPreemptOnStop !== undefined && { shouldPreemptOnStop }),
   };
 }
 

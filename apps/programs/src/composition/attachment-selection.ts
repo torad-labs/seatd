@@ -134,14 +134,74 @@ function settledChildOutcome(
   return childResult(cut);
 }
 
+function isDisplacedContinuation(
+  link: Link,
+  options: { readonly journal: ReturnType<typeof reactions> },
+): boolean {
+  if (!link.continuation || link.state !== "running") {
+    return false;
+  }
+  const parentCut = options.journal.read(link.id).cut;
+  return parentCut.phase !== "sent" || parentCut.request?.operation !== link.trigger;
+}
+
+function continuationLinkFor(
+  links: Links,
+  request: {
+    readonly run: string;
+    readonly operation: string;
+    readonly attachment?: { readonly port: string };
+  },
+): Link | undefined {
+  const port = request.attachment?.port;
+  if (port === undefined) {
+    return;
+  }
+  const slot = `continuation:${Bun.SHA256.hash(JSON.stringify([port, request.operation]), "hex")}`;
+  const link = links.read(request.run, slot);
+  if (!link || ["returned", "failed", "cancelled"].includes(link.state)) {
+    return;
+  }
+  return link;
+}
+
+function restoreAttachments(
+  ctx: {
+    readonly rows: Endpoints;
+    readonly links: Links;
+    readonly journal: ReturnType<typeof reactions>;
+  },
+  callbacks: {
+    cancelChild(run: string): void;
+    failDisplaced(link: Link): void;
+    resumeLink(link: Link): void;
+  },
+): void {
+  for (const row of ctx.rows.pending()) {
+    if (row.run.startsWith("child:") && row.cancelled) {
+      callbacks.cancelChild(row.run);
+    }
+  }
+  for (const link of ctx.links.pending()) {
+    if (isDisplacedContinuation(link, { journal: ctx.journal })) {
+      callbacks.failDisplaced(link);
+    } else {
+      callbacks.resumeLink(link);
+    }
+  }
+}
+
 export {
   assertSettledPortReturn,
   cancellationTarget,
+  continuationLinkFor,
   deadlineForLink,
   hasProvenSettledChild,
+  isDisplacedContinuation,
   isReadyChildLink,
   linkCommand,
   listAttachments,
+  restoreAttachments,
   settledChildOutcome,
   summary,
 };

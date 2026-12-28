@@ -1,8 +1,12 @@
 import { isCertified } from "@seatd/program/monitor";
-import type { BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
-import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { Batches, BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
+import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { Cut } from "../run/reactions.types.ts";
+import { hasDescendantCleanupFailure, isDeferredSlotRetirement } from "./descendant-retirement.ts";
+
+const DEFERRED_RETIRE_PARK_MS = 250;
 
 // The endpoint's terminal control decision alone is not evidence of a grade.
 // In particular cleanup failure can turn a pending success into "failure".
@@ -114,4 +118,82 @@ function measureSlot(
   return measured(cut, lifetime.plan);
 }
 
-export { measured, measureSlot };
+function resolveSlotDisposition(
+  journal: ReturnType<typeof reactions>,
+  run: string,
+  options: {
+    readonly lifetime: Lifetime | undefined;
+    readonly state: string;
+    readonly prior: string | undefined;
+  },
+): string {
+  const { lifetime, state, prior } = options;
+  let disposition = "cancelled";
+  if (lifetime?.live) {
+    disposition = journal.read(run).cut.disposition ?? "uncertain";
+  } else if (state === "active") {
+    disposition = "expired";
+  }
+  if (prior === "uncertain") {
+    return "uncertain";
+  }
+  if (state === "withdrawing" && prior === "early-stop" && disposition !== "uncertain") {
+    return "early-stop";
+  }
+  return disposition;
+}
+
+interface SlotFinishContext {
+  readonly journal: ReturnType<typeof reactions>;
+  readonly leases: Endpoints;
+  readonly links: Links;
+  readonly queue: Batches;
+}
+
+type SlotFinishDecision =
+  | { readonly kind: "skip" }
+  | { readonly kind: "park"; readonly deadline: number }
+  | {
+      readonly kind: "finish";
+      readonly disposition: string;
+      readonly isQuarantined: boolean;
+      readonly isUnissued?: boolean;
+    };
+
+function decideBatchSlotFinish(
+  ctx: SlotFinishContext,
+  group: BatchRecord,
+  slot: BatchRecord["slots"][number],
+  staleState: string,
+): SlotFinishDecision {
+  const { run, state, disposition: prior } = slot;
+  if (state === "settled" || state === "cancelled" || (staleState === "active" && state === "withdrawing")) {
+    return { kind: "skip" };
+  }
+  const lifetime = ctx.leases.read(run);
+  if (lifetime && !lifetime.settled) {
+    return { kind: "park", deadline: lifetime.started + lifetime.plan.objective.timeoutMs };
+  }
+  if (isDeferredSlotRetirement(ctx.links, ctx.leases, { run, lifetime, batches: ctx.queue })) {
+    return { kind: "park", deadline: Date.now() + DEFERRED_RETIRE_PARK_MS };
+  }
+  if (
+    (lifetime?.settled && (lifetime.isRetired === false || lifetime.fault !== undefined)) ||
+    hasDescendantCleanupFailure(ctx.links, ctx.leases, ctx.queue, run)
+  ) {
+    return { kind: "finish", disposition: "uncertain", isQuarantined: true };
+  }
+  if (group.batch.completion && state === "active" && prior !== "uncertain") {
+    const disposition = measureSlot(ctx.journal, run, lifetime);
+    return {
+      kind: "finish",
+      disposition,
+      isUnissued: disposition === "expired",
+      isQuarantined: disposition === "uncertain",
+    };
+  }
+  const disposition = resolveSlotDisposition(ctx.journal, run, { lifetime, state, prior });
+  return { kind: "finish", disposition, isQuarantined: disposition === "uncertain" };
+}
+
+export { decideBatchSlotFinish, measured, measureSlot, resolveSlotDisposition };
