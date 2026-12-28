@@ -1,6 +1,6 @@
 # Orchestrate any program with Seatd
 
-Seatd is a general, expandable program runtime — **a program for any program**. It supervises processes, terminals, structured pipes and OS sandboxes (**Layer 0**), coordinates multi-stage work across CLIs, persistent GPU/RPC services, conversational agents and child Seatd programs through a domain-agnostic reactive kernel (**Layer 1**: `@seatd/program`), and ships open domain libraries for environments, sealed evaluation and causal training signals (**Layer 2**: `@seatd/gym`, `@seatd/signals`).
+Seatd is a general, fractal program runtime and orchestrator language — **a program for any program**, where **every node in a Seatd program can itself be a full-functioning Seatd program**. It supervises processes, terminals, structured pipes and OS sandboxes (**Layer 0**), coordinates adaptive multi-stage work across CLIs, persistent GPU/RPC services, coding and analyst agents, replaceable policy models (`choose`), and runtime-synthesized child Seatd programs (`attach`) through a domain-agnostic reactive kernel (**Layer 1**: `@seatd/program`), and ships open domain dialects for environments, sealed evaluation, fail-open diagnosis (`trainingReview`), and causal training signals (**Layer 2**: `@seatd/gym`, `@seatd/signals`).
 
 [Run the dispatch example](Dispatch.md) · [Extend Seatd](Extending-Seatd.md) · [Developer guide](https://github.com/torad-labs/seatd/blob/main/docs/development.md) · [Set up Seatd](Quickstart.md) · [Recover interrupted work](Operations.md)
 

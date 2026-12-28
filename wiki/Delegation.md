@@ -57,9 +57,29 @@ All four budgets are positive. Account for the entire subtree, not just the work
 
 For example, if weighing grows a calibration port with two proposals, one child and two actions, the outer minimum becomes three proposals, two children, three actions and depth two. Also grant the calibration action at the outer port and give the weighing program its own matching wait. A waiting child needs a bounded producer; it cannot defer the question back up the tree.
 
-## Start a child from a decision
+## Start a child program or batch dynamically from a rule
 
-A program can issue an attachment on an admitted extension port after work begins. The parent binds the proposal to its outstanding operation, verifies the child against the grant and reserves its budget. On restart the same trigger identifies the same child. Only settled evidence can satisfy the success route. Handle failure, incomplete work and cancellation explicitly; an independent sibling may still finish. Use `seatd link cancel PARENT PORT TRIGGER EPOCH` to withdraw one child without cancelling the parent.
+An **extension port** makes any node in a Seatd program a **full-functioning child Seatd program** — including one **written during the run by an agent** or formatted as a multi-slot `@seatd/gym` batch (`lessonAttachment(lessonPlan)`). Declare the port and its typed success/refusal outcomes in `effects`, then issue `attach` from a reaction rule whenever the current problem warrants expansion:
+
+```ts
+import { attach, on, port } from "@seatd/program";
+
+const DrillBranch = port<{ proposal: string; batch: string }>("drillBranch", {
+  proposal: "string",
+  batch: "string",
+});
+
+// Expand dynamically on stalled iterations; skip completely on easy ones:
+const expand = on({ when: "BranchSynthesized", attaches: [DrillBranch] }, (plan) =>
+  attach(DrillBranch, { proposal: plan.proposal, batch: plan.batch }),
+);
+```
+
+At runtime, Seatd compiles raw data-only `Source` JSON (`compileProgram(source, port.child)`) or rechecks a compiled `ProgramPlan` (`verifyLink`) — or reads `{ artifactId }` committed over `SEATD_BROKER_FD` from an OS-confined (`isolate`) builder — against the parent's immutable `port.child` `CheckObjective`, spending **1 parent request**:
+
+- **Repeated expansion on one port:** Each rule-issued continuation mints `continuation:sha256([port, operation])`, so the parent can expand the same port zero times on an easy iteration or multiple times across stalled categories and rounds within `maxProposals` and `maxChildren`.
+- **Multi-slot batches & nested subtrees (`maxDepth >= 2`):** Passing `{ proposal, batch }` routes the child directly through `BatchRunner` (returning `batchStatus`, `expected`, `success`, `loss`, `graded`, `skipped`, `invalid`, and `replacements`). When `port.child` declares nested `extension` ports, the child Seatd program can attach **grandchild Seatd programs** within its escrowed budget.
+- **Typed refusal and automatic contraction:** A child proposal can never widen `port.actions`, escape `realmPolicy`, exceed `timeoutMs + cleanupMs + reserveMs`, or bypass required proofs; invalid proposals return the port's typed `refused: { reason, status: "refused" }` outcome without crashing the parent. When a child settles, Seatd retires all its seats, pipes, sandboxes, and `cap.service` tickets automatically, collapsing the branch down to one verified receipt. Use `seatd link cancel PARENT PORT TRIGGER EPOCH` to withdraw one child without cancelling the parent.
 
 ## Register a plan without starting it
 

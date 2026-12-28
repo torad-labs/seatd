@@ -12,10 +12,14 @@ seatd stop console
 
 seatd run PROGRAM.ts SUBJECT --id ID
 seatd run PLAN.json SUBJECT --id ID --objective OBJECTIVE.json
+seatd batch PLAN.json WORK.json --id BATCH_ID
 seatd inspect ID
 seatd replay ID
-seatd choose ID --role ROLE
-seatd choose ID SELECTION.json --role ROLE
+seatd choose ID --role ROLE [--slot SLOT]
+seatd choose ID SELECTION.json --role ROLE [--slot SLOT] [--served-checkpoint CHECKPOINT]
+seatd awake ID TOKEN '{"checkpoint":"step-400"}'
+seatd keyed ID metrics run-99 metrics.ready '{"loss":0.31}' --event-id evt-99
+seatd review --cwd DIR --read-only-from DIR --sealed SEALED_DIR --tries tries.jsonl
 seatd events ID SUBSCRIBER REVISION AFTER LIMIT --role ROLE
 seatd events ID ack SUBSCRIBER REVISION THROUGH --role ROLE
 seatd stop ID

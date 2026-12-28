@@ -1,8 +1,8 @@
 # Gym and evaluation
 
-`@seatd/gym` is an open Layer-2 library that lowers multi-role evaluations and interactive training episodes into ordinary Layer-1 `@seatd/program` plans and batch manifests. Replay and verification need only the compiled `ProgramPlan` and its history — never a live environment or grading process — and `workflows.sqlite` contains zero hardcoded gym tables.
+`@seatd/gym` is an open Layer-2 dialect of `@seatd/program` (like React for JavaScript) that lowers multi-role evaluations, interactive training episodes, child batch attachments (`lessonAttachment`) and read-only diagnosis judges (`trainingReview`) into ordinary Layer-1 `ProgramPlan`s and batch manifests. Replay and verification need only the compiled `ProgramPlan` and its history — never a live environment or grading process — and `workflows.sqlite` contains zero hardcoded gym tables.
 
-Because `@seatd/gym` compiles to standard `@seatd/program` primitives, multi-stage curricula — such as dense continuous latent/frame warmup on a shared GPU `cap.service`, pre-gym sealed benchmark gates (`mode: "evaluate"`), reactive interactive rollout waves (`mode: "interactive"`), and checkpoint graduation — compose directly inside one Seatd program or parent-child `attach` tree rather than an external wrapper script. See [Extending Seatd](Extending-Seatd.md).
+Composition between `@seatd/program` and `@seatd/gym` is **bidirectional**: an `exercise` can mount an unchanged operational Seatd program (such as an autonomous Git or research program) against fixture worlds, and a living multi-day Seatd organism can dynamically synthesize and `attach` entire `@seatd/gym` `LessonPlan` batches as single child nodes (`lessonAttachment(lessonPlan)`) whenever deterministic gates detect a capability gap — expanding on hard iterations, retiring all processes on settlement, and keeping only the exercises and checks that transfer. See [Extending Seatd](Extending-Seatd.md).
 
 ## Core roles
 
@@ -64,6 +64,11 @@ Declare `goalAlreadyMet: "boolean"` on reset success. After injecting the task, 
 
 In non-native lessons and `interactive(recipe)`, `ready` must report the same eligible reset baseline. Each `step` uses the latest pair. Both `advanced` and `closed` must return the reset epoch and a new, nonempty `observationVersion`. Reusing an earlier version or changing epochs invalidates the observation.
 
-## Settling trials and replacements
+## Settling trials, child batch attachments and fail-open `trainingReview`
 
-`trials` expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward `0` is a verified **loss**, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within `maxReplacements`; `settleTrials` and `trialCounts` compute the canonical denominator, wins, losses and unresolved slots. See [Concurrency](Concurrency.md), [Signals and credit](Signals-and-Credit.md) and [Extending Seatd](Extending-Seatd.md).
+`trials` expands cases and seeds into repeatable batch slots. In a batch, a completed exercise with reward `0` is a verified **loss**, not an interruption or a retryable fault. Only unissued or quarantined attempts with a clean baseline can be superseded within `maxReplacements`; `settleTrials` and `trialCounts` compute the canonical denominator, wins, losses and unresolved slots.
+
+- **Single-rule batch attachment (`lessonAttachment(lessonPlan)`):** Packages a compiled `LessonPlan` as `{ proposal, batch }` so a parent rule can `attach` an entire multi-slot `BatchRunner` wave in **1 parent request** with zero outside driver loop.
+- **Confined, fail-open diagnosis judge (`trainingReview(id, config)` & `seatd review`):** Runs an OS-confined (`bwrap` / Seatbelt read-only mounts + kernel-masked `sealedPaths` + `readOnlyFrom` allowlist), rental-refusing (`detectRentalHost`) training-audit reviewer over tries, logs, data, tracking URIs, and prediction history. Validates one structured finding (`evidence`, `cause`, `strongestOtherCause`, `proposedChange`, `predictedResult`, optional categorical `verdict` from `verdictOptions`, and `isNoChange`) and settles both `ReviewCompleted` and `ReviewSkipped` to `ReviewSettled` so an empty or timed-out review never halts training.
+
+See [Concurrency](Concurrency.md), [Delegation](Delegation.md), [Signals and credit](Signals-and-Credit.md) and [Extending Seatd](Extending-Seatd.md).
