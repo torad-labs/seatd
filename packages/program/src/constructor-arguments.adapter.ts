@@ -12,6 +12,20 @@ function factoryName(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
   }
 }
 
+// A var declaration in the same function can write the parameter without
+// an assignment expression. A bare var with no initializer writes nothing.
+function redeclaresParameter(use: ts.Identifier): boolean {
+  const { parent } = use;
+  if (ts.isBindingElement(parent)) {
+    return parent.name === use;
+  }
+  if (!ts.isVariableDeclaration(parent) || parent.name !== use) {
+    return false;
+  }
+  const statement = parent.parent.parent;
+  return parent.initializer !== undefined || ts.isForOfStatement(statement) || ts.isForInStatement(statement);
+}
+
 function factoryArguments(
   parameter: ts.ParameterDeclaration,
   references: (name: ts.Identifier) => readonly ts.Identifier[],
@@ -20,6 +34,11 @@ function factoryArguments(
   const name = factoryName(fn);
   if (!name || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) {
     return fail(parameter);
+  }
+  for (const use of references(parameter.name)) {
+    if (redeclaresParameter(use)) {
+      fail(use, "impure constructor capture: mutated value");
+    }
   }
   const index = fn.parameters.indexOf(parameter);
   const uses = references(name).filter(
@@ -205,11 +224,30 @@ function origin(
   if (ts.isParameter(owner)) {
     return factoryArguments(owner, scope.references).every((value) => origin(value, scope, kind, next));
   }
-  return (
-    ts.isVariableDeclaration(owner) &&
-    owner.initializer !== undefined &&
-    origin(owner.initializer, scope, kind, next)
-  );
+  if (!ts.isVariableDeclaration(owner)) {
+    return false;
+  }
+  return variableOrigin(owner, scope, kind, next);
+}
+
+function variableOrigin(
+  owner: ts.VariableDeclaration,
+  scope: ConstructorScope,
+  kind: Receiver,
+  next: { seen: ReadonlySet<ts.Node>; path: readonly string[] },
+): boolean {
+  const list = owner.parent;
+  if (ts.isVariableDeclarationList(list) && ts.isForOfStatement(list.parent)) {
+    const elements = unwrap(list.parent.expression);
+    return (
+      list.getFirstToken()?.kind === ts.SyntaxKind.ConstKeyword &&
+      !list.parent.awaitModifier &&
+      ts.isArrayLiteralExpression(elements) &&
+      elements.elements.length > 0 &&
+      elements.elements.every((element) => origin(element, scope, kind, next))
+    );
+  }
+  return owner.initializer !== undefined && origin(owner.initializer, scope, kind, next);
 }
 
 /** Every possible factory input must have the same SDK provenance. */

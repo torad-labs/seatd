@@ -45,8 +45,7 @@ interface Context extends SettlementContext {
 }
 
 function isRecoverablePause(ctx: Context, id: string): boolean {
-  const { phase } = ctx.journal.read(id).cut;
-  return phase === "waiting" || phase === "choosing";
+  return ["waiting", "choosing"].includes(ctx.journal.read(id).cut.phase);
 }
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
@@ -234,11 +233,21 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   );
 }
 
+function readable(row: Lifetime, journal: Context["journal"], host: Host): boolean {
+  try {
+    return !row.live || Boolean(journal.read(row.run));
+  } catch (error) {
+    host.failed(new Error(`Cannot restore program ${row.run}: ${String(error)}`));
+    return false;
+  }
+}
+
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
   const binding = Promise.withResolvers<ContinueRun>();
-  const pending = rows.pending();
+  const journal = reactions(store);
+  const pending = rows.pending().filter((row) => readable(row, journal, host));
   const ctx: Context = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
@@ -250,7 +259,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     host,
     rows,
     servicePool: new ServicePool(rows),
-    journal: reactions(store),
+    journal,
     active: new Map(),
     timers: new Map(),
     renewals: new Map(),

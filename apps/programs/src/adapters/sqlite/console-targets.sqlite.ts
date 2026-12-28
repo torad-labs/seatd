@@ -68,6 +68,17 @@ function terminals(row: Lifetime): Terminal[] {
   return seats;
 }
 
+function active(row: Lifetime, id: string, launch: string): boolean {
+  return (
+    row.run === id &&
+    row.key === launch &&
+    !row.cancelled &&
+    !row.settled &&
+    row.isRetired !== true &&
+    row.fault === undefined
+  );
+}
+
 function consoleTargets(root: string, id: string): Targets {
   using db = consoleReader(root);
   return db.transaction((): Targets => {
@@ -91,18 +102,11 @@ function consoleTargets(root: string, id: string): Targets {
       return { callbacks: callbacks(cut, now), seats: [] };
     }
     const row: Lifetime = JSON.parse(saved.record);
-    if (
-      row.run !== id ||
-      row.key !== run.launch ||
-      row.cancelled ||
-      row.settled ||
-      row.isRetired === true ||
-      row.fault !== undefined
-    ) {
+    if (!active(row, id, run.launch)) {
       return empty;
     }
     return { callbacks: callbacks(cut, now), seats: terminals(row) };
   })();
 }
 
-export { consoleTargets };
+export { active, available, consoleTargets };

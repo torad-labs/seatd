@@ -40,7 +40,9 @@ function runButton(run, active, openRun) {
     label = `Slot: ${run.slot}`;
   }
   const state = status(run.disposition ?? run.phase);
-  if (run.phase === "choosing" && run.policyMode !== "human") {
+  if (run.callback) {
+    state.textContent = "Needs your reply";
+  } else if (run.phase === "choosing" && run.policyMode !== "human") {
     state.textContent = "Choosing automatically";
   }
   node.append(element("b", label), state, element("small", duration(run)));
@@ -116,7 +118,8 @@ function section(members, key, context) {
   const group = element("details", "");
   group.dataset.group = key;
   group.open =
-    prior.get(key) ?? (!first.batch || members.some((r) => r.id === active || r.policyMode === "human"));
+    prior.get(key) ??
+    (!first.batch || members.some((r) => r.id === active || r.policyMode === "human" || r.callback));
   group.append(heading(members));
   for (const run of members) {
     group.append(runButton(run, active, openRun));

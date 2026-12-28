@@ -23,6 +23,18 @@ function platformLease(): PathLease {
   throw new Error("workflow coordinator requires Linux or macOS");
 }
 
+class WriterHeld extends Error {
+  readonly stopCommand: string;
+  constructor() {
+    super("cannot acquire workflow writer: held");
+    if (process.platform === "darwin") {
+      this.stopCommand = "launchctl bootout gui/$(id -u)/ai.torad.seatd-workflows";
+    } else {
+      this.stopCommand = "systemctl --user disable --now seatd-workflows.service";
+    }
+  }
+}
+
 function acquire(root: string): HeldPathLease {
   const lease = platformLease();
   const path = `${root}/workflows.writer`;
@@ -31,12 +43,15 @@ function acquire(root: string): HeldPathLease {
     held = lease.begin(path);
   }
   if (!held.ok) {
+    if (held.error.reason === "held") {
+      throw new WriterHeld();
+    }
     throw new Error(`cannot acquire workflow writer: ${held.error.reason}`);
   }
   return held.value;
 }
 
-export { acquire };
+export { acquire, WriterHeld };
 
 export function controlInspector(): InspectPeer {
   if (process.platform === "darwin") {

@@ -137,6 +137,10 @@ function liveSeat({ seat }: JsonObject): JsonObject {
   return { ok: true, result: { seat: "host", kind: "host" } };
 }
 
+async function overview(url: URL): Promise<unknown> {
+  return await (await fetch(new URL("/api?overview=1", url), { headers: auth(url) })).json();
+}
+
 test("only the current callback can be resolved and its token stays on the host", async () => {
   using dir = replayDirectory();
   using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
@@ -169,6 +173,7 @@ test("only the current callback can be resolved and its token stays on the host"
   await Bun.write(`${dir.path}/editor.token`, roleToken);
   await using session = await startConsole([dir.path, "editor"]);
   const url = new URL(session.url.href);
+  expect(await overview(url)).toMatchObject({ overview: { needsYou: 1, running: 0 } });
   expect(await (await post(url, targets)).json()).toEqual({
     callbacks: [{ port, epoch, occurrence: 1, deadline }],
     seats: [{ name, episode }],
@@ -193,6 +198,7 @@ test("only the current callback can be resolved and its token stays on the host"
   });
   expect((await post(url, resolve)).status).toBe(CONFLICT);
   expect(await (await post(url, targets)).json()).toEqual({ callbacks: [], seats: [] });
+  expect(await overview(url)).toMatchObject({ overview: { needsYou: 0 } });
 });
 
 test("outbox delivery is pinned to the live run episode, never a name or its replacement", async () => {

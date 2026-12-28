@@ -235,3 +235,35 @@ test("a client projected from a literal retains its SDK identity", async () => {
   );
   expect(result).toMatchObject([{ intent: { action: "desk.get" } }, { intent: { action: "desk.set" } }]);
 });
+
+test("var initializers and loop bindings cannot overwrite a captured factory parameter", async () => {
+  for (const write of [
+    "var flag = Date.now();",
+    "var {value: flag} = {value: Date.now()};",
+    "for (var flag of [Date.now()]) {}",
+    "for (var flag in {changed: true}) {}",
+  ]) {
+    await expect(
+      build(`function finish(flag){${write}
+        return on({id:"finish",when:"Ready"},({stop})=>stop(flag?"success":"failure"));
+      } export default finish(false);`),
+    ).rejects.toThrow("impure");
+  }
+});
+
+test("a loop action requires an SDK handle in every position of a literal array", async () => {
+  const source =
+    binding +
+    `
+    const rules=[];
+    for (const tool of [Tool]) {
+      rules.push(on({id:"begin",when:"program.started"},({request})=>request(tool.actions.status.key,{})));
+      rules.push(on({when:"Done",requests:[tool.actions.push]},()=>tool.actions.push({})));
+    }
+    export default rules;`;
+  expect(await build(source)).toMatchObject([
+    { intent: { action: "git.status" } },
+    { intent: { action: "git.push" } },
+  ]);
+  await expect(build(source.replace("[Tool]", "[Tool,{actions:[]}]"))).rejects.toThrow("impure");
+});

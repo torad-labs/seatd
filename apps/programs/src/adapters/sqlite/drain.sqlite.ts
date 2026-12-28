@@ -37,14 +37,26 @@ function fenceDrainedInPlace(store: WorkflowStore): void {
   if (fenced(store.db)) {
     return;
   }
-  const audit = inventory(store);
-  if (audit.blockers.length > 0) {
-    const summary = audit.blockers.map((b) => `${b.run}:${b.kind}(${b.id})`).join(", ");
+  requireDrained(store.db);
+  store.db.run(DRAIN_TRIGGER_SQL);
+}
+
+// Inspect before opening the writable store: even schema initialization
+// would modify an undrained legacy image.
+function requireDrained(db: Database): void {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").get()) {
+    return;
+  }
+  const blockers = db
+    .query<{ graph: string }, []>("SELECT graph FROM runs")
+    .all()
+    .flatMap(({ graph }) => obligations(JSON.parse(graph)));
+  if (blockers.length > 0) {
+    const summary = blockers.map((b) => `${b.run}:${b.kind}(${b.id})`).join(", ");
     throw new Error(
       `Not an isolated program store: drain active v1 workflows before upgrading (${summary}), use drain-copy on a snapshot, or choose a fresh root`,
     );
   }
-  store.db.run(DRAIN_TRIGGER_SQL);
 }
 
 interface Barrier {
@@ -97,4 +109,4 @@ function inventory(store: WorkflowStore): Inventory {
   })();
 }
 
-export { fenceDrainedInPlace, fenced, historical, inventory, stageDrain };
+export { fenceDrainedInPlace, fenced, historical, inventory, requireDrained, stageDrain };

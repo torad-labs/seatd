@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { compileReactions, type Ticket } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
@@ -9,10 +9,12 @@ import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
 import type { Live } from "../run/endpoint.adapter.ts";
 import { payloadOf } from "../run/endpoint-evidence.policy.ts";
+import { LEASE_RENEW_INTERVAL_MS } from "../run/lease-fence.adapter.ts";
 import { matchesReceipt } from "../run/proposal-issue.policy.ts";
 import { advance, initial, type Request, replay } from "../run/reactions.policy.ts";
 import { admission, binding, objective, rules } from "./_inspection.ts";
 import { runCoordinator } from "./run-coordinator.ts";
+import { startRenewal } from "./run-timers.ts";
 
 const id = "batch:documents:one";
 const ticket = { id: "slot", provider: "index", client: "one", revision: "r1" };
@@ -126,4 +128,62 @@ test("shutdown during cleanup leaves the cancelled ticket for scheduler recovery
   expect(result).toMatchObject({ cancelled: true });
   expect(new Endpoints(store).read(id)?.settled).toBe(true);
   expect(await managed.submit(cancel)).toEqual(result);
+});
+
+test("live snapshot damage stops only that renewal without overwriting evidence", () => {
+  using dir = replayDirectory();
+  const path = `${dir.path}/workflows.sqlite`;
+  using store = new WorkflowStore(path);
+  const journal = reactions(store);
+  const rows = new Endpoints(store);
+  rows.bind(row, live, journal);
+  const failures: string[] = [];
+  const renewals = new Map<string, ReturnType<typeof setInterval>>();
+  using resources = new DisposableStack();
+  resources.defer(() => {
+    for (const timer of renewals.values()) {
+      clearInterval(timer);
+    }
+  });
+  const ctx = {
+    journal,
+    rows,
+    renewals,
+    root: dir.path,
+    timers: new Map(),
+    active: new Map(),
+    host: {
+      signal: new AbortController().signal,
+      failed(error: unknown): void {
+        failures.push(String(error));
+      },
+    },
+    wake: (): never => {
+      throw new Error("Unexpected reactivation");
+    },
+  };
+  jest.useFakeTimers();
+  resources.defer(() => {
+    jest.useRealTimers();
+  });
+  startRenewal(ctx, id);
+  startRenewal(ctx, "other");
+  // The writer remains open when a different process damages the live row.
+  const damage = Bun.spawnSync([
+    process.execPath,
+    "-e",
+    `import { Database } from "bun:sqlite";
+     using db = new Database(Bun.argv[1]);
+     db.run("UPDATE reaction_runs SET snapshot='broken' WHERE run=?", [Bun.argv[2]]);`,
+    path,
+    id,
+  ]);
+  expect(damage.exitCode).toBe(0);
+  jest.advanceTimersByTime(LEASE_RENEW_INTERVAL_MS);
+  expect([...renewals.keys()]).toEqual(["other"]);
+  expect(failures.join()).toContain(id);
+  expect(rows.read(id)?.fault).toBeUndefined();
+  expect(store.db.query("SELECT snapshot FROM reaction_runs WHERE run=?").get(id)).toEqual({
+    snapshot: "broken",
+  });
 });
