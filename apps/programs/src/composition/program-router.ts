@@ -85,7 +85,7 @@ function begin(store: WorkflowStore, journal: Journal, command: Command): void {
   }
   let launchId = crypto.randomUUID().toString();
   if (journal.list().includes(id)) {
-    launchId = journal.history(id).admission.binding.launch;
+    launchId = journal.admission(id).binding.launch;
   }
   journal.admit(launch({ plan, input: subject, run: id }, launchId), Date.now());
 }
@@ -150,15 +150,15 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   if (action === "run") {
     begin(store, journal, command);
   }
-  const history = journal.history(id);
   if (action === "show") {
+    const history = journal.history(id);
     const state = journal.read(id);
     return { history, ...state, ...(history.admission.objective.mode && programStatus(state.cut)) };
   }
   if (action === "replay") {
-    return replay(history);
+    return replay(journal.history(id));
   }
-  const { binding, version } = history.admission;
+  const { binding, version } = journal.admission(id);
   applyDirectInput(journal, command, version);
   return await drive(journal, id, {
     binding,

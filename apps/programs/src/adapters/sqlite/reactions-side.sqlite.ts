@@ -196,6 +196,20 @@ function verifiedInput(
   return input;
 }
 
+function staleKey(db: WorkflowStore["db"], run: string, cut: Cut, input: Entry["input"]): boolean {
+  if (input.kind !== "keyed" || cut.keyedScopes?.[input.scope]?.activeKey === input.key) {
+    return false;
+  }
+  return (
+    db
+      .query(
+        `SELECT 1 FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
+      AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=? LIMIT 1`,
+      )
+      .get(run, input.scope, input.key) !== null
+  );
+}
+
 function repeatedTurn(
   db: WorkflowStore["db"],
   run: string,
@@ -215,7 +229,23 @@ function repeatedTurn(
     return duplicateTurn(cut, input, JSON.parse(prior.entry));
   }
   if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
-    return duplicateTurn(cut, input);
+    // The first stale arrival is diagnostic. An identical later one is not,
+    // even after another archive record displaced it from the live window.
+    const prior = db
+      .query<{ entry: string }, [string, string, string, string]>(
+        `SELECT entry FROM reaction_entries WHERE run=? AND json_extract(entry,'$.input.kind')='keyed'
+       AND json_extract(entry,'$.input.scope')=? AND json_extract(entry,'$.input.key')=?
+       AND json_extract(entry,'$.input.event')=? AND json_extract(entry,'$.input.eventId') IS NULL
+       AND json_extract(entry,'$.cut.archivedReplies[#-1].seq')=seq`,
+      )
+      .iterate(run, input.scope, input.key, input.event);
+    for (const row of prior) {
+      const archived: Entry = JSON.parse(row.entry);
+      if (duplicateTurn(archived.cut, input)) {
+        return true;
+      }
+    }
+    return false;
   }
   const prior = db
     .query<{ entry: string }, [string, string, string, string]>(
@@ -237,6 +267,7 @@ export {
   receiptBytes,
   repeatedTurn,
   SIDE_SCHEMA,
+  staleKey,
   syncSideTables,
   turnPrefix,
   verifiedInput,

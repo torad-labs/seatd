@@ -58,9 +58,11 @@ function outstanding(cut: Cut): {
   };
 }
 
-function journalEdges(entries: readonly Entry[]): Edge[] {
+const inspectionWindow = 128;
+
+function journalEdges(entries: readonly Entry[], priorCause: number): Edge[] {
   const edges: Edge[] = [];
-  let cause = 0;
+  let cause = priorCause;
   for (const entry of entries) {
     const { seq, input, cut: next } = entry;
     const step = `step:${seq}`;
@@ -81,6 +83,37 @@ function journalEdges(entries: readonly Entry[]): Edge[] {
   return edges;
 }
 
+function recentEdges(
+  store: WorkflowStore,
+  id: string,
+  { first, revision }: { first: number; revision: number },
+): Edge[] {
+  const entries = store.db
+    .query<{ entry: string }, [string, number]>(
+      "SELECT entry FROM reaction_entries WHERE run=? AND seq>=? ORDER BY seq",
+    )
+    .all(id, first)
+    .map((row): Entry => JSON.parse(row.entry));
+  if (entries.length !== revision - first + 1) {
+    throw new Error(`Missing reaction entries for ${id}`);
+  }
+  const prior = store.db
+    .query<{ cause: number }, [string, number]>(
+      "SELECT entry->>'$.cut.cause' AS cause FROM reaction_entries WHERE run=? AND seq=?",
+    )
+    .get(id, first - 1);
+  const edges = journalEdges(entries, prior?.cause ?? 0);
+  const origins = store.db
+    .query<{ id: string; operation: string }, [string, number]>(
+      "SELECT id,operation FROM reaction_origins WHERE run=? AND seq>=? ORDER BY seq",
+    )
+    .all(id, first);
+  for (const origin of origins) {
+    edges.push({ from: origin.id, to: origin.operation, kind: "decision" });
+  }
+  return edges;
+}
+
 // Inspection uses durable addresses only. Neither request payloads nor awakeable tokens are public.
 function causalInspection(store: WorkflowStore, id: string): unknown {
   return store.db.transaction(() => {
@@ -89,17 +122,10 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
     }
     const journal = reactions(store);
     const { cut, revision } = journal.read(id);
-    const { entries, admission } = journal.history(id);
+    const admission = journal.admission(id);
+    const first = Math.max(1, revision - inspectionWindow + 1);
     const { proofRevision } = journal.cursors(id);
-    const edges = journalEdges(entries);
-    const origins = store.db
-      .query<{ id: string; operation: string }, [string]>(
-        "SELECT id,operation FROM reaction_origins WHERE run=? ORDER BY seq",
-      )
-      .all(id);
-    for (const origin of origins) {
-      edges.push({ from: origin.id, to: origin.operation, kind: "decision" });
-    }
+    const edges = recentEdges(store, id, { first, revision });
     return {
       id,
       revision,
@@ -126,6 +152,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
         generation: admission.binding.generation,
         realm: admission.binding.realm.revision,
       },
+      ...(first > 1 && { edgesFromRevision: first }),
       edges,
       ...outstanding(cut),
       ...programStatus(cut),

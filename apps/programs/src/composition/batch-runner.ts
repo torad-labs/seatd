@@ -179,11 +179,13 @@ class BatchRunner {
       return "expired";
     }
     const { cut } = this.journal.read(run);
-    if (cut.disposition === "expired" && cut.cleanup === "proven" && !cut.request) {
-      const { entries } = this.journal.history(run);
-      if (!entries.some((entry) => entry.cut.request)) {
-        return "expired";
-      }
+    if (
+      cut.disposition === "expired" &&
+      cut.cleanup === "proven" &&
+      !cut.request &&
+      !this.journal.queries.hasRequest(run)
+    ) {
+      return "expired";
     }
     return measured(cut, lifetime.plan);
   }

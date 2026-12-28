@@ -874,6 +874,24 @@ must match the live run, rule, role, checkpoint and revision. Acceptance and its
 request commit together. Cancellation, expiry or budget exhaustion closes the choice.
 A shadow answer has its own record and never changes the operational cut.
 
+The reaction journal stores each input with a checkpoint of the live working set.
+For compact entries, a keyed scope retains its current epoch and most recent
+replacement. Earlier keys and archived replies remain addressable through the
+indexed input journal. The callback table retains every token and settlement;
+checkpoints keep pending callbacks and the latest witness per port and status.
+Replay derives key membership from the input prefix, never from a stored claim.
+Inspection reports edges for the latest 128 revisions and marks a truncated
+window with `edgesFromRevision`. The console pages older events; full history
+and offline replay still read every entry.
+
+Stop old writers and make a consistent SQLite backup before upgrading.
+The first compact write advances `workflows.sqlite` to user version 2 in the
+same transaction as the checkpoint, input and side tables. Existing entries
+stay unchanged. Version 1 readers (including v0.4.0) refuse to open version 2.
+To roll back after that write, restore the matching pre-upgrade backup with
+writers stopped; later activity is not in that backup. Never lower the version
+manually or mix writers across versions.
+
 Observers pull from the reaction journal and a separate host annotation stream. Annotation
 ordinals and reaction revisions define a total order per run. Advancing a reader records its
 delivery frontier only; acknowledgement is separate. Neither path invokes a reducer.

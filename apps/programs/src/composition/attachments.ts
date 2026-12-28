@@ -182,7 +182,7 @@ class Attachments {
       return;
     }
     const { cut } = this.journal.read(id);
-    const { admission } = this.journal.history(id);
+    const admission = this.journal.admission(id);
     const now = Date.now();
     let canReturn = cut.phase === "waiting";
     if (link.continuation) {

@@ -52,7 +52,8 @@ class AgyPipe {
       },
       settings,
     );
-    this.turn = new AgyTurn(this.intake, this.runner, { ...deps, lost: deps.onLost });
+    const canReplace = (): boolean => !this.background.isAnythingLeft();
+    this.turn = new AgyTurn(this.intake, this.runner, { ...deps, lost: deps.onLost, canReplace });
     this.asks = new AgyAsks(deps.tell);
     this.output = new AgyOutput((event) => {
       if (!this.hooks.isStopping || event.kind === "result") {
@@ -277,18 +278,24 @@ class AgyPipe {
     this.turn.finish({ kind: "done", usage: this.output.takeSpent() });
   }
 
-  /**
-   * The conversation outlives an `agy` that gave a turn up: the next message starts another. Any other end is a loss,
-   * and so is one that took background work with it, or a turn only `agy` knew of.
-   */
+  /** Losing background work or a turn only the process knew of is still a loss. */
   async exited(program: AgyProgram): Promise<void> {
     const { refusal, canRetry } = this.runner;
-    const hasEndedTurn = this.runner.hasEndedTurn(this.turn.current !== undefined);
+    const hasIdleExit = this.runner.hasGaveUpTurn && !this.background.isAnythingLeft();
+    const hasEndedTurn = refusal !== undefined && this.turn.current !== undefined;
     if (!this.runner.exited(program)) {
       return;
     }
+    // An idle exit can race the next send, including during the transcript read.
+    // That message belongs to the successor, never to the already settled turn.
+    if (hasIdleExit && this.turn.phase === "idle") {
+      this.processOver();
+    }
     const isOver = hasEndedTurn && !this.background.isAnythingLeft();
     await this.deps.readTranscript();
+    if (hasIdleExit) {
+      return;
+    }
     this.processOver();
     if (refusal === undefined) {
       this.turn.finish({ kind: "lost" });

@@ -28,7 +28,7 @@ async function reconcileDisplaced(
     return;
   }
   const { cut } = ctx.journal.read(run);
-  if (!(cut.invalidated || cut.keyedScopes)) {
+  if (!((cut.invalidated || cut.keyedScopes) && ctx.journal.queries.hasUnsettledDispatch(run))) {
     return;
   }
   const { entries } = ctx.journal.history(run);

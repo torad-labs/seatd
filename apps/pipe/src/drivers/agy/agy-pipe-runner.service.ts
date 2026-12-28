@@ -131,11 +131,6 @@ class AgyRunner {
     this.hasGaveUpTurn = hasTurn;
   }
 
-  /** Whether an exiting process already ended a person's turn cleanly, as opposed to dropping out unannounced. */
-  hasEndedTurn(hasCurrentTurn: boolean): boolean {
-    return (this.refusal !== undefined && hasCurrentTurn) || (this.hasGaveUpTurn && !hasCurrentTurn);
-  }
-
   /**
    * Reports the line. What it said of a reply, the transcript has too, and the end of a step is read from what is left
    * of it (`agyLinesOf`). A start or an end it was to tell is told nowhere else: `agy` is ended, and what waits on it

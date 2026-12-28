@@ -17,6 +17,10 @@ const SCHEMA = `
     entry TEXT NOT NULL, PRIMARY KEY(run,seq));
   CREATE INDEX IF NOT EXISTS reaction_turns ON reaction_entries(run,json_extract(entry,'$.input.scope'),
     json_extract(entry,'$.input.key'),json_extract(entry,'$.input.event')) WHERE json_extract(entry,'$.input.kind')='keyed';
+  CREATE INDEX IF NOT EXISTS reaction_callbacks ON reaction_entries(run,json_extract(entry,'$.input.token'))
+    WHERE json_extract(entry,'$.input.kind')='awake';
+  CREATE INDEX IF NOT EXISTS reaction_dispatches ON reaction_entries(run,json_extract(entry,'$.cut.request.operation'),seq)
+    WHERE json_extract(entry,'$.input.kind')='dispatch';
   CREATE INDEX IF NOT EXISTS reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'));
   CREATE TABLE IF NOT EXISTS proof_revisions(
     run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
@@ -25,6 +29,7 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS proof_port ON proof_revisions(run,port,ordinal);
   CREATE INDEX IF NOT EXISTS proof_source ON proof_revisions(run,source,ordinal);
   ${causalSchema}
+  CREATE INDEX IF NOT EXISTS reaction_origin_steps ON reaction_origins(run,seq);
   ${SIDE_SCHEMA}`;
 
 export function initializeJournal(db: Database): void {
