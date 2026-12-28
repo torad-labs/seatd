@@ -3,7 +3,7 @@ import type { Request } from "../../run/reactions.policy.ts";
 import type { Broker } from "./broker.sqlite.ts";
 import { fingerprint, type LinkCommand, named } from "./link-command.sqlite.ts";
 import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
-import { compileProposal } from "./link-proposal.sqlite.ts";
+import { hashedReservation, populateDynamicProposal } from "./link-proposal.sqlite.ts";
 import { authorize, decode, type Final, type Link, open, type Row, schema } from "./link-state.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -76,7 +76,7 @@ class Links {
   ): Link {
     const { id, port, trigger } = command;
     const child = `child:${crypto.randomUUID()}`;
-    const digest = Bun.SHA256.hash(JSON.stringify(reservation.plan), "hex");
+    const digest = Bun.SHA256.hash(JSON.stringify(hashedReservation(reservation)), "hex");
     const pin = {
       id,
       port,
@@ -154,7 +154,7 @@ class Links {
         throw new Error("The running program owns this proposal");
       }
       if (dynamic) {
-        command.child = compileProposal(dynamic.broker, dynamic.request, parent.plan);
+        populateDynamicProposal(command, dynamic, parent.plan);
       }
       reservation = admit(parent, command);
     } catch (error) {

@@ -120,6 +120,7 @@ async function* nextDeltaPage(
       revision: request.revision,
       after: cursor,
       limit: state.limit,
+      ...(request.slotId !== undefined && { slotId: request.slotId }),
     },
     state.callOptions,
   );
@@ -138,6 +139,7 @@ async function* nextDeltaPage(
         subscriber: request.subscriber,
         revision: request.revision,
         through: page.through,
+        ...(request.slotId !== undefined && { slotId: request.slotId }),
       },
       state.callOptions,
     );

@@ -44,14 +44,14 @@ type ProgramRunRequest =
       readonly cwd?: never;
       readonly id: string;
       readonly plan: ProgramJsonObject;
-      readonly objective?: ProgramJsonObject;
-      readonly subject?: string;
+      readonly objective?: ProgramJsonObject | undefined;
+      readonly subject?: string | undefined;
     };
 
 interface ProgramBatchRequest {
   readonly id: string;
   readonly plan: ProgramJsonObject;
-  readonly objective: ProgramJsonObject;
+  readonly objective?: ProgramJsonObject | undefined;
   readonly batch: ProgramJsonObject;
 }
 
@@ -93,26 +93,31 @@ interface ProgramReplayRequest {
 
 interface ProgramMenuRequest {
   readonly id: string;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramSelectRequest {
   readonly id: string;
   readonly selection: ProgramJsonObject;
-  readonly servedCheckpoint?: string;
+  readonly servedCheckpoint?: string | undefined;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramDecisionsRequest {
   readonly id: string;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramSubscribeRequest {
   readonly id: string;
   readonly profile: ProgramJsonObject;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramAnnotateRequest {
   readonly id: string;
   readonly record: ProgramJsonObject;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramDeltasRequest {
@@ -121,6 +126,7 @@ interface ProgramDeltasRequest {
   readonly revision: number;
   readonly after: number;
   readonly limit: number;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramDeltasPage {
@@ -135,12 +141,14 @@ interface ProgramAckRequest {
   readonly subscriber: string;
   readonly revision: number;
   readonly through: number;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramRevokeRequest {
   readonly id: string;
   readonly subscriber: string;
   readonly revision: number;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramAwakeableRequest {
@@ -169,6 +177,7 @@ interface ProgramStreamDeltasRequest {
   readonly subscriber: string;
   readonly revision: number;
   readonly after?: number;
+  readonly slotId?: string | undefined;
 }
 
 interface ProgramStreamDeltasOptions extends ProgramCallOptions {

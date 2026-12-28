@@ -1,10 +1,4 @@
-/**
- * Bounded multi-slot batch worklist runner (`seatd batch`).
- *
- * Claims admitted slots from `Batches` (`batches.sqlite.ts`) up to the batch's declared
- * concurrency, dispatches each slot as an isolated `batch:<id>:<slot>` run through
- * `runCoordinator`, and handles per-slot invalidation, withdrawal, quarantine and grading.
- */
+/** Bounded multi-slot batch worklist runner (`seatd batch`). */
 import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
@@ -108,21 +102,31 @@ class BatchRunner {
     this.parked.delete(run);
   }
 
+  wakeSlot(run: string): void {
+    if (run.startsWith("batch:") && !this.signal.aborted) {
+      this.unpark(run);
+      this.pump();
+    }
+  }
+
   private park(run: string, deadline: number): void {
-    const timer = setTimeout(
-      () => {
+    const delay = Math.min(MAX_DELAY, Math.max(0, deadline - Date.now()));
+    this.parked.set(
+      run,
+      setTimeout(() => {
         this.parked.delete(run);
         this.pump();
-      },
-      Math.min(MAX_DELAY, Math.max(0, deadline - Date.now())),
+      }, delay),
     );
-    this.parked.set(run, timer);
   }
 
   private async perform(group: BatchRecord, slot: Slot, request: Command): Promise<void> {
     const { run, state } = slot;
     try {
       await this.controller.submit(request);
+      if (!(this.signal.aborted || this.busy.get(run) !== state)) {
+        this.finish(group, slot);
+      }
     } catch (error) {
       if (this.signal.aborted || this.busy.get(run) !== state) {
         return;
@@ -131,14 +135,8 @@ class BatchRunner {
       if (!row || state === "withdrawing" || row.cancelled) {
         throw error;
       }
-      // A disputed application must remain charged even if retirement outlives this writer.
       this.queue.dispute(run);
-      return;
     }
-    if (this.signal.aborted || this.busy.get(run) !== state) {
-      return;
-    }
-    this.finish(group, slot);
   }
 
   private finish(group: BatchRecord, { run, state, disposition: prior }: Slot): void {
@@ -217,8 +215,7 @@ class BatchRunner {
       }
       this.controller.observe(run, command.observation);
       if (slot.state === "active") {
-        this.unpark(run);
-        this.pump();
+        this.wakeSlot(run);
       }
       return Promise.resolve(this.journal.cursors(run));
     }
@@ -233,17 +230,16 @@ class BatchRunner {
     return Promise.resolve(this.controller.submit({ ...command, id: run }) ?? slot);
   }
 
-  private admit(command: Command): void {
-    const { id, plan, batch } = command;
+  private admit({ id, plan, batch }: Command): void {
     if (!(plan && batch)) {
       throw new Error("Expected a verified program and batch");
     }
-    if (
+    const isTaken =
       this.store.isRemoved(id) ||
       this.store.list().some((entry) => entry.id === id) ||
       this.journal.list().includes(id) ||
-      this.leases.read(id)
-    ) {
+      Boolean(this.leases.read(id));
+    if (isTaken) {
       throw new Error("Batch ID already in use");
     }
     if (!this.queue.read(id)) {

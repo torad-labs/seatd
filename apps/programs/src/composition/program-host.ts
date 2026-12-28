@@ -7,6 +7,7 @@
  */
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Choices } from "../adapters/sqlite/choices.sqlite.ts";
 import { fenceDrainedInPlace, fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
@@ -106,13 +107,35 @@ async function authorized(
   return { command: parse(expand(journal, payload)) };
 }
 
+function resolveSlotTarget(batches: Batches, payload: JsonObject): JsonObject {
+  if (typeof payload.slotId !== "string" || typeof payload.id !== "string") {
+    return payload;
+  }
+  const group = batches.read(payload.id);
+  if (!group) {
+    throw new Error("Unknown batch");
+  }
+  const slot = group.slots.find((candidate) => candidate.id === payload.slotId);
+  if (!slot) {
+    throw new Error("Missing batch slotId");
+  }
+  const { slotId: _slotId, ...rest } = payload;
+  const { selection } = payload;
+  if (isJsonObjectValue(selection) && selection.run === payload.id) {
+    return { ...rest, id: slot.run, selection: { ...selection, run: slot.run } };
+  }
+  return { ...rest, id: slot.run };
+}
+
 function auxiliary(
   store: WorkflowStore,
-  managed: ReturnType<typeof runCoordinator>,
+  wake: (run: string) => void,
   taps: Taps,
 ): (payload: JsonObject, actor: string) => unknown {
   const choices = new Choices(store);
-  return function sideCommand(payload: JsonObject, actor: string): unknown {
+  const batches = new Batches(store);
+  return function sideCommand(rawPayload: JsonObject, actor: string): unknown {
+    const payload = resolveSlotTarget(batches, rawPayload);
     if (payload.action === "decisions" && actor === "host" && typeof payload.id === "string") {
       return choices.inspect(payload.id);
     }
@@ -121,7 +144,7 @@ function auxiliary(
     }
     const { reply, resume } = choices.submit(payload, actor);
     if (resume !== undefined) {
-      managed.wake(resume);
+      wake(resume);
     }
     return reply;
   };
@@ -232,12 +255,22 @@ function programHost(
   const lifetime = new AbortController();
   resources.defer(() => lifetime.abort());
   const managed = runCoordinator(store, root, { signal: lifetime.signal, changed, failed: options.failed });
-  wakeRun = (run: string): void => managed.wake(run);
-  const children = new Attachments(store, managed, { signal: lifetime.signal, failed: options.failed });
-  children.restore();
   const groups = new BatchRunner(store, managed, lifetime.signal);
+  wakeRun = (run: string): void => {
+    if (run.startsWith("batch:")) {
+      groups.wakeSlot(run);
+      return;
+    }
+    managed.wake(run);
+  };
+  const children = new Attachments(store, managed, {
+    signal: lifetime.signal,
+    failed: options.failed,
+    groups,
+  });
+  children.restore();
   const dispatch = dispatcher(store, root, { journal, children, groups, managed, changed });
-  const sideCommand = auxiliary(store, managed, taps);
+  const sideCommand = auxiliary(store, wakeRun, taps);
   resources.use(
     options.bind(async (payload, authenticated, matches) => {
       const request = await authorized(root, payload, { journal, matches });

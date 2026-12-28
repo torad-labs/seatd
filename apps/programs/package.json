@@ -13,6 +13,7 @@
     "@seatd/protocol": "workspace:*"
   },
   "devDependencies": {
+    "@seatd/gym": "workspace:*",
     "@seatd/signals": "workspace:*",
     "typescript": "6.0.3"
   }

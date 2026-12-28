@@ -28,7 +28,6 @@ import {
 } from "./dialect.ts";
 import { episode as createEpisode } from "./episode.ts";
 import { exercise as createExercise } from "./exercise.ts";
-
 import type { GradingSuite } from "./grading.ts";
 import type {
   BatchManifest,
@@ -50,6 +49,14 @@ import type {
   ViewSpec,
 } from "./gym.types.ts";
 import { lesson as createLesson, interactiveBody, refused, startWithCleanup as start } from "./lesson.ts";
+import {
+  trainingReview as createTrainingReview,
+  lessonAttachment as makeLessonAttachment,
+  REVIEW_AUDIT_INPUT_SHAPE as reviewAuditInputShape,
+  REVIEW_COMPLETED_SHAPE as reviewCompletedShape,
+  REVIEW_SETTLED_SHAPE as reviewSettledShape,
+  REVIEW_SKIPPED_SHAPE as reviewSkippedShape,
+} from "./review.ts";
 import { environment as createEnvironment, isPositive, slotsFor } from "./roles.ts";
 import { trialCounts as countTrials } from "./trial-counts.ts";
 import {
@@ -62,6 +69,12 @@ import {
 } from "./trial-results.ts";
 
 const trialCounts: typeof countTrials = countTrials;
+const trainingReview: typeof createTrainingReview = createTrainingReview;
+const lessonAttachment: typeof makeLessonAttachment = makeLessonAttachment;
+const REVIEW_AUDIT_INPUT_SHAPE: typeof reviewAuditInputShape = reviewAuditInputShape;
+const REVIEW_COMPLETED_SHAPE: typeof reviewCompletedShape = reviewCompletedShape;
+const REVIEW_SETTLED_SHAPE: typeof reviewSettledShape = reviewSettledShape;
+const REVIEW_SKIPPED_SHAPE: typeof reviewSkippedShape = reviewSkippedShape;
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
 
 function wrap(instance: string, source: Source): Source {
@@ -244,6 +257,20 @@ export type {
   ViewSpec,
   WorldRole,
 } from "./gym.types.ts";
+export type {
+  RentalHostCheckOptions,
+  RentalHostVerdict,
+  ReviewAuditInput,
+  ReviewFinding,
+  ReviewFindingValidation,
+  ReviewPromptOptions,
+  TrainingReviewConfig,
+  TrainingReviewOutcomes,
+  TrainingReviewRules,
+  TrainingReviewRulesOptions,
+  TrainingReviewUnit,
+  ValidateReviewFindingOptions,
+} from "./review.types.ts";
 export type { TrialCounts } from "./trial-counts.ts";
 export type { Attempt, AttemptReceipt, TrialOutcome } from "./trial-results.ts";
 export {
@@ -254,14 +281,20 @@ export {
   interactive,
   labels,
   lesson,
+  lessonAttachment,
   member,
   native,
   prepare,
+  REVIEW_AUDIT_INPUT_SHAPE,
+  REVIEW_COMPLETED_SHAPE,
+  REVIEW_SETTLED_SHAPE,
+  REVIEW_SKIPPED_SHAPE,
   reduceTrials,
   reset,
   results,
   settleTrials,
   step,
+  trainingReview,
   trialCounts,
   trials,
   validReceipt,

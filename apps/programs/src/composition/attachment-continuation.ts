@@ -15,6 +15,13 @@ interface Context {
   journal: ReturnType<typeof reactions>;
 }
 
+function isAttachmentSettled(ctx: Context, link: Link, result: ChildResult): boolean {
+  if (link.batch === undefined) {
+    return ctx.rows.read(link.child)?.settled === true;
+  }
+  return result.status !== "incomplete";
+}
+
 function replyData(
   ctx: Context,
   request: Request,
@@ -37,7 +44,7 @@ function replyData(
       digest,
       epoch,
       status,
-      isSettled: ctx.rows.read(child)?.settled === true,
+      isSettled: isAttachmentSettled(ctx, link, result),
       ...(reference !== undefined && reference !== "" && { reference }),
     },
   };
