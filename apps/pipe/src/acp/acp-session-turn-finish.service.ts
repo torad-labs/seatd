@@ -88,6 +88,10 @@ async function finishPromptTurn(
       state.wakeup?.onUserTurnEnded({ isAnswered });
       flushPendingDeadAcpSession(state);
     }
+    // An `agy` that ended in the turn has been let go by now (`flushPendingDeadAcpSession`), so for it this saves
+    // nothing, on purpose: within a person's turn the cursor moves past the prompt and past each step `agy`'s own
+    // transcript recorded, and what a lost `agy` drew after those is handed to the one opened next
+    // (`beginPromptTurn`, `openHandoffOf`).
     writeSessionCursor(state, live);
     // The person's turn is over once its rows and its cursor are written: the session reads as resting, and the next
     // message starts, only after that.
