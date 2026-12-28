@@ -14,8 +14,8 @@
  * takes the token from another host client.
  *
  * With `--inbox` the text goes through the seat's Turn Inbox instead, and a success is only `accepted`: seatd took
- * the message, the seat's program has not read it yet. So it prints the message's id and the command that shows how
- * it ended, on standard output.
+ * the message, the seat's program has not read it yet. So it prints one line on standard error: the message's id
+ * and the command that shows how it ended. Standard output stays empty, as it was.
  *
  * Exit codes: 0 the text was typed, or accepted; 2 bad invocation; 3 the daemon has no such seat
  * (UNKNOWN_SEAT, on a direct write); 4 anything else went wrong (the root could not be placed, the host token is
@@ -48,7 +48,8 @@ notice channel and the text lands wherever the cursor currently is. With
 --inbox, enters <text> through the seat's Turn Inbox (<root>/inbox/<seat>.sock)
 instead so drafts and dialogs hold safely without overwriting the prompt.
 It returns once seatd has accepted the message, which is not yet read, and
-prints the message's id and the command that shows how it ended.
+prints on standard error the message's id and the command that shows how it
+ended.
 Options go before <seat>; after -- the next word is the seat even when it
 starts with a dash. Every word after <seat> is text.
 
@@ -149,10 +150,11 @@ async function sendThroughInbox(input: {
   const sent = await sendInboxTurn({ socketPath, id, text: input.text });
   if (sent.ok) {
     const { receipt } = sent.value;
-    input.output.out(`${input.seat} ${receipt} (${id})`);
+    let said = `${input.seat} ${receipt} (${id})`;
     if (isWaitingReceipt(receipt)) {
-      input.output.out(statusHint({ root: undefined, isJson: false, seat: input.seat, id }));
+      said = `${said}. ${statusHint({ root: undefined, isJson: false, seat: input.seat, id })}`;
     }
+    input.output.err(said);
     return EXIT_TYPED;
   }
   input.output.err(`seatd-send: ${sent.error.reason}`);

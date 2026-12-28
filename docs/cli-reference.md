@@ -1531,12 +1531,11 @@ Types the words (joined with spaces) and one Enter into the seat's terminal, aut
 word after `SEAT` is text, including ones starting with `-`; options go before the seat. No stdin and no JSON.
 
 `--inbox` instead posts the text to the seat's [turn inbox](#inbox) with a generated id and returns once accepted.
-Accepted means seatd took the message. It does not mean the seat's program read it. So it prints, on standard output,
-the id and the command that shows how the message ended:
+Accepted means seatd took the message. It does not mean the seat's program read it. So it prints one line on standard
+error, with the id and the command that shows how the message ended. Standard output stays empty:
 
 ```
-worker-1 accepted (4c1d2a7e-6f0b-4e59-9a3c-0d5b8e2f7a61)
-To see how it ended: seatd inbox status worker-1 4c1d2a7e-6f0b-4e59-9a3c-0d5b8e2f7a61
+worker-1 accepted (4c1d2a7e-6f0b-4e59-9a3c-0d5b8e2f7a61). To see how it ended: seatd inbox status worker-1 4c1d2a7e-6f0b-4e59-9a3c-0d5b8e2f7a61
 ```
 
 | Exit | Meaning |

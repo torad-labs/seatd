@@ -320,9 +320,11 @@ prompt is not given to the `agy` opened in its place, which stays open, idle, fo
 Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A message sent into the
 turn that `agy` read ends with the turn. One it did not read, because the turn was stopped, failed,
 or ended before `agy` was given the message, is the next turn; an `agy` that let the same message go
-unread twice is not given it a third time, and the message gets a result of its own: stopped after a
-Stop, and after a failure an error that says so. A message the person typed must not vanish, stopped
-or failed. Desktop shows it once as the person's own message, live and in the transcript. Under it one warning line says: "agy did not show
+unread twice is not given it a third time, and the message gets a result of its own. A message the
+person typed must not vanish, stopped or failed. Desktop shows it once as the person's own message,
+live and in the transcript, and its result says only that it was stopped. A message that is not the
+person's is not shown: after a Stop its result says it was stopped, and after a failure an error
+says it was not sent a third time. Under it one warning line says: "agy did not show
 that it read the message above, so it was not given a third time. It is yours to send again." That
 line is for the person alone. It is a notice on the live stream (`acp-give-back.service.ts`), in no
 prompt and in no transcript row, so `agy` is never given it and no hand-over, export or compaction

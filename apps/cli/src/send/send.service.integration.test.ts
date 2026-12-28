@@ -169,15 +169,14 @@ describe("seatd-send --inbox", () => {
       try {
         const run = await send({ argv, root });
         expect(run.code).toBe(0);
-        expect(run.err).toEqual([]);
         expect(received).toHaveLength(1);
         const asked = JSON.parse(received[0] ?? "{}");
         expect(asked).toMatchObject({ v: 1, text: "--help me" });
-        // Accepted is not read: the id and the command that shows how the message ended, and no word saying it
-        // was delivered or read.
-        expect(run.out).toEqual([
-          `-w accepted (${asked.id})`,
-          `To see how it ended: seatd inbox status -- -w ${asked.id}`,
+        // Accepted is not read: one line on standard error with the id and the command that shows how the message
+        // ended, and no word saying it was delivered or read. Standard output is empty, as it always was.
+        expect(run.out).toEqual([]);
+        expect(run.err).toEqual([
+          `-w accepted (${asked.id}). To see how it ended: seatd inbox status -- -w ${asked.id}`,
         ]);
       } finally {
         listener.stop(true);

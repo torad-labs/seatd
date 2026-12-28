@@ -44,6 +44,7 @@ const EXCEPTIONS: readonly Exception[] = [
     why:
       "A message given back to agy, which the same agy lets go of unread again with nothing read since, is not given " +
       "a third time: it is answered with its own result, where it would otherwise go back to the queue with none. " +
+      "The person is shown it with a line saying agy showed no read of it, so that result says only that it ended. " +
       "Given at every further Stop or failure, it would run once more each time.",
     cite: "unreadAtEnd, givenBack",
     holdsFor: isGivenBackSpent,
@@ -53,27 +54,6 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "user" },
       { kind: "finish", end: "cancelled" },
       { kind: "finish", end: "cancelled" },
-    ],
-  },
-  {
-    invariant: "Desktop is told a message could not run only when agy could not start",
-    subject: "an error result for a message agy did not hold, though agy never failed to start",
-    verdict: "intended",
-    why:
-      "A message given back to agy, whose prompt the same agy then fails with nothing read since, is not given a " +
-      "third time: as its turn's own message, the turn ends with the failure's result; given with it, it is " +
-      "answered after that result with an error saying it was not sent a third time. Either would otherwise go " +
-      "back to the queue, and given at every further failure, it would run once more each time.",
-    cite: "unreadAtEnd, givenBack",
-    holdsFor: isGivenBackSpent,
-    minimal: [
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "finish", end: "cancelled" },
-      { kind: "finish", end: "failed" },
     ],
   },
   ...CONFIG_EXCEPTIONS,

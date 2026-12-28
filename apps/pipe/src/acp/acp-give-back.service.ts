@@ -115,9 +115,11 @@ function settleUnread(state: AcpSessionState, turn: GiveBackTurn, entry: QueuedU
 
 /**
  * The messages `agy` let go of unread again once given back (`spent`), answered behind the turn's result as a Stop's
- * are (`isAnsweredAsStopped`): stopped when the turn was, by the person or `agy`, else not run. Each leaves Desktop's
- * queue now, while the `agy` given it is live (`isGivenBackHere`), not when the runner reaches it: shown, when it is
- * the person's (`settleUnread`), and so never shown again, else unshown.
+ * are (`isAnsweredAsStopped`). Each leaves Desktop's queue now, while the `agy` given it is live (`isGivenBackHere`),
+ * not when the runner reaches it: shown, when it is the person's (`settleUnread`), and so never shown again, else
+ * unshown. One shown is answered as stopped however the turn ended: the line under it has said why, once. One not
+ * shown is answered as stopped when the turn was, by the person or `agy`, and past a failure with an error saying it
+ * was not run, which is then the only word of it.
  */
 function answerSpent(state: AcpSessionState, spent: readonly QueuedUserAction[], turn: GiveBackTurn): void {
   let notRunReason: string | undefined = NOT_RUN_REASON;
@@ -125,15 +127,19 @@ function answerSpent(state: AcpSessionState, spent: readonly QueuedUserAction[],
     notRunReason = undefined;
   }
   for (const entry of spent) {
-    const isReplayed = settleUnread(state, turn, entry) || entry.isReplayed;
+    const isShown = settleUnread(state, turn, entry);
+    let reason = notRunReason;
+    if (isShown) {
+      reason = undefined;
+    }
     state.stoppedMessages ??= new Set();
     state.stoppedMessages.add(entry.uuid);
     requeueInSendOrder(state, {
       ...entry,
       isGivenAgain: undefined,
       isQueued: false,
-      isReplayed,
-      notRunReason,
+      isReplayed: isShown || entry.isReplayed,
+      notRunReason: reason,
     });
   }
 }

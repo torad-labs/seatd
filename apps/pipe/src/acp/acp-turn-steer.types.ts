@@ -50,9 +50,9 @@ interface QueuedUserAction {
    */
   readonly isGivenAgain?: true | undefined;
   /**
-   * Set on a person's message `agy` let go of unread again after it was given back, past a failure: it is not given a
-   * third time (`givenBack`), and its answer is an error result saying so, in place of the stopped one
-   * (`isAnsweredAsStopped`).
+   * Set on a message `agy` let go of unread again after it was given back, past a failure, when the person is not
+   * shown it (`settleUnread`): it is not given a third time (`givenBack`), and its answer is an error result saying
+   * so, in place of the stopped one (`isAnsweredAsStopped`).
    */
   readonly notRunReason?: string | undefined;
 }

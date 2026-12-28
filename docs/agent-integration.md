@@ -791,7 +791,7 @@ seatd inbox stop worker-1              # interrupt the running turn (the seat ke
 
 Without `--wait`, `inbox send` and `seatd-send --inbox` return once the message is `accepted`. That means seatd took
 it, not that the seat's program read it, so both print the message's id and the `inbox status` command that shows how
-it ended. A message that ends `uncertain` was handed over and may not have been read. seatd does not send it again by
+it ended (`seatd-send --inbox` on standard error, in one line). A message that ends `uncertain` was handed over and may not have been read. seatd does not send it again by
 itself. `inbox send --wait` and `inbox status` then exit 6 and name the one command that sends it again under a new
 id; `inbox send --wait` also prints the message back. See [inbox](cli-reference.md#inbox).
 
