@@ -326,6 +326,9 @@ function sendNow(state: AcpSessionState, requestId: string, uuid: string): void 
       }
       return { control: action.requestId };
     }),
+    promoted: state.queuedActions
+      .filter((action): action is QueuedUserAction => action.kind === "user" && isSentNow(action))
+      .map((action) => action.uuid),
     taken: takenMessageOf(state)?.uuid,
     stopped: [...(state.stoppedMessages ?? [])],
     withdrawn: [...state.cancellingMessageUuids.keys()],

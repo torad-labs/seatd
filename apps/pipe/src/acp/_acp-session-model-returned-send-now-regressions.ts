@@ -37,6 +37,54 @@ const OVER_AS_REQUEST_OPENS: readonly ModelOp[] = [
  */
 const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
+    // Seed -619980328.
+    name: "a failed steer returns ahead of a message waiting for the original mode",
+    flags: { model: UNOFFERED_MODEL, effort: undefined },
+    ops: [
+      { kind: "set_model", isOffered: true, pick: 0 },
+      USER,
+      USER,
+      { kind: "interrupt" },
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      SEND_NOW,
+      FAILED,
+    ],
+  },
+  {
+    // Seed 1951888016.
+    name: "a cancelled unread steer returns ahead of a deferred message before a mode change",
+    flags: ON_NEON,
+    ops: [
+      USER,
+      READ,
+      USER,
+      LATER,
+      { kind: "control", subtype: "set_permission_mode" },
+      USER,
+      SEND_NOW,
+      CANCELLED,
+    ],
+  },
+  {
+    // Seed -954969066.
+    name: "the last steer at exit returns before a waiting message under the old settings",
+    flags: ON_NEON,
+    ops: [
+      LATER,
+      USER,
+      USER,
+      USER,
+      { kind: "interrupt" },
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      SEND_NOW,
+      EXIT,
+    ],
+  },
+  {
     name:
       "Send now goes ahead of a message agy exited holding, while it is given again to an agy still opening " +
       "(seed -1402126781, shrunk)",

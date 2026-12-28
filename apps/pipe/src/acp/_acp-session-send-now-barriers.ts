@@ -1,4 +1,4 @@
-import type { TraceEvent } from "./_acp-model-trace.ts";
+import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -48,5 +48,18 @@ function isWaitingAt(barrier: Barrier, now: number): boolean {
   return servedAt === undefined || servedAt >= now;
 }
 
+/** The last prompt that carried each Desktop message, over the whole run. */
+function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
+  const last = new Map<string, number>();
+  for (const event of trace) {
+    if (event.kind === "prompt" && event.message !== undefined) {
+      for (const message of [event.message, ...(event.joined ?? [])]) {
+        last.set(message, event.prompt);
+      }
+    }
+  }
+  return last;
+}
+
 export type { Barrier };
-export { isWaitingAt, noteBarrier };
+export { isWaitingAt, lastPromptsOf, noteBarrier };

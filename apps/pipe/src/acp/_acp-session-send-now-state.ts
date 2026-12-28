@@ -24,6 +24,9 @@ interface Pressed {
   readonly waiting: Set<string>;
   /** Only requests bound to earlier settings may keep their position. */
   readonly beforeSettings: Set<string>;
+  /** Steers still in flight at the press and returned unread after it. */
+  readonly inFlight: Set<number>;
+  readonly returned: Set<string>;
   /** The turn owed a stop, until it is stopped. */
   owedStop: OpenTurn | undefined;
   /** Whether a stop of that turn leaves no sign but that the turn goes no further (`isReopening`). */
@@ -44,6 +47,7 @@ interface SendNowWalk {
   /** The last prompt that carried each message, over the whole run. */
   readonly lastPromptOf: ReadonlyMap<string, number>;
   readonly sent: string[];
+  readonly read: Set<number>;
   readonly given: Set<string>;
   /** The first message each prompt carried. */
   readonly carried: Map<number, string>;
@@ -93,6 +97,8 @@ function onApplied(walk: SendNowWalk, uuid: string): void {
     uuid,
     waiting,
     beforeSettings: beforeSettings(walk, uuid),
+    inFlight: new Set(walk.open?.prompts),
+    returned: new Set(),
     owedStop,
     isStopUnseen: owedStop !== undefined && isReopening(walk, owedStop),
     taken: walk.atPress?.taken,
@@ -243,9 +249,45 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
   }
 }
 
+/** A steer given before the press can return after it. Only an ordinary runnable message
+ * still waiting under the old settings can put that steer ahead of the change. */
+function noteReturned(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
+  const { pressed, open } = walk;
+  const message = walk.carried.get(event.prompt);
+  if (
+    pressed?.inFlight.delete(event.prompt) !== true ||
+    message === undefined ||
+    message === open?.opener ||
+    message === pressed.uuid
+  ) {
+    return;
+  }
+  if (event.ending === "done" || walk.read.has(event.prompt) || isSettled(walk, message)) {
+    return;
+  }
+  if (event.ending === "cancelled" && walk.shown.has(message)) {
+    return;
+  }
+  pressed.returned.add(message);
+}
+
+function returnedBeforeSettings(walk: SendNowWalk, message: string): boolean {
+  const { pressed } = walk;
+  if (pressed?.returned.delete(message) !== true || isSettled(walk, message)) {
+    return false;
+  }
+  return [...pressed.beforeSettings].some(
+    (waiting) =>
+      walk.atPress?.promoted?.includes(waiting) !== true &&
+      isRunnableAtPress(walk, waiting) &&
+      walk.sent.indexOf(waiting) > walk.sent.indexOf(message),
+  );
+}
+
 export {
   INVARIANT,
   isOverAtPress,
+  noteReturned,
   type OpenTurn,
   onApplied,
   onTooLate,
@@ -253,6 +295,7 @@ export {
   type Pressed,
   precedesChange,
   report,
+  returnedBeforeSettings,
   type SendNowWalk,
   turnOf,
 };

@@ -85,3 +85,26 @@ test("a let-go message given again before the one Send now moved is reported, th
   ];
   expect(subjectsOf(trace.toSpliced(next, 0, ...ahead))).toEqual(["a waiting message went ahead of it"]);
 });
+
+test("a returned steer needs an ordinary message waiting before the mode change", async () => {
+  const { trace } = await runModel([
+    USER,
+    { kind: "read", isCut: false },
+    USER,
+    LATER,
+    { kind: "control", subtype: "set_permission_mode" },
+    USER,
+    SEND_NOW,
+    CANCELLED,
+  ]);
+  expect(sendNowViolations(trace)).toEqual([]);
+  const altered: Trace = trace.map((event) => {
+    if (event.kind !== "control" || event.atPress === undefined) {
+      return event;
+    }
+    return { ...event, atPress: { ...event.atPress, promoted: ["user-3"] } };
+  });
+  expect(sendNowViolations(altered).map(({ subject }) => subject)).toContain(
+    "a waiting message went ahead of it",
+  );
+});
