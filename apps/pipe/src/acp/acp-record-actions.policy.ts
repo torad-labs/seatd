@@ -54,13 +54,17 @@ function inputBlocksOf(blocks: readonly unknown[]): JsonRecord[] {
   });
 }
 
-/** A queued message keeps its place and who typed it, notably when a question is open. */
+/**
+ * A queued message keeps its place and who wrote it, notably when a question is open. `wakeupSource`
+ * is among them because a schedule's own wake-up carries only that and `isMeta`, with no `origin`.
+ */
 const INPUT_FLAGS = [
   "priority",
   "origin",
   "seatdInbox",
   "isSynthetic",
   "isMeta",
+  "wakeupSource",
   "text_not_typed",
   "initiator",
 ] as const;

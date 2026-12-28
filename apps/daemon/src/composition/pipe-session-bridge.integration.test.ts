@@ -261,30 +261,24 @@ test("a turn begun under seatd's uuid is that message's, and a mid-turn absorb C
   });
 });
 
-/**
- * How a user line says `agy` has yet to show it took the message in: in seatd's own field, and in `origin`, where
- * the bridge wrote it before and transcripts already on disk keep it.
- */
-const PENDING_INTAKE: readonly Record<string, unknown>[] = [
-  { seatd: { inbox: true, inboxIntake: "pending" } },
-  { origin: { inboxIntake: "pending" } },
-];
-
 test("a provisional standalone user line is not intake until the bridge confirms its UUID", async () => {
-  for (const note of PENDING_INTAKE) {
-    await withRig((rig) => {
-      const bridge = bridgeOf(rig, CLAUDE);
-      const watch = { from: bridge.mark(SEAT), uuids: [FIRST], texts: [WORDS], uuidOnly: [FIRST] };
-      appendLine(rig.path, { type: "user", uuid: FIRST, ...note, message: { content: WORDS } });
-      const provisional = bridge.read(SEAT, watch);
-      expect([...provisional.started]).toEqual([]);
-      appendLine(rig.path, {
-        type: "queue-operation",
-        operation: "remove",
-        commandUuid: FIRST,
-        reason: "inbox_entered",
-      });
-      expect([...bridge.read(SEAT, { ...watch, from: provisional.mark }).started]).toEqual([FIRST]);
+  await withRig((rig) => {
+    const bridge = bridgeOf(rig, CLAUDE);
+    const watch = { from: bridge.mark(SEAT), uuids: [FIRST], texts: [WORDS], uuidOnly: [FIRST] };
+    appendLine(rig.path, {
+      type: "user",
+      uuid: FIRST,
+      origin: { inboxIntake: "pending" },
+      message: { content: WORDS },
     });
-  }
+    const provisional = bridge.read(SEAT, watch);
+    expect([...provisional.started]).toEqual([]);
+    appendLine(rig.path, {
+      type: "queue-operation",
+      operation: "remove",
+      commandUuid: FIRST,
+      reason: "inbox_entered",
+    });
+    expect([...bridge.read(SEAT, { ...watch, from: provisional.mark }).started]).toEqual([FIRST]);
+  });
 });

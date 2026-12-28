@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import records from "../../../../fixtures/acp-steer-records/records.json" with { type: "json" };
+import type { JsonRecord } from "./acp.types.ts";
 import { compactionLinesOf } from "./acp-compaction.policy.ts";
 import { handoffPromptOf } from "./acp-handoff.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -151,18 +152,23 @@ function noted(uuid: string, text: string, marks: object): string {
   return JSON.stringify({ type: "user", uuid, message: { role: "user", content: text }, ...marks });
 }
 
+/** The note in the origin of a row the bridge writes now: a typed message that came through the SDK. */
+function sdkNote(note: object): JsonRecord {
+  return { promptSource: "sdk", origin: { kind: "human", seatdInbox: true, ...note } };
+}
+
 /**
- * Rows seatd's inbox noted, in the field the note has now (`seatd`) and in `origin`, where rows already on disk keep
- * it: one whose intake was confirmed after it was written, two never confirmed, two the resumed conversation
- * ("native") was given itself, and one another conversation was given.
+ * Rows seatd's inbox noted, as the bridge writes one now (`sdkNote`) and as rows already on disk hold the note, in
+ * an origin of no kind: one whose intake was confirmed after it was written, two never confirmed, two the resumed
+ * conversation ("native") was given itself, and one another conversation was given.
  */
 const NOTED_ROWS: readonly string[] = [
-  noted("n-1", "confirmed later", { seatd: { inbox: true, agySessionId: "other", inboxIntake: "pending" } }),
-  noted("n-2", "never confirmed, noted apart", { seatd: { inbox: true, inboxIntake: "pending" } }),
-  noted("n-3", "never confirmed, noted in origin", { origin: { seatdInbox: true, inboxIntake: "pending" } }),
-  noted("n-4", "resumed already, noted apart", { seatd: { inbox: true, agySessionId: "native" } }),
-  noted("n-5", "resumed already, noted in origin", { origin: { seatdInbox: true, agySessionId: "native" } }),
-  noted("n-6", "given to another conversation", { seatd: { inbox: true, agySessionId: "other" } }),
+  noted("n-1", "confirmed later", sdkNote({ agySessionId: "other", inboxIntake: "pending" })),
+  noted("n-2", "never confirmed, as written now", sdkNote({ inboxIntake: "pending" })),
+  noted("n-3", "never confirmed, with no kind", { origin: { seatdInbox: true, inboxIntake: "pending" } }),
+  noted("n-4", "resumed already, as written now", sdkNote({ agySessionId: "native" })),
+  noted("n-5", "resumed already, with no kind", { origin: { seatdInbox: true, agySessionId: "native" } }),
+  noted("n-6", "given to another conversation", sdkNote({ agySessionId: "other" })),
   JSON.stringify({
     type: "queue-operation",
     operation: "remove",

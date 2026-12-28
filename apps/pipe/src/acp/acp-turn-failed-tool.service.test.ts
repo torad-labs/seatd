@@ -6,7 +6,7 @@ import {
   findControlReply,
   parsedRecord,
 } from "./_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { commandCallOf, createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
@@ -44,22 +44,8 @@ test("Desktop and the transcript fill only the silent failure when two commands 
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
   await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
-  agy.emit(
-    updateOf({
-      sessionUpdate: "tool_call",
-      toolCallId: "cmd-1",
-      title: "run_command",
-      kind: "execute",
-    }),
-  );
-  agy.emit(
-    updateOf({
-      sessionUpdate: "tool_call",
-      toolCallId: "cmd-2",
-      title: "run_command",
-      kind: "execute",
-    }),
-  );
+  agy.emit(commandCallOf("cmd-1"));
+  agy.emit(commandCallOf("cmd-2"));
   agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "failed" }));
   agy.emit(
     updateOf({

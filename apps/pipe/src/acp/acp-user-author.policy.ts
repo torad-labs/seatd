@@ -10,22 +10,32 @@ import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.p
  *
  * Desktop's rule, from its renderer: a line marked `isSynthetic` or `isMeta` is not drawn, except another session's
  * message (origin kind `peer`), drawn as received, and a wake-up (`isMeta` and `wakeupSource` with no `origin`),
- * drawn as a trigger line. Any other line is a bubble of the person's, and their own turn only when it has no
- * `origin` at all: an origin of a kind Desktop does not know, or of no kind, counts as not typed. So what seatd
- * itself notes on a row is never put in `origin`; it has a field of its own, `seatd` (`inboxNote`).
+ * drawn as a trigger line. Any other line is a bubble of the person's. It is their own turn when it has no `origin`
+ * at all, or the origin kind `human` with `promptSource` `sdk`, which is how Claude Code records a message typed
+ * through the SDK: an origin of any other kind, or of no kind, counts as not typed.
  *
- *   author                         the line                          the frame      the row
- *   the person, in Desktop         no mark                           the line       no mark
- *   the person, by the seat inbox  seatdInbox                        the line       no mark, and the seatd note
- *   a program's notice             isSynthetic                       the line       isMeta, origin unclassified
- *   Desktop itself                 isSynthetic and its origin        the line       isMeta, that origin
- *   another session                origin peer, isMeta or not        the line       isMeta, that origin
- *   a schedule's wake-up           isMeta, wakeupSource, no origin   the line       isMeta, wakeupSource, no origin
- *   a stop request for `agy`       isSynthetic, origin seatd_stop    the line       isMeta, that origin
+ * What seatd notes on the row of a message its inbox delivered (`InboxNote`) is in the row's `origin`, where the
+ * daemon reads it (`pipeInbox.records.provisional` matches `origin.inboxIntake`), a daemon older than this launcher
+ * included. So that row is written as a typed message that came through the SDK, and Desktop counts it as the
+ * person's own (`inboxAuthorOf`). The row's inbox origin is made here and read here (`inboxNoteOf`), nowhere else.
+ *
+ * The frame is always the line itself.
+ *
+ *  author                         the line                         the row
+ *  the person, in Desktop         no mark                          no mark
+ *  the person, by the seat inbox  seatdInbox                       origin human with the inbox note, promptSource sdk
+ *  a program's notice             isSynthetic                      isMeta, origin unclassified
+ *  Desktop itself                 isSynthetic and its origin       isMeta, that origin
+ *  another session                origin peer, isMeta or not       isMeta, that origin
+ *  a schedule's wake-up           isMeta, wakeupSource, no origin  isMeta, wakeupSource, no origin
+ *  a stop request for `agy`       isSynthetic, origin seatd_stop   isMeta, that origin
  */
 
 /** What Claude Code names the source of a wake-up a schedule made. */
 const SCHEDULE_WAKEUP = "schedule_wakeup";
+/** The origin kind of a message the person typed, and how Claude Code says one came through the SDK. */
+const HUMAN_ORIGIN = "human";
+const SDK_PROMPT = "sdk";
 /** The origin of a message that has `agy` end a task, in the queue while no `agy` is open to be told at once. */
 const STOP_ORIGIN = "seatd_stop";
 
@@ -34,6 +44,7 @@ interface RecordedAuthor {
   readonly origin?: JsonRecord | undefined;
   readonly isMeta?: boolean | undefined;
   readonly wakeupSource?: string | undefined;
+  readonly promptSource?: string | undefined;
 }
 
 /** A message seatd has for the agent that came by no line of Desktop's. */
@@ -50,9 +61,9 @@ interface InboxNote {
   readonly isIntakePending: boolean;
 }
 
-/** The wake-up source a line names, when it is a wake-up as Desktop draws one: a line with no origin. */
+/** The wake-up source a line names, when it is a wake-up as Desktop draws one: an `isMeta` line with no origin. */
 function wakeupSourceOf(line: JsonRecord): string | undefined {
-  if (line.origin !== undefined) {
+  if (line.isMeta !== true || line.origin !== undefined) {
     return undefined;
   }
   return stringField(line, "wakeupSource");
@@ -63,7 +74,8 @@ function wakeupSourceOf(line: JsonRecord): string | undefined {
  * line that carries it is recorded as Claude Code records a message no person wrote: `isMeta`, and the origin kind
  * `unclassified` where the line names none. Another session's message is recorded under `isMeta` too, whether its
  * line came with the mark (a peer's over the socket) or without (Desktop's own line and the daemon's). A wake-up is
- * recorded with the marks its frame has. Anything else is recorded with the origin its line has, or none.
+ * recorded with the marks its frame has. Anything else is the person's, and is recorded with the origin its line
+ * has (the kind `human` among them), or none.
  */
 function recordedAuthorOf(line: JsonRecord): RecordedAuthor {
   const origin = recordField(line, "origin");
@@ -170,46 +182,62 @@ function ownShownLine(uuid: string, shown: Readonly<Record<string, unknown>>): J
   return ownUserLine(uuid, { author: "peer", content, origin });
 }
 
-/** seatd's note on a transcript record of a message its inbox delivered, under the record's `seatd` field. */
-function inboxNote(note: InboxNote): JsonRecord {
+/** The note as an origin holds it. */
+function notedOrigin(note: InboxNote): JsonRecord {
   let inboxIntake: string | undefined;
   if (note.isIntakePending) {
     inboxIntake = "pending";
   }
   return wireObject([
-    ["inbox", true],
+    ["seatdInbox", true],
     ["agySessionId", note.agySessionId],
     ["inboxIntake", inboxIntake],
   ]);
 }
 
-function noteIn(held: JsonRecord): InboxNote {
-  return {
-    agySessionId: stringField(held, "agySessionId"),
-    isIntakePending: held.inboxIntake === "pending",
-  };
+/**
+ * Who the row of a message seatd's inbox delivered says wrote it, with seatd's note in its origin. The person's
+ * message, whose line bears no author's mark, is recorded as Claude Code records one typed through the SDK: the
+ * origin kind `human` and `promptSource` `sdk`, which Desktop counts as the person's own turn. A message of another
+ * author keeps the marks its line gives it.
+ */
+function inboxAuthorOf(line: JsonRecord, note: InboxNote): RecordedAuthor {
+  const author = recordedAuthorOf(line);
+  if (author.isMeta === true) {
+    return { ...author, origin: { ...author.origin, ...notedOrigin(note) } };
+  }
+  const origin = { kind: HUMAN_ORIGIN, ...author.origin, ...notedOrigin(note) };
+  return { origin, promptSource: SDK_PROMPT };
 }
 
 /**
- * The note on a transcript's user row, if seatd's inbox delivered its message. A row written before the note had a
- * field of its own keeps it in `origin`, as `seatdInbox`, and transcripts on disk hold such rows.
+ * The origin of the queue record of a message seatd's inbox delivered while a turn ran: the line's own, marked as
+ * the inbox's, which the daemon reads there.
+ */
+function inboxQueuedOrigin(origin: JsonRecord | undefined): JsonRecord {
+  return { ...origin, seatdInbox: true };
+}
+
+/**
+ * The note on a transcript's user row, if seatd's inbox delivered its message. It is read from the origin whatever
+ * kind the origin names: rows written before the kind was hold the note with none.
  */
 function inboxNoteOf(record: JsonRecord): InboxNote | undefined {
-  const own = recordField(record, "seatd");
-  if (own !== undefined && own.inbox === true) {
-    return noteIn(own);
-  }
   const origin = recordField(record, "origin");
-  if (origin !== undefined && origin.seatdInbox === true) {
-    return noteIn(origin);
+  if (origin === undefined || origin.seatdInbox !== true) {
+    return undefined;
   }
-  return undefined;
+  return {
+    agySessionId: stringField(origin, "agySessionId"),
+    isIntakePending: origin.inboxIntake === "pending",
+  };
 }
 
 export type { OwnMessage, RecordedAuthor };
 export {
-  inboxNote,
+  inboxAuthorOf,
   inboxNoteOf,
+  inboxQueuedOrigin,
   ownShownLine,
   ownShownOf,
   ownUserLine,

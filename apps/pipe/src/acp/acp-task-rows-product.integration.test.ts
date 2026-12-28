@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
-import { falseEnds, toldOf } from "./_acp-stop-claims.ts";
+import { accountCarried, falseEnds, toldOf } from "./_acp-stop-claims.ts";
 import {
   announce,
   endsByItself,
@@ -12,8 +12,8 @@ import {
   reportFinishedAgain,
   startJob,
 } from "./_acp-stop-commands.ts";
-import { isEndOf, listedRowsOf, refusalIn, rowsOf } from "./_acp-stop-frames.ts";
-import { finishingCommand, plainCommand } from "./_acp-stop-jobs.ts";
+import { isEndOf, isRowShown, listedRowsOf, refusalIn, rowsOf } from "./_acp-stop-frames.ts";
+import { finishingCommand, notingCommand, plainCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
   closeSession,
@@ -21,9 +21,11 @@ import {
   inSession,
   rowEnded,
   type Session,
+  say,
   stop,
   turn,
 } from "./_acp-stop-scene.ts";
+import { agyDies } from "./_acp-stop-session-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, parseJsonRecordLine, recordField, wireObject } from "./acp-json.policy.ts";
 
@@ -33,7 +35,8 @@ import { arrayField, isJsonRecord, parseJsonRecordLine, recordField, wireObject 
  * a task whose call it never drew; it draws "Background command failed" for a row that ends after its call's error
  * result. So a command left running is told under the call Desktop drew, from its start to its one end, and a
  * command that fails while its turn waits for it has its row end before the call's result. What Desktop draws again
- * when it opens the session is the transcript, which holds the call and its result and no row of a task.
+ * when it opens the session is the transcript, which holds the call and its result and no row of a task. Desktop asks
+ * of a command by the call it drew, so a call made again under the id of a command left running is asked of itself.
  */
 
 const TEST_TIMEOUT_MS: number = 180_000;
@@ -85,15 +88,38 @@ function toolUsesOf(frames: readonly JsonRecord[], rowId: string): readonly unkn
   return [...new Set(frames.filter((frame) => frame.task_id === rowId).map((frame) => frame.tool_use_id))];
 }
 
+/** Whether the work Desktop drew under the tool use `callId` is in the background, as the session answers it. */
+async function backgroundedOf(session: Session, callId: string): Promise<JsonRecord | undefined> {
+  const asked = await control(
+    session,
+    wireObject([
+      ["subtype", "background_tasks"],
+      ["tool_use_id", callId],
+    ]),
+  );
+  return recordField(recordField(asked, "response"), "response");
+}
+
+/** `agy` is lost and another takes the conversation, which shows `row` again: where that connection's frames begin. */
+async function carriedOver(session: Session, row: string): Promise<number> {
+  await agyDies(session);
+  const from = session.world.frames.length;
+  await say(session, "Are you there?");
+  await session.world.until({
+    what: `${row} shown again`,
+    settled: () => isRowShown(session.world.frames.slice(from), row),
+  });
+  return from;
+}
+
 test("a command left running is told Desktop under the call it drew, to one end, and the transcript holds the call alone", async () => {
   await inSession(async (session) => {
     const { frames } = session.world;
     const built = await startJob(session, { name: "built", command: finishingCommand(session.world) });
     const { callId, taskId } = built.job;
     await answer(session, "It is running.");
-    // While it runs Desktop lists the task, whose row is the call's own tool use and never the task's name.
+    // While it runs Desktop lists the task.
     expect(listedRowsOf(frames)).toContain(built.row);
-    expect(rowsOf(frames, callId)).not.toContain(built.row);
 
     // The command ends by itself, and `agy` says so once more: the turn after shows that word was read.
     await endsByItself(session, built);
@@ -152,14 +178,7 @@ test("a Stop from the task list ends the row of a command left running, which De
     expect(listedRowsOf(frames)).toContain(target.row);
 
     // Desktop knows the task by the call alone, and asks of it by that: the session answers of the task.
-    const asked = await control(
-      session,
-      wireObject([
-        ["subtype", "background_tasks"],
-        ["tool_use_id", callId],
-      ]),
-    );
-    expect(recordField(recordField(asked, "response"), "response")).toEqual({ backgrounded: true });
+    expect(await backgroundedOf(session, callId)).toEqual({ backgrounded: true });
 
     expect(refusalIn(await stop(session, target.row))).toBe("");
     await gone(session, target.job);
@@ -174,6 +193,65 @@ test("a Stop from the task list ends the row of a command left running, which De
     );
     expect(toldOf(session, target.row)).toEqual(["stopped"]);
     expect(listedRowsOf(frames)).not.toContain(target.row);
+    expect(falseEnds(session)).toEqual([]);
+  });
+});
+
+test("a row shown again once agy is lost stays under the call Desktop drew, and has one end however often Stop is pressed", async () => {
+  await inSession(async (session) => {
+    const { frames } = session.world;
+    const command = notingCommand(session.world);
+    const left = await startJob(session, { name: "left", callId: "call-a", command });
+    await answer(session, "It is running.");
+    const from = await carriedOver(session, left.row);
+    await answer(session, "I am back.");
+
+    // Its Stop is made on it alone and ends its row once; a second Stop finds no task, and tells Desktop no more.
+    expect(await accountCarried(session, { job: left.job, row: left.row, from })).toEqual([]);
+    expect((await stop(session, left.row)).kind).toBe("gone");
+    expect(await closeSession(session)).toBe(0);
+
+    expect(toolUsesOf(frames, left.row)).toEqual(["call-a"]);
+    expect(frames.filter((frame) => frame.tool_use_id === left.job.taskId)).toEqual([]);
+    expect(toldOf(session, left.row)).toEqual(["stopped"]);
+    expect(falseEnds(session)).toEqual([]);
+  });
+});
+
+test("a call made again under the id of a command left running is asked of itself while it is open, and the command after it", async () => {
+  await inSession(async (session) => {
+    const left = await startJob(session, {
+      name: "left",
+      callId: "call-a",
+      command: notingCommand(session.world),
+    });
+    await answer(session, "It is running.");
+    expect(await backgroundedOf(session, "call-a")).toEqual({ backgrounded: true });
+
+    // The `agy` that takes the conversation makes a call under the same id, and waits for its command.
+    const from = await carriedOver(session, left.row);
+    const waited = jobOf(session, {
+      name: "waited",
+      callId: "call-a",
+      command: finishingCommand(session.world, 1),
+    });
+    await announce(session, waited);
+    await launch(session, waited);
+    // Once Desktop is shown the call it asks of that call, which `agy` holds in the foreground: never of the task.
+    await session.world.until({
+      what: "the open call asked of as itself",
+      settled: async () => (await backgroundedOf(session, "call-a"))?.backgrounded === false,
+    });
+
+    await letGo(session, waited);
+    await gone(session, waited);
+    await reportFailed(session, waited, "Command exited with code 1.");
+    await answer(session, "It failed.");
+    // The call has its result, so its id is the left command's alone again.
+    expect(await backgroundedOf(session, "call-a")).toEqual({ backgrounded: true });
+
+    expect(await accountCarried(session, { job: left.job, row: left.row, from })).toEqual([]);
+    expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });

@@ -96,10 +96,7 @@
             "field": "commandUuid"
           }
         ],
-        "provisional": [
-          { "match": { "type": "user", "seatd.inboxIntake": "pending" } },
-          { "match": { "type": "user", "origin.inboxIntake": "pending" } }
-        ],
+        "provisional": [{ "match": { "type": "user", "origin.inboxIntake": "pending" } }],
         "withdrawn": [
           {
             "match": { "type": "queue-operation", "operation": "remove", "reason": "cleared_on_cancel" },

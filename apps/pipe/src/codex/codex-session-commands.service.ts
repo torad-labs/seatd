@@ -5,6 +5,7 @@ import { flagWriteOf, settingsAnswerOf } from "../acp/acp-flag-settings.policy.t
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { appliedReplyOf, settingsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
+import { ownNameOf } from "../translators/desktop-task-row-call.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { codexTranscriptOf } from "./codex-aside.service.ts";
 import { declineApprovals } from "./codex-asks.service.ts";
@@ -78,9 +79,24 @@ function stopCodexTask(state: CodexState, { requestId, request }: CodexAsked): v
   stopStep(state, live, { requestId, id: taskId });
 }
 
+/**
+ * The drawer's name for what Desktop names by a tool use. Desktop knows a command left running by the call it drew,
+ * and the drawer by the task's name (`desktop-task-row-call.policy.ts`). A step whose command is in its turn again is
+ * asked of as itself.
+ */
+function drawerNameOf(state: CodexState, toolUse: string): string {
+  const command = state.live?.commands.get(toolUse);
+  const isOpenAgain = command !== undefined && command.task === undefined;
+  return ownNameOf(state.taskCalls, { toolUse, isOpenAgain });
+}
+
 function answerCodexBackgroundTasks(state: CodexState, { requestId, request }: CodexAsked): void {
   const toolUseId = stringField(request, "tool_use_id");
-  const isBackgrounded = state.live?.drawer.backgroundTasks(toolUseId) ?? false;
+  let named = toolUseId;
+  if (toolUseId !== undefined) {
+    named = drawerNameOf(state, toolUseId);
+  }
+  const isBackgrounded = state.live?.drawer.backgroundTasks(named) ?? false;
   if (toolUseId === undefined) {
     state.deps.writeLine(controlOk(requestId));
     return;

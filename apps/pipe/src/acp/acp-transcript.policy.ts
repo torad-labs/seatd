@@ -27,8 +27,8 @@ interface TranscriptLineInput {
   readonly isMeta?: boolean | undefined;
   /** What made a wake-up, on the line of one, as Claude Code records it. */
   readonly wakeupSource?: string | undefined;
-  /** What seatd itself notes on the row, apart from who wrote the message (`acp-user-author.policy.ts`). */
-  readonly seatd?: JsonRecord | undefined;
+  /** How the person's message came, on the row of one that came through the SDK, as Claude Code records it. */
+  readonly promptSource?: string | undefined;
   /** A page's data and content, under the names Claude Code gives them, so that Desktop draws it again on replay. */
   readonly mcpMeta?: JsonRecord | undefined;
   readonly toolUseResult?: readonly JsonRecord[] | undefined;
@@ -50,7 +50,7 @@ function transcriptLineOf(input: TranscriptLineInput): string {
     ...(input.isMeta === true && { isMeta: true }),
     ...(input.wakeupSource !== undefined && { wakeupSource: input.wakeupSource }),
     ...(input.origin !== undefined && { origin: input.origin }),
-    ...(input.seatd !== undefined && { seatd: input.seatd }),
+    ...(input.promptSource !== undefined && { promptSource: input.promptSource }),
     uuid: input.uuid,
     timestamp: input.timestamp,
   });
@@ -98,8 +98,6 @@ interface QueueOperationInput {
   readonly content: string | undefined;
   readonly reason: string | undefined;
   readonly origin?: JsonRecord | undefined;
-  /** What seatd itself notes on the record (`acp-user-author.policy.ts`). */
-  readonly seatd?: JsonRecord | undefined;
 }
 
 /** The text of a Desktop user message, whether its `content` is a string or `[{ type: "text", text }]` blocks. */
@@ -142,9 +140,6 @@ function queueOperationLineOf(input: QueueOperationInput): string {
   }
   if (input.origin !== undefined) {
     record.origin = input.origin;
-  }
-  if (input.seatd !== undefined) {
-    record.seatd = input.seatd;
   }
   return JSON.stringify(record);
 }

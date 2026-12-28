@@ -13,10 +13,8 @@ import type { RecordedAuthor } from "./acp-user-author.policy.ts";
  * peer's message be written down before `agy` is given it, so a sender told `delivered` has it after a crash.
  */
 
-/** Who the row says wrote the message, and what seatd itself notes on it (`acp-user-author.policy.ts`). */
-interface UserRecordOptions extends RecordedAuthor {
-  readonly seatd?: JsonRecord | undefined;
-}
+/** Who the row says wrote the message (`acp-user-author.policy.ts`). */
+type UserRecordOptions = RecordedAuthor;
 
 interface DrawerRecordMethods {
   recordUser(uuid: string, message: JsonRecord, options?: UserRecordOptions): void;

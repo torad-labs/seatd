@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { wireObject } from "../acp/acp-json.policy.ts";
+import { recordField, wireObject } from "../acp/acp-json.policy.ts";
 import { claudeStreamAdapter } from "../drivers/claude-stream-adapter.service.ts";
 import { observe } from "../drivers/pipe-adapter.contract.ts";
 import {
@@ -99,6 +99,22 @@ async function stopped(scene: Scene): Promise<JsonRecord | undefined> {
   return findControlReply(scene.world.emitted, "stop-1");
 }
 
+/** Whether the command Desktop drew as the call `COMMAND.id` is in the background, as Desktop asks it: by that call. */
+async function backgroundedByCall({ world }: Scene): Promise<JsonRecord | undefined> {
+  const request = wireObject([
+    ["subtype", "background_tasks"],
+    ["tool_use_id", COMMAND.id],
+  ]);
+  world.stdin.push(controlLine("background-1", request));
+  await waitUntil(() => findControlReply(world.emitted, "background-1") !== undefined, "background answered");
+  return recordField(recordField(findControlReply(world.emitted, "background-1"), "response"), "response");
+}
+
+/** Every frame Desktop was sent of the row of the command's task. */
+function rowLinesOf(scene: Scene): readonly JsonRecord[] {
+  return scene.world.emitted.filter((line) => line.task_id === scene.task);
+}
+
 async function closed({ world }: Scene): Promise<void> {
   world.stdin.end();
   await world.running;
@@ -117,14 +133,27 @@ test("a command outliving its turn stays a background task until completion, eve
       before.some(({ name }) => name === "taskEnded"),
       timing,
     ).toBe(false);
+    // Desktop drew the command as a call, and asks of it by that call: the answer is of the task it was left as.
+    expect(await backgroundedByCall(scene), timing).toEqual({ backgrounded: true });
     scene.say("item/completed", { item: { ...COMMAND, status: "completed", aggregatedOutput: "ok" } });
     await waitUntil(
-      () => scene.world.emitted.some((line) => line.subtype === "task_notification"),
+      () => rowLinesOf(scene).some((line) => line.subtype === "task_notification"),
       "task over",
     );
     expect(await factsOf(scene.world), timing).toContainEqual(
       expect.objectContaining({ name: "taskEnded", status: "succeeded" }),
     );
+    // The task's row was told under that call from its start to its one end, and never under the task's name.
+    const told = rowLinesOf(scene);
+    expect([...new Set(told.map((line) => line.tool_use_id))], timing).toEqual([COMMAND.id]);
+    expect(
+      told.filter((line) => line.of_tool_use_id !== undefined),
+      timing,
+    ).toEqual([]);
+    expect(
+      told.filter((line) => line.subtype === "task_notification"),
+      timing,
+    ).toHaveLength(1);
     await closed(scene);
   }
 });

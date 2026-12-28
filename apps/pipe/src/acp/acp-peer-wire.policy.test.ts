@@ -3,7 +3,13 @@ import type { JsonRecord } from "./acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { decodePeerFrame, peerEnvelope, peerUserLine } from "./acp-peer-wire.policy.ts";
 import { transcriptLineOf } from "./acp-transcript.policy.ts";
-import { inboxNote, ownUserLine, recordedAuthorOf, userReplayFrame } from "./acp-user-author.policy.ts";
+import {
+  inboxAuthorOf,
+  ownUserLine,
+  type RecordedAuthor,
+  recordedAuthorOf,
+  userReplayFrame,
+} from "./acp-user-author.policy.ts";
 
 const DETAIL_LIMIT = 200;
 const ORIGIN_BODY_LIMIT = 8000;
@@ -84,13 +90,10 @@ test("arbitrary input never escapes the parser and arbitrary text cannot break o
 /*
  * Who wrote a user message, as Claude Desktop is told it twice (`acp-user-author.policy.ts`): on the frame it is shown
  * while the session runs, and on the transcript row it reads when the session is opened again or forked. One row per
- * kind of author: the line as the session queues it, what its frame and its row say of the author, and what Desktop
- * draws for each by its renderer's rule. The two must be drawn alike, or a message is one thing while the session
- * runs and another once it is reopened.
+ * kind of author: the line as the session queues it, and what its frame and its row say of the author. Desktop
+ * draws both by the one rule that policy's header gives, so each case says the marks that rule reads, and no other
+ * mark is on either.
  */
-
-/** What Desktop draws for a user line: the person's own turn, a bubble it counts as not typed, or no bubble. */
-type Drawn = "own" | "notTyped" | "received" | "trigger" | "hidden";
 
 interface AuthorCase {
   readonly author: string;
@@ -98,16 +101,15 @@ interface AuthorCase {
   readonly line: JsonRecord;
   /** How the message's words begin, where the line's maker writes a lead-in before them. */
   readonly lead?: string;
-  /** What seatd notes on the row beside the author, for a message its inbox delivered. */
-  readonly note?: JsonRecord;
+  /** What seatd notes of the message, when its inbox delivered it. */
+  readonly note?: Parameters<typeof inboxAuthorOf>[1] | undefined;
   /** What the frame says of the author: these marks and no other. */
   readonly shown: JsonRecord;
   /** What the transcript row says of the author: these marks and no other. */
   readonly recorded: JsonRecord;
-  readonly drawn: Drawn;
 }
 
-const AUTHOR_MARKS: readonly string[] = ["isSynthetic", "isMeta", "origin", "wakeupSource"];
+const AUTHOR_MARKS: readonly string[] = ["isSynthetic", "isMeta", "origin", "wakeupSource", "promptSource"];
 const TYPED: JsonRecord = { type: "user", message: { role: "user", content: "Start the work." } };
 const PEER: JsonRecord = { kind: "peer" };
 const DESKTOP_PEER: JsonRecord = { ...PEER, from: "local_sender" };
@@ -115,6 +117,7 @@ const DAEMON_PEER: JsonRecord = { ...PEER, verifiedPeerPid: PEER_PID, verifiedPe
 const CONTINUATION: JsonRecord = { kind: "auto-continuation" };
 const WAKEUP: JsonRecord = { isMeta: true, wakeupSource: "schedule_wakeup" };
 const STOP: JsonRecord = { kind: "seatd_stop" };
+const HUMAN: JsonRecord = { kind: "human" };
 const SOCKET_PEER: JsonRecord = wireObject([
   ["kind", "peer"],
   ["msg_id", "m-1"],
@@ -133,22 +136,37 @@ const OVERLONG_PEER: JsonRecord = wireObject([
 ]);
 
 const AUTHORS: readonly AuthorCase[] = [
-  { author: "the person, typing in Desktop", line: TYPED, shown: {}, recorded: {}, drawn: "own" },
+  { author: "the person, typing in Desktop", line: TYPED, shown: {}, recorded: {} },
+  {
+    author: "the person, typing in Desktop, on a line that says so",
+    line: { ...TYPED, origin: HUMAN },
+    shown: { origin: HUMAN },
+    recorded: { origin: HUMAN },
+  },
   {
     author: "the person, through the seat inbox, before agy shows it took the message",
     line: { ...TYPED, seatdInbox: true },
-    note: inboxNote({ agySessionId: "agy-1", isIntakePending: true }),
+    note: { agySessionId: "agy-1", isIntakePending: true },
     shown: {},
-    recorded: {},
-    drawn: "own",
+    // A typed message that came through the SDK, which Desktop counts as the person's own, with the inbox's note.
+    recorded: {
+      origin: { kind: "human", seatdInbox: true, agySessionId: "agy-1", inboxIntake: "pending" },
+      promptSource: "sdk",
+    },
+  },
+  {
+    author: "the person, through the seat inbox, once agy took the message",
+    line: { ...TYPED, seatdInbox: true },
+    note: { agySessionId: "agy-1", isIntakePending: false },
+    shown: {},
+    recorded: { origin: { kind: "human", seatdInbox: true, agySessionId: "agy-1" }, promptSource: "sdk" },
   },
   {
     author: "a program's notice",
     line: { ...TYPED, seatdInbox: true, isSynthetic: true },
-    note: inboxNote({ agySessionId: "agy-1", isIntakePending: false }),
+    note: { agySessionId: "agy-1", isIntakePending: false },
     shown: { isSynthetic: true },
-    recorded: { isMeta: true, origin: { kind: "unclassified" } },
-    drawn: "hidden",
+    recorded: { isMeta: true, origin: { kind: "unclassified", seatdInbox: true, agySessionId: "agy-1" } },
   },
   {
     author: "another session over the peer socket",
@@ -159,7 +177,6 @@ const AUTHORS: readonly AuthorCase[] = [
     lead: IDLE_LEAD,
     shown: { isMeta: true, origin: SOCKET_PEER },
     recorded: { isMeta: true, origin: SOCKET_PEER },
-    drawn: "received",
   },
   {
     author: "another session over the peer socket during a turn, unnamed, with the longest text repeated",
@@ -171,7 +188,6 @@ const AUTHORS: readonly AuthorCase[] = [
     lead: WORKING_LEAD,
     shown: { isMeta: true, origin: LONG_PEER },
     recorded: { isMeta: true, origin: LONG_PEER },
-    drawn: "received",
   },
   {
     author: "another session over the peer socket, its name unsafe and its text too long to repeat",
@@ -182,21 +198,18 @@ const AUTHORS: readonly AuthorCase[] = [
     lead: IDLE_LEAD,
     shown: { isMeta: true, origin: OVERLONG_PEER },
     recorded: { isMeta: true, origin: OVERLONG_PEER },
-    drawn: "received",
   },
   {
     author: "another session, as Desktop's own line",
     line: { ...TYPED, origin: DESKTOP_PEER },
     shown: { origin: DESKTOP_PEER },
     recorded: { isMeta: true, origin: DESKTOP_PEER },
-    drawn: "received",
   },
   {
     author: "another session, as the daemon's line",
     line: { ...TYPED, origin: DAEMON_PEER },
     shown: { origin: DAEMON_PEER },
     recorded: { isMeta: true, origin: DAEMON_PEER },
-    drawn: "received",
   },
   {
     author: "a schedule's wake-up",
@@ -206,21 +219,25 @@ const AUTHORS: readonly AuthorCase[] = [
     }),
     shown: WAKEUP,
     recorded: WAKEUP,
-    drawn: "trigger",
+  },
+  {
+    // A wake-up as Desktop draws one is `isMeta` too: without the mark the line is a bubble, and so is its row.
+    author: "a line that names a wake-up source and is not marked isMeta",
+    line: { ...TYPED, wakeupSource: "schedule_wakeup" },
+    shown: { wakeupSource: "schedule_wakeup" },
+    recorded: {},
   },
   {
     author: "a stop request for agy",
     line: ownUserLine("u-1", { author: "stop", content: "The user pressed Stop on a task." }),
     shown: { isSynthetic: true, origin: STOP },
     recorded: { isMeta: true, origin: STOP },
-    drawn: "hidden",
   },
   {
     author: "Desktop's auto-continuation",
     line: { ...TYPED, isSynthetic: true, initiator: "quit-auto-resume", origin: CONTINUATION },
     shown: { isSynthetic: true, origin: CONTINUATION },
     recorded: { isMeta: true, origin: CONTINUATION },
-    drawn: "hidden",
   },
   {
     author: "Desktop's recovery prompt",
@@ -230,7 +247,6 @@ const AUTHORS: readonly AuthorCase[] = [
     },
     shown: {},
     recorded: {},
-    drawn: "own",
   },
 ];
 
@@ -239,48 +255,32 @@ function authorMarksOf(line: JsonRecord): JsonRecord {
   return wireObject(AUTHOR_MARKS.map((mark) => [mark, line[mark]] as const));
 }
 
-/** The transcript row of `line`'s message, as the turn drawer writes it. */
-function rowOf(line: JsonRecord, note: JsonRecord | undefined): JsonRecord {
+/** Who the row says wrote the case's message: what its line says, with the note of an inbox that delivered it. */
+function recordedOf({ line, note }: Pick<AuthorCase, "line" | "note">): RecordedAuthor {
+  if (note === undefined) {
+    return recordedAuthorOf(line);
+  }
+  return inboxAuthorOf(line, note);
+}
+
+/** The transcript row of the case's message, as the turn drawer writes it. */
+function rowOf(written: Pick<AuthorCase, "line" | "note">): JsonRecord {
   const row = transcriptLineOf({
     owner: { sessionId: "session-1", cwd: "/project", version: "1.0.0", entrypoint: "sdk-cli" },
     parentUuid: null,
     uuid: "u-1",
     type: "user",
-    message: recordField(line, "message") ?? {},
+    message: recordField(written.line, "message") ?? {},
     timestamp: "2026-12-28T00:00:00.000Z",
-    ...recordedAuthorOf(line),
-    seatd: note,
+    ...recordedOf(written),
   });
   return parseJsonRecordLine(row) ?? {};
 }
 
-/**
- * What Claude Desktop draws for a user line, a frame and a transcript row alike, as its renderer decides it: a
- * wake-up with no origin is a trigger line; another session's message is drawn as received, hidden mark or not; any
- * other line marked `isSynthetic` or `isMeta` is not drawn; and what is left is a bubble, the person's own turn only
- * when the line has no `origin` at all.
- */
-function drawnBy(line: JsonRecord): Drawn {
-  const origin = recordField(line, "origin");
-  if (line.isMeta === true && typeof line.wakeupSource === "string" && origin === undefined) {
-    return "trigger";
-  }
-  if (origin?.kind === "peer") {
-    return "received";
-  }
-  if (line.isSynthetic === true || line.isMeta === true) {
-    return "hidden";
-  }
-  if (origin === undefined) {
-    return "own";
-  }
-  return "notTyped";
-}
-
-for (const { author, line, lead = "", note, shown, recorded, drawn } of AUTHORS) {
-  test(`${author}: the frame and the transcript row say the same, and Desktop draws both as ${drawn}`, () => {
+for (const { author, line, lead = "", note, shown, recorded } of AUTHORS) {
+  test(`${author}: what the frame and the transcript row say of who wrote it`, () => {
     const frame = userReplayFrame("session-1", line, { uuid: "u-1" });
-    const row = rowOf(line, note);
+    const row = rowOf({ line, note });
 
     const words = stringField(recordField(row, "message"), "content") ?? "";
 
@@ -289,7 +289,6 @@ for (const { author, line, lead = "", note, shown, recorded, drawn } of AUTHORS)
     expect(words.slice(0, lead.length)).toBe(lead);
     expect(authorMarksOf(frame)).toEqual(shown);
     expect(authorMarksOf(row)).toEqual(recorded);
-    expect(row.seatd).toEqual(note);
-    expect([drawnBy(frame), drawnBy(row)]).toEqual([drawn, drawn]);
+    expect(row).not.toHaveProperty("seatd");
   });
 }

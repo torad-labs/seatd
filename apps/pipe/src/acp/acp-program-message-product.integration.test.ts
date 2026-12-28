@@ -64,16 +64,24 @@ test("a program's notice is recorded as nobody's, and the person's own messages,
       isMeta: true,
       origin: { kind: "unclassified" },
     });
-    // Desktop takes a row with any `origin` it does not know for a message nobody typed: the person's has none,
-    // on the frame and in the transcript, and what seatd notes of its inbox is kept apart from it.
+    // Desktop counts a message as the person's own turn when it has no `origin`, as the typed one and the frame of
+    // the sent one have none, or when its origin is of the kind `human` and it came through the SDK, as the sent
+    // one's row says with what seatd notes of its inbox.
     const typed = recorded.find((line) => JSON.stringify(line.message).includes("Start the work."));
     const sentRow = recorded.find((line) => line.uuid === sent);
     const sentFrame = session.world.frames.find((frame) => frame.type === "user" && frame.uuid === sent);
     expect(typed).toMatchObject({ type: "user" });
     expect(sentFrame).toMatchObject({ type: "user", isReplay: true });
-    expect(sentRow).toMatchObject({ type: "user", seatd: { inbox: true } });
+    expect(sentRow).toMatchObject({
+      type: "user",
+      promptSource: "sdk",
+      origin: { kind: "human", seatdInbox: true },
+    });
+    expect(sentRow).not.toHaveProperty("seatd");
+    // The sent one's line names no author, so its frame names none; the typed one keeps what its line said.
+    expect(sentFrame).not.toHaveProperty("origin");
+    expect(typed).not.toHaveProperty("promptSource");
     for (const line of [typed, sentFrame, sentRow]) {
-      expect(line).not.toHaveProperty("origin");
       expect(line).not.toHaveProperty("isMeta");
     }
   });

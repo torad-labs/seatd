@@ -1,8 +1,7 @@
 # `agy` seat inbox cancellation records
 
 UUID-scoped queue records for a seat inbox message tagged `seatdInbox`. The daemon reads them through the real
-Claude-format transcript and pipe inbox; timestamps and the Desktop session ID are omitted. The bridge notes that its
-inbox delivered the message in the record's `seatd` field, never in `origin`.
+Claude-format transcript and pipe inbox; timestamps and the Desktop session ID are omitted.
 
 - `steeredDuringTool`: enqueue, then `remove` / `absorbed_mid_turn` — written by the `agy` bridge once `agy` reads a
   mid-turn steered `seatdInbox` message.

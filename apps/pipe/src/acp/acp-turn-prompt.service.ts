@@ -17,7 +17,12 @@ import { messageTextOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
-import { inboxNote, recordedAuthorOf, userReplayFrame } from "./acp-user-author.policy.ts";
+import {
+  inboxAuthorOf,
+  inboxQueuedOrigin,
+  recordedAuthorOf,
+  userReplayFrame,
+} from "./acp-user-author.policy.ts";
 import type { AgyContext, AttachedFile } from "./agy-connection.types.ts";
 
 /*
@@ -122,12 +127,13 @@ async function presentUserEntry(
   }
   // The frame and the row's marks are read from the one line, so Desktop is told the same author both times.
   state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
-  let seatd: JsonRecord | undefined;
+  let author = recordedAuthorOf(entry.line);
   if (isInboxEntry(entry)) {
     // A new conversation needs the history; the native conversation that took it already has these words.
-    seatd = inboxNote({ agySessionId: live.agySessionId, isIntakePending: entry.isProvisional === true });
+    const note = { agySessionId: live.agySessionId, isIntakePending: entry.isProvisional === true };
+    author = inboxAuthorOf(entry.line, note);
   }
-  await live.drawer.persistUser(entry.uuid, message, { ...recordedAuthorOf(entry.line), seatd });
+  await live.drawer.persistUser(entry.uuid, message, author);
   replayedUserEntries.add(entry);
 }
 
@@ -235,17 +241,16 @@ function recordEnqueued(
     readonly log?: ((line: string) => void) | undefined;
   },
 ): Promise<void> | undefined {
-  let seatd: JsonRecord | undefined;
+  let origin = recordField(queued.parsed, "origin");
   if (queued.parsed.seatdInbox === true && !queued.isPeer) {
-    seatd = inboxNote({ isIntakePending: false });
+    origin = inboxQueuedOrigin(origin);
   }
   const record: QueueOperationRecord = {
     operation: "enqueue",
     commandUuid: queued.uuid,
     content: messageTextOf(recordField(queued.parsed, "message")),
     reason: undefined,
-    origin: recordField(queued.parsed, "origin"),
-    seatd,
+    origin,
   };
   if (!queued.isPeer) {
     live.drawer.recordQueueOperation(record);

@@ -14,6 +14,7 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { isSessionRequest, requestFieldsOf } from "../acp/acp-record-actions.policy.ts";
 import { isQueued, isServedOn, requestNameOf } from "../acp/acp-request-decisions.policy.ts";
 import { stopReplyOf } from "../acp/acp-session-stop.policy.ts";
+import { ownNameOf } from "./desktop-task-row-call.policy.ts";
 import { systemInitFrame } from "./desktop-translator.policy.ts";
 import type { DesktopHost, DesktopSetting } from "./desktop-translator.types.ts";
 import {
@@ -23,7 +24,6 @@ import {
   settingsReplyFrame,
   usageReplyFrame,
 } from "./desktop-translator-replies.policy.ts";
-import { ownNameOf } from "./desktop-translator-task-facts.service.ts";
 import { interruptAction } from "./desktop-translator-turns.service.ts";
 import { sessionUsageOf } from "./desktop-translator-usage.service.ts";
 import { emptyTranslatorOutput, framedWire, wireObject } from "./translator-wire.policy.ts";
@@ -185,8 +185,13 @@ function sessionRequestOf(
     return undefined;
   }
   let payload = requestFieldsOf(name, request);
-  if (name === "background_tasks" && isName(payload.tool_use_id)) {
-    payload = { ...payload, tool_use_id: ownNameOf(host, payload.tool_use_id) };
+  const { tool_use_id: toolUse } = payload;
+  if (name === "background_tasks" && isName(toolUse)) {
+    // Desktop knows a command left running by the call it drew, and the session by the task's name. A call open
+    // now under that id, which a later connection may use again, is the one Desktop asks of.
+    const isOpenAgain = [...host.openCalls.values()].includes(toolUse);
+    const own = ownNameOf(host.taskCalls, { toolUse, isOpenAgain });
+    payload = { ...payload, ...Object.fromEntries([["tool_use_id", own]]) };
   }
   const id = host.nextActionId("request");
   host.pendingControls.set(id, { requestId, subtype: name });

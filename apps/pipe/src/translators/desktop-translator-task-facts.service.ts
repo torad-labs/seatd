@@ -10,6 +10,7 @@ import {
 import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
 import { subagentStepFramesOf } from "../acp/acp-subagent-transcript.policy.ts";
 import type { ActiveTaskSummary, TrackedTaskKind } from "../acp/acp-task.types.ts";
+import { callToldOf, forgetTaskRow } from "./desktop-task-row-call.policy.ts";
 import type { DesktopHost } from "./desktop-translator.types.ts";
 import {
   backgroundTasksChangedFrame,
@@ -29,6 +30,25 @@ function taskOf(host: DesktopHost, target: unknown): DesktopTaskRecord | undefin
 
 function isTaskKind(value: unknown): value is TrackedTaskKind {
   return value === "local_agent" || value === "local_bash" || value === "local_workflow";
+}
+
+/** An end Desktop has a status for. */
+function isToldEnd(outcome: unknown): outcome is "completed" | "failed" | "stopped" {
+  return outcome === "completed" || outcome === "failed" || outcome === "stopped";
+}
+
+/** A row's end as Desktop is told one: a status it has for it, and the end's summary. */
+interface ToldEnd {
+  readonly status: "completed" | "failed" | "stopped";
+  readonly summary: string;
+}
+
+/** The end a row's fact tells, when it is one Desktop has a status for: one, or none. */
+function toldEndOf({ summary, outcome }: Fields): ToldEnd[] {
+  if (typeof summary === "string" && isToldEnd(outcome)) {
+    return [{ status: outcome, summary }];
+  }
+  return [];
 }
 
 function rowOf(row: unknown): ActiveTaskSummary[] {
@@ -64,36 +84,10 @@ function childTools(host: DesktopHost, { task, tools }: Fields): string[] {
 }
 
 /**
- * The tool call Desktop is told a task's row is under: the one place that decides it. A command left running is
- * still the Bash call Desktop drew, so its row is told under that call and Desktop keeps the one row it has: it
- * draws a row of its own only for a task whose call it never drew. The program goes on knowing the task by its own
- * name, which Desktop is never told. Only the row's start names the call it was left of, and a row shown again after
- * the program was replaced names the task alone, so the call is kept with the row until the row ends.
+ * The session lists foreground calls, carried work and background tasks. Only the latter's facts grant Stop. Which
+ * tool use Desktop is told a row under is `desktop-task-row-call.policy.ts`'s to say, and a row's end, whatever its
+ * outcome, is where the row leaves that policy's memory.
  */
-function callToldOf(
-  host: DesktopHost,
-  { row, call, ofCall }: { readonly row: string; readonly call: string; readonly ofCall: unknown },
-): string {
-  if (isName(ofCall)) {
-    host.taskCalls.set(row, { told: ofCall, own: call });
-  }
-  return host.taskCalls.get(row)?.told ?? call;
-}
-
-/**
- * The program's own name for what Desktop names by a tool use: the task whose open row Desktop was told under that
- * call, else the tool use itself. Desktop knows such a task by its call alone, and the program by the task's name.
- */
-function ownNameOf(host: DesktopHost, toolUse: string): string {
-  for (const { told, own } of host.taskCalls.values()) {
-    if (told === toolUse) {
-      return own;
-    }
-  }
-  return toolUse;
-}
-
-/** The session lists foreground calls, carried work and background tasks. Only the latter's facts grant Stop. */
 function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): string[] {
   const context = { sessionId: host.sessionId, uuid: (): string => host.nextUuid() };
   if (name === "taskList" && Array.isArray(payload.rows)) {
@@ -102,20 +96,15 @@ function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): strin
   if (name === "taskProgress" && Array.isArray(payload.tools)) {
     return childTools(host, payload);
   }
-  const { row: taskId, call, work: taskType, isBackgrounded, title: description, summary, outcome } = payload;
+  const { row: taskId, call, work: taskType, isBackgrounded, title: description, summary } = payload;
   if (!(isName(taskId) && isName(call) && isTaskKind(taskType) && typeof isBackgrounded === "boolean")) {
     return [];
   }
-  const toolUseId = callToldOf(host, { row: taskId, call, ofCall: payload.ofCall });
+  const toolUseId = callToldOf(host.taskCalls, { row: taskId, call, ofCall: payload.ofCall });
   const display = { taskId, toolUseId, taskType, isBackgrounded };
-  if (
-    name === "taskRow" &&
-    payload.status === "ended" &&
-    typeof summary === "string" &&
-    (outcome === "completed" || outcome === "failed" || outcome === "stopped")
-  ) {
-    host.taskCalls.delete(taskId);
-    return [framedWire(ended(context, { ...display, status: outcome, summary }))];
+  if (name === "taskRow" && payload.status === "ended") {
+    forgetTaskRow(host.taskCalls, taskId);
+    return toldEndOf(payload).map((end) => framedWire(ended(context, { ...display, ...end })));
   }
   if (typeof description !== "string" || !isJsonRecord(payload)) {
     return [];
@@ -187,4 +176,4 @@ function handleTaskFact(
   ];
 }
 
-export { handleTaskFact, ownNameOf, taskDisplayOf };
+export { handleTaskFact, taskDisplayOf };

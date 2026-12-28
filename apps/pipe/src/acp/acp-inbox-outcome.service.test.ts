@@ -12,7 +12,7 @@ import {
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import { compareText, wireObject } from "./acp-json.policy.ts";
 import { openHandoffOf } from "./acp-open-handoff.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -67,27 +67,31 @@ test("an inbox message sent for later starts its own turn after the running one 
 });
 
 /**
- * What an inbox message's line says of its author, and what its transcript row then says. Claude Desktop reads the row
- * when the session is opened again, and takes any `origin` it does not know for a message nobody typed.
+ * What an inbox message's line says of its author, and what its transcript row then says, with seatd's note in its
+ * origin. Claude Desktop reads the row when the session is opened again: it counts an origin of the kind `human` with
+ * `promptSource` `sdk` as the person's own turn, and any other origin as a message nobody typed.
  */
 const INBOX_AUTHORS: readonly { readonly marks: JsonRecord; readonly recorded: JsonRecord }[] = [
-  // The person's own words, sent through the seat: the row names no origin, as the frame names none.
-  { marks: {}, recorded: {} },
-  { marks: { isSynthetic: true }, recorded: { isMeta: true, origin: { kind: "unclassified" } } },
+  // The person's own words, sent through the seat: a typed message that came through the SDK.
+  { marks: {}, recorded: { origin: { kind: "human", seatdInbox: true }, promptSource: "sdk" } },
+  {
+    marks: { isSynthetic: true },
+    recorded: { isMeta: true, origin: { kind: "unclassified", seatdInbox: true } },
+  },
   // Another session's message as Desktop and the daemon hand it over: an origin and no mark beside it.
   {
     marks: { origin: { kind: "peer", from: "local_sender" } },
-    recorded: { isMeta: true, origin: { kind: "peer", from: "local_sender" } },
+    recorded: { isMeta: true, origin: { kind: "peer", from: "local_sender", seatdInbox: true } },
   },
 ];
-const AUTHOR_MARKS: readonly string[] = ["isSynthetic", "isMeta", "origin", "wakeupSource"];
+const AUTHOR_MARKS: readonly string[] = ["isSynthetic", "isMeta", "origin", "wakeupSource", "promptSource"];
 
 /** What a frame or a transcript row says of its message's author. */
 function authorMarksOf(line: JsonRecord | undefined): JsonRecord {
   return wireObject(AUTHOR_MARKS.map((mark) => [mark, line?.[mark]] as const));
 }
 
-test("an inbox message is shown and recorded under the author its line names, seatd's note apart from it", async () => {
+test("an inbox message is shown and recorded under the author its line names, with seatd's note in the row's origin", async () => {
   for (const { marks, recorded } of INBOX_AUTHORS) {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const secondPrompt = Promise.withResolvers<AgentAnswer>();
@@ -105,8 +109,11 @@ test("an inbox message is shown and recorded under the author its line names, se
     const shown = world.harness.emitted.find((line) => line.type === "user" && line.uuid === A);
     const [typed, sent] = transcriptRecords(world).filter((line) => line.type === "user");
     expect(authorMarksOf(shown)).toEqual(marks);
-    expect(authorMarksOf(sent)).toEqual(recorded);
-    expect(sent).toMatchObject({ uuid: A, seatd: { inbox: true } });
+    expect(sent).toMatchObject({ uuid: A, ...recorded });
+    // The row bears those marks of its author and no other, and seatd's note nowhere but in its origin.
+    const marked = Object.keys(authorMarksOf(sent)).toSorted(compareText);
+    expect(marked).toEqual(Object.keys(recorded).toSorted(compareText));
+    expect(sent).not.toHaveProperty("seatd");
     expect(authorMarksOf(typed)).toEqual({});
   }
 });

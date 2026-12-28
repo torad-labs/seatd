@@ -7,7 +7,7 @@
       "operation": "enqueue",
       "commandUuid": "5eed0000-0000-4000-8000-000000000001",
       "content": "And the docs, when you are done",
-      "seatd": { "inbox": true }
+      "origin": { "seatdInbox": true }
     },
     {
       "type": "queue-operation",
@@ -22,7 +22,7 @@
       "operation": "enqueue",
       "commandUuid": "5eed0000-0000-4000-8000-000000000001",
       "content": "And the docs, when you are done",
-      "seatd": { "inbox": true }
+      "origin": { "seatdInbox": true }
     },
     {
       "type": "queue-operation",

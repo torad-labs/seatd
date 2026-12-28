@@ -186,7 +186,9 @@ function taskStartedFrame(
     readonly toolUseId: string;
     /**
      * The drawn tool call a task left of it is of, when the row is named for the task and not for that call. It is
-     * told to the client's translator, which decides the call the client's row is under; no client is sent it.
+     * on the session's wire only: `desktop-task-row-call.policy.ts` decides from it the call Desktop's row is under,
+     * for the `desktop` translator on the Gemini route and where Codex's frames leave for Desktop, and Desktop is
+     * sent that call as the row's tool use and never this field.
      */
     readonly ofCall?: string | undefined;
     readonly taskType: TrackedTaskKind;

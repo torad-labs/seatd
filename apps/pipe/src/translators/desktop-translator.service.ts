@@ -4,12 +4,12 @@ import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
 import type {
   TranslatorAction,
   TranslatorOutput,
-  TranslatorRequirements,
   TranslatorStreamEvent,
 } from "@seatd/protocol/pipe-translators.types";
-import { SESSION_REQUESTS } from "../acp/acp-record-actions.policy.ts";
+import type { TaskRowCalls } from "./desktop-task-row-call.policy.ts";
 import {
   cancelCardFrame,
+  DESKTOP_REQUIREMENTS,
   type DesktopClearRequest,
   noticeFrame,
   parseDesktopClear,
@@ -23,7 +23,6 @@ import type {
   PendingControl,
   SdkCall,
   SessionStateTold,
-  ToldTaskCall,
   TurnUse,
 } from "./desktop-translator.types.ts";
 import { handleDesktopControlResponse, handlePromptFact } from "./desktop-translator-cards.service.ts";
@@ -47,28 +46,6 @@ import type {
 } from "./pipe-translator.port.ts";
 import { buildTranslatorAction, emptyTranslatorOutput, parseWireLine } from "./translator-wire.policy.ts";
 
-const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
-  translator: "desktop",
-  requiredInterfaces: ["conversation@1"],
-  optionalInterfaces: ["prompt@1", "task@1", "tool@1", "usage@1", "drain@1"],
-  requiredActions: ["input"],
-  optionalActions: [
-    "interrupt",
-    "permission",
-    "question",
-    "set_model",
-    "set_effort",
-    "set_mode",
-    "clear",
-    "stop_task",
-    "stop_carried_task",
-    "interrupt_session",
-    ...SESSION_REQUESTS,
-    "reply_mcp",
-    "reply_hook",
-  ],
-};
-
 class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   readonly name = "desktop";
   readonly requirements = DESKTOP_REQUIREMENTS;
@@ -87,12 +64,12 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   pendingClear: DesktopClearRequest | undefined;
   readonly joinedClears: DesktopClearRequest[] = [];
   readonly messages = new DesktopMessages();
-  readonly openCalls = new Set<string>();
+  readonly openCalls = new Map<string, string>();
   toldState: SessionStateTold = "idle";
   readonly openCards = new Map<string, OpenPromptCard>();
   readonly sdkCalls = new Map<string, SdkCall>();
   readonly tasks = new Map<string, DesktopTaskRecord>();
-  readonly taskCalls = new Map<string, ToldTaskCall>();
+  readonly taskCalls: TaskRowCalls = new Map();
   readonly pendingControls = new Map<string, PendingControl>();
   spendUsd = 0;
   contextTokens: number | undefined;
@@ -300,4 +277,4 @@ function desktopTranslator(options?: DesktopTranslatorOptions): PipeTranslator {
   return new DesktopTranslatorState(options);
 }
 
-export { DESKTOP_REQUIREMENTS, desktopTranslator };
+export { desktopTranslator };

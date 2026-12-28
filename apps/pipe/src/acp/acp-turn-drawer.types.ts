@@ -116,7 +116,6 @@ interface QueueOperationRecord {
   readonly content: string | undefined;
   readonly reason: string | undefined;
   readonly origin?: JsonRecord | undefined;
-  readonly seatd?: JsonRecord | undefined;
 }
 
 export type { DrawerState, QueueOperationRecord, SubagentStopWaiter, TurnDrawerDeps };

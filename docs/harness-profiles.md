@@ -263,6 +263,18 @@ from the queue and tool-use start/end. A rule's `match` maps field paths to lite
 filters its items before reading `field` on each match. Dotted paths can traverse objects.
 `dequeued` only uses `match` and extracts no value.
 
+Optional `provisional` lists the records that say nothing yet. A record that matches one of its rules gives no
+fact, whatever the other lists would read in it. The message it names has not entered. `provisional` only uses
+`match` and extracts no value. The built-in `claude` profile has one rule:
+
+```json
+{ "match": { "type": "user", "origin.inboxIntake": "pending" } }
+```
+
+The `seatd-pipe --agy` bridge writes `origin.inboxIntake` on the row of an inbox message that `agy` has not yet
+shown it took in. Without the rule, `started` would read that row's UUID as a turn that began. An override of
+`provisional` replaces the whole list.
+
 A route in `pipeModelSwitch` or `pipeModelSwitches` contains `prefix` (model-name prefix),
 `translator` (absolute or `~/` executable path), optional `translatorArgs` (argv for the
 translator), and `standInFlag` (a long flag that takes the executable being replaced). When

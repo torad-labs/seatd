@@ -4,6 +4,7 @@ import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import type { JsonRecord, TurnUsage } from "../acp/acp.types.ts";
 import type { CardOwner } from "../acp/acp-card-decision.policy.ts";
 import type { SessionRequest } from "../acp/acp-record-actions.policy.ts";
+import type { TaskRowCalls } from "./desktop-task-row-call.policy.ts";
 import type { DesktopClearRequest } from "./desktop-translator.policy.ts";
 import type { DesktopMessages } from "./desktop-translator-messages.service.ts";
 import type { DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
@@ -96,12 +97,6 @@ interface SdkCall {
 
 type SessionStateTold = "idle" | "running" | "requires_action";
 
-/** The drawn tool call Desktop is told a task's row is under, and the program's own name for that row's task. */
-interface ToldTaskCall {
-  readonly told: string;
-  readonly own: string;
-}
-
 /** What the translator knows of one Desktop session, for the parts that speak for it. */
 interface DesktopHost {
   readonly options: DesktopTranslatorOptions;
@@ -111,11 +106,11 @@ interface DesktopHost {
   readonly openCards: Map<string, OpenPromptCard>;
   /** The calls the program made of Desktop's own tools and hooks, not answered yet, by request id. */
   readonly sdkCalls: Map<string, SdkCall>;
-  /** The tool calls Desktop was shown that have no result yet. */
-  readonly openCalls: Set<string>;
+  /** The tool calls Desktop was shown that have no result yet, each with the id Desktop was shown it under. */
+  readonly openCalls: Map<string, string>;
   readonly tasks: Map<string, DesktopTaskRecord>;
-  /** For each open task row that was left of a drawn tool call, that call (`desktop-translator-task-facts`). */
-  readonly taskCalls: Map<string, ToldTaskCall>;
+  /** For each open task row that was left of a drawn tool call, that call (`desktop-task-row-call.policy.ts`). */
+  readonly taskCalls: TaskRowCalls;
   readonly pendingControls: Map<string, PendingControl>;
   pendingClear: DesktopClearRequest | undefined;
   /** Clears asked while that one is under way, which it answers too. */
@@ -165,6 +160,5 @@ export type {
   PendingControl,
   SdkCall,
   SessionStateTold,
-  ToldTaskCall,
   TurnUse,
 };

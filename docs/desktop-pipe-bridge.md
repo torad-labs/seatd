@@ -89,13 +89,17 @@ Claude Desktop is told who wrote a user message twice: on the frame it is shown 
 of the Claude transcript, which it reads when the session is opened again or forked. It draws both by one rule, so both
 must say the same. One policy holds that for Gemini and Codex (`acp-user-author.policy.ts`): the frame is the message's
 line as a replay, the row's marks are read from the same line, and a line seatd writes itself is made there with the
-marks both read. Its test has one row for each kind of author, with what Desktop draws for the frame and for the row.
+marks both read. Its test has one case for each kind of author, with what the frame and the row say of who wrote it.
 
-- The person's own message has no `origin`, typed in Desktop or sent through the seat inbox. What seatd itself notes
-  on a row (that its inbox delivered the message, to which `agy` conversation, and that `agy` has yet to show it took
-  it in) is in the row's `seatd` field, never in `origin`: Desktop takes an origin of a kind it does not know, or of no
-  kind, for a message nobody typed. Rows written before keep the note in `origin`, and the hand-over and the daemon's
-  profile (`pipeInbox.records.provisional`) read both.
+- The person's own message, typed in Desktop, has no `origin`.
+- The person's message sent through the seat inbox has no `origin` on its frame either. Its row is written as Claude
+  Code writes a typed message that came through the SDK: the origin kind `human` and `promptSource` `sdk`. Desktop
+  counts a row as the person's own turn when it has no `origin`, or the kind `human` with that `promptSource`. An
+  origin of any other kind, or of no kind, is a message nobody typed.
+- What seatd notes on an inbox message's row is in that origin: `seatdInbox`, the `agy` conversation that was given
+  the message (`agySessionId`), and `inboxIntake: "pending"` while `agy` has yet to show it took the message in. The
+  daemon reads `origin.inboxIntake` there (`pipeInbox.records.provisional`), and the hand-over reads the note from the
+  origin whatever kind it names. The origin is made and read in the one policy.
 - A message no person wrote (`isSynthetic` on its line: a program's notice, Desktop's own continuation, a stop request
   for `agy`) is recorded under `isMeta`, with the origin kind `unclassified` where its line names none. Desktop draws
   neither the frame nor the row.
@@ -105,6 +109,29 @@ marks both read. Its test has one row for each kind of author, with what Desktop
 
 Desktop is shown a message it sent as it wrote it. One it never sent, a socket peer's or a wake-up, crosses the record
 wire in the `inputShown` fact with what is needed to draw it, and the `desktop` translator makes the frame from that.
+
+## Which call a task's row is under
+
+Desktop draws one row for a Bash call. It draws a row of its own only for a task whose call it never drew. So the row
+of a command left running is told under the call Desktop drew, from its start to its one end, and Desktop keeps the
+one row it has. Desktop is never told the task's own name.
+
+- One policy decides the tool use a row is told under, for both routes (`desktop-task-row-call.policy.ts`). The
+  session knows the task by its own name. It says which call the row was left of on the row's start
+  (`of_tool_use_id`). The policy keeps that call with the row until the row ends.
+- For Gemini the `desktop` translator applies it to the record's facts. Codex has no translator, so it applies it to
+  each frame as the frame leaves for Desktop (`codex-open.service.ts`).
+- Desktop asks of a command by the call it drew (`background_tasks`). The same policy turns that call into the task's
+  name for the session. A call open again under the same id is asked of as itself.
+- A row carried over a lost `agy`, or into a resumed session, keeps its call in its record. It names the call again
+  when it is shown again, so a translator started since tells it under the same call. A row recorded before the call
+  was kept names none, and such a translator tells it under its task's name.
+
+A foreground call that failed or was cancelled has its row end before its error result. Desktop holds a failed or
+stopped end on a call with no result yet, and drops it when the result is an error. An end that comes after the
+result is drawn as "Background command failed" beside the call. The bridge decides this order where it ends a call
+(`endCall` in `acp-turn-call-end.service.ts`). It is a decision about what Desktop draws, so it moves to the
+translator when Desktop's frames leave the bridge.
 
 ## Starting agy signed in
 

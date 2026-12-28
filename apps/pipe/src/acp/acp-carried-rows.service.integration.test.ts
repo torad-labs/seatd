@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { readLaunchRecordSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import {
   CARRIED_TEST_MS,
+  callsLeftOf,
   endsOf,
   leftRunning,
   listedNow,
@@ -10,6 +11,7 @@ import {
   recordedRows,
   reopened,
   rowsShownFor,
+  shownTimes,
   TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
@@ -46,8 +48,9 @@ test(
         const next = await reopened(scene);
         const later = await leftRunning(scene, { witness: next, started, rows: 2 });
         expect(later.row).not.toBe(row);
-        // The old row was shown once more, under the id it had, and is listed with the new one.
+        // The old row was shown once more, under the id it had and naming its call, and is listed with the new one.
         expect(rowsShownFor(scene, TASK)).toEqual([row, row, later.row]);
+        expect(callsLeftOf(scene, row)).toEqual([OPEN_CALL, OPEN_CALL]);
         expect(listedNow(scene)).toContain(row);
         expect(listedNow(scene)).toContain(later.row);
         expect(endsOf(scene, row)).toEqual([]);
@@ -75,6 +78,35 @@ test(
         expect(await scene.stop(later.row)).toMatchObject(cameTo("stopped"));
         await later.shell.exited;
         expect(later.shell.signalCode).toBe("SIGTERM");
+      } finally {
+        endEach(started);
+      }
+    });
+  },
+  CARRIED_TEST_MS,
+);
+
+test(
+  "after the session is resumed by another translator, a command still running has its row again naming the call it was left of",
+  async () => {
+    await inReconnectScene(async (scene) => {
+      const started: End[] = [];
+      try {
+        const { old, shell, row } = await lostWithCommand(scene, started);
+        await lose(scene, old);
+
+        // The translator that takes the session over drew none of its rows: the row's record is all it has of it.
+        const resumed = await scene.resumed();
+        await resumed.begin("go on");
+        await waitUntil(() => shownTimes(resumed, row) > 0, "the row shown by the resumed session");
+        expect([...new Set(callsLeftOf(resumed, row))]).toEqual([OPEN_CALL]);
+        expect(endsOf(resumed, row)).toEqual([]);
+        expect(isProcessRunning(shell.pid)).toBe(true);
+
+        expect(await resumed.stop(row)).toMatchObject(cameTo("stopped"));
+        await shell.exited;
+        expect(shell.signalCode).toBe("SIGTERM");
+        expect(endsOf(resumed, row).map((line) => line.status)).toEqual(["stopped"]);
       } finally {
         endEach(started);
       }

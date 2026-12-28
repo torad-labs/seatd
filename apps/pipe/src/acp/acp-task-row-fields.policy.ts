@@ -3,7 +3,8 @@ import type { RowStop, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 
 /*
  * What an invocation's rows are recorded with of the invocation itself, read from its record alone
- * (`acp-task-launch.service.ts` records them): its task's name, which invocation it is, and what a Stop did to it.
+ * (`acp-task-launch.service.ts` records them): its task's name, which invocation it is, the call its task's row was
+ * left of, and what a Stop did to it.
  */
 
 /**
@@ -31,6 +32,27 @@ function invocationOf(record: TaskLifecycle): string | undefined {
   return `${record.callId}#${record.sequence}`;
 }
 
+/**
+ * The drawn call the invocation's row known by `name` was left of, by the id Desktop knows that call by: for the
+ * row of the task a command's call left running. Nothing for the call's own row, and for a task no command's call
+ * was tied to. Desktop is told such a row under this call (`desktop-task-row-call.policy.ts`).
+ */
+function leftOfCall(record: TaskLifecycle, name: string): string | undefined {
+  if (record.hasCall && record.kind === "command" && name !== record.faceId) {
+    return record.faceId;
+  }
+  return undefined;
+}
+
+/** The same as the row's record keeps it, so that the row is shown again as that call's: an id a record may hold. */
+function recordedCallOf(record: TaskLifecycle, name: string): string | undefined {
+  const call = leftOfCall(record, name);
+  if (call === undefined || launchNameOfTask(call) === undefined) {
+    return undefined;
+  }
+  return call;
+}
+
 /** What a Stop of the invocation did to its own launch, as its rows' records keep it (`RowStop`). */
 function stopOf(record: TaskLifecycle): RowStop | undefined {
   if (record.signalledLaunch === undefined || record.signalledLaunch !== record.launch) {
@@ -42,4 +64,4 @@ function stopOf(record: TaskLifecycle): RowStop | undefined {
   return "signalled";
 }
 
-export { invocationOf, stopOf, taskOf };
+export { invocationOf, leftOfCall, recordedCallOf, stopOf, taskOf };

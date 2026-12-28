@@ -118,6 +118,13 @@ function shownTimes(scene: ReconnectScene, row: string): number {
   return scene.emitted.filter((line) => line.subtype === "task_started" && line.task_id === row).length;
 }
 
+/** The tool use Desktop was told the row under, at each start of the row in order. */
+function callsLeftOf(scene: ReconnectScene, row: string): readonly unknown[] {
+  return scene.emitted
+    .filter((line) => line.subtype === "task_started" && line.task_id === row)
+    .map((line) => line.tool_use_id);
+}
+
 /** The conversation goes on in a second `agy`, whose turn is open on a call of the same id. */
 async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
   await scene.begin("second");
@@ -133,6 +140,7 @@ async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
 export {
   backgroundedCall,
   CARRIED_TEST_MS,
+  callsLeftOf,
   endsOf,
   leftRunning,
   listedNow,
