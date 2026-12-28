@@ -71,9 +71,9 @@ function publishedCursorEntry(
 }
 
 /**
- * Publishes the delivery cursor once adoption succeeded: the newest staged cursor (a self-turn that ended while the
- * adoption waited, its rows written), else the open's entry; the pinned flags and `agy`'s id come from the open.
- * Only when this exact generation still holds `live`.
+ * Publishes the delivery cursor once adoption succeeded: the newest staged cursor (a completed self-turn or the
+ * rollback's own teardown), else the open's entry; the pinned flags and `agy`'s id come from the open. Only when
+ * this exact generation still holds `live`.
  */
 async function publishSessionMapEntry(
   state: AcpSessionState,
@@ -159,8 +159,7 @@ async function adoptOrRollback(
     await adoptOpenedSession(state, wakeup, { live, ...options.snapshot });
   } catch (error: unknown) {
     rollbackFailedAdoption(state, options.opened, options.snapshot);
-    // Discarded with whatever it held. A cursor asked for since, the teardown's own closing turn's included, waits
-    // for its rows to be written, finds this generation let go, and is dropped (`acp-session-cursor.service.ts`).
+    // The stage is discarded only after the teardown, which may itself have staged a cursor.
     state.sessionMapStage = undefined;
     throw error;
   }

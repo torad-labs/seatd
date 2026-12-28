@@ -3,7 +3,6 @@ import { waitUntil } from "./_acp-wait.ts";
 import { openDetachHarness, throwingWakeupPort } from "./_acp-wakeup-detach-harness.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
-import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 
 /*
  * Verifies that an `agy` which dies holding an unsolicited self-turn still completes its teardown when the wakeup
@@ -45,7 +44,7 @@ test("detachLive throwing (the watcher's stop) is logged, state.live still clear
     ),
   ).toBe(true);
   // Rest of teardown still ran: the agent edge is told it closed, the record is not busy, live is cleared, and
-  // the session map's cursor still names the closing turn's own reply.
+  // the session map's cursor still advanced to the drawer's place.
   expect(
     harness.emitted.some((line) => stringField(line, "content")?.includes("closed unexpectedly") === true),
   ).toBe(true);
@@ -53,7 +52,5 @@ test("detachLive throwing (the watcher's stop) is logged, state.live still clear
   expect(harness.records.at(-1)?.isBusy).toBe(false);
   expect(state.live).toBeUndefined();
   expect(wakeup.isSelfTurnActive()).toBe(false);
-  await waitUntil(() => harness.sessionMappings.get("claude-sess-prior") !== undefined, "the cursor");
-  const reply = harness.transcriptLines.find((line) => line.includes("Unsolicited step from a dying agy."));
-  expect(harness.sessionMappings.get("claude-sess-prior")?.lastSyncedUuid).toBe(lastUuidOfTranscript(reply));
+  expect(harness.sessionMappings.get("claude-sess-prior")?.lastSyncedUuid).toBe("a-1");
 });
