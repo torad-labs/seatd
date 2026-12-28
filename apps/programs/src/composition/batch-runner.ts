@@ -6,15 +6,13 @@ import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
-import { measureSlot } from "./batch-grade.ts";
-import { isDeferredSlotRetirement } from "./deferred-retirement.ts";
+import { decideBatchSlotFinish } from "./batch-grade.ts";
 import type { Command } from "./program-router.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
 
 type Slot = BatchRecord["slots"][number];
 type Controller = ReturnType<typeof runCoordinator>;
 const MAX_DELAY = 2_147_483_647;
-const DEFERRED_RETIRE_PARK_MS = 250;
 function running(slot: Slot): boolean {
   return slot.state === "active" || slot.state === "withdrawing";
 }
@@ -30,8 +28,14 @@ class BatchRunner {
   private readonly waiters = new Map<string, PromiseWithResolvers<unknown>>();
   private readonly busy = new Map<string, string>();
   private readonly parked = new Map<string, ReturnType<typeof setTimeout>>();
+  private cancelRun: ((run: string) => Promise<unknown>) | undefined;
 
-  constructor(store: WorkflowStore, controller: Controller, signal: AbortSignal) {
+  constructor(
+    store: WorkflowStore,
+    controller: Controller,
+    signal: AbortSignal,
+    options?: { readonly shouldDeferPump?: boolean },
+  ) {
     this.store = store;
     this.queue = new Batches(store);
     this.leases = new Endpoints(store);
@@ -47,6 +51,16 @@ class BatchRunner {
         waiter.reject(signal.reason);
       }
     });
+    if (options?.shouldDeferPump !== true) {
+      this.pump();
+    }
+  }
+
+  bindCancel(cancelRun: (run: string) => Promise<unknown>): void {
+    this.cancelRun = cancelRun;
+  }
+
+  restore(): void {
     this.pump();
   }
 
@@ -76,7 +90,7 @@ class BatchRunner {
 
   private start(group: BatchRecord, slot: Slot): void {
     const { run, state, subject, ticket } = slot;
-    if (this.busy.get(run) === state || (running(slot) && this.parked.has(run))) {
+    if (this.busy.get(run) === state || (state === "active" && this.parked.has(run))) {
       return;
     }
     this.busy.set(run, state);
@@ -129,7 +143,11 @@ class BatchRunner {
   private async perform(group: BatchRecord, slot: Slot, request: Command): Promise<void> {
     const { run, state } = slot;
     try {
-      await this.controller.submit(request);
+      if (state === "withdrawing" && this.cancelRun !== undefined) {
+        await this.cancelRun(run);
+      } else {
+        await this.controller.submit(request);
+      }
       if (!(this.signal.aborted || this.busy.get(run) !== state)) {
         this.finish(group, slot);
       }
@@ -145,48 +163,33 @@ class BatchRunner {
     }
   }
 
-  private finish(group: BatchRecord, { run, state, disposition: prior }: Slot): void {
-    const lifetime = this.leases.read(run);
-    if (lifetime && !lifetime.settled) {
-      this.park(run, lifetime.started + lifetime.plan.objective.timeoutMs);
+  private finish(group: BatchRecord, staleSlot: Slot): void {
+    const latestGroup = this.queue.read(group.id) ?? group;
+    const current = latestGroup.slots.find((candidate) => candidate.run === staleSlot.run);
+    if (!current) {
       return;
     }
-    if (isDeferredSlotRetirement(this.links, this.leases, { run, lifetime })) {
-      this.park(run, Date.now() + DEFERRED_RETIRE_PARK_MS);
-      return;
-    }
-    if (lifetime?.settled && (lifetime.isRetired === false || lifetime.fault !== undefined)) {
-      this.queue.finish(run, { disposition: "uncertain", isQuarantined: true });
-      return;
-    }
-    if (group.batch.completion && state === "active" && prior !== "uncertain") {
-      const disposition = measureSlot(this.journal, run, lifetime);
-      this.queue.finish(run, {
-        disposition,
-        isUnissued: disposition === "expired",
-        isQuarantined: disposition === "uncertain",
+    const decision = decideBatchSlotFinish(
+      { journal: this.journal, leases: this.leases, links: this.links, queue: this.queue },
+      latestGroup,
+      current,
+      staleSlot.state,
+    );
+    if (decision.kind === "park") {
+      this.park(current.run, decision.deadline);
+    } else if (decision.kind === "finish") {
+      this.queue.finish(current.run, {
+        disposition: decision.disposition,
+        isQuarantined: decision.isQuarantined,
+        ...(decision.isUnissued !== undefined && { isUnissued: decision.isUnissued }),
       });
-      return;
     }
-    let disposition = "cancelled";
-    if (lifetime?.live) {
-      disposition = this.journal.read(run).cut.disposition ?? "uncertain";
-    } else if (state === "active") {
-      disposition = "expired";
-    }
-    if (prior === "uncertain") {
-      disposition = "uncertain";
-    }
-    this.queue.finish(run, { disposition, isQuarantined: disposition === "uncertain" });
   }
 
   private view(group: BatchRecord): unknown {
-    const { id, slots } = group;
+    const { id, slots, replacements, batch } = group;
     const events = this.queue.events(id);
-    if (group.batch.completion) {
-      return { id, slots, events, replacements: group.replacements, ...summary(group) };
-    }
-    return { id, slots, events };
+    return { id, slots, events, ...(batch.completion && { replacements, ...summary(group) }) };
   }
 
   private inspect(group: BatchRecord, command: Command): Promise<unknown> {

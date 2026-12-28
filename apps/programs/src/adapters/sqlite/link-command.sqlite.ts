@@ -8,12 +8,20 @@ interface LinkCommand {
   revision?: number;
   child?: ProgramPlan;
   batch?: Batch;
+  subject?: string;
   epoch?: number;
 }
 
-function fingerprint({ port, trigger, revision, child, batch }: LinkCommand): string {
+function fingerprint({ port, trigger, revision, child, batch, subject }: LinkCommand): string {
   return Bun.SHA256.hash(
-    JSON.stringify({ port, trigger, revision, child, ...(batch !== undefined && { batch }) }),
+    JSON.stringify({
+      port,
+      trigger,
+      revision,
+      child,
+      ...(batch !== undefined && { batch }),
+      ...(subject !== undefined && { subject }),
+    }),
     "hex",
   );
 }

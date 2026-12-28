@@ -15,7 +15,7 @@ import { reconcileDisplaced } from "./displaced-requests.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
 import { admit } from "./run-admission.ts";
-import type { ContinueRun, Controller, Host } from "./run-host.types.ts";
+import type { CancelDisplacedAttachment, ContinueRun, Controller, Host } from "./run-host.types.ts";
 import { captureObservation, resumeInput } from "./run-input.ts";
 import {
   currentRow,
@@ -42,6 +42,7 @@ interface Context extends SettlementContext {
   scheduleWake(id: string, when: number): void;
   waitDeferredRetirement(id: string, signal: AbortSignal): Promise<void>;
   continuation: Promise<ContinueRun>;
+  cancelDisplacedAttachment?: CancelDisplacedAttachment;
   openings: Map<string, PromiseWithResolvers<void>>;
   store: WorkflowStore;
   renewals: Map<string, ReturnType<typeof setInterval>>;
@@ -279,7 +280,12 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     onRestore: () => deferred.restore(),
   });
   return {
-    bindAttachments: binding.resolve,
+    bindAttachments(continuation: ContinueRun, cancelDisplaced?: CancelDisplacedAttachment): void {
+      binding.resolve(continuation);
+      if (cancelDisplaced !== undefined) {
+        ctx.cancelDisplacedAttachment = cancelDisplaced;
+      }
+    },
     bindSubprograms(subprograms: SubprogramRuntime): void {
       ctx.subprograms = subprograms;
     },

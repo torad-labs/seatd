@@ -70,6 +70,6 @@ const complete = `
   WHERE run=? AND (state IN ('active','withdrawing') OR (state='quarantined' AND NOT ?))
     AND (state='active' OR ?='uncertain' OR NOT EXISTS (
       SELECT 1 FROM batches b WHERE b.id=batch_items.client AND json_type(b.batch,'$.completion')='object'
-    ) OR (state='withdrawing' AND withdrawn=1 AND disposition IS NULL))`;
+    ) OR (state='withdrawing' AND withdrawn=1 AND (disposition IS NULL OR (disposition='early-stop' AND ?='early-stop'))))`;
 
 export { admitClient, archive, complete, grant, schema, withdraw };

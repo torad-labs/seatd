@@ -168,6 +168,25 @@ function routeWake(
   targets.managed.wake(run);
 }
 
+type SubprogramBridge = Parameters<ReturnType<typeof runCoordinator>["bindSubprograms"]>[0];
+
+function lazySubprogramBridge(getLoops: () => SpawnedLoops | undefined): SubprogramBridge {
+  return {
+    executeAction: (...args): ReturnType<SubprogramBridge["executeAction"]> => {
+      const current = getLoops();
+      if (!current) {
+        throw new Error("Subprogram coordinator is unavailable");
+      }
+      return current.executeAction(...args);
+    },
+    lookupReceipt: (...args): ReturnType<SubprogramBridge["lookupReceipt"]> =>
+      getLoops()?.lookupReceipt(...args),
+    closeChildrenOf: async (...args): Promise<void> => {
+      await getLoops()?.closeChildrenOf(...args);
+    },
+  };
+}
+
 function startProgramCoordinators(
   store: WorkflowStore,
   root: string,
@@ -200,19 +219,8 @@ function startProgramCoordinators(
     changed,
     failed: options.failed,
   });
-  managed.bindSubprograms({
-    executeAction: (...args) => {
-      if (!loops) {
-        throw new Error("Subprogram coordinator is unavailable");
-      }
-      return loops.executeAction(...args);
-    },
-    lookupReceipt: (...args) => loops?.lookupReceipt(...args),
-    closeChildrenOf: async (...args) => {
-      await loops?.closeChildrenOf(...args);
-    },
-  });
-  const groups = new BatchRunner(store, managed, lifetime.signal);
+  managed.bindSubprograms(lazySubprogramBridge(() => loops));
+  const groups = new BatchRunner(store, managed, lifetime.signal, { shouldDeferPump: true });
   loops = new SpawnedLoops(store, root, { managed, groups, signal: lifetime.signal, failed: options.failed });
   managed.bindSubprograms(loops);
   wakeRun = (run: string): void => routeWake(run, { groups, children: childrenRef, managed });
@@ -221,9 +229,11 @@ function startProgramCoordinators(
     failed: options.failed,
     groups,
   });
+  groups.bindCancel((run: string) => children.cancelRun(run));
   childrenRef = children;
   managed.restore();
   children.restore();
+  groups.restore();
   loops.restore();
   const dispatch = dispatcher(store, root, { journal: options.journal, children, groups, managed, changed });
   return {

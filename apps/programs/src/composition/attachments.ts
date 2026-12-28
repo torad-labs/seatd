@@ -9,15 +9,22 @@ import { claimChild, returnChild } from "./attachment-continuation.ts";
 import {
   assertSettledPortReturn,
   cancellationTarget,
+  continuationLinkFor,
   deadlineForLink,
   hasProvenSettledChild,
-  isReadyChildLink,
   listAttachments,
+  restoreAttachments,
   settledChildOutcome,
   summary,
 } from "./attachment-selection.ts";
-import { cancelAttachmentSubtree, driveBatchAttachment, evaluateSettledBatch } from "./batch-attachment.ts";
+import {
+  cancelAttachmentSubtree,
+  driveBatchAttachment,
+  driveSingleAttachment,
+  evaluateSettledBatch,
+} from "./batch-attachment.ts";
 import type { BatchRunner } from "./batch-runner.ts";
+import { assertDisplacedCleanup } from "./descendant-retirement.ts";
 import type { Command } from "./program-router.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
 
@@ -48,7 +55,10 @@ class Attachments {
     this.journal = reactions(store);
     this.rows = new Endpoints(store);
     this.signal = options.signal;
-    managed.bindAttachments((request) => this.continueRun(request));
+    managed.bindAttachments(
+      (request) => this.continueRun(request),
+      (request) => this.cancelDisplaced(request),
+    );
     this.signal.addEventListener("abort", () => {
       for (const timer of this.timers.values()) {
         clearTimeout(timer);
@@ -77,20 +87,40 @@ class Attachments {
     }
   }
 
+  async cancelDisplaced(request: Request): Promise<void> {
+    const link = continuationLinkFor(this.links, request);
+    if (link) {
+      await this.fail(link, "cancelled");
+      assertDisplacedCleanup(this.links, this.rows, this.batches, link.child);
+    }
+  }
+
+  cancelRun(id: string): Promise<unknown> {
+    return this.cancel(id);
+  }
+
   restore(): void {
-    for (const row of this.rows.pending()) {
-      if (row.run.startsWith("child:") && row.cancelled) {
-        void this.managed
-          .submit({ id: row.run, action: "cancel" })
-          ?.catch((error: unknown) => this.report(row.run, error));
-      }
-    }
-    for (const link of this.links.pending()) {
-      this.schedule(link);
-      if (link.state === "running" && !link.continuation) {
-        void this.drive(link).catch((error: unknown) => this.report(link.id, error));
-      }
-    }
+    restoreAttachments(
+      { rows: this.rows, links: this.links, journal: this.journal },
+      {
+        cancelChild: (run: string): void => {
+          void this.managed
+            .submit({ id: run, action: "cancel" })
+            ?.catch((error: unknown) => this.report(run, error));
+        },
+        failDisplaced: (link: Link): void => {
+          void this.fail(link, "cancelled")
+            .then(() => assertDisplacedCleanup(this.links, this.rows, this.batches, link.child))
+            .catch((error: unknown) => this.report(link.id, error));
+        },
+        resumeLink: (link: Link): void => {
+          this.schedule(link);
+          if (link.state === "running" && !link.continuation) {
+            void this.drive(link).catch((error: unknown) => this.report(link.id, error));
+          }
+        },
+      },
+    );
   }
 
   private schedule(link: Link): void {
@@ -175,48 +205,19 @@ class Attachments {
   }
 
   private async start(link: Link): Promise<void> {
+    const common = {
+      links: this.links,
+      journal: this.journal,
+      signal: this.signal,
+      schedule: (next: Link): void => this.schedule(next),
+      fail: (next: Link): Promise<void> => this.fail(next),
+      deliver: (next: Link): Promise<void> => this.deliver(next),
+    };
     if (link.batch !== undefined) {
-      await driveBatchAttachment(
-        {
-          links: this.links,
-          batches: this.batches,
-          journal: this.journal,
-          groups: this.groups,
-          signal: this.signal,
-          schedule: (batchLink: Link): void => this.schedule(batchLink),
-          fail: (batchLink: Link): Promise<void> => this.fail(batchLink),
-          deliver: (batchLink: Link): Promise<void> => this.deliver(batchLink),
-        },
-        link,
-      );
+      await driveBatchAttachment({ ...common, batches: this.batches, groups: this.groups }, link);
       return;
     }
-    const { child, id, plan, deadline } = link;
-    if (this.links.parent(child)?.state !== "running") {
-      return;
-    }
-    if (!isReadyChildLink(link, this.rows, { journal: this.journal })) {
-      return this.fail(link);
-    }
-    const admission = this.journal.admission(id);
-    try {
-      const result = this.managed.submit({ id: child, action: "run", plan, subject: admission.input });
-      this.schedule(link);
-      await result;
-    } catch (error) {
-      this.signal.throwIfAborted();
-      if (!(error instanceof Error)) {
-        throw error;
-      }
-      const row = this.rows.read(child);
-      if (row?.live && this.journal.read(child).cut.phase === "sent" && Date.now() < deadline) {
-        this.schedule(link);
-        return;
-      }
-      return this.fail(link);
-    }
-    this.signal.throwIfAborted();
-    await this.deliver(link);
+    await driveSingleAttachment({ ...common, rows: this.rows, managed: this.managed }, link);
   }
 
   private async deliver(link: Link): Promise<void> {

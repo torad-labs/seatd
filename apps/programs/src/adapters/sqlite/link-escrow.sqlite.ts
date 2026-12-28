@@ -21,6 +21,7 @@ interface Proposal {
   trigger: string;
   child?: ProgramPlan;
   batch?: Batch;
+  subject?: string;
 }
 
 function reserve(plan: ProgramPlan, batch?: Batch): Escrow {
@@ -102,6 +103,7 @@ interface Parent {
 interface Reservation {
   plan: ProgramPlan;
   batch?: Batch;
+  subject?: string;
   revision: number;
   deadline: number;
   escrow: Escrow;
@@ -142,6 +144,7 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   return {
     plan,
     ...(batch !== undefined && { batch }),
+    ...(proposal.subject !== undefined && { subject: proposal.subject }),
     revision,
     deadline,
     escrow,

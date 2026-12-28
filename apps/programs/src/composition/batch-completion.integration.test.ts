@@ -69,7 +69,12 @@ test("optional admission reserves replacements and distinguishes empty from inco
   expect(store.claim()).toEqual([]);
   const work = batch(2, { maxReplacements: 1 });
   expect(() => verifyBatch(plan, { ...work, maxActions: 2 })).toThrow("3 actions");
-  for (const completion of [{ maxReplacements: -1 }, { stopAfterSuccesses: 0 }, { minimumSuccesses: 0.5 }]) {
+  for (const completion of [
+    { maxReplacements: -1 },
+    { stopAfterSuccesses: 0 },
+    { minimumSuccesses: 0.5 },
+    { shouldPreemptOnStop: true },
+  ]) {
     expect(() => verifyBatch(plan, { ...work, completion })).toThrow();
   }
   const duplicate = { id: "a", subject: "page" };
@@ -168,6 +173,24 @@ test("stop drains a concurrently active sibling before sealing the untouched suf
     counts: { expected: 3, physical: 2, skipped: 1, graded: 2, success: 1, loss: 1 },
   });
   expect(current(store).slots.at(2)?.disposition).toBe("early-stop");
+});
+
+test("shouldPreemptOnStop immediately transitions active siblings to withdrawing early-stop", () => {
+  using dir = storeDirectory();
+  using db = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  const store = new Batches(db);
+  store.admit(id, plan, batch(THREE_SLOTS, { stopAfterSuccesses: 1, shouldPreemptOnStop: true }));
+  store.claim();
+  store.finish(head(store, 0), win);
+  expect(current(store).slots.at(1)?.state).toBe("withdrawing");
+  expect(current(store).slots.at(1)?.disposition).toBe("early-stop");
+  expect(current(store).slots.at(2)?.state).toBe("cancelled");
+  expect(current(store).slots.at(2)?.disposition).toBe("early-stop");
+  store.finish(head(store, 1), { disposition: "early-stop", isQuarantined: false });
+  expect(summary(current(store))).toMatchObject({
+    status: "stopped",
+    counts: { expected: 3, physical: 1, skipped: 2, graded: 1, success: 1, loss: 0 },
+  });
 });
 
 function settled(db: WorkflowStore, run: string, outcome: string, result: "proven" | "failed"): void {

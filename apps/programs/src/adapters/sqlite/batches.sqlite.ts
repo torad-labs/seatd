@@ -220,13 +220,20 @@ class Batches {
     if (target === undefined || target === 0) {
       return;
     }
+    const shouldPreempt = group.batch.completion?.shouldPreemptOnStop === true;
     let successes = 0;
     const started = group.slots.filter((slot) => slot.state !== "queued" || slot.supersedes !== undefined);
     for (const slot of started) {
       const result = grade(slot);
       if (result === "success") {
         successes += 1;
-      } else if (result !== "loss") {
+      } else if (
+        result !== "loss" &&
+        !(
+          shouldPreempt &&
+          (slot.state === "active" || (slot.state === "withdrawing" && slot.disposition === "early-stop"))
+        )
+      ) {
         return;
       }
     }
@@ -235,6 +242,12 @@ class Batches {
         "UPDATE batch_items SET state='cancelled', disposition='early-stop' WHERE client=? AND state='queued'",
         [group.id],
       );
+      if (shouldPreempt) {
+        this.db.run(
+          "UPDATE batch_items SET withdrawn=1, state='withdrawing', disposition='early-stop' WHERE client=? AND state='active'",
+          [group.id],
+        );
+      }
     }
   }
 
@@ -242,7 +255,9 @@ class Batches {
     const hold = Number(result.isQuarantined);
     this.db
       .transaction(() => {
-        const changed = this.db.query(complete).run(result.disposition, hold, run, hold, result.disposition);
+        const changed = this.db
+          .query(complete)
+          .run(result.disposition, hold, run, hold, result.disposition, result.disposition);
         if (!changed.changes || hold) {
           return;
         }

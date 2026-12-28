@@ -10,14 +10,15 @@ interface Host {
   failed(error: unknown): void;
 }
 type ContinueRun = (request: Request) => Promise<void>;
+type CancelDisplacedAttachment = (request: Request) => Promise<void>;
 
 interface Controller {
   observe(run: string, fact: Observation): void;
-  bindAttachments(continuation: ContinueRun): void;
+  bindAttachments(continuation: ContinueRun, cancelDisplaced?: CancelDisplacedAttachment): void;
   bindSubprograms(subprograms: SubprogramRuntime): void;
   restore(): void;
   submit(command: Command): Promise<unknown> | undefined;
   wake(id: string): void;
 }
 
-export type { ContinueRun, Controller, Host };
+export type { CancelDisplacedAttachment, ContinueRun, Controller, Host };

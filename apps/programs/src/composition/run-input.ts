@@ -1,12 +1,15 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import type { Observation } from "../run/evidence.policy.ts";
+import type { Request } from "../run/reactions.policy.ts";
 import type { Command } from "./program-router.ts";
+import type { CancelDisplacedAttachment } from "./run-host.types.ts";
 import { currentRow, type SettlementContext } from "./run-settlement.ts";
 
 interface Context extends SettlementContext {
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
   recovering: Set<string>;
+  cancelDisplacedAttachment?: CancelDisplacedAttachment;
 }
 
 // A replacement must win the journal fence before interrupting its own outstanding delivery.
@@ -22,10 +25,24 @@ async function replaceActive(
   ctx: Context,
   id: string,
   resume: (row: Lifetime) => Promise<unknown>,
-  prior: { stop: AbortController; result: Promise<unknown> },
+  target: {
+    readonly prior: { stop: AbortController; result: Promise<unknown> };
+    readonly displacedAttachment?: Request;
+  },
 ): Promise<unknown> {
+  const { prior, displacedAttachment } = target;
   prior.stop.abort();
-  await prior.result;
+  const tasks: Promise<unknown>[] = [prior.result];
+  if (displacedAttachment !== undefined && ctx.cancelDisplacedAttachment !== undefined) {
+    tasks.push(ctx.cancelDisplacedAttachment(displacedAttachment));
+  }
+  const [priorResult, cancelResult] = await Promise.allSettled(tasks);
+  if (cancelResult?.status === "rejected") {
+    throw cancelResult.reason;
+  }
+  if (priorResult?.status === "rejected") {
+    throw priorResult.reason;
+  }
   ctx.host.signal.throwIfAborted();
   const latest = currentRow(ctx, id);
   if (!(latest.cancelled || latest.settled || ctx.active.has(id))) {
@@ -34,7 +51,11 @@ async function replaceActive(
   return resume(latest);
 }
 
-function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command): Lifetime {
+function applyRunInput(
+  ctx: SettlementContext,
+  row: Lifetime,
+  command: Command,
+): { readonly updated: Lifetime; readonly displacedAttachment?: Request } {
   const { id, action } = command;
   if (action === "awakeable" && command.awakeable !== undefined) {
     const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
@@ -44,7 +65,7 @@ function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command):
       at: Date.now(),
     });
     ctx.host.changed(id);
-    return row;
+    return { updated: row };
   }
   if (action === "keyed" && command.keyed !== undefined) {
     const { scope, key, event, eventId, payload } = command.keyed;
@@ -56,17 +77,27 @@ function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command):
       ...(eventId !== undefined && { eventId }),
       payload,
     };
-    ctx.journal.commit(id, ctx.journal.read(id).revision, { input, at: Date.now() });
-    const fenced = fenceSupersededEpoch(ctx.rows.broker, row, ctx.journal.read(id).cut);
+    const before = ctx.journal.read(id);
+    ctx.journal.commit(id, before.revision, { input, at: Date.now() });
+    const after = ctx.journal.read(id).cut;
+    const fenced = fenceSupersededEpoch(ctx.rows.broker, row, after);
     let updated = row;
     if (fenced.epoch !== (row.activeEpoch ?? 1)) {
       updated = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
       ctx.rows.save(updated);
     }
+    let displacedAttachment: Request | undefined;
+    if (
+      before.cut.phase === "sent" &&
+      before.cut.request?.attachment !== undefined &&
+      (after.phase !== "sent" || after.request?.operation !== before.cut.request.operation)
+    ) {
+      displacedAttachment = before.cut.request;
+    }
     ctx.host.changed(id);
-    return updated;
+    return { updated, ...(displacedAttachment !== undefined && { displacedAttachment }) };
   }
-  return row;
+  return { updated: row };
 }
 
 function resumeInput(
@@ -79,10 +110,16 @@ function resumeInput(
   if (command.observation) {
     captureObservation(ctx, id, command.observation);
   }
-  const updated = applyRunInput(ctx, row, command);
+  const { updated, displacedAttachment } = applyRunInput(ctx, row, command);
   const prior = ctx.active.get(id);
-  if (prior && updated.activeEpoch !== row.activeEpoch) {
-    return replaceActive(ctx, id, resume, prior);
+  if (prior && (updated.activeEpoch !== row.activeEpoch || displacedAttachment !== undefined)) {
+    return replaceActive(ctx, id, resume, {
+      prior,
+      ...(displacedAttachment !== undefined && { displacedAttachment }),
+    });
+  }
+  if (displacedAttachment !== undefined && ctx.cancelDisplacedAttachment !== undefined) {
+    return ctx.cancelDisplacedAttachment(displacedAttachment).then(() => resume(currentRow(ctx, id)));
   }
   return resume(updated);
 }
