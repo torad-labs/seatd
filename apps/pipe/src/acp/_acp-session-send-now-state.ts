@@ -265,7 +265,8 @@ function noteReturned(walk: SendNowWalk, event: Extract<TraceEvent, { readonly k
   if (event.ending === "done" || walk.read.has(event.prompt) || isSettled(walk, message)) {
     return;
   }
-  if (event.ending === "cancelled" && walk.shown.has(message)) {
+  // A previous attempt can have echoed this message even though this prompt never reached the agent.
+  if (event.ending === "cancelled" && event.isUngiven !== true && walk.shown.has(message)) {
     return;
   }
   pressed.returned.add(message);
