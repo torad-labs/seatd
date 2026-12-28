@@ -58,7 +58,10 @@ function admitToQueue(
   queue.splice(place?.at ?? queue.length, 0, action);
 }
 
-/** The translator's own message for `agy`, in no words of the person's: `origin` says what it is of. */
+/**
+ * The translator's own message for `agy`, in no words of the person's: `origin` says what it is of, and `isSynthetic`
+ * keeps Claude Desktop from drawing it as a message the person typed, while the session runs and from the transcript.
+ */
 function admitOwnMessage(state: AcpSessionState, origin: JsonRecord & QueuedOrigin, content: string): void {
   const uuid = state.deps.uuid();
   admitToQueue(state, {
@@ -66,7 +69,7 @@ function admitOwnMessage(state: AcpSessionState, origin: JsonRecord & QueuedOrig
     uuid,
     isQueued: state.isTurnRunning,
     origin,
-    line: { type: "user", uuid, origin, message: { role: "user", content } },
+    line: { type: "user", uuid, isSynthetic: true, origin, message: { role: "user", content } },
   });
   state.kickActions();
 }

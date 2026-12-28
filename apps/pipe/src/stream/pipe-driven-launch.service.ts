@@ -2,7 +2,7 @@ import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { isManagedName } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
-import { bridgedCommand, isBridged } from "../drivers/bridged-program.policy.ts";
+import { bridgedCommand, isBridged, nativeBridgeOf } from "../drivers/bridged-program.policy.ts";
 import type { PipeAdapter } from "../drivers/pipe-adapter.port.ts";
 import { openAdapter } from "../drivers/pipe-profile.adapter.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
@@ -104,9 +104,31 @@ function drivenOptions(
   };
 }
 
+type Profile = ReturnType<typeof launchProfileOf>;
+
+/**
+ * The launch as it is run: as asked, except that Claude Desktop is never spoken for over ACP where the program has a
+ * bridge of its own (`nativeBridgeOf`). That launch goes through the bridge, without the arguments that asked the
+ * program for ACP, and the caller is told.
+ */
+function launchOf(
+  asked: PipeOptions,
+  deps: PipeLaunchDeps,
+): { readonly asked: PipeOptions; readonly profile: Profile } {
+  const profile = launchProfileOf(asked, deps.env);
+  const bridge = nativeBridgeOf({ ...profile, command: asked.command });
+  if (bridge === undefined) {
+    return { asked, profile };
+  }
+  deps.err(
+    `seatd-pipe: Claude Desktop speaks to ${bridge} through seatd's own ${bridge} adapter, never ACP, which reports no subagents. Started that way, without the arguments given for ACP: ${JSON.stringify(asked.args)}. To speak ACP to ${bridge}, use another translator than desktop.`,
+  );
+  return { asked: { ...asked, args: [] }, profile: { ...profile, adapter: bridge } };
+}
+
 /** Establish the adapter/translator contract before any program starts. */
 async function withProfile(
-  asked: PipeOptions,
+  given: PipeOptions,
   deps: PipeLaunchDeps,
   directory: string,
   run: (profile: Unopened) => Promise<number>,
@@ -116,7 +138,7 @@ async function withProfile(
   let adapter: PipeAdapter | undefined;
   let opened: Opened | undefined;
   try {
-    const profile = launchProfileOf(asked, deps.env);
+    const { asked, profile } = launchOf(given, deps);
     const options = drivenOptions(asked, deps, { directory, adapter: profile.adapter });
     adapter = await openAdapter(profile.adapter, { owner: options.owner, signal });
     let spec = profile.translator;

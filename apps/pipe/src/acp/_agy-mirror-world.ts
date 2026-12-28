@@ -1,4 +1,5 @@
 import type { AcpSessionMapping } from "./acp.types.ts";
+import { mappingAfterWrite } from "./acp-pinned-servers.policy.ts";
 import type {
   AgyChunkRead,
   AgyConversationSummary,
@@ -8,7 +9,11 @@ import type {
 
 /*
  * The `--sync-agy` mirror's edges held in memory for its tests: `agy`'s conversations and transcripts as given, and
- * what the mirror writes (cursors, Claude transcripts, session maps) kept in maps a test reads back.
+ * what the mirror writes (cursors, Claude transcripts, session maps) kept in maps a test reads back. The Claude
+ * transcripts are those in the folder of each conversation's workspace, by session id: a Desktop session whose
+ * transcript is in another folder has none here. The session maps hold what a Desktop session's bridge left, when a
+ * test gives it, and what the mirror writes, which keeps what the map knew of a conversation's servers as the real
+ * store does.
  */
 
 const NEWLINE_BYTE = 0x0a;
@@ -64,14 +69,16 @@ type StoreMethods =
   | "writeMirrorCursor"
   | "readClaudeTranscript"
   | "appendClaudeLines"
+  | "readSessionMap"
   | "writeSessionMap";
 
-function mirrorStoresOf(
-  initialClaudeLogs: ReadonlyMap<string, string> | undefined,
-): MirrorStores & Pick<AgyMirrorDeps, StoreMethods> {
-  const claudeLogs = new Map<string, string>(initialClaudeLogs ?? []);
+function mirrorStoresOf(initial: {
+  readonly claudeLogs?: ReadonlyMap<string, string>;
+  readonly sessionMaps?: ReadonlyMap<string, AcpSessionMapping>;
+}): MirrorStores & Pick<AgyMirrorDeps, StoreMethods> {
+  const claudeLogs = new Map<string, string>(initial.claudeLogs ?? []);
   const cursors = new Map<string, AgyMirrorCursor>();
-  const sessionMaps = new Map<string, AcpSessionMapping>();
+  const sessionMaps = new Map<string, AcpSessionMapping>(initial.sessionMaps ?? []);
   let writes = 0;
   return {
     claudeLogs,
@@ -93,8 +100,9 @@ function mirrorStoresOf(
       claudeLogs.set(target.sessionId, `${claudeLogs.get(target.sessionId) ?? ""}${lines.join("\n")}\n`);
       return Promise.resolve();
     },
+    readSessionMap: (id: string) => Promise.resolve(sessionMaps.get(id)),
     writeSessionMap: (id: string, mapping: AcpSessionMapping): Promise<void> => {
-      sessionMaps.set(id, mapping);
+      sessionMaps.set(id, mappingAfterWrite(sessionMaps.get(id), mapping));
       return Promise.resolve();
     },
   };
@@ -104,12 +112,12 @@ function createMirrorWorld(initial: {
   readonly conversations: AgyConversationSummary[];
   readonly agyLogs: Map<string, string>;
   readonly claudeLogs?: ReadonlyMap<string, string>;
+  /** Each Desktop session's map as its bridge left it. */
+  readonly sessionMaps?: ReadonlyMap<string, AcpSessionMapping>;
   readonly activeIds?: ReadonlySet<string>;
   readonly targetIds?: ReadonlyMap<string, string>;
 }): MirrorStores & { readonly deps: AgyMirrorDeps; readonly warnings: string[] } {
-  const { claudeLogs, cursors, sessionMaps, cursorWrites, ...storeMethods } = mirrorStoresOf(
-    initial.claudeLogs,
-  );
+  const { claudeLogs, cursors, sessionMaps, cursorWrites, ...storeMethods } = mirrorStoresOf(initial);
   const warnings: string[] = [];
   let seq = 0;
   const deps: AgyMirrorDeps = {

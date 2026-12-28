@@ -9,7 +9,13 @@ import {
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
-import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import {
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { isScheduleDescription } from "./acp-open-tools.policy.ts";
 import { OWNED_SCHEDULE_SERVER } from "./acp-owned-schedule-mcp.service.ts";
@@ -47,6 +53,7 @@ async function armSchedule(bridge: SdkBridgeHandle, prompt: string): Promise<voi
 interface ScheduleWorld {
   readonly agy: FakeAgy;
   readonly emitted: readonly JsonRecord[];
+  readonly transcriptLines: readonly string[];
   readonly stdin: LineStream;
   readonly running: Promise<void>;
   readonly wakeups: ReadonlySet<() => void>;
@@ -83,7 +90,15 @@ async function openWorld(): Promise<ScheduleWorld> {
   if (bridge === undefined) {
     throw new Error("the test session did not open the owned schedule connector");
   }
-  return { agy, emitted: harness.emitted, stdin, running, wakeups, bridge };
+  return {
+    agy,
+    emitted: harness.emitted,
+    transcriptLines: harness.transcriptLines,
+    stdin,
+    running,
+    wakeups,
+    bridge,
+  };
 }
 
 function ownedTaskIds(lines: readonly JsonRecord[]): readonly string[] {
@@ -95,6 +110,35 @@ function ownedTaskIds(lines: readonly JsonRecord[]): readonly string[] {
     return [];
   });
 }
+
+/**
+ * How the wake-up of the schedule whose prompt is `prompt` reached Claude Desktop and the transcript, and whether the
+ * message the person did type is recorded as one nobody typed.
+ */
+function wakeOf(world: ScheduleWorld, prompt: string): JsonRecord {
+  const isWake = (line: JsonRecord): boolean =>
+    line.type === "user" && JSON.stringify(line.message).includes(prompt);
+  const recorded: JsonRecord[] = [];
+  for (const raw of world.transcriptLines) {
+    const line = parseJsonRecordLine(raw);
+    if (line !== undefined) {
+      recorded.push(line);
+    }
+  }
+  const typed = recorded.find((line) => JSON.stringify(line.message).includes(FOLLOW_UP));
+  return {
+    shown: world.emitted.find(isWake) ?? null,
+    recorded: recorded.find(isWake) ?? null,
+    isTypedMarkedMeta: typed?.isMeta === true,
+  };
+}
+
+/** A wake-up shown and recorded as nobody's typing, beside a typed message that stays the person's. */
+const WAKE_NOT_TYPED: JsonRecord = {
+  shown: { isSynthetic: true },
+  recorded: { isMeta: true, origin: { kind: "seatd_schedule" } },
+  isTypedMarkedMeta: false,
+};
 
 test("Desktop can send a message and stop one of two Seatd-owned schedules", async () => {
   const world = await openWorld();
@@ -148,6 +192,8 @@ test("Desktop can send a message and stop one of two Seatd-owned schedules", asy
     stdin.end();
     await world.running;
   }
+  // The wake-up is the schedule's, not the person's: neither its frame nor its transcript row is drawn as typed.
+  expect(wakeOf(world, "Beta wakeup")).toMatchObject(WAKE_NOT_TYPED);
 });
 
 test("a Seatd-owned schedule is shown as a wakeup, never as one of agy's own schedule steps", async () => {

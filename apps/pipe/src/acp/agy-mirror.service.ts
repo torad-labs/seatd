@@ -8,12 +8,20 @@ import type {
 } from "./agy-mirror.types.ts";
 import { resolveBaseline, type SyncBaseline } from "./agy-mirror-baseline.service.ts";
 import { cwdFromWorkspaceUris } from "./agy-mirror-metadata.policy.ts";
+import { holdsOwnTranscript } from "./agy-mirror-own-transcript.service.ts";
 
 /*
  * Coordinates incremental, idempotent mirroring of `agy` CLI conversations into the shared Claude Code /
  * Claude Desktop / Splice transcript tree (`~/.claude/projects/<slug>/<id>.jsonl` and `acp-map-<id>.json`).
  * Treats the Claude transcript tail as the source of truth so turns written later by Desktop or Claude Code
  * (or after a mid-sync crash) are re-baselined rather than duplicated or forked.
+ *
+ * A conversation a Desktop session holds is mirrored under that session's id, and only into the transcript that
+ * holds the row the session's hand-over cursor names, which is the session's own wherever its bridge wrote the cursor
+ * last (`holdsOwnTranscript` says when it is not). `agy`'s workspace is not always the folder that transcript is in.
+ * Rows written under the session's id in another folder are a second copy the session never reads, and a cursor
+ * moved to one of them names a row the session's transcript does not hold, which hands `agy` the whole history
+ * again at the next open. Such a conversation is left as it is and counted (`skippedElsewhere`).
  */
 
 const MAX_CONCURRENT_SYNCS = 4;
@@ -98,6 +106,9 @@ async function commitSyncedConversation(
   }
   if (outLines.length > 0) {
     await deps.appendClaudeLines({ cwd: options.cwd, sessionId: options.targetSessionId }, outLines);
+  }
+  // A pass that only renamed the conversation moved no cursor, so it leaves the session's map as its bridge wrote it.
+  if (options.converted.lines.length > 0) {
     await deps.writeSessionMap(options.targetSessionId, {
       agySessionId: options.conversationId,
       lastSyncedUuid: options.converted.lastUuid,
@@ -120,28 +131,42 @@ async function commitSyncedConversation(
   return { hasMirrored: outLines.length > 0, appendedLines: outLines.length };
 }
 
+/** How one conversation's sync went, when it did not fail. */
+interface SyncedConversation {
+  readonly hasMirrored: boolean;
+  readonly appendedLines: number;
+  /** A Desktop session's, whose own transcript is not in `agy`'s workspace folder: nothing was written. */
+  readonly isElsewhere: boolean;
+}
+
+const UNTOUCHED: SyncedConversation = { hasMirrored: false, appendedLines: 0, isElsewhere: false };
+
 async function syncOneConversation(
   deps: AgyMirrorDeps,
   summary: AgyConversationSummary,
   target: { readonly sessionId: string; readonly mcpServerNames: readonly string[] },
-): Promise<{ readonly hasMirrored: boolean; readonly appendedLines: number }> {
+): Promise<SyncedConversation> {
   const targetSessionId = target.sessionId;
   const cwd = cwdFromWorkspaceUris(summary.workspaceUris);
   if (cwd === undefined) {
-    return { hasMirrored: false, appendedLines: 0 };
+    return UNTOUCHED;
   }
   const [agySize, cursor] = await Promise.all([
     deps.readAgyTranscriptSize(summary.conversationId),
     deps.readMirrorCursor(summary.conversationId),
   ]);
   if (agySize <= 0) {
-    return { hasMirrored: false, appendedLines: 0 };
+    return UNTOUCHED;
   }
   const title = summary.title.trim();
   const hasByteWork = cursor === undefined || agySize !== cursor.byteOffset;
   const hasNewTitle = title.length > 0 && cursor !== undefined && title !== cursor.lastTitle;
   if (!((hasByteWork || hasNewTitle) && (await deps.isWorkspaceDir(cwd)))) {
-    return { hasMirrored: false, appendedLines: 0 };
+    return UNTOUCHED;
+  }
+  const isDesktopSession = targetSessionId !== summary.conversationId;
+  if (isDesktopSession && !(await holdsOwnTranscript(deps, cwd, targetSessionId))) {
+    return { ...UNTOUCHED, isElsewhere: true };
   }
   const baseline = await resolveBaseline(deps, {
     cwd,
@@ -158,7 +183,7 @@ async function syncOneConversation(
     hasByteWork,
     mcpServerNames: target.mcpServerNames,
   });
-  return await commitSyncedConversation(deps, {
+  const committed = await commitSyncedConversation(deps, {
     cwd,
     conversationId: summary.conversationId,
     targetSessionId,
@@ -167,12 +192,11 @@ async function syncOneConversation(
     cursor,
     converted,
   });
+  return { ...committed, isElsewhere: false };
 }
 
 /** How one conversation's sync went: what it appended, or that it failed and was left as it was. */
-interface ConversationOutcome {
-  readonly hasMirrored: boolean;
-  readonly appendedLines: number;
+interface ConversationOutcome extends SyncedConversation {
   readonly hasFailed: boolean;
 }
 
@@ -185,7 +209,7 @@ async function syncConversationSafely(
     return { ...(await syncOneConversation(deps, summary, target)), hasFailed: false };
   } catch (error: unknown) {
     deps.warn?.(`failed to mirror conversation ${summary.conversationId}: ${describeError(error)}`);
-    return { hasMirrored: false, appendedLines: 0, hasFailed: true };
+    return { ...UNTOUCHED, hasFailed: true };
   }
 }
 
@@ -235,6 +259,7 @@ async function syncAgySessionsOnce(
   );
   let mirrored = 0;
   let appendedLines = 0;
+  let skippedElsewhere = 0;
   for (let start = 0; start < eligible.length; start += MAX_CONCURRENT_SYNCS) {
     const batch = eligible.slice(start, start + MAX_CONCURRENT_SYNCS);
     const outcomes = await Promise.all(
@@ -252,6 +277,9 @@ async function syncAgySessionsOnce(
         mirrored += 1;
         appendedLines += outcome.appendedLines;
       }
+      if (outcome.isElsewhere) {
+        skippedElsewhere += 1;
+      }
     }
   }
   return {
@@ -259,6 +287,7 @@ async function syncAgySessionsOnce(
     mirrored,
     appendedLines,
     skippedActive: conversations.length - eligible.length,
+    skippedElsewhere,
   };
 }
 

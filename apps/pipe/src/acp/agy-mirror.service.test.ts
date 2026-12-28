@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createMirrorWorld } from "./_agy-mirror-world.ts";
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { AcpSessionMapping, JsonRecord, JsonValue } from "./acp.types.ts";
 import { isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 import { syncAgySessionsOnce } from "./agy-mirror.service.ts";
-import type { AgyConversationSummary } from "./agy-mirror.types.ts";
+import type { AgyConversationSummary, AgyMirrorStats } from "./agy-mirror.types.ts";
 
 const EXPECTED_COMBINED_LINES = 3;
 const EXPECTED_AFTER_DESKTOP_AND_CLI = 5;
@@ -62,26 +62,32 @@ test("mirrors brand-new agy sessions with title and acp-map, and propagates titl
     summaryOf("agy-new-1", "Fresh CLI Chat", "/workspace/app", 2),
   ];
   const world = createMirrorWorld({ conversations, agyLogs: new Map([["agy-new-1", agyLog]]) });
-  const idleStats = { scanned: 1, mirrored: 0, appendedLines: 0, skippedActive: 0 };
+  const idleStats = { scanned: 1, mirrored: 0, appendedLines: 0, skippedActive: 0, skippedElsewhere: 0 };
 
   expect(await syncAgySessionsOnce(world.deps)).toEqual({
     scanned: 1,
     mirrored: 1,
     appendedLines: EXPECTED_COMBINED_LINES,
     skippedActive: 0,
+    skippedElsewhere: 0,
   });
   expect(world.sessionMaps.get("agy-new-1")?.agySessionId).toBe("agy-new-1");
   expect(await syncAgySessionsOnce(world.deps)).toEqual(idleStats);
 
+  // Desktop opened the session since and its bridge moved the cursor: a pass that only renames leaves that map alone.
+  const bridgeMap: AcpSessionMapping = { agySessionId: "agy-new-1", lastSyncedUuid: "desktop-row-9" };
+  world.sessionMaps.set("agy-new-1", bridgeMap);
   conversations[0] = summaryOf("agy-new-1", "Renamed Chat", "/workspace/app", 2);
   expect(await syncAgySessionsOnce(world.deps)).toEqual({
     scanned: 1,
     mirrored: 1,
     appendedLines: 1,
     skippedActive: 0,
+    skippedElsewhere: 0,
   });
   const writesAfterRename = world.cursorWrites();
   expect(world.claudeLogs.get("agy-new-1")).toContain('"customTitle":"Renamed Chat"');
+  expect(world.sessionMaps.get("agy-new-1")).toEqual(bridgeMap);
   expect(await syncAgySessionsOnce(world.deps)).toEqual(idleStats);
   expect(world.cursorWrites()).toBe(writesAfterRename);
 });
@@ -106,7 +112,13 @@ test("a large Desktop turn advances the mirror cursor without duplicating or for
   agyLogs.set("shared-h1", `${initialAgy}${userStepLine("2026-11-22T19:05:00Z", "Desktop turn 2")}`);
 
   const afterDesktop = await syncAgySessionsOnce(world.deps);
-  expect(afterDesktop).toEqual({ scanned: 1, mirrored: 0, appendedLines: 0, skippedActive: 0 });
+  expect(afterDesktop).toEqual({
+    scanned: 1,
+    mirrored: 0,
+    appendedLines: 0,
+    skippedActive: 0,
+    skippedElsewhere: 0,
+  });
   expect(world.cursors.get("shared-h1")?.lastSyncedUuid).toBe("desk-turn-2");
 
   agyLogs.set(
@@ -114,7 +126,13 @@ test("a large Desktop turn advances the mirror cursor without duplicating or for
     `${agyLogs.get("shared-h1") ?? ""}${userStepLine("2026-11-22T19:10:00Z", "CLI turn 3")}`,
   );
   const afterCli = await syncAgySessionsOnce(world.deps);
-  expect(afterCli).toEqual({ scanned: 1, mirrored: 1, appendedLines: 1, skippedActive: 0 });
+  expect(afterCli).toEqual({
+    scanned: 1,
+    mirrored: 1,
+    appendedLines: 1,
+    skippedActive: 0,
+    skippedElsewhere: 0,
+  });
   const records = parsedLinesOf(world.claudeLogs.get("shared-h1"));
   const userMessages = records.filter((entry) => stringField(entry, "type") === "user");
   expect(userMessages).toHaveLength(EXPECTED_COMBINED_LINES);
@@ -144,31 +162,101 @@ test("re-baselines cleanly with a warning when an agy transcript shrinks below t
   expect(world.warnings.some((entry) => entry.includes("shrank"))).toBe(true);
 });
 
-test("routes closed or swapped Desktop sessions via persistent reverse acp-map instead of creating duplicate transcripts", async () => {
-  const existingClaudeLine = JSON.stringify({
+const DESKTOP_SESSION = "desktop-claude-id";
+const HELD_CONVERSATION = "agy-mapped-id";
+/** The session's map as its bridge left it: the hand-over cursor names a row of the session's own transcript. */
+const BRIDGE_MAP: AcpSessionMapping = {
+  agySessionId: HELD_CONVERSATION,
+  lastSyncedUuid: "desktop-uuid-1",
+  hasPinnedServers: false,
+};
+const NOTHING_NEW: AgyMirrorStats = {
+  scanned: 1,
+  mirrored: 0,
+  appendedLines: 0,
+  skippedActive: 0,
+  skippedElsewhere: 0,
+};
+const LEFT_ALONE: AgyMirrorStats = { ...NOTHING_NEW, skippedElsewhere: 1 };
+
+/** A transcript holding one row, `uuid`, of a turn the Desktop session took, saying `content`. */
+function desktopTranscript(uuid: string, content = "Desktop turn"): string {
+  const row = {
     parentUuid: null,
     type: "user",
-    uuid: "desktop-uuid-1",
-    sessionId: "desktop-claude-id",
+    uuid,
+    sessionId: DESKTOP_SESSION,
     timestamp: "2026-11-22T20:00:00Z",
-    message: { role: "user", content: "Desktop turn" },
+    message: { role: "user", content },
+  };
+  return `${JSON.stringify(row)}\n`;
+}
+
+/**
+ * A closed Desktop session holding a conversation in which `agy` then took a turn of its own from the CLI.
+ * `inAgyFolder` is what the folder of `agy`'s workspace holds under the session's id.
+ */
+function closedDesktopSession(inAgyFolder: string | undefined): ReturnType<typeof createMirrorWorld> {
+  const claudeLogs = new Map<string, string>();
+  if (inAgyFolder !== undefined) {
+    claudeLogs.set(DESKTOP_SESSION, inAgyFolder);
+  }
+  const desktopTurn = userStepLine("2026-11-22T20:00:00Z", "Desktop turn");
+  const cliTurn = userStepLine("2026-11-22T20:05:00Z", "Later CLI turn");
+  return createMirrorWorld({
+    conversations: [summaryOf(HELD_CONVERSATION, "Mapped Session")],
+    agyLogs: new Map([[HELD_CONVERSATION, `${desktopTurn}${cliTurn}`]]),
+    claudeLogs,
+    sessionMaps: new Map([[DESKTOP_SESSION, BRIDGE_MAP]]),
+    targetIds: new Map([[HELD_CONVERSATION, DESKTOP_SESSION]]),
   });
-  const agyLog = `${userStepLine("2026-11-22T20:00:00Z", "Desktop turn")}${userStepLine("2026-11-22T20:05:00Z", "Later CLI turn")}`;
-  const world = createMirrorWorld({
-    conversations: [summaryOf("agy-mapped-id", "Mapped Session")],
-    agyLogs: new Map([["agy-mapped-id", agyLog]]),
-    claudeLogs: new Map([["desktop-claude-id", `${existingClaudeLine}\n`]]),
-    targetIds: new Map([["agy-mapped-id", "desktop-claude-id"]]),
-  });
-  const synced = await syncAgySessionsOnce(world.deps);
-  expect(synced).toEqual({ scanned: 1, mirrored: 1, appendedLines: 2, skippedActive: 0 });
-  expect(world.claudeLogs.has("agy-mapped-id")).toBe(false);
-  const users = parsedLinesOf(world.claudeLogs.get("desktop-claude-id")).filter(
+}
+
+function userRowsOf(world: ReturnType<typeof createMirrorWorld>): readonly JsonRecord[] {
+  return parsedLinesOf(world.claudeLogs.get(DESKTOP_SESSION)).filter(
     (entry) => stringField(entry, "type") === "user",
   );
-  expect(users).toHaveLength(2);
-  expect(users.at(-1)?.parentUuid).toBe("desktop-uuid-1");
-  expect(world.sessionMaps.get("desktop-claude-id")?.agySessionId).toBe("agy-mapped-id");
+}
+
+test("a closed Desktop session's conversation is mirrored only into the session's own transcript, and moves its cursor only there", async () => {
+  // The folder of agy's workspace holds the session's own transcript: the CLI turn joins it, under the session's id.
+  const own = closedDesktopSession(desktopTranscript("desktop-uuid-1"));
+  expect(await syncAgySessionsOnce(own.deps)).toEqual({ ...NOTHING_NEW, mirrored: 1, appendedLines: 2 });
+  expect(own.claudeLogs.has(HELD_CONVERSATION)).toBe(false);
+  expect(userRowsOf(own)).toHaveLength(2);
+  expect(userRowsOf(own).at(-1)?.parentUuid).toBe("desktop-uuid-1");
+  // The cursor names the row the mirror appended, which that transcript holds: agy is not handed its own turn back.
+  // What the map knew of the conversation's servers is kept.
+  expect(own.sessionMaps.get(DESKTOP_SESSION)).toEqual({
+    agySessionId: HELD_CONVERSATION,
+    lastSyncedUuid: stringField(userRowsOf(own).at(-1), "uuid") ?? null,
+    hasPinnedServers: false,
+  });
+  expect(await syncAgySessionsOnce(own.deps)).toEqual(NOTHING_NEW);
+  expect(userRowsOf(own)).toHaveLength(2);
+
+  // The session's own transcript is in another folder: agy's holds none under its id, or a copy an earlier mirror
+  // began, which lacks the row the cursor names. Nothing is written, however often the mirror passes.
+  const absent = closedDesktopSession(undefined);
+  const copied = closedDesktopSession(desktopTranscript("copy-uuid-1"));
+  for (const [label, world, inAgyFolder] of [
+    ["no transcript in agy's folder", absent, undefined],
+    ["an earlier mirror's copy in agy's folder", copied, desktopTranscript("copy-uuid-1")],
+  ] as const) {
+    expect(await syncAgySessionsOnce(world.deps), label).toEqual(LEFT_ALONE);
+    expect(await syncAgySessionsOnce(world.deps), `${label}, again`).toEqual(LEFT_ALONE);
+    expect(world.claudeLogs.get(DESKTOP_SESSION), label).toBe(inAgyFolder);
+    expect(world.claudeLogs.has(HELD_CONVERSATION), label).toBe(false);
+    expect(world.sessionMaps.get(DESKTOP_SESSION), label).toEqual(BRIDGE_MAP);
+    expect(world.cursors.has(HELD_CONVERSATION), label).toBe(false);
+  }
+
+  // Late: the session's own transcript comes to agy's folder, and the turn left alone until then is mirrored into it.
+  // Another model wrote much after the row the cursor names, which the transcript's tail no longer holds.
+  const muchSince = desktopTranscript("desktop-uuid-2", "x".repeat(LARGE_LINE_BYTES));
+  absent.claudeLogs.set(DESKTOP_SESSION, `${desktopTranscript("desktop-uuid-1")}${muchSince}`);
+  expect(await syncAgySessionsOnce(absent.deps)).toMatchObject({ mirrored: 1, skippedElsewhere: 0 });
+  expect(userRowsOf(absent).at(-1)?.message).toMatchObject({ content: "Later CLI turn" });
 });
 
 test("isolates per-conversation mirror errors so healthy siblings still sync in the same pass", async () => {
@@ -191,7 +279,7 @@ test("isolates per-conversation mirror errors so healthy siblings still sync in 
     },
   });
 
-  expect(stats).toEqual({ scanned: 2, mirrored: 1, appendedLines: 2, skippedActive: 0 });
+  expect(stats).toEqual({ scanned: 2, mirrored: 1, appendedLines: 2, skippedActive: 0, skippedElsewhere: 0 });
   expect(world.claudeLogs.get("agy-healthy")).toContain("Healthy turn");
   expect(world.warnings.some((line) => line.includes("agy-broken") && line.includes("corrupt"))).toBe(true);
 });

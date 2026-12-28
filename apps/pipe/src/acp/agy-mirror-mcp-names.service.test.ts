@@ -102,6 +102,7 @@ function mirrorWorld(log: string): { readonly deps: AgyMirrorDeps; readonly appe
       appended.push(...lines);
       return Promise.resolve();
     },
+    readSessionMap: () => Promise.resolve(undefined),
     writeSessionMap: () => Promise.resolve(),
   };
   return { deps, appended };
