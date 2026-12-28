@@ -88,7 +88,6 @@ async function finishPromptTurn(
       state.wakeup?.onUserTurnEnded({ isAnswered });
       flushPendingDeadAcpSession(state);
     }
-    await live.drawer.flushTranscript();
     await advanceSessionCursor(state, live);
     await state.sessionRecord.setWorking("prompt", false);
     hasClearedBusy = true;

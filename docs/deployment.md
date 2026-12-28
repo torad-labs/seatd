@@ -110,7 +110,7 @@ expects the programs in `~/.local/lib/seatd` (see
 | [`seatd-holder.service`](../packaging/systemd/seatd-holder.service) | yes | `%h/.local/lib/seatd/seatd-holder`. `Type=notify`, `Restart=on-failure` after 2 s, `KillMode=mixed`, `OOMScoreAdjust=-500`, `CPUWeight=1000`. |
 | [`seatd.service`](../packaging/systemd/seatd.service) | yes | `%h/.local/lib/seatd/seatd-daemon` in `WorkingDirectory=%h`. `Type=notify` with `WatchdogSec=60s`, `Restart=on-failure` after 2 s except after exit 73 (`RestartPreventExitStatus=73`, a root another program holds), `OOMScoreAdjust=-400`, `CPUWeight=1000`. `Wants=` and `After=seatd-holder.service`. `ExecReload` sends SIGHUP. |
 | [`seatd-web.service`](../packaging/systemd/seatd-web.service) | optional | The browser gateway, `seatd-web serve` on `127.0.0.1:8789`. See [Remote access](#remote-access). |
-| [`seatd-agy-mirror.service`](../packaging/systemd/seatd-agy-mirror.service) | optional | `seatd-pipe --sync-agy --watch`, which copies standalone `agy` CLI transcripts into `~/.claude/projects/` so tools that read Claude Code transcripts see them. |
+| [`seatd-agy-mirror.service`](../packaging/systemd/seatd-agy-mirror.service) | optional | `seatd-pipe --sync-agy --watch`, which copies standalone `agy` CLI transcripts into `~/.claude/projects/` so tools that read Claude Code transcripts see them. It copies nothing from a folder that holds a `.seatd-no-mirror` file: a program that runs `agy` for itself writes one in the folder it runs it in. |
 
 All are `WantedBy=default.target`, so an enabled unit starts with your user manager.
 

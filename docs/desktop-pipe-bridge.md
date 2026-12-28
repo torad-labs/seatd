@@ -2,6 +2,17 @@
 
 `seatd-pipe` translates between Claude Desktop's session protocol and managed agent drivers (`agy`, `claude-stream`, `codex` and `acp`) across model switches, conversation clears, background subagent tasks and permission hooks. For the process boundary and supervision overview, see [Architecture](architecture.md#what-runs-where) and [Pipe drivers](pipe-drivers.md).
 
+A Gemini session in Desktop never speaks ACP to `agy`. It runs `agy` itself and drives it over `agy`'s own pipe and
+the hooks it runs (`apps/pipe/src/drivers/agy`), with the translator under `apps/pipe/src/acp` (a folder name, not the
+protocol). ACP reports no subprocesses, so over it a subagent could not be stopped, watched, read or announced as
+ended, and the session would not behave as Claude Code does. The `acp` driver is for other programs. Three things
+hold this in the code: the dependency-cruiser rule `desktop-agy-never-speaks-acp` (no import of the ACP adapter),
+the ast-grep rule `agy-bridge-speaks-no-acp` (no ACP session method by name), and the launcher itself, which runs
+`agy` through its own adapter when the `desktop` translator is asked to speak ACP to it, and says so on standard error.
+Two more import rules keep the path single: `agy-bridge-has-two-doors` (the bridge session is started only by the
+Desktop launch and by the bridge process, both behind the record the `agy` adapter reads) and
+`agy-starts-in-one-place` (only the `agy` connection starts `agy`).
+
 ## The Desktop return stream
 
 The launcher writes one stream to Desktop. A child seat and the program each know only their own tasks;

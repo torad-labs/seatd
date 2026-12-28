@@ -24,6 +24,55 @@ function isBridged(adapter: unknown): adapter is Bridged {
   return typeof adapter === "string" && Object.hasOwn(BRIDGES, adapter);
 }
 
+function kindOf(spec: unknown): unknown {
+  if (typeof spec === "object" && spec !== null && "kind" in spec) {
+    return spec.kind;
+  }
+  return spec;
+}
+
+/** Whether an adapter, in any way a launch may name it, reads the program over ACP: alone, or inside an agent turn. */
+function readsAcp(adapter: unknown): boolean {
+  if (adapter === "acp" || adapter === "pipe-agent:acp") {
+    return true;
+  }
+  return (
+    typeof adapter === "object" &&
+    adapter !== null &&
+    "kind" in adapter &&
+    adapter.kind === "agent-turn" &&
+    "inner" in adapter &&
+    readsAcp(adapter.inner)
+  );
+}
+
+/** Whether a translator, in any way a launch may name it, speaks for Claude Desktop: by name, as an object, or in a stack. */
+function speaksForDesktop(translator: unknown): boolean {
+  if (Array.isArray(translator)) {
+    return translator.some(speaksForDesktop);
+  }
+  return kindOf(translator) === "desktop";
+}
+
+/**
+ * The bridge a launch uses in place of the ACP adapter: the Desktop translator was asked to speak for a program that
+ * has a bridge of its own here, read over ACP. ACP reports no subprocesses, so over it Claude Desktop could not stop
+ * a subagent, see its state or its transcript, or be told that it ended; the bridge reports all of them. Any other
+ * launch keeps the adapter it asked for: another program read over ACP for Claude Desktop, and an ACP launch of the
+ * same program under another translator.
+ */
+function nativeBridgeOf(launch: {
+  readonly adapter: unknown;
+  readonly translator: unknown;
+  readonly command: string;
+}): Bridged | undefined {
+  const program = launch.command.split("/").at(-1);
+  if (readsAcp(launch.adapter) && speaksForDesktop(launch.translator) && isBridged(program)) {
+    return program;
+  }
+  return undefined;
+}
+
 /** Whether what an adapter reads is Claude Code's stream, which is also what Claude Desktop speaks. */
 function readsClaudeStream(adapter: unknown): boolean {
   return adapter === "claude-stream" || adapter === "codex";
@@ -55,4 +104,4 @@ function bridgedCommand(
   ];
 }
 
-export { bridgedCommand, isBridged, readsClaudeStream };
+export { bridgedCommand, isBridged, nativeBridgeOf, readsClaudeStream };

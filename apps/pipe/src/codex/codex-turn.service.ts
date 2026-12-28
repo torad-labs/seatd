@@ -185,6 +185,9 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       window: state.contextWindow,
     });
     endTurnSteps(state, live, { agent: undefined, isStopped: end.stopReason === "cancelled" });
+    // The reply's row becomes the drawer's place only when its append lands: a map written before that stops one
+    // row short, and the next open hands Codex its own reply as another model's turn.
+    await live.drawer.flushTranscript();
     if (state.pendingHandoff !== undefined || state.stoppedAhead.length > 0) {
       return;
     }

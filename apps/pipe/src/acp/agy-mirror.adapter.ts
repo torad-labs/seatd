@@ -192,6 +192,7 @@ async function createBunMirrorDeps(env: Record<string, string | undefined>): Pro
       target: { readonly cwd: string; readonly sessionId: string },
       lines: readonly string[],
     ) => appendTranscriptLines({ configDir, cwd: target.cwd, sessionId: target.sessionId }, lines),
+    readSessionMap: sessionMap.read,
     writeSessionMap: (sessionId: string, mapping: AcpSessionMapping) => sessionMap.write(sessionId, mapping),
   };
 }

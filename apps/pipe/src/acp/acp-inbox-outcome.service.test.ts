@@ -65,24 +65,33 @@ test("an inbox message sent for later starts its own turn after the running one 
   expect(promptCalls(agy)).toHaveLength(SECOND);
 });
 
-test("an inbox message its line says no person wrote is recorded as Claude Code records one", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const secondPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, replySettleMs: REPLY_SETTLE_MS });
-  submit(world, A, { isSynthetic: true, priority: "later" });
-  await emitReply(world, "Finishing first turn.");
-  firstPrompt.resolve(END);
-  await waitUntil(() => promptCalls(agy).length === SECOND, "the program's message started its own turn");
-  agyReads(world, SECOND);
-  await waitUntil(() => removal(world, A) !== undefined);
-  secondPrompt.resolve(END);
-  await close(world);
+/** What a line says of a message no person wrote, and the origin kind its transcript row is recorded under. */
+const NOT_TYPED: readonly { readonly marks: JsonRecord; readonly kind: string }[] = [
+  { marks: { isSynthetic: true }, kind: "unclassified" },
+  // Another session's message as Desktop and the daemon hand it over: an origin and no mark beside it.
+  { marks: { origin: { kind: "peer", from: "local_sender" } }, kind: "peer" },
+];
 
-  const [typed, sent] = transcriptRecords(world).filter((line) => line.type === "user");
-  expect(sent).toMatchObject({ uuid: A, isMeta: true, origin: { kind: "unclassified", seatdInbox: true } });
-  expect(typed).not.toHaveProperty("origin");
-  expect(typed).not.toHaveProperty("isMeta");
+test("an inbox message its line says no person wrote is recorded as Claude Code records one", async () => {
+  for (const { marks, kind } of NOT_TYPED) {
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
+    const secondPrompt = Promise.withResolvers<AgentAnswer>();
+    const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
+    const world = await startTurn(agy, { firstPrompt, replySettleMs: REPLY_SETTLE_MS });
+    submit(world, A, { ...marks, priority: "later" });
+    await emitReply(world, "Finishing first turn.");
+    firstPrompt.resolve(END);
+    await waitUntil(() => promptCalls(agy).length === SECOND, "the message started its own turn");
+    agyReads(world, SECOND);
+    await waitUntil(() => removal(world, A) !== undefined);
+    secondPrompt.resolve(END);
+    await close(world);
+
+    const [typed, sent] = transcriptRecords(world).filter((line) => line.type === "user");
+    expect(sent).toMatchObject({ uuid: A, isMeta: true, origin: { kind, seatdInbox: true } });
+    expect(typed).not.toHaveProperty("origin");
+    expect(typed).not.toHaveProperty("isMeta");
+  }
 });
 
 test("a native open failure publishes a rejection in the bridge transcript before it has a drawer", async () => {

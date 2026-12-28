@@ -51,6 +51,8 @@ interface AgyMirrorDeps {
     target: { readonly cwd: string; readonly sessionId: string },
     lines: readonly string[],
   ): Promise<void>;
+  /** A Desktop session's map as its bridge left it: the conversation it holds and its hand-over cursor. */
+  readSessionMap(sessionId: string): Promise<AcpSessionMapping | undefined>;
   writeSessionMap(sessionId: string, mapping: AcpSessionMapping): Promise<void>;
 }
 
@@ -78,6 +80,11 @@ interface AgyMirrorStats {
   readonly mirrored: number;
   readonly appendedLines: number;
   readonly skippedActive: number;
+  /**
+   * Conversations of a Desktop session whose own transcript is not in the folder of `agy`'s workspace: left as they
+   * are, to that session.
+   */
+  readonly skippedElsewhere: number;
 }
 
 export type {

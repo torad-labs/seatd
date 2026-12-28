@@ -124,7 +124,9 @@ interface RecordedAuthor {
 /**
  * Who a message's transcript line says wrote it: the line's own `origin` and `isMeta`, and for one its line says no
  * person wrote (`isSynthetic`) what Claude Code records such a message under, `isMeta` and the origin kind
- * `unclassified`. `isSynthetic` itself is never written down, and Claude Desktop draws a transcript's user line as
+ * `unclassified`. Another session's message (the origin kind `peer`) is recorded under `isMeta` too, as Claude Code
+ * records one, whether its line came with the mark (a peer's over the socket) or without (Desktop's own line and
+ * the daemon's). `isSynthetic` itself is never written down, and Claude Desktop draws a transcript's user line as
  * words the person typed unless `isMeta` or an origin kind it knows says otherwise. So without `isMeta` a program's
  * notice, which Desktop does not draw while the session runs, comes back as a typed message wherever the transcript
  * is read again: the session reopened, or a fork of it.
@@ -134,7 +136,7 @@ function recordedAuthorOf(line: JsonRecord): RecordedAuthor {
   if (line.isSynthetic === true) {
     return { origin: { kind: "unclassified", ...origin }, isMeta: true };
   }
-  if (line.isMeta === true) {
+  if (line.isMeta === true || origin?.kind === "peer") {
     return { origin, isMeta: true };
   }
   return { origin, isMeta: undefined };
