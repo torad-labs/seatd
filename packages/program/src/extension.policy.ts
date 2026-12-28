@@ -186,8 +186,11 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
 }
 
 function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPort {
-  fields(port, ["id", "child", "actions", "reserveMs", "successor", "realmPolicy"]);
-  const { id, successor, actions, reserveMs } = port;
+  fields(port, ["id", "child", "actions", "reserveMs", "successor", "realmPolicy", "isOpenTopology"]);
+  const { id, successor, actions, reserveMs, isOpenTopology } = port;
+  if (isOpenTopology !== undefined && isOpenTopology !== true) {
+    throw new Error(`${id}: expected isOpenTopology to be true when set`);
+  }
   if (!(named(id) && positive(reserveMs))) {
     throw new Error("Expected a named attachment port and positive reserve");
   }
@@ -211,6 +214,7 @@ function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPor
   return {
     id,
     child: port.child,
+    ...(isOpenTopology === true && { isOpenTopology: true }),
     ...(port.realmPolicy && { realmPolicy: port.realmPolicy }),
     actions: actions.toSorted(),
     reserveMs,

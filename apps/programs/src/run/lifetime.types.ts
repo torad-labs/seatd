@@ -43,12 +43,19 @@ interface IsolateLive {
   readonly binding: Binding;
 }
 
+interface SubprogramLive {
+  readonly kind: "subprogram";
+  readonly launchKey: string;
+  readonly binding: Binding;
+}
+
 type CapabilityLive =
   | (Live & { readonly kind: "pipe-tool" | "pipe-agent" | "transform-wasm" })
   | TerminalLive
   | ServiceLive
   | StreamLive
-  | IsolateLive;
+  | IsolateLive
+  | SubprogramLive;
 
 interface LeaseFenceRecord {
   readonly environmentId: string;
@@ -83,5 +90,6 @@ export type {
   Live,
   ServiceLive,
   StreamLive,
+  SubprogramLive,
   TerminalLive,
 };

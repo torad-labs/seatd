@@ -1,10 +1,4 @@
-/**
- * Pure compilation and independent verification of `ProgramPlan` data.
- *
- * `compileProgram` builds and checks a plan from a lowered `Source` and a `ProgramObjective`.
- * `verifyProgramPlan` (`verifyReactions`) rebuilds candidate JSON against the caller's own
- * objective before any capability, child link or batch slot is admitted.
- */
+/** Pure compilation (`compileProgram`) and independent verification (`verifyReactions`, `verifyLink`) of `ProgramPlan` data. */
 import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
@@ -21,12 +15,15 @@ import {
   checkStartup,
   deriveObjective as objectiveFor,
 } from "./objective.policy.ts";
+import { verifyChildAgainstGrant } from "./open-topology.policy.ts";
+import { hydrateOpenTopologySource, parseSourceCandidate } from "./open-topology-source.policy.ts";
 import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
   Controller,
   Endpoint,
+  ExtensionPort,
   ProgramPlan,
   Source,
   Subscription,
@@ -40,7 +37,7 @@ import {
   subscription,
 } from "./reactions-serialize.policy.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
-import { isRecord, json } from "./schema.policy.ts";
+import { isRecord } from "./schema.policy.ts";
 import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
@@ -218,21 +215,16 @@ function linkCost(plan: ProgramPlan): number {
   return cost(plan.objective);
 }
 
-/** The port, not the proposal, supplies the objective and the launch authority. */
+function compileOpenTopologySource(rawSource: unknown, grant: ExtensionPort): ProgramPlan {
+  const hydrated = hydrateOpenTopologySource(parseSourceCandidate(rawSource), grant);
+  const derived = deriveObjective(hydrated);
+  return compileProgram(hydrated, derived);
+}
+
+/** The port, not the proposal, supplies the authority ceiling and launch envelope. */
 function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramPlan {
   const verified = verifyReactions(parent, parent.objective);
-  const grant = verified.objective.extension?.ports.find((entry) => entry.id === port);
-  if (!(grant && json(child, new Set()))) {
-    throw new Error("Expected a declared attachment port and a data-only child plan");
-  }
-  const plan = verifyReactions(child, grant.child);
-  if (plan.objective.contract) {
-    const rules = Object.values(plan.bank).filter(
-      (rule): rule is Controller => typeof rule.intent !== "string",
-    );
-    controlFields(rules, Object.values(plan.reducers ?? {}));
-  }
-  return plan;
+  return verifyChildAgainstGrant(verified, port, { child, rebuild: verifyReactions });
 }
 
 const clustersForAction: typeof clusterOwners = clusterOwners;
@@ -277,6 +269,7 @@ export type {
 export {
   checkWorkspaceWaits,
   clustersForAction,
+  compileOpenTopologySource,
   compileProgram,
   compileReactions,
   confinedEndpoint,

@@ -1,9 +1,4 @@
-/**
- * Single-run execution coordinator for managed programs, capabilities and clusters.
- *
- * Owns active run lifetimes, deadline and lease-renewal timers, mid-flight invalidation
- * aborts, restart lease recovery and LIFO finalizer/retirement settlement (`run-settlement.ts`).
- */
+/** Single-run execution coordinator for managed programs, capabilities and clusters. */
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -11,7 +6,7 @@ import type { Observation } from "../run/evidence.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
-import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
+import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
@@ -29,7 +24,13 @@ import {
   settleRun,
 } from "./run-settlement.ts";
 import { driveSingle } from "./run-single.ts";
-import { activeDeadline, scheduleDeadline, startRenewal } from "./run-timers.ts";
+import {
+  activeDeadline,
+  isReadablePendingRun,
+  registerAbortCleanup,
+  scheduleDeadline,
+  startRenewal,
+} from "./run-timers.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
 interface Context extends SettlementContext {
@@ -233,13 +234,20 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   );
 }
 
-function readable(row: Lifetime, journal: Context["journal"], host: Host): boolean {
-  try {
-    return !row.live || Boolean(journal.read(row.run));
-  } catch (error) {
-    host.failed(new Error(`Cannot restore program ${row.run}: ${String(error)}`));
-    return false;
+function restorePendingRuns(ctx: Context, pending: readonly Lifetime[]): Map<string, Promise<unknown>> {
+  const restoring = new Map<string, Promise<unknown>>();
+  for (const row of pending) {
+    wake(ctx, row.run);
+    const starting = ctx.active.get(row.run);
+    if (starting && row.leaseBindings && row.live && isRecoverablePause(ctx, row.run)) {
+      const clear = (): void => {
+        restoring.delete(row.run);
+      };
+      restoring.set(row.run, starting.result);
+      void starting.result.then(clear, clear);
+    }
   }
+  return restoring;
 }
 
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
@@ -247,7 +255,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const rows = new Endpoints(store);
   const binding = Promise.withResolvers<ContinueRun>();
   const journal = reactions(store);
-  const pending = rows.pending().filter((row) => readable(row, journal, host));
+  const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
   const ctx: Context = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
@@ -264,31 +272,13 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     timers: new Map(),
     renewals: new Map(),
   };
-  host.signal.addEventListener("abort", () => {
-    for (const timer of ctx.timers.values()) {
-      clearTimeout(timer);
-    }
-    ctx.timers.clear();
-    releaseDaemonStreams(ctx.rows);
-    for (const timer of ctx.renewals.values()) {
-      clearInterval(timer);
-    }
-    ctx.renewals.clear();
-  });
-  const restoring = new Map<string, Promise<unknown>>();
-  for (const row of pending) {
-    wake(ctx, row.run);
-    const starting = ctx.active.get(row.run);
-    if (starting && row.leaseBindings && row.live && isRecoverablePause(ctx, row.run)) {
-      const clear = (): void => {
-        restoring.delete(row.run);
-      };
-      restoring.set(row.run, starting.result);
-      void starting.result.then(clear, clear);
-    }
-  }
+  registerAbortCleanup(ctx);
+  const restoring = restorePendingRuns(ctx, pending);
   return {
     bindAttachments: binding.resolve,
+    bindSubprograms(subprograms: SubprogramRuntime): void {
+      ctx.subprograms = subprograms;
+    },
     observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
     submit(command: Command): Promise<unknown> | undefined {
       const ready = restoring.get(command.id);

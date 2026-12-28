@@ -1,0 +1,243 @@
+import type { ProgramPlan } from "@seatd/program/reactions";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { type SpawnedLoopRecord, SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
+import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { bareActionName } from "../run/endpoint-evidence.policy.ts";
+import type { Receipt, Request } from "../run/reactions.types.ts";
+import type { SubprogramRuntime } from "../run/subprogram.types.ts";
+import type { BatchRunner } from "./batch-runner.ts";
+import type { runCoordinator } from "./run-coordinator.ts";
+import {
+  executeCancelLoopAction,
+  executeSpawnLoopAction,
+  executeSyncRunAction,
+  type LoopActionExecutor,
+} from "./spawned-loop-actions.ts";
+import {
+  closeLoopSubtree,
+  collectClosingRunIds,
+  deliverLoopWake,
+  retireLoopServices,
+  subtreeOf,
+} from "./spawned-loop-tree.ts";
+
+interface SpawnedLoopsOptions {
+  readonly managed: ReturnType<typeof runCoordinator>;
+  readonly groups: BatchRunner;
+  readonly signal: AbortSignal;
+  failed(error: unknown): void;
+}
+
+class SpawnedLoops implements SubprogramRuntime {
+  private readonly root: string;
+  private readonly loops: SpawnedLoopStore;
+  private readonly rows: Endpoints;
+  private readonly batches: Batches;
+  private readonly journal: ReturnType<typeof reactions>;
+  private readonly managed: ReturnType<typeof runCoordinator>;
+  private readonly groups: BatchRunner;
+  private readonly signal: AbortSignal;
+  private readonly failed: (error: unknown) => void;
+  private readonly settledWaiters = new Map<string, Set<() => void>>();
+  private readonly settlingLoops = new Set<string>();
+
+  constructor(store: WorkflowStore, root: string, options: SpawnedLoopsOptions) {
+    this.root = root;
+    this.loops = new SpawnedLoopStore(store);
+    this.rows = new Endpoints(store);
+    this.batches = new Batches(store);
+    this.journal = reactions(store);
+    this.managed = options.managed;
+    this.groups = options.groups;
+    this.signal = options.signal;
+    this.failed = options.failed;
+  }
+
+  private actionContext(): LoopActionExecutor {
+    return {
+      root: this.root,
+      loops: this.loops,
+      rows: this.rows,
+      batches: this.batches,
+      journal: this.journal,
+      managed: this.managed,
+      groups: this.groups,
+      notifySettledWaiters: (runId: string): void => this.notifySettledWaiters(runId),
+      waitForRunSettled: (runId: string, signal: AbortSignal): Promise<void> =>
+        this.waitForRunSettled(runId, signal),
+      finishNaturalLoop: (record: SpawnedLoopRecord): Promise<void> => this.finishNaturalLoop(record),
+      onRunChanged: (runId: string): void => this.onRunChanged(runId),
+      reportError: (error: unknown): void => this.reportError(error),
+    };
+  }
+
+  private reportError(error: unknown): void {
+    if (!this.signal.aborted) {
+      this.failed(error);
+    }
+  }
+
+  lookupReceipt(parentRun: string, operation: string): Receipt | undefined {
+    return this.loops.readReceipt(parentRun, operation);
+  }
+
+  onRunChanged(runId: string): void {
+    if (this.signal.aborted || this.rows.read(runId)?.settled !== true) {
+      return;
+    }
+    this.notifySettledWaiters(runId);
+    const record = this.loops.read(runId);
+    if (record !== undefined && !record.isBatch && record.state === "running") {
+      void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
+    }
+  }
+
+  private notifySettledWaiters(runId: string): void {
+    const callbacks = this.settledWaiters.get(runId);
+    if (callbacks === undefined) {
+      return;
+    }
+    this.settledWaiters.delete(runId);
+    for (const callback of callbacks) {
+      callback();
+    }
+  }
+
+  private waitForRunSettled(runId: string, signal: AbortSignal): Promise<void> {
+    if (this.rows.read(runId)?.settled === true) {
+      return Promise.resolve();
+    }
+    signal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      let callbacks = this.settledWaiters.get(runId);
+      if (callbacks === undefined) {
+        callbacks = new Set();
+        this.settledWaiters.set(runId, callbacks);
+      }
+      const onSettled = (): void => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = (): void => {
+        callbacks.delete(onSettled);
+        reject(signal.reason);
+      };
+      callbacks.add(onSettled);
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (this.rows.read(runId)?.settled === true) {
+        callbacks.delete(onSettled);
+        onSettled();
+      }
+    });
+  }
+
+  async closeChildrenOf(
+    parentRun: string,
+    options: { readonly signal: AbortSignal; readonly closingRuns?: ReadonlySet<string> },
+  ): Promise<void> {
+    const directChildren = this.loops.childrenOf([parentRun]);
+    if (directChildren.length === 0) {
+      return;
+    }
+    const ctx = this.actionContext();
+    const allDescendants: SpawnedLoopRecord[] = [];
+    const closeAt = async (index: number): Promise<void> => {
+      const direct = directChildren[index];
+      if (direct === undefined) {
+        return;
+      }
+      allDescendants.push(...subtreeOf(ctx, direct.child, { shouldIncludeRoot: true }));
+      await closeLoopSubtree(ctx, direct.child, {
+        signal: options.signal,
+        finalState: "cancelled",
+        shouldIncludeRoot: true,
+        ...(options.closingRuns !== undefined && { extraClosingRuns: options.closingRuns }),
+      });
+      return await closeAt(index + 1);
+    };
+    await closeAt(0);
+    const closingRuns = collectClosingRunIds(this.batches, allDescendants, {
+      ...(options.closingRuns !== undefined && { extra: options.closingRuns }),
+    });
+    await retireLoopServices(ctx, allDescendants, { signal: options.signal, closingRuns });
+  }
+
+  private async finishNaturalLoop(record: SpawnedLoopRecord): Promise<void> {
+    if (this.signal.aborted || this.settlingLoops.has(record.child)) {
+      return;
+    }
+    if (this.loops.read(record.child)?.state !== "running") {
+      return;
+    }
+    this.settlingLoops.add(record.child);
+    const ctx = this.actionContext();
+    try {
+      await closeLoopSubtree(ctx, record.child, {
+        signal: this.signal,
+        finalState: "cancelled",
+        shouldIncludeRoot: false,
+      });
+      if (this.loops.read(record.child)?.state !== "running") {
+        return;
+      }
+      this.loops.markState(record.child, "settled");
+      const closingRuns = collectClosingRunIds(this.batches, [record]);
+      await retireLoopServices(ctx, [record], { signal: this.signal, closingRuns });
+      await deliverLoopWake(ctx, record);
+    } finally {
+      this.settlingLoops.delete(record.child);
+    }
+  }
+
+  async executeAction(
+    parentRun: string,
+    parentPlan: ProgramPlan,
+    options: { readonly request: Request; readonly signal: AbortSignal },
+  ): Promise<Receipt | undefined> {
+    const prior = this.lookupReceipt(parentRun, options.request.operation);
+    if (prior !== undefined) {
+      return prior;
+    }
+    const ctx = this.actionContext();
+    const bare = bareActionName(options.request.action);
+    if (bare === "run") {
+      return await executeSyncRunAction(ctx, parentRun, { parentPlan, ...options });
+    }
+    if (bare === "spawnLoop") {
+      return executeSpawnLoopAction(ctx, parentRun, { parentPlan, request: options.request });
+    }
+    if (bare === "cancelLoop") {
+      return await executeCancelLoopAction(ctx, parentRun, options);
+    }
+    throw new Error(`Unsupported subprogram action ${options.request.action}`);
+  }
+
+  restore(): void {
+    const ctx = this.actionContext();
+    for (const record of this.loops.openLoops()) {
+      const parentRow = this.rows.read(record.parent);
+      if (parentRow?.settled === true || parentRow?.cancelled === true) {
+        void closeLoopSubtree(ctx, record.child, {
+          signal: this.signal,
+          finalState: "cancelled",
+          shouldIncludeRoot: true,
+          extraClosingRuns: new Set([record.parent]),
+        }).catch((error: unknown) => this.reportError(error));
+      } else if (record.isBatch) {
+        const pending = this.groups.submit({ id: record.child, action: "reconcile" });
+        if (pending !== undefined) {
+          void pending.then(
+            () => this.finishNaturalLoop(record),
+            (error: unknown) => this.reportError(error),
+          );
+        }
+      } else if (this.rows.read(record.child)?.settled === true) {
+        void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
+      }
+    }
+  }
+}
+
+export { SpawnedLoops };

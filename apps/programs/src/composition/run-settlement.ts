@@ -14,6 +14,7 @@ import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
 import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
+import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import type { Command } from "./program-router.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
@@ -27,6 +28,7 @@ interface SettlementContext {
   readonly journal: ReturnType<typeof reactions>;
   readonly host: { readonly signal: AbortSignal; changed(run: string): void };
   readonly timers: Map<string, ReturnType<typeof setTimeout>>;
+  subprograms?: SubprogramRuntime;
 }
 
 function isMultiCap(row: Lifetime): boolean {
@@ -34,7 +36,14 @@ function isMultiCap(row: Lifetime): boolean {
 }
 
 function clusterContext(ctx: SettlementContext, signal: AbortSignal): ClusterRuntimeContext {
-  return { root: ctx.root, rows: ctx.rows, broker: ctx.rows.broker, servicePool: ctx.servicePool, signal };
+  return {
+    root: ctx.root,
+    rows: ctx.rows,
+    broker: ctx.rows.broker,
+    servicePool: ctx.servicePool,
+    signal,
+    ...(ctx.subprograms !== undefined && { subprograms: ctx.subprograms }),
+  };
 }
 
 function isCleanDisposition(ctx: SettlementContext, row: Lifetime): boolean {
@@ -106,6 +115,10 @@ async function retireRun(ctx: SettlementContext, row: Lifetime, deadline: number
   }
   await retireClusterCapabilities({ ...clusterCtx, exited }, row, {
     isClean: isClean && finalizerError === undefined,
+  });
+  await ctx.subprograms?.closeChildrenOf(row.run, {
+    signal,
+    closingRuns: new Set([row.run]),
   });
   return finalizerError;
 }

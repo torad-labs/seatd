@@ -140,4 +140,4 @@ function validateMonitors(
   return sorted;
 }
 
-export { validateMonitors };
+export { validateMonitorSpec, validateMonitors };

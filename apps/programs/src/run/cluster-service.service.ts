@@ -14,6 +14,7 @@ import type { Checker } from "./reactions.service.ts";
 import { clientKey, provider, serviceEndpointDigest } from "./service-client-key.policy.ts";
 import type { ServicePool } from "./service-pool.service.ts";
 import { availableProvider } from "./service-pool-provider.adapter.ts";
+import type { SubprogramRuntime } from "./subprogram.types.ts";
 import { openTerminalEndpoint, retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
 import { digest } from "./values.policy.ts";
 import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
@@ -48,6 +49,7 @@ interface ClusterRuntimeContext {
   readonly broker: Broker;
   readonly servicePool: ServicePool;
   readonly signal: AbortSignal;
+  readonly subprograms?: SubprogramRuntime;
 }
 
 function serviceEndpointSpecFor(
@@ -289,4 +291,6 @@ export {
   openTerminalWithLease,
   retireServiceCap,
   serviceCheckerFor,
+  serviceEndpointSpecFor,
+  withServiceGate,
 };

@@ -209,6 +209,18 @@ function cancelReplace(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch):
   }
 }
 
+async function stopPipeLeader(
+  deps: PipeProcessDeps,
+  slot: PipeSlot,
+  options: { readonly latch: ExitLatch; readonly seat: SeatName; readonly spared: SparedProcesses },
+): Promise<ScopeStopOutcome> {
+  const outcome = await stopLeader(deps, slot.watch, options.spared);
+  if (slot.replaceTimer === undefined && outcome !== "failed" && reportGraceMs(deps, options.seat) === 0) {
+    options.latch.finish(VANISHED);
+  }
+  return outcome;
+}
+
 /** Starts holding the leader as a seat process. `onDisposed` hears the machine let it go. */
 function startPipeProcess(
   deps: PipeProcessDeps,
@@ -245,7 +257,8 @@ function startPipeProcess(
       },
       resize: (): void => undefined,
       signal: (signal: SeatSignal): void => signalLeader(deps, slot.watch, signal),
-      stopTree: (spared: SparedProcesses): Promise<ScopeStopOutcome> => stopLeader(deps, slot.watch, spared),
+      stopTree: (spared: SparedProcesses): Promise<ScopeStopOutcome> =>
+        stopPipeLeader(deps, slot, { latch, seat: leader.seat, spared }),
       isBeingReplaced: (): boolean => slot.replaceTimer !== undefined,
       onData: (): void => undefined,
       exited: latch.exited,

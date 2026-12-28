@@ -10,6 +10,12 @@ import { endpointOutcomes, type NativeOperation } from "./native-outcomes.policy
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
 import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
 import { type StdioMapping, stdioFor } from "./stdio.policy.ts";
+import {
+  buildSubprogramDeclaration,
+  SUBPROGRAM_OPERATIONS,
+  type SubprogramOperations,
+  type SubprogramOptions,
+} from "./subprogram-binding.policy.ts";
 
 interface Port<T = unknown> {
   readonly name: string;
@@ -272,12 +278,22 @@ function stream(
 ): StreamCapability {
   return { id, kind: "daemon-stream", mode: "observe", ...config, events: config.events.map(eventName) };
 }
+function subprogram(id: string, config?: SubprogramOptions): Connected<SubprogramOperations> {
+  return {
+    id,
+    ports: portsFor(id, SUBPROGRAM_OPERATIONS),
+    actions: handles(id, SUBPROGRAM_OPERATIONS),
+    operations: SUBPROGRAM_OPERATIONS,
+    declaration: buildSubprogramDeclaration(id, config),
+  };
+}
 const cap: {
   program: typeof executable;
+  subprogram: typeof subprogram;
   endpoint: typeof endpoint;
   service: typeof service;
   stream: typeof stream;
-} = { program: executable, endpoint, service, stream };
+} = { program: executable, subprogram, endpoint, service, stream };
 
 export type { Action, Binding, EventRef, Input, Operations, Port };
 export { cap, eventName, port };
