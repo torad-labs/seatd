@@ -21,8 +21,9 @@ const CLEANUP_2S_MS = 2000;
 const SHORT_CLEANUP_MS = 400;
 const GATED_CLEANUP_MS = 250;
 const SIGTERM_OVERRUN_MS = 1400;
-const SHORT_CHILD_TIMEOUT_MS = 3000;
-const WORK_BEFORE_DEADLINE_MS = 1900;
+const OVERRUN_SIGTERM_HOLD_MS = 6500;
+const SHORT_CHILD_TIMEOUT_MS = 6000;
+const WORK_BEFORE_DEADLINE_MS = 100;
 const EXPECTED_ANSWER = 42;
 const EXPECTED_PARENT_VALUES: Readonly<Record<string, string | number>> = {
   childTrail: "child-ok",
@@ -149,7 +150,7 @@ test(
     const plan = await buildLateCleanupParentPlan({
       home,
       cleanupMs: SHORT_CLEANUP_MS,
-      sigtermHoldMs: SIGTERM_OVERRUN_MS,
+      sigtermHoldMs: OVERRUN_SIGTERM_HOLD_MS,
       workHoldMs: WORK_BEFORE_DEADLINE_MS,
       childTimeoutMs: SHORT_CHILD_TIMEOUT_MS,
     });

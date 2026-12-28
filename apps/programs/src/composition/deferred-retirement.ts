@@ -4,7 +4,7 @@ import { EndpointDeadlineError } from "../run/late-cleanup.policy.ts";
 import { DaemonRefusal } from "../run/managed.adapter.ts";
 import { currentRow, retireRun, type SettlementContext } from "./run-settlement.ts";
 
-const RETIRE_STEP_MIN_MS = 1000;
+const RETIRE_STEP_MIN_MS = 12_000;
 const RETIRE_RETRY_BACKOFF_MS = 50;
 
 function isRetryableRetirementError(error: unknown): boolean {
