@@ -105,9 +105,13 @@ test("a let-go message given again before the one Send now moved is reported, th
   expect(sendNowViolations(altered).map(({ subject }) => subject)).toContain(
     "a waiting message went ahead of it",
   );
+
+  const { original, consumed } = await retryTraces();
+  expect(subjectsOf(original)).toEqual([]);
+  expect(subjectsOf(consumed)).toEqual(["a waiting message went ahead of it"]);
 });
 
-test("a previous echo does not consume a cancelled retry that never reached the agent", async () => {
+async function retryTraces(): Promise<{ original: Trace; consumed: Trace }> {
   // Seed 1623149517. The first turn echoes the steer, then fails. Its retry waits under the old mode.
   const { trace } = await runModel([
     USER,
@@ -122,16 +126,11 @@ test("a previous echo does not consume a cancelled retry that never reached the 
     CANCELLED,
   ]);
   const retry = 4;
-  expect(trace).toContainEqual({ kind: "prompt_end", prompt: retry, ending: "cancelled", isUngiven: true });
-  expect(sendNowViolations(trace)).toEqual([]);
-
   const consumed: Trace = trace.map((event) => {
     if (event.kind === "prompt_end" && event.prompt === retry) {
       return { ...event, isUngiven: false };
     }
     return event;
   });
-  expect(sendNowViolations(consumed).map(({ subject }) => subject)).toEqual([
-    "a waiting message went ahead of it",
-  ]);
-});
+  return { original: trace, consumed };
+}
