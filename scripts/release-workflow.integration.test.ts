@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { APPLETS } from "./_build-files.ts";
 import { RUNNING_BUN_ENV, runToEnd, setUp, setUpGit, withTree } from "./_temp-tree.ts";
 import { mappingOf, sequenceOf } from "./ci-shards-matrix.ts";
+import { rewriteReleaseNotesLinks } from "./downloads/release-notes-links.ts";
 import { withFolderFirstOnPath } from "./environment.ts";
 import { VERSION_PLACES } from "./version-places.ts";
 
@@ -128,10 +129,32 @@ fi
 }
 
 /** What the GitHub step asks `gh` to create for `version` while seatd.torad.ai's latest is `latest`. */
-async function githubRelease(version: string, latest: string): Promise<string> {
-  const files = {
-    "bin/gh": '#!/bin/sh\n[ "$2" = view ] && exit 1\nprintf "%s\\n" "$@" > created\n',
+async function githubRelease(
+  version: string,
+  latest: string,
+  releaseNotes?: string,
+): Promise<{ readonly created: string; readonly notesPassed: string | undefined }> {
+  const ghStub = [
+    "#!/bin/sh",
+    '[ "$2" = view ] && exit 1',
+    'printf "%s\\n" "$@" > created',
+    'prev=""',
+    'for arg in "$@"; do',
+    '  if [ "$prev" = "--notes-file" ]; then cp "$arg" notes-passed; fi',
+    '  prev="$arg"',
+    "done",
+    "",
+  ].join("\n");
+  const files: Record<string, string> = {
+    "bin/gh": ghStub,
     "bin/curl": `#!/bin/sh\nprintf 'https://seatd.torad.ai/releases/tag/v${latest}'\n`,
+    "scripts/downloads/release-notes.ts": await Bun.file(
+      `${REPOSITORY}scripts/downloads/release-notes.ts`,
+    ).text(),
+    "scripts/downloads/release-notes-links.ts": await Bun.file(
+      `${REPOSITORY}scripts/downloads/release-notes-links.ts`,
+    ).text(),
+    ...(releaseNotes !== undefined && { [`docs/releases/${version}.md`]: releaseNotes }),
   };
   const script = await stepScript("publish", "Create GitHub release");
   return await withTree(files, async (tree) => {
@@ -141,23 +164,72 @@ async function githubRelease(version: string, latest: string): Promise<string> {
       ...Object.fromEntries([
         ["VERSION", version],
         ["GITHUB_REPOSITORY", "owner/seatd"],
+        ["RUNNER_TEMP", tree],
       ]),
     };
     await setUp(["bash", "-c", script], { cwd: tree, env });
-    return await Bun.file(`${tree}/created`).text();
+    const created = await Bun.file(`${tree}/created`).text();
+    const notesFile = Bun.file(`${tree}/notes-passed`);
+    let notesPassed: string | undefined;
+    if (await notesFile.exists()) {
+      notesPassed = await notesFile.text();
+    }
+    return { created, notesPassed };
   });
 }
 
 test("GitHub's latest release is the one seatd.torad.ai offers", async () => {
-  const newest = await githubRelease(VERSION, VERSION);
+  const { created: newest, notesPassed: missingNotes } = await githubRelease(VERSION, VERSION);
   expect(newest).toContain("--latest\n");
   expect(newest).not.toContain("--prerelease");
-  const older = await githubRelease(OTHER_VERSION, VERSION);
+  expect(newest).not.toContain("--notes-file");
+  expect(missingNotes).toBeUndefined();
+  const { created: older } = await githubRelease(OTHER_VERSION, VERSION);
   expect(older).toContain("--latest=false\n");
   expect(older).not.toContain("--prerelease");
-  const candidate = await githubRelease("2.0.0-rc.1", VERSION);
+  const { created: candidate } = await githubRelease("2.0.0-rc.1", VERSION);
   expect(candidate).toContain("--latest=false\n");
   expect(candidate).toContain("--prerelease\n");
+});
+
+test("release notes in docs/releases are prepended with relative links rewritten to tag URLs", async () => {
+  const rawNotes = [
+    "# Seatd 1.2.3",
+    "",
+    "Read the [deployment guide](../deployment.md), the [console](../program-console.md#graph),",
+    "the [0.5.0 notes](0.5.0.md), [living-organism](../../examples/programs/living-organism.ts),",
+    "[known limitations](#known-limitations), [downloads](https://seatd.torad.ai/releases),",
+    "and keep `[inline](../deployment.md)` as literal code.",
+    "",
+    "```md",
+    "See [an example link inside a code block](../deployment.md) left as literal text.",
+    "```",
+    "",
+  ].join("\n");
+  const { created, notesPassed } = await githubRelease(VERSION, VERSION, rawNotes);
+  expect(created).toContain("--notes-file\n");
+  expect(created).toContain("--generate-notes\n");
+  expect(notesPassed).toBe(
+    rewriteReleaseNotesLinks(rawNotes, {
+      sourcePath: `docs/releases/${VERSION}.md`,
+      repository: "owner/seatd",
+      tag: `v${VERSION}`,
+    }),
+  );
+  expect(notesPassed).toContain("](https://github.com/owner/seatd/blob/v1.2.3/docs/deployment.md)");
+  expect(notesPassed).toContain(
+    "](https://github.com/owner/seatd/blob/v1.2.3/docs/program-console.md#graph)",
+  );
+  expect(notesPassed).toContain("](https://github.com/owner/seatd/blob/v1.2.3/docs/releases/0.5.0.md)");
+  expect(notesPassed).toContain(
+    "](https://github.com/owner/seatd/blob/v1.2.3/examples/programs/living-organism.ts)",
+  );
+  expect(notesPassed).toContain("](#known-limitations)");
+  expect(notesPassed).toContain("](https://seatd.torad.ai/releases)");
+  expect(notesPassed).toContain("`[inline](../deployment.md)`");
+  expect(notesPassed).toContain(
+    "See [an example link inside a code block](../deployment.md) left as literal text.",
+  );
 });
 
 test("a tag is released only when every app's manifest names its version", async () => {

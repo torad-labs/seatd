@@ -314,6 +314,19 @@ jobs:
           case "$VERSION" in
             *-*) flags+=(--prerelease) ;;
           esac
+          notes_src="docs/releases/${VERSION}.md"
+          notes_tmp=""
+          cleanup_notes() {
+            if [ -n "$notes_tmp" ]; then
+              rm -f -- "$notes_tmp"
+            fi
+          }
+          trap cleanup_notes EXIT
+          if [ -f "$notes_src" ]; then
+            notes_tmp="$(mktemp "${RUNNER_TEMP:-/tmp}/seatd-release-notes.XXXXXX")"
+            bun scripts/downloads/release-notes.ts "$notes_src" "$GITHUB_REPOSITORY" "v${VERSION}" "$notes_tmp"
+            flags+=(--notes-file "$notes_tmp")
+          fi
           gh release create "v${VERSION}" \
             dist/*.tar.gz dist/sha256sums.txt \
             --repo "$GITHUB_REPOSITORY" \

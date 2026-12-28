@@ -46,6 +46,8 @@ const NOW_WAITS_FOR_TOOL_MS = 5000;
 
 const queue: Queued[] = [];
 let isWorking = false;
+let isCancelIgnored = false;
+let isSilent = false;
 const tools = new Set<string>();
 /** Each background task, and what the session does when asked to stop it. */
 const tasks = new Map<string, unknown>();
@@ -70,6 +72,9 @@ const appendNow = async (records: readonly Line[]): Promise<void> => {
 
 /** One append after another, so a timer's records never cross a line's. */
 const append = (records: readonly Line[]): Promise<void> => {
+  if (isSilent) {
+    return appending;
+  }
   appending = appending.then(() => appendNow(records));
   return appending;
 };
@@ -105,9 +110,11 @@ const startTurn = async (message: Queued): Promise<void> => {
     records.push(userRecord(message));
   }
   await append(records);
-  process.stdout.write(
-    `{"type":"command_lifecycle","command_uuid":"${message.uuid}","state":"started","session_id":"${sessionId}"}\n`,
-  );
+  if (!isSilent) {
+    process.stdout.write(
+      `{"type":"command_lifecycle","command_uuid":"${message.uuid}","state":"started","session_id":"${sessionId}"}\n`,
+    );
+  }
 };
 
 /** The message sent now runs once no tool runs: the tools ended, were interrupted, or went to the background. */
@@ -214,7 +221,7 @@ const cancel = async (read: Line): Promise<void> => {
     uuid = request.message_uuid;
   }
   const index = queue.findIndex((queued) => queued.uuid === uuid);
-  if (index >= 0) {
+  if (!isCancelIgnored && index >= 0) {
     queue.splice(index, 1);
     await append([{ type: "queue-operation", operation: "dequeue" }]);
   }
@@ -252,7 +259,7 @@ const control = async (read: Line): Promise<void> => {
     await backgroundTask(read, request.tool_use_id);
   } else if (request.subtype === "stop_task") {
     stopTask(read, String(request.task_id));
-  } else if (request.subtype === "interrupt") {
+  } else if (request.subtype === "interrupt" && !isSilent) {
     await endTurn();
   }
 };
@@ -280,6 +287,12 @@ const standIn = async (read: Line): Promise<void> => {
       return;
     case "runTask":
       tasks.set(String(read.id), read.onStop);
+      return;
+    case "ignoreCancel":
+      isCancelIgnored = true;
+      return;
+    case "silent":
+      isSilent = true;
       return;
     default:
       return;

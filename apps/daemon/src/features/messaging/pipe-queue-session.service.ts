@@ -33,9 +33,11 @@ function enter(state: PipeState, message: PipeMessage, isSeatIdle: boolean): voi
   emit(state, message, { id: message.id, receipt: "entered", seatWasIdle: isSeatIdle });
   message.isWatched = false;
   emit(state, message, { id: message.id, receipt: "settled" });
-  const { cancel } = message;
+  const { cancel, nowAsker } = message;
   message.cancel = undefined;
+  message.nowAsker = undefined;
   cancel?.answer(refusal(message.cancelIntent, message.id, { reason: ALREADY_ENTERED }));
+  nowAsker?.answer({ now: message.id, receipt: "done" });
 }
 
 function endCancelled(state: PipeState, message: PipeMessage, detail?: string): void {
@@ -68,14 +70,15 @@ function dropped(state: PipeState, message: PipeMessage): void {
   }
 }
 
-/** Native cancel infers withdrawal; a scoped bridge must confirm it before Send now can send a new UUID. */
+/** Native cancel infers withdrawal; Send now re-sends only after confirmed withdrawal and interrupts otherwise. */
 function judgeCancel(state: PipeState, message: PipeMessage): void {
   const { cancel } = message;
   if (cancel === undefined) {
     return;
   }
+  const isDroppedConfirmed = message.dequeue === "seen";
   const canInfer = message.target?.cancelScope === undefined && state.clock.now() >= cancel.judgeAt;
-  if (message.dequeue !== "seen" && !canInfer) {
+  if (!(isDroppedConfirmed || canInfer)) {
     return;
   }
   message.cancel = undefined;
@@ -83,6 +86,14 @@ function judgeCancel(state: PipeState, message: PipeMessage): void {
   if (message.cancelIntent === "cancel") {
     endCancelled(state, message);
     cancel.answer({ cancel: message.id, receipt: "done" });
+    return;
+  }
+  if (!isDroppedConfirmed) {
+    message.phase = "inSession";
+    message.isNow = true;
+    message.nowAsker = cancel;
+    keepOrLog(state, message);
+    state.isDirty = true;
     return;
   }
   message.uuid = state.newId();

@@ -1,4 +1,4 @@
-import type { PipeTarget } from "#kernel/pipe-target.ts";
+import { detachRunning, serially } from "./pipe-queue-advance.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import {
   type AdmissionTarget,
@@ -12,29 +12,6 @@ import { keep, keepOrLog } from "./turn-queue-store.service.ts";
 
 const ENTRY_FAILED = "entry-failed";
 const NO_PIPE_INBOX = "no-pipe-inbox";
-
-/** Runs one write after every write before it: the launcher takes one line of a seat at a time. */
-function serially<Answer>(state: PipeState, write: () => Promise<Answer>): Promise<Answer> {
-  const before = state.writing;
-  let release = (): void => undefined;
-  state.writing = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return before.then(async () => {
-    try {
-      return await write();
-    } finally {
-      release();
-    }
-  });
-}
-
-function writeWhileCurrent(state: PipeState, write: () => Promise<PipeWrite>): Promise<PipeWrite> {
-  if (state.isEnded || state.isCurrent?.() === false) {
-    return Promise.resolve({ kind: "notTaken", reason: "the queue no longer drives this seat" });
-  }
-  return write();
-}
 
 function unwritten(written: Exclude<PipeWrite, { readonly settleMs: number }>): {
   readonly reason: string;
@@ -160,27 +137,6 @@ function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite):
   return isStored;
 }
 
-/** After Send now, move any remaining foreground tools the profile knows how to detach. */
-async function detachRunning(state: PipeState, target: PipeTarget | undefined): Promise<void> {
-  const toolUses = state.session.running(state.seat, { target });
-  const written = await Promise.all(
-    toolUses.map((toolUse) =>
-      serially(state, () =>
-        writeWhileCurrent(state, () => state.session.detach(state.seat, toolUse, { target })),
-      ).catch((error: unknown): undefined => {
-        state.logger.warn("pipe inbox detach raised an error", { seat: state.seat, toolUse, error });
-      }),
-    ),
-  );
-  for (const [index, toolUse] of toolUses.entries()) {
-    state.logger.info("pipe inbox moved a running tool to the background", {
-      seat: state.seat,
-      toolUse,
-      written: written[index]?.kind,
-    });
-  }
-}
-
 /** Persist the handed mark, whom the line goes to and the first entering receipt before it is offered (doc 35 section 4). */
 function markHanded(
   state: PipeState,
@@ -301,4 +257,4 @@ async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean>
   return isSettled;
 }
 
-export { holdWaiting, newMessageTargetOf, sendOne, serially, unwritten, waitingOrder, writeWhileCurrent };
+export { holdWaiting, newMessageTargetOf, sendOne, unwritten, waitingOrder };

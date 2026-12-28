@@ -41,6 +41,8 @@ interface SessionState {
   isDequeueShown: boolean;
   isQueuedWordsShown: boolean;
   isCancelRemovalShown: boolean;
+  isCancelIgnored: boolean;
+  isSilent: boolean;
   cancelAnswerHeld: Promise<void> | undefined;
   target: PipeTarget | undefined;
   isTargetPending: boolean;
@@ -85,6 +87,10 @@ interface PipeSessionMemoryControls {
    * the profile reads as the message dropped unrun, as a Stop at the desk is read.
    */
   setShowsCancelRemoval(isShown: boolean): void;
+  /** The program leaves its queue untouched and writes nothing when a cancel arrives. */
+  setIgnoresCancel(isIgnored: boolean): void;
+  /** The program accepts input lines without writing any transcript records or stopping on interrupt. */
+  setSilent(isSilent: boolean): void;
   /**
    * The next cancel acts on the session at once, writing what it writes, but its answer, the launcher saying it wrote
    * the line, waits until the returned release: the moment Claude Code has already acted and seatd does not know yet.

@@ -1,6 +1,7 @@
 import type { InboxRequest } from "@seatd/protocol/inbox";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
 import { cancelOf, nowOf, stopOf, stopTaskOf } from "./pipe-queue-actions.service.ts";
+import { advanceQueuedNow } from "./pipe-queue-advance.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
 import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
 import { refusal } from "./pipe-queue-session.service.ts";
@@ -47,6 +48,7 @@ async function pass(state: PipeState): Promise<void> {
   if (state.isEnded || !state.isReady()) {
     return;
   }
+  await advanceQueuedNow(state);
   await sendAll(state);
   if (!state.isEnded && state.isCurrent?.() !== false) {
     look(state);
