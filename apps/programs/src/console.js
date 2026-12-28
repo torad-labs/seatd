@@ -1,7 +1,9 @@
 import { clearActions, controls, isActing } from "./console-actions.js";
 import { historyView } from "./console-history.js";
+import { inspection } from "./console-inspector.js";
 import { resetMap } from "./console-map.js";
-import { button, byId, describeRun, element, fields as renderFields, status } from "./console-view.js";
+import { roster } from "./console-roster.js";
+import { button, byId, duration, element, fields as renderFields, status } from "./console-view.js";
 
 const fields = (record) => renderFields(record, openRun);
 const secret = location.hash.slice(1);
@@ -36,13 +38,13 @@ async function request(path, body) {
 function inspect(record) {
   const panel = byId("inspect");
   panel.dataset.pinned = "true";
-  panel.replaceChildren(fields(record));
+  panel.replaceChildren(inspection(record, openRun));
   panel.scrollTop = 0;
   const cause = record.triggerSeq ?? record.dispatch ?? record.cause;
   if (record.seq && cause > 0 && cause < record.seq) {
     panel.append(button(`Go to cause #${cause}`, () => page([...cursors, cause + 1])));
   }
-  if (!record.outcome && record.operation) {
+  if (!record.outcome && record.operation && record.phase === "sent") {
     panel.append(element("p", "No outcome on this record. Do not assume it is safe to repeat."));
   }
   if (record.seq) {
@@ -100,35 +102,24 @@ function displayRuns(data) {
     return;
   }
   listing = key;
-  const runs = byId("runs");
-  const focused = document.activeElement.dataset.run;
-  runs.replaceChildren();
-  for (const run of data.runs) {
-    const node = button("", () => openRun(run.id));
-    node.dataset.run = run.id;
-    node.setAttribute("aria-current", String(run.id === active));
-    describeRun(node, run);
-    runs.append(node);
-    if (run.id === focused) {
-      node.focus({ preventScroll: true });
-    }
-  }
-  if (data.runs.length === 0) {
-    runs.textContent = "No runs here. Check the filters or start a program.";
-  }
+  roster(data, active, openRun);
 }
 function displayRun(data) {
   const { id, name, revision, phase, disposition, events, stamp, nodes, outcomes, more, ...current } = data;
   shown = stamp;
   byId("title").textContent = name ?? id;
-  byId("summary").replaceChildren(
-    element("code", id),
-    " / ",
-    status(phase),
-    " / ",
-    status(disposition ?? "No disposition"),
-    ` / Revision ${revision}`,
+  const summary = byId("summary");
+  summary.replaceChildren(
+    status(disposition ?? phase),
+    element("span", duration(data)),
+    element("span", `Revision ${revision}`),
   );
+  if (data.slot) {
+    summary.append(element("span", `Slot: ${data.slot}`));
+  }
+  if (id !== name && !data.batch && !data.parent) {
+    summary.append(element("code", id));
+  }
   byId("choice").replaceChildren();
 
   const details = byId("current");
@@ -165,7 +156,7 @@ function displayRun(data) {
     select(events[0]);
   } else {
     select(null);
-    byId("inspect").replaceChildren(fields(events[0] ?? { status: "No journal events" }));
+    byId("inspect").replaceChildren(inspection(events[0] ?? {}, openRun));
   }
 }
 async function refreshRun(version) {
@@ -190,6 +181,7 @@ async function refresh() {
   busy = true;
   try {
     const query = new URLSearchParams({
+      overview: "1",
       q: byId("search").value,
       phase: byId("filter").value,
       offset: String(offset),

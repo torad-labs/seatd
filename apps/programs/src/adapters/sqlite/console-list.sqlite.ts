@@ -48,22 +48,25 @@ function ended(
 // Batch admission has an ordering but no wall clock. Keep unstarted items at
 // started=0 and use their insertion order rather than inventing a timestamp.
 function runs(db: Database): string {
-  let batch = "NULL AS batch";
+  let batch = "NULL AS batch,NULL AS slot";
   let join = "";
   let slots = "";
   let exclude = "";
   if (exists(db, "batch_items")) {
-    batch = "i.client AS batch";
+    const slot = "coalesce((SELECT slot FROM batch_replacements WHERE supersedes=i.run),i.id)";
+    batch = `i.client AS batch,${slot} AS slot`;
     join = "LEFT JOIN batch_items i ON i.run=r.run";
-    slots = `UNION ALL SELECT i.run,i.state,0,0,i.client,i.rowid,b.plan->>'$.name',i.disposition,NULL,NULL,NULL
+    slots = `UNION ALL SELECT i.run,i.state,0,0,i.client,${slot},i.rowid,b.plan->>'$.name',i.disposition,NULL,NULL,NULL
       FROM batch_items i JOIN batches b ON b.id=i.client
       WHERE NOT EXISTS (SELECT 1 FROM reaction_runs r WHERE r.run=i.run)`;
     exclude = "AND NOT EXISTS (SELECT 1 FROM batch_items i WHERE i.run=e.run)";
   }
   let endpoints = "";
   if (exists(db, "endpoints")) {
-    endpoints = `UNION ALL SELECT e.run,${endpointPhase},0,record->>'$.started',NULL,e.rowid,
-       record->>'$.plan.name',CASE WHEN record->>'$.fault' IS NOT NULL THEN 'failure' END,NULL,NULL,NULL
+    endpoints = `UNION ALL SELECT e.run,${endpointPhase},0,record->>'$.started',NULL,NULL,e.rowid,
+       record->>'$.plan.name',CASE WHEN record->>'$.cancelled' THEN 'cancelled'
+         WHEN record->>'$.fault' IS NOT NULL THEN 'failure'
+         WHEN record->>'$.settled' THEN 'expired' END,NULL,NULL,NULL
        FROM endpoints e WHERE NOT EXISTS (SELECT 1 FROM reaction_runs r WHERE r.run=e.run) ${exclude}`;
   }
   return `SELECT r.run AS id,r.phase,r.revision,r.started,${batch},r.rowid AS arrival,
@@ -79,35 +82,102 @@ interface Summary extends JsonObject {
   phase: string;
   revision: number;
   children: string;
+  childNames: string;
+}
+
+function summaries(db: Database): string {
+  let links = "NULL AS parent,NULL AS parentName,'[]' AS children,'[]' AS childNames";
+  let join = "";
+  if (exists(db, "extension_links")) {
+    links = `l.id AS parent,p.name AS parentName,
+      coalesce(c.children,'[]') AS children,coalesce(c.childNames,'[]') AS childNames`;
+    join = `LEFT JOIN extension_links l ON l.child=s.id
+      LEFT JOIN source p ON p.id=l.id
+      LEFT JOIN (
+        SELECT e.id,json_group_array(e.child ORDER BY port) AS children,
+          json_group_array(coalesce(childRun.name,e.port) ORDER BY port) AS childNames
+        FROM extension_links e LEFT JOIN source childRun ON childRun.id=e.child GROUP BY e.id
+      ) c ON c.id=s.id`;
+  }
+  return `WITH source AS MATERIALIZED (${runs(db)}),
+    summaries AS (SELECT s.*,${links} FROM source s ${join} WHERE (?='' OR s.phase=?)),
+    matching AS (SELECT * FROM summaries
+      WHERE instr(lower(id || ' ' || coalesce(name,'') || ' ' || coalesce(batch,'') || ' ' ||
+        coalesce(slot,'') || ' ' || coalesce(parent,'') || ' ' || children || ' ' ||
+        coalesce(parentName,'') || ' ' || childNames),lower(?))>0)`;
+}
+
+// Count each matching run once, before pagination. Automated choices do
+// not need an operator, and an unknown outcome is not a confirmed failure.
+const category = `CASE
+  WHEN policyMode='human' THEN 'needsYou'
+  WHEN disposition IN ('failure','failed','loss') THEN 'failed'
+  WHEN disposition IN ('uncertain','invalidated','expired','exhausted') THEN disposition
+  WHEN phase='quarantined' THEN 'uncertain'
+  WHEN disposition IN ('cancelled','early-stop') OR phase='cancelled' THEN 'cancelled'
+  WHEN phase='queued' THEN 'queued'
+  WHEN phase IN ('closed','settled') THEN 'finished'
+  ELSE 'running' END`;
+
+const counts = `SELECT json_object('total',count(*),
+  'needsYou',count(*) FILTER (WHERE category='needsYou'),
+  'failed',count(*) FILTER (WHERE category='failed'),
+  'running',count(*) FILTER (WHERE category='running'),
+  'finished',count(*) FILTER (WHERE category='finished'),
+  'queued',count(*) FILTER (WHERE category='queued'),
+  'cancelled',count(*) FILTER (WHERE category='cancelled'),
+  'expired',count(*) FILTER (WHERE category='expired'),
+  'exhausted',count(*) FILTER (WHERE category='exhausted'),
+  'invalidated',count(*) FILTER (WHERE category='invalidated'),
+  'uncertain',count(*) FILTER (WHERE category='uncertain')
+  ) AS totals FROM classified`;
+
+const order = `ORDER BY CASE WHEN policyMode='human' THEN 0
+  WHEN disposition IN ('failure','failed','loss','expired','exhausted','uncertain','invalidated') THEN 1
+  ELSE 2 END,started DESC,arrival DESC,id DESC`;
+
+function summaryRow(db: Database, { children, childNames, totals: _totals, ...row }: Summary): JsonObject {
+  const ids: string[] = JSON.parse(children);
+  const names: (string | null)[] = JSON.parse(childNames);
+  return {
+    ...present(row),
+    ...ended(db, row),
+    ...(ids.length > 0 && { children: ids }),
+    ...(names.length > 0 && { childNames: names }),
+  };
+}
+
+function statement(db: Database, hasOverview: boolean): string {
+  const source = summaries(db);
+  const columns = "id,name,phase,revision,started,batch,disposition,role,decision,policyMode,parent,children";
+  const boundary = `${order} LIMIT ${runPageSize + 1} OFFSET ?`;
+  if (!hasOverview) {
+    return `${source} SELECT ${columns},'[]' AS childNames FROM matching ${boundary}`;
+  }
+  // The left join retains the totals even when the offset falls beyond the last match.
+  return `${source},
+    classified AS MATERIALIZED (SELECT ${category} AS category FROM matching),
+    page AS (SELECT *,count(*) OVER (PARTITION BY batch,name) AS groupTotal FROM matching ${boundary})
+    SELECT totals,${columns},slot,parentName,childNames,groupTotal
+    FROM (${counts}) LEFT JOIN page ON 1 ${order}`;
 }
 
 function list(db: Database, query: URLSearchParams): JsonObject {
-  let links = "NULL AS parent,'[]' AS children";
-  if (exists(db, "extension_links")) {
-    links = `(SELECT l.id FROM extension_links l WHERE l.child=s.id) AS parent,
-      (SELECT json_group_array(child ORDER BY port) FROM extension_links l WHERE l.id=s.id) AS children`;
-  }
   const phase = query.get("phase") ?? "";
+  const offset = cursor(query, "offset");
   const rows = db
-    .query<Summary, [string, string, string, number]>(
-      `WITH source AS (${runs(db)}),
-       summaries AS (SELECT s.*,${links} FROM source s WHERE (?='' OR phase=?))
-       SELECT id,name,phase,revision,started,batch,disposition,role,decision,policyMode,parent,children FROM summaries
-       WHERE instr(lower(id || ' ' || name || ' ' || coalesce(batch,'') || ' ' || coalesce(parent,'') || ' ' || children),lower(?))>0
-       ORDER BY CASE WHEN policyMode='human' THEN 0
-         WHEN disposition IN ('failure','failed','expired','exhausted','uncertain','invalidated') THEN 1
-         ELSE 2 END,started DESC,arrival DESC,id DESC LIMIT ${runPageSize + 1} OFFSET ?`,
-    )
-    .all(phase, phase, query.get("q") ?? "", cursor(query, "offset"));
-  const page = rows.slice(0, runPageSize).map(({ children, ...row }) => {
-    const ids: string[] = JSON.parse(children);
-    return {
-      ...present(row),
-      ...ended(db, row),
-      ...(ids.length > 0 && { children: ids }),
-    };
-  });
-  return { runs: page, more: rows.length > runPageSize };
+    .query<Summary, [string, string, string, number]>(statement(db, query.get("overview") === "1"))
+    .all(phase, phase, query.get("q") ?? "", offset);
+  const page = rows
+    .slice(0, runPageSize)
+    .filter((row) => row.id !== null)
+    .map((row) => summaryRow(db, row));
+  const totals = rows[0]?.totals;
+  return {
+    runs: page,
+    more: rows.length > runPageSize,
+    ...(typeof totals === "string" && { overview: JSON.parse(totals), offset }),
+  };
 }
 
 export { cursor, ended, endpointPhase, exists, list, present };

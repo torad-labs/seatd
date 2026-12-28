@@ -49,22 +49,5 @@ function duration(run) {
   }
   return `${seconds}s`;
 }
-function describeRun(node, run) {
-  node.append(
-    element("b", run.name ?? run.id),
-    element("code", run.id),
-    status(run.disposition ?? run.phase),
-    element("small", duration(run)),
-  );
-  if (run.batch) {
-    node.append(element("small", `Batch: ${run.batch}`));
-  }
-  if (run.parent) {
-    node.append(element("small", `Parent: ${run.parent}`));
-  }
-  if (run.children?.length > 0) {
-    node.append(element("small", `Children: ${run.children.join(", ")}`));
-  }
-}
 
-export { button, byId, describeRun, element, fields, status };
+export { button, byId, duration, element, fields, status };

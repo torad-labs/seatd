@@ -1,61 +1,105 @@
+import { decisionText, eventText, localTime } from "./console-inspector.js";
 import { draw } from "./console-map.js";
 import { button, byId, element, status } from "./console-view.js";
 
 function waiting(run) {
-  const { pending, attached, event } = run;
-  if (pending?.length > 0) {
-    return `Waiting for input on ${pending.map((p) => p.port).join(", ")}.`;
+  if (run.pending?.length && run.keyed?.some((s) => s.superseded > 0)) {
+    const scope = run.keyed.find((s) => s.superseded > 0);
+    return `Scope ${scope.scope} replaced ${scope.superseded} earlier keys. Waiting on ${run.pending.map((p) => p.port).join(" or ")}.`;
   }
-  if (attached?.length > 0) {
-    return `Waiting with ${attached.length} linked child programs. See their recorded states below.`;
+  if (run.pending?.length) {
+    return `Waiting for a reply on ${run.pending.map((input) => input.port).join(" or ")}.`;
   }
-  return `Waiting after ${event ?? "an unrecorded event"}. The next input is unknown.`;
+  if (run.mode === "service" && run.attached?.length) {
+    return `This service stays open, waiting for the linked program on ${run.attached[0].port}.`;
+  }
+  if (run.attached?.length) {
+    return `Waiting with ${run.attached.map((c) => `${c.port} (${c.state})`).join(", ")}. Open a linked run for progress.`;
+  }
+  return "The program is waiting for another event.";
+}
+
+function completion(run) {
+  const last = run.events.find((e) => e.kind === "receipt" && e.outcome);
+  let result = "The run ended without a recorded result.";
+  if (run.disposition) {
+    result = `The run ended with ${run.disposition}.`;
+  }
+  if (run.disposition === "success") {
+    result = "The run succeeded.";
+  }
+  if (run.disposition === "failure") {
+    result = "The run failed.";
+  }
+  if (run.disposition === "invalidated") {
+    result = "The run was invalidated. Its result is no longer reliable.";
+  }
+  if (last) {
+    result += ` Last result shown: ${last.action ?? "the request"} returned ${last.outcome}.`;
+  }
+  return result;
 }
 function activity(run) {
-  const { phase, disposition, choice, action, event } = run;
-  if (phase === "closed") {
-    return `Closed with ${disposition ?? "no recorded disposition"}.`;
+  const action = run.action ?? "the request";
+  const event = run.event ?? "the next event";
+  switch (run.phase) {
+    case "closed":
+      return completion(run);
+    case "choosing":
+      return decisionText(run.choice ?? {});
+    case "committed":
+      return `The program prepared ${action} for delivery.`;
+    case "sent":
+      return `The program sent ${action} and is waiting for a result.`;
+    case "queued":
+      return "The run is in the queue to start.";
+    case "starting":
+      return "The program is starting.";
+    case "waiting":
+      return waiting(run);
+    case "answered":
+      return `The program received ${event} and can now respond.`;
+    case "pending":
+      return `The program is ready to process ${event}.`;
+    default:
+      return `The reported run state is ${run.phase}.`;
   }
-  if (phase === "choosing") {
-    return `Waiting for ${choice?.role ?? "an authorized participant"} to answer ${choice?.decision ?? "a decision"}.`;
-  }
-  if (phase === "sent" || phase === "committed") {
-    return `The run recorded ${action ?? "a request"} as ${phase}. A matching result is not yet shown.`;
-  }
-  if (phase === "queued") {
-    return "Queued. No journal activity is implied.";
-  }
-  if (phase === "starting") {
-    return "Starting. No bound journal is available yet.";
-  }
-  if (phase === "waiting") {
-    return waiting(run);
-  }
-  return `Phase: ${phase}. Last recorded event: ${event ?? "unknown"}.`;
 }
+
+function guidance(run) {
+  if (run.phase === "waiting" && run.keyed?.length > 0) {
+    const shared = run.nodes.filter((n) => n.kind === "service").map((n) => n.id);
+    if (shared.length > 0) {
+      return `Service clients: ${shared.join(", ")}. Select a service to inspect its actions and possible results.`;
+    }
+  }
+  if (run.phase === "sent") {
+    return "Sending a request does not confirm completion. Check for a result before repeating it.";
+  }
+  if (run.phase === "choosing" && run.choice) {
+    return `Decision: ${run.choice.decision}.`;
+  }
+  if (run.attached?.length && run.phase === "closed") {
+    return `Linked work: ${run.attached.map((c) => `${c.port} ${c.state}`).join(", ")}.`;
+  }
+  if (run.cleanup && run.cleanup !== "proven") {
+    return `Cleanup: ${run.cleanup}.`;
+  }
+  return "";
+}
+
 function explain(run, event) {
-  let message = activity(run);
-  let ownership = `Owner: ${run.owner ?? "not recorded here"}`;
+  const summary = byId("explain");
+  const note = byId("safety");
   if (event) {
-    message = `At #${event.seq}, ${event.kind} left the run ${event.phase ?? "in an unknown phase"}.`;
-    ownership = `Decision role: ${event.role ?? "not recorded here"}`;
-    if (event.rule) {
-      message += ` Rule: ${event.rule}.`;
-    }
-    if (event.action) {
-      message += ` Action: ${event.action}.`;
-    }
-    if (event.outcome) {
-      message += ` Recorded outcome: ${event.outcome}.`;
-    } else if (event.operation) {
-      message += " No outcome on this entry.";
-    }
-  } else if (run.cleanup) {
-    message += ` Cleanup: ${run.cleanup}.`;
+    summary.textContent = `${eventText(event)}.`;
+    note.textContent = `Viewing entry #${event.seq} at ${localTime(event.at)}. Return to live to act on the current run.`;
+    return;
   }
-  byId("explain").textContent = message;
-  byId("safety").textContent = `${ownership}. Safe to repeat: not established.`;
+  summary.textContent = activity(run);
+  note.textContent = guidance(run);
 }
+
 export function historyView(run, older, inspect, onCursor) {
   const { events, more } = run;
   const timeline = byId("events");
@@ -70,7 +114,7 @@ export function historyView(run, older, inspect, onCursor) {
     if (event) {
       ({ seq } = event);
       index = events.indexOf(event);
-      caption = `#${seq} / ${event.kind}`;
+      caption = `#${seq} · ${localTime(event.at)}`;
     }
     slider.value = String(events.length - index - 1);
     byId("cursor").textContent = caption;
@@ -93,8 +137,8 @@ export function historyView(run, older, inspect, onCursor) {
     row.dataset.seq = event.seq;
     row.append(
       element("code", `#${event.seq}`),
-      element("span", [event.kind, event.action ?? event.event].filter(Boolean).join(" / ")),
-      element("em", "→"),
+      element("span", eventText(event)),
+
       status(event.outcome ?? event.disposition ?? event.phase ?? "Unknown"),
     );
     timeline.append(row);

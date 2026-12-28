@@ -3,7 +3,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 
 type Intent = ProgramPlan["bank"][string]["intent"];
 
-function edges(intent: Intent): { kind: string; action: string; cap?: string }[] {
+function edges(intent: Intent): { kind: string; action: string; cap?: string; caller?: true }[] {
   if (typeof intent === "string") {
     return [{ kind: "subscription", action: intent }];
   }
@@ -17,7 +17,14 @@ function edges(intent: Intent): { kind: string; action: string; cap?: string }[]
       }
       return [intent.yes, intent.no].flatMap(edges);
     case "request":
-      return [{ kind, action: intent.action, ...(intent.cap !== undefined && { cap: intent.cap }) }];
+      return [
+        {
+          kind,
+          action: intent.action,
+          ...(intent.cap !== undefined && { cap: intent.cap }),
+          ...(intent.caller && { caller: intent.caller }),
+        },
+      ];
     case "stop":
       return [{ kind, action: intent.disposition }];
     default:
@@ -35,7 +42,10 @@ function capabilityActions(cap: NonNullable<ProgramPlan["caps"]>[number]): reado
   return cap.endpoint.actions;
 }
 
-function reactionNode({ id, when, intent }: ProgramPlan["bank"][string]): JsonObject {
+function reactionNode(
+  { id, when, intent }: ProgramPlan["bank"][string],
+  objective: ProgramPlan["objective"],
+): JsonObject {
   const paths = edges(intent);
   let kind = "subscription";
   if (typeof intent !== "string") {
@@ -43,7 +53,30 @@ function reactionNode({ id, when, intent }: ProgramPlan["bank"][string]): JsonOb
   }
   const actions = paths.map((path) => path.action);
   const [action] = actions;
-  return { id, when, kind, actions, paths, ...(actions.length === 1 && action !== undefined && { action }) };
+  const { policy } = objective;
+  let policyMode: string | undefined;
+  if (policy?.rule === id) {
+    if (!policy.overrides?.some(({ mode }) => mode !== policy.mode)) {
+      policyMode = policy.mode;
+    }
+  } else if (
+    objective.mode === "attended" &&
+    typeof intent !== "string" &&
+    intent.kind === "choose" &&
+    "options" in intent &&
+    intent.defaultOption === undefined
+  ) {
+    policyMode = "human";
+  }
+  return {
+    id,
+    when,
+    kind,
+    actions,
+    paths,
+    ...(policyMode && { policyMode }),
+    ...(actions.length === 1 && action !== undefined && { action }),
+  };
 }
 
 export function graph(plan: ProgramPlan): JsonObject {
@@ -52,7 +85,7 @@ export function graph(plan: ProgramPlan): JsonObject {
     Object.entries(effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
   );
 
-  const result = Object.values(plan.bank).map(reactionNode);
+  const result = Object.values(plan.bank).map((rule) => reactionNode(rule, plan.objective));
   for (const { id, when } of Object.values(plan.reducers ?? {})) {
     result.push({ id, when, kind: "reducer" });
   }

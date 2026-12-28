@@ -4,16 +4,16 @@ import { byId } from "./console-view.js";
 const percent = 100;
 const inset = 12;
 const heading = 19;
-const width = 184;
-const height = 66;
+const width = 148;
+const height = 64;
 const half = 2;
-const readable = 0.72;
+const readable = 0.57;
 const far = 0.04;
 const close = 3;
 const magnification = 1.25;
 const step = 60;
-const fullLimit = 28;
-const ink = 22;
+const fullLimit = 22;
+const ink = 18;
 const svg = byId("map");
 let model;
 let run;
@@ -92,9 +92,22 @@ function drawEdge(edge) {
 function select(node, group) {
   svg.querySelector("[aria-pressed=true]")?.setAttribute("aria-pressed", "false");
   group.setAttribute("aria-pressed", "true");
-  const links = model.edges.filter((edge) => edge.from === node.key || edge.to === node.key);
-  const steps = links.map((edge) => `${edge.from} → ${edge.to} (${edge.label})`);
-  choose({ node: node.label, kind: node.kind, status: node.state, ...node.detail, connections: steps });
+  const names = new Map(model.nodes.map((n) => [n.key, n.label]));
+  function edges(side, other) {
+    return model.edges
+      .filter((e) => e[side] === node.key)
+      .map((e) => ({ label: e.label, name: names.get(e[other]), active: e.active }));
+  }
+  choose({
+    ...node.detail,
+    node: node.label,
+    kind: node.kind,
+    component: node.detail.kind,
+    status: node.state,
+    lastEvent: run.events.find((e) => e.seq === node.detail.lastSeq),
+    incoming: edges("to", "from"),
+    outgoing: edges("from", "to"),
+  });
 }
 function drawNode(node) {
   const group = shape("g", {
@@ -111,10 +124,10 @@ function drawNode(node) {
   }
   group.append(
     shape("title", {}, node.label),
-    shape("rect", { width, height, rx: 7 }),
-    shape("text", { x: 12, y: 23 }, node.kind),
-    shape("text", { x: 12, y: 48 }, label),
-    shape("text", { x: width - inset, y: 23, "text-anchor": "end" }, node.state),
+    shape("rect", { width, height, rx: 8 }),
+    shape("text", { x: 10, y: 20 }, node.kind),
+    shape("text", { x: 10, y: 46 }, label),
+    shape("text", { x: width - inset, y: 20, "text-anchor": "end" }, node.state),
   );
   group.onclick = () => {
     select(node, group);
@@ -135,8 +148,12 @@ function drawNode(node) {
   };
   return group;
 }
-function render(reset) {
+function render(reset, autoFocus = false) {
   model = graph(run, selected, collapsed);
+  if (reset && !collapsed && model.nodes.length > fullLimit && autoFocus) {
+    collapsed = true;
+    model = graph(run, selected, true);
+  }
   const defs = shape("defs", {});
   defs.append(marker("arrow", "var(--wire)"), marker("taken", "var(--blue)"));
   svg.replaceChildren(defs);
@@ -186,7 +203,7 @@ function draw(data, seq, onSelect) {
   run = data;
   selected = seq;
   choose = onSelect;
-  render(reset || collapsed);
+  render(reset || collapsed, reset);
 }
 byId("fit").onclick = fitMap;
 byId("plus").onclick = () => zoom(magnification);

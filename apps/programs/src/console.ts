@@ -151,7 +151,9 @@ async function runConsole(args: readonly string[]): Promise<void> {
     if (!(error instanceof Error)) {
       throw error;
     }
-    await Bun.stderr.write("The console requires a running daemon, a private root and owner credentials.\n");
+    await Bun.stderr.write(
+      "Open the console as the owner of a running daemon with integrated program support. Check --root. Seatd v0.4.0 uses a separate workflows.sock and cannot serve this console. Keep active work on its original runtime; try the updated CLI and daemon together on a fresh private root.\n",
+    );
     process.exitCode = 1;
   }
 }
