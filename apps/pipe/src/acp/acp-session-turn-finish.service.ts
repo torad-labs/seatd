@@ -89,6 +89,9 @@ async function finishPromptTurn(
       flushPendingDeadAcpSession(state);
     }
     writeSessionCursor(state, live);
+    // The person's turn is over once its rows and its cursor are written: the session reads as resting, and the next
+    // message starts, only after that.
+    await live.drawer.flushTranscript();
     await state.sessionRecord.setWorking("prompt", false);
     hasClearedBusy = true;
     await state.wakeup?.afterUserTurn();

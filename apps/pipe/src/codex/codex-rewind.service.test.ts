@@ -23,6 +23,8 @@ import type { CodexAnswer } from "./codex-connection.types.ts";
  */
 
 const SESSION = "desktop-codex-events";
+/** The turns the person began in the rewind test: each ends once, a repeated end of one included. */
+const TURNS_SAID = 3;
 
 /** A Codex whose thread is `threadId`, which answers each message with "Answered: " and its last words. */
 function repeatingCodex(threadId: string): FakeRpc {
@@ -112,7 +114,7 @@ test("a rewound conversation goes on from before the message, with a Codex never
   await world.running;
 
   expect(answer).toEqual({ rewound: true });
-  expect(resultsOf(world)).toHaveLength(3);
+  expect(resultsOf(world)).toHaveLength(TURNS_SAID);
   expect(second.calls.map(({ method }) => method)).not.toContain("thread/resume");
   expect(lastTold(second)).toContain("Port the parser");
   expect(lastTold(second)).toContain("Now the printer");
