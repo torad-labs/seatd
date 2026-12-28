@@ -224,4 +224,4 @@ async function runAllSyncRestartScenarios(): Promise<readonly SyncRestartScenari
   return [single, batch, finished];
 }
 
-export { runAllSyncRestartScenarios };
+export { runAllSyncRestartScenarios, waitForCondition };

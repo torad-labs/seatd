@@ -4,12 +4,14 @@ import type { Escrow } from "./link-escrow.sqlite.ts";
 import { SUBPROGRAM_SCHEMA } from "./subprogram-schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
+type SpawnedLoopKind = "run" | "loop";
 type SpawnedLoopState = "running" | "settled" | "cancelled" | "failed";
 
 interface SpawnedLoopRecord {
   readonly child: string;
   readonly parent: string;
   readonly operation: string;
+  readonly kind: SpawnedLoopKind;
   readonly subject: string;
   readonly isBatch: boolean;
   readonly batchJson: string | null;
@@ -27,6 +29,7 @@ interface StoredLoopRow {
   readonly child: string;
   readonly parent: string;
   readonly operation: string;
+  readonly kind: SpawnedLoopKind;
   readonly subject: string;
   readonly isBatch: number;
   readonly batchJson: string | null;
@@ -44,6 +47,7 @@ const LOOP_SELECT_COLUMNS = `
   child,
   parent,
   operation,
+  kind,
   subject,
   is_batch AS isBatch,
   batch_json AS batchJson,
@@ -62,6 +66,7 @@ function decodeRow(row: StoredLoopRow): SpawnedLoopRecord {
     child: row.child,
     parent: row.parent,
     operation: row.operation,
+    kind: row.kind,
     subject: row.subject,
     isBatch: row.isBatch !== 0,
     batchJson: row.batchJson,
@@ -95,13 +100,14 @@ class SpawnedLoopStore {
     }
     this.db.run(
       `INSERT INTO spawned_loops(
-         child, parent, operation, subject, is_batch, batch_json, escrow_json,
+         child, parent, operation, kind, subject, is_batch, batch_json, escrow_json,
          wake_scope, wake_key, wake_event, wake_pending, deadline, state, plan_json
-       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         record.child,
         record.parent,
         record.operation,
+        record.kind,
         record.subject,
         batchFlag,
         record.batchJson,
@@ -199,5 +205,5 @@ class SpawnedLoopStore {
   }
 }
 
-export type { SpawnedLoopRecord };
+export type { SpawnedLoopKind, SpawnedLoopRecord };
 export { SpawnedLoopStore };

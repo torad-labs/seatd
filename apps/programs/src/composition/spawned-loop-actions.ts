@@ -1,5 +1,5 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
-import type { SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
+import type { SpawnedLoopKind, SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { Receipt, Request } from "../run/reactions.types.ts";
 import {
   admitSubprogramExecution,
@@ -102,6 +102,7 @@ function compileAndAdmitSubprogram(
   options: {
     readonly parentPlan: ProgramPlan;
     readonly request: Request;
+    readonly kind: SpawnedLoopKind;
     readonly childRunId: string;
     readonly args: ReturnType<typeof decodeRequestArguments>;
     readonly wakeScope: string;
@@ -113,7 +114,8 @@ function compileAndAdmitSubprogram(
   const isOwnedRetry =
     existing !== undefined &&
     existing.parent === parentRun &&
-    existing.operation === options.request.operation;
+    existing.operation === options.request.operation &&
+    existing.kind === options.kind;
   if (!isOwnedRetry) {
     ensureProposalBudget(ctx, options.parentPlan, { parentRun });
   }
@@ -126,6 +128,7 @@ function compileAndAdmitSubprogram(
     parentRun,
     parentPlan: options.parentPlan,
     operation: options.request.operation,
+    kind: options.kind,
     childRunId: options.childRunId,
     subject: readStringField(options.args, "subject"),
     wakeScope: options.wakeScope,
@@ -151,6 +154,7 @@ async function executeSyncRunAction(
     admitted = compileAndAdmitSubprogram(ctx, parentRun, {
       parentPlan: options.parentPlan,
       request: options.request,
+      kind: "run",
       childRunId,
       args,
       wakeScope: "",
@@ -217,6 +221,7 @@ function executeSpawnLoopAction(
     ({ record } = compileAndAdmitSubprogram(ctx, parentRun, {
       parentPlan: options.parentPlan,
       request: options.request,
+      kind: "loop",
       childRunId,
       args,
       wakeScope: readStringField(args, "wakeScope"),

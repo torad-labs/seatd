@@ -8,6 +8,7 @@ const SUBPROGRAM_SCHEMA = `
     child TEXT PRIMARY KEY,
     parent TEXT NOT NULL,
     operation TEXT NOT NULL,
+    kind TEXT NOT NULL,
     subject TEXT NOT NULL,
     is_batch INTEGER NOT NULL,
     batch_json TEXT,

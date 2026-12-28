@@ -4,7 +4,11 @@ import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { checkTime, type Escrow, remaining, reserveWithin } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
-import type { SpawnedLoopRecord, SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
+import type {
+  SpawnedLoopKind,
+  SpawnedLoopRecord,
+  SpawnedLoopStore,
+} from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import {
   ancestorCeilingOf,
   hasForeignRunReference,
@@ -27,6 +31,7 @@ interface SubprogramAdmissionRequest {
   readonly parentRun: string;
   readonly parentPlan: ProgramPlan;
   readonly operation: string;
+  readonly kind: SpawnedLoopKind;
   readonly childRunId: string;
   readonly subject: string;
   readonly wakeScope: string;
@@ -58,6 +63,7 @@ function isSameOwnedExecution(existing: SpawnedLoopRecord, req: SubprogramAdmiss
   return (
     existing.parent === req.parentRun &&
     existing.operation === req.operation &&
+    existing.kind === req.kind &&
     existing.subject === req.subject &&
     existing.isBatch === (req.compiled.batch !== undefined) &&
     existing.batchJson === serializedBatchOf(req.compiled.batch) &&
@@ -135,6 +141,7 @@ function buildAdmittedLoopRecord(
     child: req.childRunId,
     parent: req.parentRun,
     operation: req.operation,
+    kind: req.kind,
     subject: req.subject,
     isBatch: batch !== undefined,
     batchJson: serializedBatchOf(batch),
@@ -142,7 +149,7 @@ function buildAdmittedLoopRecord(
     wakeScope: req.wakeScope,
     wakeKey: req.wakeKey,
     wakeEvent: req.wakeEvent,
-    isWakePending: req.wakeScope.length > 0 && req.wakeEvent.length > 0,
+    isWakePending: req.kind === "loop" && req.wakeScope.length > 0 && req.wakeEvent.length > 0,
     deadline: options.deadline,
     state: "running",
     plan,

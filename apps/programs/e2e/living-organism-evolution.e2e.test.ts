@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
 import { buildProgram } from "@seatd/program/compiler";
-import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { simulateProgram } from "../src/composition/program-router.ts";
@@ -10,17 +8,18 @@ import {
   captureLiveLoopKeys,
   inspectStatuses,
   pruneAlphaBranch,
-  reasonsForOutcome,
   restartTickAndSettleRoot,
   waitSettledEndpoint,
 } from "./_living-organism-driver.ts";
 import { LIVING_ORGANISM_OBJECTIVE } from "./_living-organism-example-objective.ts";
 import { buildMultiDayLoopOrganism } from "./_living-organism-loop-root.ts";
+import { runNoWakeBatchLoopSigkillDuringFirstSlot } from "./_living-organism-nowake-loop-restart.ts";
 import { buildOpenTopologyOrganism } from "./_living-organism-open.ts";
 import { buildSubprogramGrantOrganism } from "./_living-organism-subprogram-grant-root.ts";
 import { buildSubprogramOwnershipOrganism } from "./_living-organism-subprogram-ownership-root.ts";
 import {
   inspectOwnershipAttackAndSettle,
+  readOpenChildVerdicts,
   readSubprogramGrantVerdicts,
 } from "./_living-organism-subprogram-verdicts.ts";
 import { runAllSyncRestartScenarios } from "./_living-organism-sync-restart.ts";
@@ -62,18 +61,13 @@ test(
 
     const childRunId = String(settledRoot.cut.values?.childId ?? "");
     expect(childRunId.startsWith("child:")).toBe(true);
-    using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const childJournal = reactions(store);
-    const childCut = childJournal.read(childRunId).cut;
-    const childHistory = childJournal.history(childRunId);
-    expect(childCut.disposition).toBe("success");
-    expect(childCut.values?.refusals).toBe(expectedRefusals);
-    expect(replay(childHistory)).toEqual(childCut);
-    expect(reasonsForOutcome(childHistory, "grandRefused")).toEqual(FIVE_GRANT_PATTERNS);
-
-    const childLinks = new Links(store).list(childRunId);
-    expect(childLinks).toHaveLength(1);
-    expect(childLinks[0]?.state).toBe("returned");
+    expect(readOpenChildVerdicts(root, childRunId)).toEqual({
+      disposition: "success",
+      refusals: expectedRefusals,
+      isReplayExact: true,
+      grandReasons: FIVE_GRANT_PATTERNS,
+      linkStates: ["returned"],
+    });
   },
   LIMIT_MS,
 );
@@ -140,20 +134,13 @@ test(
     expect(result.ownedLoopParent).toBe("owner-root");
     expect(result.ownedLoopState).toBe("running");
     expect(result.isProtectedStillWaiting).toBe(true);
-    expect(result.attackers).toEqual([
-      {
-        disposition: "success",
-        spawnReasons: [expect.stringMatching(ALREADY_IN_USE_RE), expect.stringMatching(ALREADY_IN_USE_RE)],
-        cancelReasons: [expect.stringMatching(NOT_OWNED_RE), expect.stringMatching(NOT_OWNED_RE)],
-        runReasons: [expect.stringMatching(ALREADY_IN_USE_RE), expect.stringMatching(ALREADY_IN_USE_RE)],
-      },
-      {
-        disposition: "success",
-        spawnReasons: [expect.stringMatching(ALREADY_IN_USE_RE), expect.stringMatching(ALREADY_IN_USE_RE)],
-        cancelReasons: [expect.stringMatching(NOT_OWNED_RE), expect.stringMatching(NOT_OWNED_RE)],
-        runReasons: [expect.stringMatching(ALREADY_IN_USE_RE), expect.stringMatching(ALREADY_IN_USE_RE)],
-      },
-    ]);
+    const attackerExpectation = {
+      disposition: "success",
+      spawnReasons: [expect.stringMatching(ALREADY_IN_USE_RE), expect.stringMatching(ALREADY_IN_USE_RE)],
+      cancelReasons: [expect.stringMatching(NOT_OWNED_RE), expect.stringMatching(NOT_OWNED_RE)],
+      runReasons: [expect.stringMatching(ALREADY_IN_USE_RE), expect.stringMatching(ALREADY_IN_USE_RE)],
+    };
+    expect(result.attackers).toEqual([attackerExpectation, attackerExpectation]);
     expect(result.protectedFinalDisposition).toBe("success");
     expect(result.ownerFinalDisposition).toBe("success");
   },
@@ -213,15 +200,9 @@ test(
     const keys = await captureLiveLoopKeys(daemon, root);
     expect(keys.alphaServiceKey.length).toBeGreaterThan(0);
     expect(keys.betaServiceKey.length).toBeGreaterThan(0);
-    expect(await inspectStatuses(root, Object.values(keys))).toEqual([
-      "ready",
-      "ready",
-      "ready",
-      "ready",
-      "ready",
-      "ready",
-      "ready",
-    ]);
+    expect(await inspectStatuses(root, Object.values(keys))).toEqual(
+      Array.from({ length: 7 }, () => "ready"),
+    );
 
     const pruned = await pruneAlphaBranch(daemon, root, { keys });
     expect(pruned).toEqual({
@@ -293,6 +274,23 @@ test(
         loopState: "settled",
       },
     ]);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a two-slot batch loop without a wake survives SIGKILL during slot 1 and ends settled",
+  async () => {
+    expect(await runNoWakeBatchLoopSigkillDuringFirstSlot()).toEqual({
+      isSlotTwoUnstartedAtKill: true,
+      loopKind: "loop",
+      loopState: "settled",
+      isWakePending: false,
+      batchDisposition: "complete",
+      invocations: ["slot-one", "slot-two"],
+      parentDisposition: "success",
+      isParentReplayExact: true,
+    });
   },
   LIMIT_MS,
 );

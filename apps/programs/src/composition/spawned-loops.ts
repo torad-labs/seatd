@@ -31,10 +31,6 @@ interface SpawnedLoopsOptions {
   failed(error: unknown): void;
 }
 
-function isBackgroundLoop(record: SpawnedLoopRecord): boolean {
-  return record.wakeScope.length > 0 && record.wakeEvent.length > 0;
-}
-
 class SpawnedLoops implements SubprogramRuntime {
   private readonly root: string;
   private readonly store: WorkflowStore;
@@ -103,7 +99,7 @@ class SpawnedLoops implements SubprogramRuntime {
     }
     this.notifySettledWaiters(runId);
     const record = this.loops.read(runId);
-    if (record !== undefined && !record.isBatch && isBackgroundLoop(record) && record.state === "running") {
+    if (record !== undefined && !record.isBatch && record.kind === "loop" && record.state === "running") {
       void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
     }
   }
@@ -280,7 +276,7 @@ class SpawnedLoops implements SubprogramRuntime {
           shouldIncludeRoot: true,
           extraClosingRuns: new Set([record.parent]),
         }).catch((error: unknown) => this.reportError(error));
-      } else if (isBackgroundLoop(record)) {
+      } else if (record.kind === "loop") {
         this.restoreBackgroundLoop(record);
       }
     }

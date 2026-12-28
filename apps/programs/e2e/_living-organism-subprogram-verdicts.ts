@@ -1,4 +1,5 @@
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
+import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { type SpawnedLoopRecord, SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
@@ -149,4 +150,26 @@ async function inspectOwnershipAttackAndSettle(
   };
 }
 
-export { inspectOwnershipAttackAndSettle, readSubprogramGrantVerdicts };
+interface OpenChildVerdicts {
+  readonly disposition: string | undefined;
+  readonly refusals: unknown;
+  readonly isReplayExact: boolean;
+  readonly grandReasons: readonly string[];
+  readonly linkStates: readonly string[];
+}
+
+function readOpenChildVerdicts(root: string, childRunId: string): OpenChildVerdicts {
+  using store = new WorkflowStore(`${root}/workflows.sqlite`);
+  const childJournal = reactions(store);
+  const childCut = childJournal.read(childRunId).cut;
+  const childHistory = childJournal.history(childRunId);
+  return {
+    disposition: childCut.disposition,
+    refusals: childCut.values?.refusals,
+    isReplayExact: JSON.stringify(replay(childHistory)) === JSON.stringify(childCut),
+    grandReasons: reasonsForOutcome(childHistory, "grandRefused"),
+    linkStates: new Links(store).list(childRunId).map((link) => link.state),
+  };
+}
+
+export { inspectOwnershipAttackAndSettle, readOpenChildVerdicts, readSubprogramGrantVerdicts };
