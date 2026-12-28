@@ -154,6 +154,11 @@ async function waitForChildRetiredInStore(root: string, childId: string): Promis
       using store = new WorkflowStore(`${root}/workflows.sqlite`);
       const row = new Endpoints(store).read(childId);
       const { cut } = reactions(store).read(childId);
+      if (row?.fault !== undefined || cut.cleanup === "failed") {
+        throw new Error(
+          `Background retirement failed for ${childId}: ${row?.fault ?? `cleanup=${cut.cleanup ?? "unknown"}`}`,
+        );
+      }
       if (row?.isRetired === true && row.isRetiring === undefined && cut.cleanup === "proven") {
         return;
       }

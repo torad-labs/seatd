@@ -149,6 +149,10 @@ interface AgyConnection {
   allow(ask: string): void;
   refuse(ask: string, reason: string): void;
   reply(question: string, text: string): void;
+  /** Marks a transcript reply step already drawn on its user turn so a later driver read does not repeat it. */
+  markStepDrawn?(stepIndex: number): void;
+  /** Catches up with what `agy` wrote to its transcript and waits until `incoming()` has delivered it. */
+  reconcileTranscript?(): Promise<void>;
   /** Ends once `agy` is lost or the connection is closed. */
   incoming(): AsyncIterable<AgyNews>;
   /** Why the newest process of `agy` ended, as far as is known: the signal that killed it, or else what it wrote. */

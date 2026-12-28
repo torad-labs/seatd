@@ -13,13 +13,17 @@ import {
   observeToolBackgrounded,
 } from "./acp-turn-background.service.ts";
 import { awaitRetry, readRetryNote } from "./acp-turn-discard.service.ts";
-import { textPastStep } from "./acp-turn-reply.policy.ts";
+import {
+  finalizeBeforeTurnEnd,
+  finishUserTurn,
+  flushFinalizingPlannerStep,
+  handleHostMessage,
+  handleHostMessageWaiting,
+} from "./acp-turn-finalize.service.ts";
 import {
   cancelPendingReply,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
-  handleHostMessage,
-  handleHostMessageWaiting,
   onUserTurnUpdate,
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead } from "./acp-turn-steer.service.ts";
@@ -43,14 +47,12 @@ import {
   closeSelfTurn,
   createWakeupState,
   openSelfTurn,
-  recordRecentTurnDedup,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 import {
   detachLiveWakeup,
   isStaleStepIndex,
   observeStepRead,
-  resumeWatcher,
   watchConversation,
 } from "./acp-wakeup-watching.service.ts";
 
@@ -130,6 +132,8 @@ function handleUserTurnStep(
   } else if (isInDesktopTurn && step.kind === "planner") {
     observeStepCalls(state.session, step);
     flushUserTurnPlannerStep(state, step);
+  } else if (state.isFinalizingWithReply && state.selfTurnSource === "none" && step.kind === "planner") {
+    flushFinalizingPlannerStep(state, step);
   }
 }
 
@@ -232,25 +236,6 @@ function endHeldPromptWork(state: WakeupState): void {
   }
 }
 
-/** A person's turn ended, or `agy` was opened: the watcher looks on from the transcript's end. */
-async function finishUserTurn(state: WakeupState): Promise<void> {
-  clearReplySettleTimer(state);
-  state.isMessageWaiting = false;
-  // The transcript's record of what the driver said past its last step, or of the reply, is passed over however late.
-  const past = textPastStep(state.userTurnText, state.turnStepText);
-  if (past.trim().length > 0) {
-    recordRecentTurnDedup(state, past);
-  } else {
-    recordRecentTurnDedup(state, state.userTurnText);
-  }
-  state.turnStepText = "";
-  state.userTurnText = "";
-  state.hasUserTurnTextOutput = false;
-  if (!state.session.isClosed && state.selfTurnSource === "none") {
-    await resumeWatcher(state);
-  }
-}
-
 /** A person's turn ended with no step of the transcript read yet: Desktop is told once how `agy`'s own work shows. */
 function tellUnreadOnce(state: WakeupState): void {
   const { live, isClosed, deps } = state.session;
@@ -290,15 +275,8 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     onHostMessageWaiting: (isWaiting: boolean): void => handleHostMessageWaiting(state, isWaiting),
     onHostMessage: (line: JsonRecord): void => handleHostMessage(state, line),
     onTurnUpdate: (update: JsonRecord): void => onUserTurnUpdate(state, update),
-    beforeTurnEnd: async (): Promise<void> => {
-      clearReplySettleTimer(state);
-      state.isResumingTurn = true;
-      try {
-        await state.watcher?.pollNow?.();
-      } finally {
-        state.isResumingTurn = false;
-      }
-    },
+    beforeTurnEnd: (options?: { readonly isNativeReplyEnd?: boolean }): Promise<void> =>
+      finalizeBeforeTurnEnd(state, options),
     afterUserTurn: (): Promise<void> => finishUserTurn(state),
     onUnsolicitedUpdate: (update: JsonRecord): void => handleUnsolicitedUpdate(state, update),
     onAgentAsk: (ask?: WaitingAsk): void => endOwedReplyAtAsk(state, ask),

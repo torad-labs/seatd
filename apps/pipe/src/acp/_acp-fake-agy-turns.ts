@@ -41,12 +41,32 @@ function takeStep(world: World, conversation: string, given?: number): number {
   return step;
 }
 
+function flushFull(world: World, fullPath = transcriptsOf(world, world.conversation)[1] ?? ""): void {
+  for (const held of world.heldFull.splice(0)) {
+    appendLine(held, [fullPath]);
+  }
+}
+
 /** Writes a step of a conversation, its own unless said, in the conversation's transcript. */
 function record(world: World, step: number, fields: JsonObject, conversation = world.conversation): void {
+  const [shortPath = "", fullPath = ""] = transcriptsOf(world, conversation);
+  flushFull(world, fullPath);
   appendLine(
     snakeCased({ stepIndex: step, status: "DONE", createdAt: new Date().toISOString(), ...fields }),
-    transcriptsOf(world, conversation),
+    [shortPath, fullPath],
   );
+}
+
+function recordShortOnly(world: World, step: number, fields: JsonObject): void {
+  const [shortPath = ""] = transcriptsOf(world, world.conversation);
+  const line = snakeCased({
+    stepIndex: step,
+    status: "DONE",
+    createdAt: new Date().toISOString(),
+    ...fields,
+  });
+  appendLine(line, [shortPath]);
+  world.heldFull.push(line);
 }
 
 function recordNext(world: World, fields: JsonObject, conversation = world.conversation): number {
@@ -90,11 +110,16 @@ function write(world: World, text: string): void {
 }
 
 /** The model ends its reply with `text`: it is whole then, and in the transcript. */
-function say(world: World, text: string): void {
+function say(world: World, text: string, options: { readonly shouldHoldFull?: boolean } = {}): void {
   write(world, text);
   const { step, text: whole } = world.reply ?? { step: 0, text };
   world.reply = undefined;
-  record(world, step, { source: "MODEL", type: "PLANNER_RESPONSE", content: whole });
+  const entry = { source: "MODEL", type: "PLANNER_RESPONSE", content: whole };
+  if (options.shouldHoldFull === true) {
+    recordShortOnly(world, step, entry);
+  } else {
+    record(world, step, entry);
+  }
   tell(world, step, { state: "DONE", stepType: "agent_response", textDelta: "\n" });
 }
 
@@ -232,6 +257,7 @@ export {
   begin,
   end,
   endTurn,
+  flushFull,
   next,
   openTranscript,
   record,

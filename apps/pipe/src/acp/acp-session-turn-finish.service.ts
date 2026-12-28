@@ -15,7 +15,7 @@ import {
 } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { endPromptTurn } from "./acp-session-turn-result.service.ts";
-import { isOpenerUngiven, turnAnswer } from "./acp-turn-end.service.ts";
+import { isNativeEndTurn, isOpenerUngiven, turnAnswer } from "./acp-turn-end.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import { sendUserPrompt } from "./acp-turn-prompt.service.ts";
 import { endSteerableTurn, requeueUngivenJoined } from "./acp-turn-steer.service.ts";
@@ -80,7 +80,7 @@ async function finishPromptTurn(
     dropCards(state);
     endSteerableTurn(state);
     moveTurn(state, "answered");
-    await state.wakeup?.beforeTurnEnd();
+    await state.wakeup?.beforeTurnEnd({ isNativeReplyEnd: isNativeEndTurn(answer) });
     const durationMs = Math.max(0, state.deps.now() - startedAt);
     if (await isOpenerUngiven(answer, finished.original)) {
       requeueUngivenJoined(state, finished.joined);

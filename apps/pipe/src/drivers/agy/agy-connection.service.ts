@@ -87,7 +87,22 @@ class AgySession {
 
   async prompt(prompt: AgyPrompt): Promise<AgentAnswer> {
     const text = prompt.blocks.map((block) => stringField(block, "text") ?? "").join("");
-    return answerOf(await this.pipe.send({ ...prompt, text }));
+    const raw = await this.pipe.send({ ...prompt, text });
+    await this.news.flushed();
+    return answerOf(raw);
+  }
+
+  async reconcileTranscript(): Promise<void> {
+    const read = Promise.withResolvers<void>();
+    this.pipe.take(async () => {
+      try {
+        await this.pipe.readOn();
+      } finally {
+        read.resolve();
+      }
+    });
+    await read.promise;
+    await this.news.flushed();
   }
 
   stop(): void {
@@ -139,6 +154,10 @@ function linkAgy(edges: AgyConnectionEdges): AgyLink {
     allow: (ask: string): void => pipe.decide(ask, { kind: "allow" }),
     refuse: (ask: string, text: string): void => pipe.decide(ask, { kind: "deny", text }),
     reply: (question: string, text: string): void => pipe.decide(question, { kind: "answer", text }),
+    markStepDrawn: (stepIndex: number): void => {
+      pipe.output.told.set(stepIndex, Number.POSITIVE_INFINITY);
+    },
+    reconcileTranscript: (): Promise<void> => session.reconcileTranscript(),
     incoming: (): AsyncIterable<AgyNews> => session.news,
     hook: (run: AgyHookRun): void => pipe.hook(run),
     close: (): void => session.close(),
