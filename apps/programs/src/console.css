@@ -1,0 +1,271 @@
+@layer console {
+  * {
+    box-sizing: border-box;
+  }
+  :root {
+    color-scheme: light dark;
+    --ink: rgb(24 42 64);
+    --paper: rgb(245 247 250);
+    --panel: white;
+    --line: rgb(206 216 226);
+    --blue: rgb(33 89 176);
+    --mark: rgb(225 237 255);
+    --warn: rgb(153 80 0);
+    --fail: rgb(172 49 71);
+    --ok: rgb(8 116 99);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: rgb(223 235 250);
+      --paper: rgb(19 32 48);
+      --panel: rgb(26 42 63);
+      --line: rgb(65 84 106);
+      --blue: rgb(148 202 255);
+      --mark: rgb(40 63 93);
+      --warn: rgb(255 208 115);
+      --fail: rgb(255 158 172);
+      --ok: rgb(112 223 206);
+    }
+  }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font:
+      15px / 1.45 system-ui,
+      sans-serif;
+    overflow-wrap: anywhere;
+  }
+  header,
+  footer,
+  #actions,
+  #choice {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  header {
+    background: rgb(24 42 64);
+    color: white;
+    padding: 13px 3%;
+    border-block-end: 1px solid var(--line);
+  }
+  header b {
+    font-size: 18px;
+    margin-inline-end: auto;
+  }
+  #sync,
+  small {
+    font-size: 13px;
+  }
+  main {
+    display: grid;
+    grid-template-columns: clamp(245px, 24vw, 355px) 1fr;
+    max-inline-size: 1750px;
+    margin: auto;
+  }
+  nav,
+  article,
+  section {
+    min-inline-size: 0;
+  }
+  nav {
+    position: sticky;
+    inset-block-start: 0;
+    background: var(--panel);
+    padding: 18px;
+    block-size: 100vh;
+    overflow: auto;
+    border-inline-end: 1px solid var(--line);
+  }
+  article {
+    padding: 24px 3vw;
+  }
+  h1,
+  h2 {
+    margin: 0 0 12px;
+    letter-spacing: -0.025em;
+  }
+  h1 {
+    font-size: clamp(23px, 3vw, 34px);
+  }
+  h2 {
+    font-size: 18px;
+  }
+  input,
+  select,
+  button {
+    font: inherit;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink);
+    padding: 8px 12px;
+    border-radius: 5px;
+    max-inline-size: 100%;
+  }
+  input,
+  select {
+    inline-size: 100%;
+    margin-block-end: 10px;
+  }
+  button {
+    cursor: pointer;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  button:hover:not(:disabled),
+  [aria-current="true"] {
+    background: var(--mark);
+    border-color: var(--blue);
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 3px solid var(--blue);
+    outline-offset: 2px;
+  }
+  footer,
+  #actions,
+  #choice,
+  #notice {
+    margin: 12px 0;
+  }
+  #runs button,
+  #events button,
+  #plan button {
+    display: grid;
+    inline-size: 100%;
+    gap: 6px;
+    border-radius: 0;
+    border-width: 0 0 1px;
+    padding: 12px;
+  }
+  #runs button[aria-current="true"] {
+    box-shadow: inset 4px 0 var(--blue);
+  }
+  #split {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 22px;
+    margin: 24px 0;
+  }
+  #plan,
+  #events,
+  #inspect,
+  #current {
+    max-block-size: 48vh;
+    overflow: auto;
+  }
+  #plan,
+  #events {
+    padding-inline-start: 12px;
+    border-inline-start: 2px solid var(--blue);
+  }
+  #plan button,
+  #events button {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    margin-block-end: 5px;
+  }
+  #events button {
+    grid-template-columns: 5em minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  #inspect,
+  #choice:not(:empty),
+  details {
+    background: var(--panel);
+    padding: 14px;
+    border: 1px solid var(--line);
+  }
+  #inspect {
+    border-block-start: 3px solid var(--blue);
+  }
+  #choice:not(:empty) {
+    border-inline-start: 4px solid var(--warn);
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: 32% 1fr;
+    gap: 6px;
+    margin: 8px 0;
+  }
+  dd {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+  dt {
+    opacity: 0.8;
+  }
+  code,
+  dd {
+    font:
+      14px / 1.5 ui-monospace,
+      monospace;
+  }
+  em {
+    font-style: normal;
+    color: var(--blue);
+    font-weight: 600;
+  }
+  #stop,
+  [data-state="failure"] {
+    color: var(--fail);
+  }
+  [data-state="success"] {
+    color: var(--ok);
+  }
+  [data-state="uncertain"],
+  [data-state="choosing"],
+  #notice {
+    color: var(--warn);
+  }
+  dialog {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink);
+    inline-size: min(440px, 92vw);
+    padding: 24px;
+  }
+  dialog::backdrop {
+    background: rgb(16 32 54 / 67%);
+  }
+  @media (max-width: 950px) {
+    #split {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 680px) {
+    main {
+      display: block;
+    }
+    nav {
+      position: static;
+      block-size: auto;
+      max-block-size: 42vh;
+    }
+    #events button {
+      grid-template-columns: 3em 1fr auto 1fr;
+    }
+    header {
+      font-size: 13px;
+    }
+    article {
+      padding: 14px;
+    }
+  }
+
+  #plan small {
+    grid-column: 1 / -1;
+    color: var(--blue);
+  }
+  #choice dl {
+    flex-basis: 100%;
+  }
+}
