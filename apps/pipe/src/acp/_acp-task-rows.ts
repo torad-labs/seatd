@@ -7,8 +7,9 @@ import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
  * use. The row of a task `agy` left of a call is under the task's own name on the session's wire, and under the
  * call's tool use in what the `desktop` translator sends Desktop (`desktop-translator-task-facts.service.ts`), where
  * the task's name is never told. So a test that asks for a task's row by the task's name is answered here on either:
- * a call's result names the task it left, and the first backgrounded row then started under that call is the task's.
- * This is the one place that reads a task's row by name, so no scenario knows which of the two it reads.
+ * a call's result names the task it left, and the first backgrounded row started under that call is the task's,
+ * whichever of the two Desktop was sent first. This is the one place that reads a task's row by name, so no scenario
+ * knows which of the two it reads.
  */
 
 /** A row Desktop was shown, and what it is known by: the task its call's result named, else the row's tool use. */
@@ -47,33 +48,44 @@ function tasksLeftIn(frame: JsonRecord): readonly (readonly [string, string])[] 
 }
 
 /**
- * What a row first shown by `frame` under `toolUse` is known by. `left` holds the task each call's result named whose
- * row is not seen yet, and gives it up to the row that takes the name.
+ * The task each call's result named whose row is under that call, by the call's tool use. A task with a row under
+ * its own name is left out: that row is the task's, and no row of its call is taken for it. The whole of `frames` is
+ * read first, because a task's row may be started before or after the result that names the task.
  */
-function nameOfNewRow(left: Map<string, string>, frame: JsonRecord, toolUse: string): string {
-  const task = left.get(toolUse);
-  if (task !== undefined && frame.is_backgrounded === true) {
-    left.delete(toolUse);
-    return task;
-  }
-  // A row under the task's own name is that task's: no later row of its call is taken for it.
-  for (const [call, named] of left) {
-    if (named === toolUse) {
+function tasksUnderCalls(frames: readonly JsonRecord[]): Map<string, string> {
+  const left = new Map<string, string>(frames.flatMap(tasksLeftIn));
+  const started = new Set(
+    frames
+      .filter((frame) => frame.subtype === "task_started")
+      .map((frame) => stringField(frame, "tool_use_id")),
+  );
+  for (const [call, task] of left) {
+    if (started.has(task)) {
       left.delete(call);
     }
   }
-  return toolUse;
+  return left;
+}
+
+/**
+ * What a row first shown by `frame` under `toolUse` is known by: the first backgrounded row under a call whose
+ * result named a task is that task's, and `left` gives the task up to it.
+ */
+function nameOfNewRow(left: Map<string, string>, frame: JsonRecord, toolUse: string): string {
+  const task = left.get(toolUse);
+  if (task === undefined || frame.is_backgrounded !== true) {
+    return toolUse;
+  }
+  left.delete(toolUse);
+  return task;
 }
 
 /** Each time Desktop was shown a row, oldest first; a row shown again is given again, under the name it had. */
 function shownRowsIn(frames: readonly JsonRecord[]): readonly ShownRow[] {
-  const left = new Map<string, string>();
+  const left = tasksUnderCalls(frames);
   const names = new Map<string, string>();
   const shown: ShownRow[] = [];
   for (const frame of frames) {
-    for (const [toolUse, task] of tasksLeftIn(frame)) {
-      left.set(toolUse, task);
-    }
     const rowId = stringField(frame, "task_id");
     const toolUse = stringField(frame, "tool_use_id");
     if (frame.subtype === "task_started" && rowId !== undefined && toolUse !== undefined) {

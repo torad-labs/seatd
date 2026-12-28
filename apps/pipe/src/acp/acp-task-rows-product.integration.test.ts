@@ -166,10 +166,12 @@ test("a Stop from the task list ends the row of a command left running, which De
     await rowEnded(session, target.row);
     expect(await closeSession(session)).toBe(0);
 
-    expect(frames.find((frame) => isEndOf(frame, target.row))).toMatchObject({
-      status: "stopped",
-      tool_use_id: callId,
-    });
+    expect(frames.find((frame) => isEndOf(frame, target.row))).toMatchObject(
+      wireObject([
+        ["status", "stopped"],
+        ["tool_use_id", callId],
+      ]),
+    );
     expect(toldOf(session, target.row)).toEqual(["stopped"]);
     expect(listedRowsOf(frames)).not.toContain(target.row);
     expect(falseEnds(session)).toEqual([]);
