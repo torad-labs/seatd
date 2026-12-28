@@ -66,7 +66,7 @@ async function runCli(
  * gives for it, in order. The inbox is stopped and the root removed whatever the body does.
  */
 async function withInbox(
-  input: { readonly seat: string; readonly answers: (asked: Asked) => readonly InboxAnswer[] },
+  input: { readonly seat: string; answers(asked: Asked): readonly InboxAnswer[] },
   body: (served: InboxRoot) => Promise<void>,
 ): Promise<void> {
   const root = await makeRoot();

@@ -62,12 +62,11 @@ function results(scene: ReadScene, count: number): Promise<void> {
 }
 
 test("a message joined to one agy was never given is the next turn, whether its turn is stopped or fails", async () => {
-  // The turn's own message was given before and let go of unread, so it is not given a third time. Stopped, it is
-  // shown as the person's own before its result, with the line saying `agy` showed no read of it; past a failure
-  // the result itself says it could not run.
+  // The turn's own message was given before and let go of unread, so it is not given a third time. Stopped or
+  // failed, it is shown as the person's own before its result, with the line saying `agy` showed no read of it.
   for (const [end, shown, own] of [
     [CANCELLED, "cancelled", ["echo u-2", "result u-2 cancelled"]],
-    [FAILED, "error", ["result u-2 error"]],
+    [FAILED, "error", ["echo u-2", "result u-2 error"]],
   ] as const) {
     const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" });
     const seen = agyAt(scene, 0);

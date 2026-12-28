@@ -15,7 +15,12 @@ const MAYBE_UNREAD_EXIT = 6;
 const UNKNOWN_EXIT = 3;
 
 const ACCEPTED: JsonObject = { id: "m-1", receipt: "accepted", ahead: 0, from: "cli" };
-const HELD: JsonObject = { id: "m-1", receipt: "held", reason: "queued-mid-turn", since: "2026-01-02T03:04:05Z" };
+const HELD: JsonObject = {
+  id: "m-1",
+  receipt: "held",
+  reason: "queued-mid-turn",
+  since: "2026-01-02T03:04:05Z",
+};
 const SETTLED: readonly JsonObject[] = [
   ACCEPTED,
   { id: "m-1", receipt: "entering" },
@@ -50,7 +55,7 @@ async function status(
     { verb: "inboxStatus", root, capabilities: ["durable-inbox"] },
   );
   try {
-    const ran = await runCli(root, words, { env: { SEATD_SEAT_TOKEN: TOKEN } });
+    const ran = await runCli(root, words, { env: Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]) });
     return { ...ran, root, asked };
   } finally {
     served.stop();
@@ -78,7 +83,11 @@ test("a message that is not over is exit 0 with every answer so far, and is said
 });
 
 test("a message that ended is exit 0 with its last answer, and is said to be over", async () => {
-  const ran = await status(["inbox", "status", "builder", "m-1"], { seat: "builder", id: "m-1", answers: SETTLED });
+  const ran = await status(["inbox", "status", "builder", "m-1"], {
+    seat: "builder",
+    id: "m-1",
+    answers: SETTLED,
+  });
   expect(ran).toMatchObject({
     code: 0,
     err: [],
@@ -105,7 +114,7 @@ test("a message that ended uncertain is exit 6 with the sentence and the command
     ok: false,
     command: "inbox",
     action: "status",
-    error: "REFUSED",
+    error: "UNCERTAIN",
     reason: "write-unconfirmed",
     result: {
       ...found,

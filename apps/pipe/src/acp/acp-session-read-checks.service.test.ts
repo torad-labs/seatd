@@ -50,7 +50,12 @@ test("a joined message must echo after its prompt is read or finished, and befor
   // and the line under no message, and a message shown so is not given to `agy` again.
   const shownUnread: Trace = [...JOINED.slice(0, given), echo("user-2"), NOT_READ];
   expect(brokenOf(shownUnread)).toEqual([]);
-  const apart: Trace = [...JOINED.slice(0, given), echo("user-2"), { kind: "user", uuid: "user-4" }, NOT_READ];
+  const apart: Trace = [
+    ...JOINED.slice(0, given),
+    echo("user-2"),
+    { kind: "user", uuid: "user-4" },
+    NOT_READ,
+  ];
   expect(brokenOf(apart)).toEqual([
     "an echo before agy read the message (user-2)",
     "a not-read line under no message shown unread (undefined)",

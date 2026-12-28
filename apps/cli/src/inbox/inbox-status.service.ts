@@ -46,7 +46,7 @@ function answerRow(answer: JsonObject): Printable {
 }
 
 /** Whether seatd is done with the message: it keeps the sent words until then. */
-function standingOf(found: Found): string {
+function standingOf(found: Found): "over" | "not over" {
   if (found.sent === undefined) {
     return "over";
   }
@@ -59,7 +59,7 @@ function reportUncertainStatus(input: {
   readonly found: Found;
   readonly last: JsonObject;
   readonly drawn: InboxDrawn;
-}): number {
+}): typeof EXIT_CODE.maybeUnread {
   const { command, found, last, drawn } = input;
   const { seat } = command;
   const reason = textFieldOf(last, "reason");
@@ -73,7 +73,7 @@ function reportUncertainStatus(input: {
         ok: false,
         command: "inbox",
         action: command.action,
-        error: "REFUSED",
+        error: "UNCERTAIN",
         reason,
         hint: `${NO_TEXT_KEPT} ${lead} ${resendTextWithoutWords(resend)}`,
         result: { ...inboxStatusJson(found), receipt: "uncertain", resend: resendArgv(resend) },
@@ -102,7 +102,7 @@ function reportFound(input: {
   readonly command: InboxCommand;
   readonly found: Found;
   readonly drawn: InboxDrawn;
-}): number {
+}): typeof EXIT_CODE.ok | typeof EXIT_CODE.maybeUnread {
   const { command, found, drawn } = input;
   const last = found.answers.at(-1) ?? {};
   const receipt = textFieldOf(last, "receipt");

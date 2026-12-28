@@ -78,7 +78,7 @@ test("an inbox message whose turn is stopped before Codex says it started was gi
       expect(inputOf(world, 1)).toContain(WORDS);
       expect(resultsOf(world).map((frame) => frame.stop_reason)).toEqual(["cancelled"]);
       // Under the shipped rules the row says the message's turn began.
-      expect(factOf(row)).toEqual({ kind: "started", uuid: row?.uuid });
+      expect<unknown>(factOf(row)).toEqual({ kind: "started", uuid: row?.uuid });
       const receipts = caller.receiptsOf("m1");
       expect(receipts).toContain("entered");
       expect(receipts).not.toContain("uncertain");

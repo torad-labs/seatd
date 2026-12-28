@@ -165,7 +165,7 @@ With `--json` placed before the command, an ordinary invocation prints one envel
   `"command":"start"`.
 - `error` is the daemon's error code (`UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `PRINCIPAL_DENIED`,
   `MALFORMED`, `DECLARATION_EXISTS`) or a CLI code. Examples: `USAGE`, `NO_ROOT`, `NO_TOKEN`, `TOKEN_UNREADABLE`,
-  `NAME_CONFLICT`, `UNREACHABLE`, `DAEMON_LOST`, `QUIESCED`, `UNSUPPORTED`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
+  `NAME_CONFLICT`, `UNREACHABLE`, `DAEMON_LOST`, `QUIESCED`, `UNSUPPORTED`, `PROTOCOL`, `REFUSED`, `UNCERTAIN`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
   `DELIVERY_UNSETTLED`, `DOCTOR_FAILED`, `LEGACY_START_FAILED`, `LEGACY_FAILED`, and the named `resolve` and inbox
   refusals. The list is not exhaustive: read the code first and the `reason` for detail.
 - An `UNKNOWN_SEAT` refusal of a seat the daemon has forgotten after it ended says how in its `reason` sentence and in
@@ -1710,7 +1710,7 @@ sentence says when. None of these lines is given to the seat.
 With `--json` the same is one object. `result.resend` is the argv that sends the message again, text included:
 
 ```json
-{"ok":false,"command":"inbox","action":"send","error":"REFUSED","reason":"write-unconfirmed","hint":"To send it again under a new id: seatd --json inbox send --wait -- worker-1 'Review the last commit'","result":{"seat":"worker-1","id":"review-1","receipt":"uncertain","reason":"write-unconfirmed","detail":null,"text":"Review the last commit","resend":["seatd","--json","inbox","send","--wait","--","worker-1","Review the last commit"]}}
+{"ok":false,"command":"inbox","action":"send","error":"UNCERTAIN","reason":"write-unconfirmed","hint":"To send it again under a new id: seatd --json inbox send --wait -- worker-1 'Review the last commit'","result":{"seat":"worker-1","id":"review-1","receipt":"uncertain","reason":"write-unconfirmed","detail":null,"text":"Review the last commit","resend":["seatd","--json","inbox","send","--wait","--","worker-1","Review the last commit"]}}
 ```
 
 `inbox status` says the same of a message that ended `uncertain`, also exit 6, without the text: seatd keeps no text

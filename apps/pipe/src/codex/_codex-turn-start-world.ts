@@ -29,7 +29,7 @@ interface StartWorldOptions {
   /** The Desktop session's id, for a test that names it; else the world's own. */
   readonly sessionId?: string;
   /** Called with each record the session writes to its Claude transcript, for a test that follows them. */
-  readonly onRecord?: (line: string) => void;
+  onRecord?(line: string): void;
 }
 
 interface StartWorld {

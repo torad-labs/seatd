@@ -17,11 +17,7 @@ function recordOf(line: string): JsonRecord {
 }
 
 /** Each line the daemon hands the launcher goes to the bridge, and the launcher asks for the next. Returns its stop. */
-function startRelayPump(
-  rig: Rig,
-  target: PipeTarget,
-  stdin: { push(line: JsonRecord): void },
-): () => void {
+function startRelayPump(rig: Rig, target: PipeTarget, stdin: { push(line: JsonRecord): void }): () => void {
   let isStopped = false;
   const step = async (written?: string): Promise<void> => {
     if (isStopped) {

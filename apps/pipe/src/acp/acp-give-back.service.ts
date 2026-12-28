@@ -17,7 +17,7 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * given it, and is, as the opening message of a turn `agy` was lost in is: whether it exited before the turn's end or
  * after, before the message reached it, the record names the one that exited, so the one in its place is given it at
  * most twice. A message it lets go of unread again is answered in place of a third give (`answerSpent`), and one the
- * person typed is shown to them all the same when the turn was stopped (`settleUnread`).
+ * person typed is shown to them all the same (`settleUnread`).
  */
 
 /** The turn at whose end a message may be given again: the `agy` it ran on and how it ended. */
@@ -91,16 +91,16 @@ function wasStopped(state: AcpSessionState, answer: AgentAnswer): boolean {
 
 /**
  * `entry`, which `agy` let go of unread once more, is answered in place of a third give, and `true` says the person
- * is shown it. A message the person typed must not vanish at a Stop, where the result says only that it was stopped:
- * Desktop is shown it as the person's own message, live and in the transcript, as one `agy` read is
- * (`presentUserEntry`), and under it one line saying `agy` did not show that it read it. The line goes to the person
- * alone, as a warning frame: it is in no prompt and no transcript row, so `agy` is never given it and no hand-over,
- * export or compaction holds it. The message's own words are a user row like any shown message's, which a later
- * hand-over tells as what was said before, never as a new prompt. Any other message is not shown and leaves
- * Desktop's queue (`recordUnshownGone`): past a failure its result says why it was not run.
+ * is shown it. A message the person typed must not vanish, whether the turn was stopped or failed: Desktop is shown
+ * it as the person's own message, live and in the transcript, as one `agy` read is (`presentUserEntry`), and under
+ * it one line saying `agy` did not show that it read it. The line goes to the person alone, as a warning frame: it
+ * is in no prompt and no transcript row, so `agy` is never given it and no hand-over, export or compaction holds it.
+ * The message's own words are a user row like any shown message's, which a later hand-over tells as what was said
+ * before, never as a new prompt. A message that is not the person's is not shown and leaves Desktop's queue
+ * (`recordUnshownGone`).
  */
 function settleUnread(state: AcpSessionState, turn: GiveBackTurn, entry: QueuedUserAction): boolean {
-  if (!(wasStopped(state, turn.answer) && isPersonsMessage(entry))) {
+  if (!isPersonsMessage(entry)) {
     recordUnshownGone(state, entry);
     return false;
   }
@@ -117,7 +117,7 @@ function settleUnread(state: AcpSessionState, turn: GiveBackTurn, entry: QueuedU
  * The messages `agy` let go of unread again once given back (`spent`), answered behind the turn's result as a Stop's
  * are (`isAnsweredAsStopped`): stopped when the turn was, by the person or `agy`, else not run. Each leaves Desktop's
  * queue now, while the `agy` given it is live (`isGivenBackHere`), not when the runner reaches it: shown, when it is
- * the person's and the turn was stopped (`settleUnread`), and so never shown again, else unshown.
+ * the person's (`settleUnread`), and so never shown again, else unshown.
  */
 function answerSpent(state: AcpSessionState, spent: readonly QueuedUserAction[], turn: GiveBackTurn): void {
   let notRunReason: string | undefined = NOT_RUN_REASON;

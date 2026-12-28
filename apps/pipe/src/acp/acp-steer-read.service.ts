@@ -36,8 +36,8 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from
  * once more, stopped by the person or by itself or gone (`isLetGo`), gives it again, and a failure ends it with the
  * failure's result. To the `agy` a message would go to at the turn's end (`recipientOf`), it is given back only once
  * without a read of that `agy`'s own seen since (`givenBack`); one it lets go of unread again is answered in place of
- * a third give (`answerSpent`), and when the person typed it and the turn was stopped it is shown to them, with a line
- * saying `agy` did not show that it read it (`settleUnread`). The transcript is evidence of reads alone: a message
+ * a third give (`answerSpent`), and when the person typed it it is shown to them, with a line saying `agy` did not
+ * show that it read it (`settleUnread`). The transcript is evidence of reads alone: a message
  * steered for the first time to an `agy` that has shown no read of its own prompts yet (`isAgyWatched`) is shown as it
  * is given and not given again,
  * and while no `agy` of the session has shown a read of its own (`isReadWatchable`) every message is, as before reads
@@ -213,7 +213,7 @@ function settleSteersAtTurnEnd(
   const own = unread.find((entry) => entry.uuid === uuid);
   if (own !== undefined && !isGivenBack) {
     // Given again and `agy` did not read it: its turn's result answers it, and it leaves the queue, shown to the
-    // person when it is theirs and the turn was stopped, else unshown.
+    // person when it is theirs, else unshown.
     settleUnread(state, { live, answer }, own);
   }
   const spent = unread.filter((entry) => entry.uuid !== uuid && !again.includes(entry));

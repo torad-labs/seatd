@@ -67,7 +67,7 @@ function commandLines(command: string, indent: string): string[] {
   return [`${indent}${first}`, ...rest];
 }
 
-function reportUncertainSend(send: UncertainSend, drawn: InboxDrawn): number {
+function reportUncertainSend(send: UncertainSend, drawn: InboxDrawn): typeof EXIT_CODE.maybeUnread {
   const { command, id, text, reason, detail } = send;
   const { seat } = command;
   const resend = [...resendArgv(command), text];
@@ -78,7 +78,7 @@ function reportUncertainSend(send: UncertainSend, drawn: InboxDrawn): number {
         ok: false,
         command: "inbox",
         action: command.action,
-        error: "REFUSED",
+        error: "UNCERTAIN",
         reason,
         hint: `${lead} ${commandText(resend)}`,
         result: { seat, id, receipt: "uncertain", reason, detail: detail ?? null, text, resend },

@@ -15,8 +15,8 @@ import { NOT_READ_NOTICE } from "./acp-give-back.service.ts";
  * rules hold. The echo of a message no prompt `agy` took carried yet, the one that
  * opens a turn, is not about a read.
  *
- * One echo comes with no read: a message `agy` let go of unread twice is not given a third time, and at a Stop the
- * person is shown it all the same, so that it does not vanish. Its echo stands only with the line right after it that
+ * One echo comes with no read: a message `agy` let go of unread twice is not given a third time, and the person is
+ * shown it all the same, so that it does not vanish. Its echo stands only with the line right after it that
  * says `agy` did not show that it read it (`NOT_READ_NOTICE`), so the person is never told `agy` has it. That line
  * comes under such an echo and nowhere else, and the message is not given to `agy` again.
  */

@@ -18,9 +18,8 @@ import { wireObject } from "./acp-json.policy.ts";
  * What a person sees of two messages they typed while `agy` worked, which `agy` let go of unread, were given back to it
  * in one prompt, and were let go of unread again: neither is given a third time, and each is answered and leaves the
  * queue. The first is the turn it was given back as, and its result answers it; the second is answered after that
- * result, as stopped when the turn was stopped, by the person or by `agy`, and as not run past a failure. Past a
- * failure neither is shown, and the result says why it was not run. At a Stop the result says only that it was
- * stopped, so neither may vanish: each is shown once as the person's own message, live and in the transcript, with one
+ * result, as stopped when the turn was stopped, by the person or by `agy`, and as not run past a failure. Neither
+ * may vanish, stopped or failed: each is shown once as the person's own message, live and in the transcript, with one
  * line under it saying `agy` did not show that it read it. That line is the person's alone: no prompt of `agy`'s and
  * no hand-over holds it, and a read `agy` shows later adds no second showing.
  */
@@ -86,12 +85,14 @@ function rowsOf(scene: ReadScene): readonly unknown[] {
     .map((row) => row?.uuid);
 }
 
+type Fate = Readonly<Record<string, readonly unknown[]>>;
+
 /**
  * What became of the two messages: what the person was shown of them, in order; their rows in the transcript;
  * whether each left Desktop's queue as taken (`dequeue`) or as gone unshown (`remove`); and how often each was
  * answered.
  */
-function fateOf(scene: ReadScene): Readonly<Record<string, readonly unknown[]>> {
+function fateOf(scene: ReadScene): Fate {
   const records = queueRecordsOf(scene);
   const followed = new Set(SHOWN_UNREAD);
   return {
@@ -103,8 +104,7 @@ function fateOf(scene: ReadScene): Readonly<Record<string, readonly unknown[]>> 
   };
 }
 
-const UNSHOWN_AND_GONE = { shown: [], rows: [], taken: [false, false], gone: [true, true], answers: [1, 1] };
-const SHOWN_AND_ANSWERED = {
+const SHOWN_AND_ANSWERED: Fate = {
   shown: SHOWN_UNREAD,
   rows: ["u-2", "u-3"],
   taken: [true, true],
@@ -117,13 +117,13 @@ function givenToAgy(scene: ReadScene): string {
   return JSON.stringify(scene.agys.flatMap((seen) => seen.agy.calls));
 }
 
-test("two messages agy let go of unread at a Stop and then failed when given back are each answered once and leave the queue, the second as not run", async () => {
+test("two messages agy let go of unread at a Stop and then failed when given back are each shown once with the line under them and answered once, the second as not run", async () => {
   const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"));
   agyOf(scene).finish(FOURTH_PROMPT, FAILED);
   await settled(scene);
 
   expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
-  expect(fateOf(scene)).toEqual(UNSHOWN_AND_GONE);
+  expect(fateOf(scene)).toEqual(SHOWN_AND_ANSWERED);
   expect(endOf(resultsOf(scene, "u-3")[0])[0]).toBe(true);
   expect(String(resultsOf(scene, "u-3")[0]?.result)).toContain("not sent a third time");
 });
@@ -149,7 +149,7 @@ test("messages agy let go of unread twice are each shown once at the Stop with t
   expect(handedOver).not.toContain(NOT_READ);
 });
 
-test("messages given again to the agy started after an exit, in a turn that fails and then in one that is stopped, are spent and shown once, also when agy shows their read in a later turn", async () => {
+test("messages given again to the agy started after an exit, the first in a turn that fails and the second in one that is stopped, are spent and shown once, also when agy shows their read in a later turn", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Run the suite" });
   const [first, second] = scene.agys;
   if (first === undefined || second === undefined) {

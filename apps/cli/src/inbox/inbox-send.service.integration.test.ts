@@ -72,7 +72,7 @@ const UNCERTAIN: readonly {
 
 /** A message that was accepted and entered into, then ended as `last` says. */
 function endingOn(last: (asked: Asked) => InboxAnswer): (asked: Asked) => readonly InboxAnswer[] {
-  return (asked) => [
+  return (asked: Asked): readonly InboxAnswer[] => [
     { id: asked.id, receipt: "accepted", ahead: 0, from: asked.from },
     { id: asked.id, receipt: "entering" },
     last(asked),
@@ -116,7 +116,9 @@ test("a message that entered or settled is said as before, and one only accepted
     expect(accepted.code).toBe(0);
     expect(accepted.err).toEqual([]);
     expect(accepted.out[0]).toEndWith(" builder accepted (m-2)");
-    expect(accepted.out.slice(1)).toEqual([`  To see how it ended: seatd --root ${root} inbox status builder m-2`]);
+    expect(accepted.out.slice(1)).toEqual([
+      `  To see how it ended: seatd --root ${root} inbox status builder m-2`,
+    ]);
     expect(accepted.out.join("\n")).not.toMatch(SAYS_IT_ARRIVED);
   });
   const settled = (asked: Asked): readonly InboxAnswer[] => [
@@ -146,7 +148,7 @@ test("--json carries the receipt, reason, id, text and the argv that sends it ag
       ok: false,
       command: "inbox",
       action: "send",
-      error: "REFUSED",
+      error: "UNCERTAIN",
       reason: "write-unconfirmed",
       hint: `To send it again under a new id: seatd --root ${root} --json inbox send --from ci --program --wait -- builder '${TEXT}'`,
       result: {
