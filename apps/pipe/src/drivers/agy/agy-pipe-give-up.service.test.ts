@@ -79,6 +79,21 @@ test("the message after a turn agy gave up goes to another agy on the same conve
   await settled();
   expect(agy.programs.map((program) => program.conversation)).toEqual([undefined, ROOT]);
   expect(agy.programs.map((program) => program.said)).toEqual([["hello"], ["go on"]]);
+
+  // The launcher can see the process disappear before the driver finishes draining its output.
+  const racing = new AgyWorld();
+  await racing.pipe.open(undefined);
+  const first = racing.pipe.send({ text: "check quota" });
+  await settled();
+  await giveUpOpen(racing, { message: QUOTA, canRetry: true });
+  expect((await first).kind).toBe("failed");
+  racing.programs[0]?.close();
+  const next = racing.pipe.send({ text: "new turn" });
+  await settled();
+  expect(racing.programs.map((program) => program.said)).toEqual([["check quota"], ["new turn"]]);
+  expect(racing.losses).toBe(0);
+  await racing.say(DONE);
+  expect((await next).kind).toBe("done");
 });
 
 test("a message agy had not read when it gave the turn up is left to whoever gave it", async () => {

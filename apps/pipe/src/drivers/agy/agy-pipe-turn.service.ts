@@ -1,5 +1,5 @@
 import { describeError } from "../../acp/acp-error.policy.ts";
-import type { AgyAnswer, AgyMessage, AgyMessageAnswer, AgyPipeDeps } from "./agy-pipe.types.ts";
+import type { AgyAnswer, AgyMessage, AgyMessageAnswer, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
 import { isUnknownConversation, messageLineOf } from "./agy-pipe-lines.policy.ts";
 import type { AgyRunner } from "./agy-pipe-runner.service.ts";
@@ -12,6 +12,7 @@ import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 interface AgyTurnEdges extends Pick<AgyPipeDeps, "tell"> {
   /** `agy` does not find the conversation from where it is started now, so no later message can go on with it. */
   lost(): void;
+  canReplace(): boolean;
 }
 
 class AgyTurn {
@@ -87,6 +88,8 @@ class AgyTurn {
 
   async say(message: AgyMessage): Promise<void> {
     const { current } = this;
+    const previous = this.runner.program;
+    const isAfterRefusal = this.runner.hasGaveUpTurn && this.edges.canReplace();
     this.saying = message;
     this.phase = "saying";
     try {
@@ -121,11 +124,33 @@ class AgyTurn {
       await this.sayNext();
       return;
     }
-    this.phase = "busy";
-    if (this.runner.program?.say(messageLineOf(message)) === true) {
+    await this.deliver(message, previous, isAfterRefusal);
+  }
+
+  private async deliver(
+    message: AgyMessage,
+    previous: AgyProgram | undefined,
+    isAfterRefusal: boolean,
+  ): Promise<void> {
+    const { current } = this;
+    const { program } = this.runner;
+    if (program?.say(messageLineOf(message)) === true) {
+      this.phase = "busy";
       this.runner.hasGaveUpTurn = false;
       this.intake.tellWith(message);
       this.intake.given.add(message);
+    } else if (isAfterRefusal && (program === undefined || program === previous)) {
+      // No write was accepted. Retire the old pipe before giving the new turn
+      // its message; a Stop during that wait still owns this turn.
+      await this.runner.end();
+      if (this.saying !== message) {
+        return;
+      }
+      if (this.current === current) {
+        await this.say(message);
+      } else {
+        await this.sayNext();
+      }
     } else {
       this.finish({ kind: "lost" });
     }
