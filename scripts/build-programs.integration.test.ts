@@ -172,3 +172,13 @@ test("console help and invalid options do not require a daemon", async () => {
     expect(result.stderr).toMatch(CONSOLE_ERROR);
   }
 });
+
+test("console startup explains the separate program host boundary without launching another runtime", async () => {
+  const result = await runToEnd([process.execPath, CONSOLE_ENTRY, import.meta.dir], {
+    cwd: import.meta.dir,
+    env: {},
+  });
+  expect(result.exit).toBe(1);
+  expect(result.stderr).toContain("v0.4.0");
+  expect(result.stderr).toContain("fresh private root");
+});

@@ -12,6 +12,8 @@ const UNAUTHORIZED = 401;
 const scripts = [
   "console.js",
   "console-view.js",
+  "console-inspector.js",
+  "console-roster.js",
   "console-graph.js",
   "console-layout.js",
   "console-map.js",
@@ -66,7 +68,7 @@ async function page(url: URL): Promise<void> {
   if (url.hostname !== "127.0.0.1" || url.hash.length <= 1) {
     throw new Error("Expected a loopback URL with an access fragment");
   }
-  for (const name of [...scripts, "console.css", "console-graph.css", "console.html"]) {
+  for (const name of [...scripts, "console.css", "console-graph.css", "console-roster.css", "console.html"]) {
     await asset(url, name);
   }
   for (const name of ["console.ts", "/api"]) {

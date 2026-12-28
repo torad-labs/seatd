@@ -1,25 +1,19 @@
-import { layout } from "./console-layout.js";
+import { alternatives, layout } from "./console-layout.js";
 
+const states = new Map([
+  ...["failure", "failed", "exhausted", "expired"].map((name) => [name, "failed"]),
+  ...["success", "graduated", "done"].map((name) => [name, "done"]),
+  ...["uncertain", "unknown", "invalidated"].map((name) => [name, "uncertain"]),
+]);
 function stateOf(value) {
-  if (["failure", "failed", "exhausted", "expired"].includes(value)) {
-    return "failed";
-  }
-  if (["success", "graduated", "done"].includes(value)) {
-    return "done";
-  }
-  if (["uncertain", "unknown", "invalidated"].includes(value)) {
-    return "uncertain";
-  }
-  return "observed";
+  return states.get(value) ?? "observed";
 }
-
 function add(model, key, label, { kind, detail }) {
   if (!model.nodes.has(key)) {
     model.nodes.set(key, { key, label, kind, detail: { ...detail }, state: "unknown" });
   }
   return key;
 }
-
 function link(model, from, to, label) {
   const id = JSON.stringify([from, to, label]);
   if (!model.edges.has(id)) {
@@ -27,20 +21,14 @@ function link(model, from, to, label) {
   }
   return model.edges.get(id);
 }
-
 function eventKey(model, name) {
   return add(model, `event:${name}`, name, { kind: "event", detail: { event: name } });
 }
-
 function outcome(model, name) {
   return add(model, `outcome:${name}`, name, { kind: "outcome", detail: { disposition: name } });
 }
-
 function addCapability(model, node) {
-  let kind = "capability";
-  if (node.kind === "service") {
-    kind = "service";
-  }
+  const kind = (node.kind === "service" && node.kind) || "capability";
   const key = add(model, `cap:${node.id}`, node.id, { kind, detail: node });
   for (const dependency of node.dependsOn) {
     link(model, `cap:${dependency}`, key, "requires");
@@ -54,7 +42,6 @@ function addCapability(model, node) {
     }
   }
 }
-
 function destination(model, rule, path) {
   const { kind, action, cap } = path;
   if (kind === "stop" || (kind === "subscription" && rule.when !== "program.started")) {
@@ -64,7 +51,7 @@ function destination(model, rule, path) {
     return eventKey(model, action);
   }
   if (kind === "awakeable") {
-    const key = add(model, `input:${action}`, action, { kind: "person", detail: { port: action } });
+    const key = add(model, `input:${action}`, action, { kind: "callback", detail: { port: action } });
     link(model, key, eventKey(model, action), "wake");
     return key;
   }
@@ -72,7 +59,7 @@ function destination(model, rule, path) {
     return add(model, `child:${action}`, action, { kind: "child", detail: { port: action } });
   }
   if (path.caller) {
-    return add(model, `caller:${action}`, action, { kind: "person", detail: path });
+    return add(model, `caller:${action}`, action, { kind: "caller", detail: path });
   }
   if (cap) {
     return `cap:${cap}`;
@@ -85,7 +72,9 @@ function destination(model, rule, path) {
   }
   return add(model, `action:${action}`, action, { kind: "action", detail: path });
 }
-
+function decision({ policyMode }) {
+  return (policyMode === "human" && "person") || "decision";
+}
 function addRule(model, rule) {
   if (rule.kind === "reducer") {
     const key = add(model, `reducer:${rule.id}`, rule.id, { kind: "reducer", detail: rule });
@@ -97,7 +86,7 @@ function addRule(model, rule) {
   let source = key;
   if (rule.kind === "choose") {
     source = add(model, `choice:${rule.id}`, rule.when, {
-      kind: "person",
+      kind: decision(rule),
       detail: { rule: rule.id, kind: "choice" },
     });
     link(model, key, source, "choose");
@@ -106,6 +95,11 @@ function addRule(model, rule) {
   for (const path of rule.paths) {
     const target = destination(model, rule, path);
     const edge = link(model, source, target, path.action);
+    if (path.kind === "subscription" && rule.when === "program.started") {
+      for (const name of model.signals) {
+        link(model, target, eventKey(model, name), "returns");
+      }
+    }
     for (const name of model.outcomes.get(path.action) ?? []) {
       link(model, target, eventKey(model, name), "returns");
     }
@@ -113,11 +107,13 @@ function addRule(model, rule) {
   }
   model.rules.set(rule.id, branches);
 }
-
 function plan(data, currentSeq) {
   const caps = data.nodes.filter((node) => node.dependsOn);
   const model = {
     currentSeq,
+    signals: data.nodes
+      .filter((n) => n.kind === "subscription" && n.when !== "program.started")
+      .map((n) => n.when),
     outcomes: new Map(Object.entries(data.outcomes ?? {})),
     nodes: new Map(),
     edges: new Map(),
@@ -147,7 +143,6 @@ function plan(data, currentSeq) {
   }
   return model;
 }
-
 function mark(model, key, record, state = "observed") {
   const node = model.nodes.get(key);
   if (!node) {
@@ -156,17 +151,16 @@ function mark(model, key, record, state = "observed") {
   node.state = state;
   if (record.seq !== undefined) {
     node.detail.lastSeq = record.seq;
+    node.detail.lastAt = record.at;
   }
   model.focus.add(key);
 }
-
 function witness(model, edge, record) {
   edge.active = true;
   edge.current = record.seq === model.currentSeq;
   mark(model, edge.from, record);
   mark(model, edge.to, record);
 }
-
 function matchesRecord(path, record) {
   if (["stop", "subscription"].includes(path.kind) && path.action === record.disposition) {
     return true;
@@ -182,7 +176,6 @@ function matchesRecord(path, record) {
   }
   return path.action === record.action || (path.cap && `${path.cap}.${path.action}` === record.action);
 }
-
 function follow(model, record) {
   const matching = model.rules.get(record.rule)?.filter(({ path }) => matchesRecord(path, record)) ?? [];
   const [branch] = matching;
@@ -193,27 +186,13 @@ function follow(model, record) {
   witness(model, edge, record);
   if (record.kind === "receipt" && record.outcome) {
     witness(model, link(model, edge.to, eventKey(model, record.outcome), "returns"), record);
-    mark(model, edge.to, record, "done");
+    mark(model, edge.to, record, "received");
   } else if (record.phase === "sent" && edge.current) {
     mark(model, edge.to, record, "sent");
   } else if (edge.current && branch.path.kind === "awakeable") {
     mark(model, edge.to, record, "waiting");
   }
 }
-
-function recordEvent(model, record) {
-  if (record.event) {
-    const key = eventKey(model, record.event);
-    mark(model, key, record);
-    if (record.kind === "awake" && model.nodes.has(`input:${record.event}`)) {
-      witness(model, link(model, `input:${record.event}`, key, "wake"), record);
-    }
-    if (record.kind === "keyed" && model.nodes.has(`scope:${record.scope}`)) {
-      witness(model, link(model, `scope:${record.scope}`, key, "keyed"), record);
-    }
-  }
-}
-
 function traceRule(model, record, kind, label) {
   const key = `${kind}:${record[kind]}`;
   const node = model.nodes.get(key);
@@ -225,10 +204,18 @@ function traceRule(model, record, kind, label) {
     witness(model, link(model, `event:${record.event}`, key, label), record);
   }
 }
-
 function trace(model, record) {
   model.focus.clear();
-  recordEvent(model, record);
+  if (record.event) {
+    const key = eventKey(model, record.event);
+    mark(model, key, record);
+    if (record.kind === "awake" && model.nodes.has(`input:${record.event}`)) {
+      witness(model, link(model, `input:${record.event}`, key, "wake"), record);
+    }
+    if (record.kind === "keyed" && model.nodes.has(`scope:${record.scope}`)) {
+      witness(model, link(model, `scope:${record.scope}`, key, "keyed"), record);
+    }
+  }
   traceRule(model, record, "rule", "when");
   traceRule(model, record, "reducer", "reduce");
   const choice = `choice:${record.rule}`;
@@ -243,51 +230,51 @@ function trace(model, record) {
     mark(model, outcome(model, record.disposition), record, stateOf(record.disposition));
   }
 }
-
 function snapshot(model, data, live) {
   for (const child of data.attached ?? []) {
     const root = add(model, "parent", data.name, { kind: "program", detail: { id: data.id } });
-    link(model, root, `child:${child.port}`, "attached");
-    const key = add(model, `child:${child.port}`, child.port, {
-      kind: "child",
-      detail: { port: child.port },
-    });
+    const detail = { port: child.port };
+    const key = add(model, `child:${child.port}`, child.port, { kind: "child", detail });
+    const attachment = link(model, root, key, "attached");
+    if (live) {
+      attachment.active = true;
+      mark(model, root, data, stateOf(data.disposition ?? data.phase));
+    }
     if (live) {
       const node = model.nodes.get(key);
-      node.detail = { ...child };
+      Object.assign(node.detail, child);
       node.state = stateOf(child.state);
     }
   }
   if (!live) {
     return;
   }
-  const waits = data.pending?.filter(() => data.phase === "waiting") ?? [];
-  for (const pending of waits) {
-    const key = add(model, `input:${pending.port}`, pending.port, { kind: "person", detail: pending });
-    const node = model.nodes.get(key);
-    node.detail = { ...node.detail, ...pending };
+  for (const pending of data.pending?.filter(() => data.phase === "waiting") ?? []) {
+    const key = add(model, `input:${pending.port}`, pending.port, { kind: "callback", detail: pending });
+    Object.assign(model.nodes.get(key).detail, pending);
     mark(model, key, pending, "waiting");
   }
   if (data.choice) {
     const key = `choice:${data.choice.decision}`;
-    add(model, key, data.choice.role, { kind: "person", detail: data.choice });
+    const kind = decision(data.choice);
+    add(model, key, data.choice.role, { kind, detail: data.choice });
     const node = model.nodes.get(key);
-    node.detail = { ...data.choice };
+    Object.assign(node.detail, data.choice);
+    node.kind = kind;
     node.label = data.choice.role ?? "Decision";
     mark(model, key, data, "waiting");
   }
   if (data.disposition && data.disposition !== "settling") {
     mark(model, outcome(model, data.disposition), data, stateOf(data.disposition));
   }
+  alternatives(model, data);
 }
 
 export function graph(data, selectedSeq, collapsed) {
   const cursor = data.events.find(({ seq }) => selectedSeq === null || seq <= selectedSeq);
   const model = plan(data, cursor?.seq);
-  for (const record of data.events.toReversed()) {
-    if (selectedSeq === null || record.seq <= selectedSeq) {
-      trace(model, record);
-    }
+  for (const record of data.events.toReversed().filter(({ seq }) => seq <= cursor?.seq)) {
+    trace(model, record);
   }
   if (cursor?.event && cursor.phase !== "closed") {
     mark(model, `event:${cursor.event}`, cursor, "current");

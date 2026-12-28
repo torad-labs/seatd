@@ -5,7 +5,11 @@ root lookup. For another private root, use `seatd console --root /absolute/path`
 To answer choices under a policy role, append `--role ROLE`. In a source tree
 use `bun run apps/cli/src/cli/seatd-entry.ts console` with the same options.
 
-Start seatd first. Seat and attach sessions cannot open the console.
+Start seatd first. The console requires a matching daemon with integrated
+program support. The v0.4.0 daemon and its separate program socket are not
+compatible. Keep active runs on their original runtime. Try the matching
+CLI and daemon on a fresh private root before moving work; see
+[operations](../wiki/Operations.md). Seat and attach sessions cannot open the console.
 
 Open the full URL printed in the terminal on the same machine. The server
 binds only to 127.0.0.1 on a randomly assigned port. The part after `#` is a
@@ -18,7 +22,7 @@ terminal scrollback may retain it. Stop the console to revoke access.
 
 ## Follow a run
 
-Search by name, run, batch or relationship. Human menus and problem runs
+Search by name, run, batch or relationship. Counts cover the filtered roster, not just the visible page. Expand a batch to choose a named slot. Human menus and problem runs
 come first. Select a node to inspect its relationships. Drag the map or use
 arrow keys, zoom with + and −, and press Home to fit. Focus path shows a
 neighborhood of up to 9 nodes; Show all restores the graph. Locate a node
@@ -28,7 +32,10 @@ The graph distinguishes plan edges from transitions recorded on the selected
 25-event page. A receipt completes an action attempt, not necessarily the run.
 Use the slider, an event or a cause link to move through history. Live returns
 to the current head. The overview refreshes every five seconds while visible;
-historical selection stays fixed. Missing evidence is not permission to retry.
+historical selection stays fixed. A closed run with a complete trace can distinguish a branch not taken
+from missing evidence. The inspector describes the last recorded activity;
+expand Raw details for the underlying fields. Missing evidence is not
+permission to retry.
 
 ## Act on the current run
 
@@ -49,3 +56,10 @@ a run still require host access. Check the run and choice before confirming.
 During a daemon restart, leave the console running. The next refresh will reconnect on the same root. If a request was interrupted, inspect the run before
 acting again; the console does not resubmit actions automatically. Stop the
 console with Ctrl-C. Starting it again prints a new private URL.
+
+### Reading the flow
+
+Read from left to right. The map gives the recorded path priority; a return
+line represents a cycle, not a page break. Terminal results share the last
+column. A callback is an input port, not necessarily a person. Only a
+decision identified as human is shown as a person.

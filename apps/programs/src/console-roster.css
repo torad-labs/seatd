@@ -1,0 +1,123 @@
+@layer console {
+  :root {
+    color-scheme: light dark;
+    --ink: rgb(20 44 54);
+    --muted: rgb(77 100 111);
+    --line: rgb(204 218 221);
+    --paper: rgb(241 246 246);
+    --panel: white;
+    --blue: rgb(5 99 142);
+    --ok: rgb(0 119 90);
+    --mark: rgb(218 239 245);
+    --warn: rgb(149 80 0);
+    --fail: rgb(174 44 60);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: rgb(230 242 244);
+      --muted: rgb(175 201 209);
+      --line: rgb(59 83 92);
+      --paper: rgb(15 31 39);
+      --panel: rgb(23 44 54);
+      --blue: rgb(108 203 246);
+      --mark: rgb(29 67 86);
+      --ok: rgb(95 226 180);
+      --warn: rgb(255 191 101);
+      --fail: rgb(255 148 157);
+    }
+  }
+  #overview {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 10px;
+    margin: 10px 0;
+  }
+  #overview span {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  #overview b {
+    font-size: 20px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.04em;
+  }
+  #overview small {
+    grid-column: 1 / -1;
+    margin: 5px 0;
+  }
+  #runs button {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 7px;
+    align-items: baseline;
+    text-align: start;
+    inline-size: 100%;
+    border: 0;
+    border-block-end: 1px solid var(--line);
+    border-radius: 0;
+    padding: 12px 9px;
+  }
+  #runs button[aria-current="true"] {
+    box-shadow: inset 3px 0 var(--blue);
+  }
+  #runs button small:not(:first-of-type) {
+    grid-column: 1 / -1;
+  }
+  #runs code {
+    text-overflow: ellipsis;
+    max-inline-size: 12em;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  #runs details {
+    border-block-end: 1px solid var(--line);
+  }
+  #runs summary {
+    padding: 12px 6px;
+    background: var(--paper);
+  }
+  #runs summary small {
+    margin-inline-start: 7px;
+  }
+  #runs details button {
+    padding-inline-start: 20px;
+  }
+  em {
+    font-style: normal;
+    font-weight: 650;
+    font-size: 13px;
+    color: var(--blue);
+  }
+  em:before {
+    content: "";
+    display: inline-block;
+    inline-size: 7px;
+    block-size: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-inline-end: 5px;
+  }
+  #stop,
+  [data-state="failure"],
+  [data-state="failed"],
+  [data-state="invalidated"],
+  [data-state="expired"],
+  #overview [data-metric="failed"] b,
+  #overview [data-metric="invalidated"] b {
+    color: var(--fail);
+  }
+  [data-state="success"],
+  [data-state="graduated"],
+  #overview [data-metric="finished"] b {
+    color: var(--ok);
+  }
+  [data-state="uncertain"],
+  [data-state="choosing"],
+  [data-state="waiting"],
+  #overview [data-metric="needsYou"] b {
+    color: var(--warn);
+  }
+}

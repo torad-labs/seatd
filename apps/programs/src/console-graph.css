@@ -1,163 +1,223 @@
 @layer console {
   :root {
-    --map-panel: white;
-    --map-line: rgb(206 216 226);
-    --map-ink: rgb(24 42 64);
-    --map-mark: rgb(225 237 255);
-    --map-blue: rgb(33 89 176);
-    --map-fail: rgb(172 49 71);
-    --map-ok: rgb(8 116 99);
-    --map-warn: rgb(153 80 0);
-    --map-paper: rgb(245 247 250);
-    --wire: rgb(123 145 167);
+    --wire: rgb(151 170 178);
+    --canvas: rgb(251 253 253);
+    --dots: rgb(219 230 230);
+    --node: white;
+    --outline: rgb(200 215 219);
+    --result: rgb(0 119 90);
+    --signal: rgb(5 99 142);
+    --danger: rgb(174 44 60);
+    --attention: rgb(149 80 0);
+    --pass: rgb(229 247 239);
+    --wait: rgb(255 243 211);
+    --fault: rgb(255 235 236);
+    --focus: rgb(219 242 252);
+    --quiet: rgb(84 108 118);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --map-panel: rgb(26 42 63);
-      --map-line: rgb(65 84 106);
-      --map-ink: rgb(223 235 250);
-      --map-mark: rgb(40 63 93);
-      --map-blue: rgb(148 202 255);
-      --map-fail: rgb(255 158 172);
-      --map-ok: rgb(112 223 206);
-      --map-warn: rgb(255 208 115);
-      --map-paper: rgb(19 32 48);
+      --wire: rgb(111 142 155);
+      --canvas: rgb(17 36 46);
+      --dots: rgb(41 63 72);
+      --node: rgb(22 47 59);
+      --outline: rgb(63 89 99);
+      --result: rgb(95 226 180);
+      --signal: rgb(108 203 246);
+      --danger: rgb(255 148 157);
+      --attention: rgb(255 200 120);
+      --pass: rgb(15 64 57);
+      --wait: rgb(74 53 28);
+      --fault: rgb(74 35 49);
+      --focus: rgb(22 68 90);
+      --quiet: rgb(170 196 206);
     }
   }
+  #sheet {
+    margin-block-start: 18px;
+    border: 1px solid var(--outline);
+    border-radius: 10px;
+    background: var(--node);
+    overflow: hidden;
+  }
   #tools,
-  #trace {
+  #trace,
+  #legend {
     display: flex;
     align-items: center;
-    gap: 6px;
     flex-wrap: wrap;
+    gap: 6px;
+    padding: 12px 16px;
+  }
+  #tools h2 {
+    margin: 0;
   }
   #tools button,
   #trace button {
-    padding: 6px 10px;
+    padding: 5px 10px;
+  }
+  #tools button[aria-pressed="true"] {
+    background: var(--focus);
+  }
+  #count {
+    margin-inline-end: auto;
+  }
+  #scale {
+    min-inline-size: 3em;
+    text-align: center;
+    font-size: 13px;
   }
   #find {
     inline-size: 9em;
-    margin: 0;
+    margin-inline-start: 10px;
+    padding: 5px 9px;
   }
   #map {
-    background: var(--map-panel);
-    border: 1px solid var(--map-line);
     display: block;
     inline-size: 100%;
-    block-size: clamp(350px, 52vh, 760px);
+    block-size: clamp(285px, 36vh, 550px);
+    background-color: var(--canvas);
+    background-image: radial-gradient(var(--dots) 1px, transparent 1px);
+    background-size: 18px 18px;
     touch-action: none;
     cursor: grab;
+    border-block: 1px solid var(--outline);
   }
   #map text {
     font: 600 13px system-ui;
-    fill: var(--map-ink);
+    fill: currentColor;
   }
   #map g {
     cursor: pointer;
   }
+  #map g text:first-of-type {
+    font-weight: 500;
+    fill: var(--quiet);
+    font-size: 12px;
+  }
   #map g text:nth-of-type(2) {
+    font-weight: 700;
     font-size: 14px;
+    letter-spacing: -0.03em;
   }
   #map g text:last-child {
-    font-weight: 400;
+    font-size: 12px;
+    fill: var(--signal);
   }
   #map g rect {
-    fill: var(--map-panel);
     stroke: var(--wire);
     stroke-width: 1.5;
+    fill: var(--node);
   }
   #map g[data-state="unknown"] rect {
     stroke-dasharray: 5 3;
   }
+  #map g[data-state="not taken"] rect {
+    stroke: var(--outline);
+    fill: var(--canvas);
+  }
+  #map g[data-state="not taken"] text {
+    fill: var(--quiet);
+  }
   #map g[data-state="observed"] rect {
-    stroke: var(--map-blue);
+    stroke: var(--signal);
   }
-  #map g[data-state="done"] rect {
-    stroke: var(--map-ok);
-    stroke-width: 3;
+  #map g:is([data-state="done"], [data-state="received"]) rect {
+    stroke: var(--result);
+    fill: var(--pass);
+    stroke-width: 2;
   }
-  #map g[data-state="failed"] rect {
-    stroke: var(--map-fail);
-    stroke-width: 3;
+  #map g:is([data-state="done"], [data-state="received"]) text:last-child {
+    fill: var(--result);
   }
-  #map g[data-state="uncertain"] rect,
+  #map g[data-state="failed"] rect,
+  #map g[data-state="uncertain"] rect {
+    stroke: var(--danger);
+    fill: var(--fault);
+    stroke-width: 2;
+  }
+  #map g[data-state="failed"] text:last-child,
+  #map g[data-state="uncertain"] text:last-child {
+    fill: var(--danger);
+  }
   #map g[data-state="waiting"] rect {
-    stroke: var(--map-warn);
-    stroke-width: 3;
+    stroke: var(--attention);
+    fill: var(--wait);
+    stroke-width: 2.5;
+  }
+  #map g[data-state="waiting"] text:last-child {
+    fill: var(--attention);
   }
   #map g[data-state="current"] rect,
   #map g[data-state="sent"] rect {
-    stroke: var(--map-blue);
-    fill: var(--map-mark);
-    stroke-width: 4;
+    stroke: var(--signal);
+    fill: var(--focus);
+    stroke-width: 2.5;
   }
   #map g:is(:hover, :focus-visible, [aria-pressed="true"]) rect {
-    stroke: var(--map-ink);
-    stroke-width: 4;
-    fill: var(--map-mark);
-  }
-  #map path[data-active="true"] {
+    stroke: currentColor;
     stroke-width: 3;
   }
   #map path[data-active="false"] {
-    stroke-width: 1.4;
+    stroke-width: 1.25;
+  }
+  #map path[data-active="true"] {
+    stroke-width: 2.8;
   }
   #map path[data-current="true"] {
-    stroke-width: 5;
-    stroke: var(--map-ok);
+    stroke: var(--result);
+    stroke-width: 3.4;
   }
   #map path:hover {
     stroke-width: 5;
   }
-
+  #legend {
+    font-size: 12px;
+    color: var(--quiet);
+    gap: 14px;
+    padding-block-end: 0;
+  }
+  #legend span:before {
+    content: "";
+    display: inline-block;
+    inline-size: 18px;
+    border-block-start: 3px solid var(--signal);
+    margin-inline-end: 6px;
+    vertical-align: middle;
+  }
+  #legend span:nth-child(2):before {
+    border-color: var(--result);
+  }
+  #legend span:nth-child(3):before {
+    border-color: var(--wire);
+  }
+  #legend small {
+    margin-inline-start: auto;
+  }
   #time {
     flex: 1;
-    min-inline-size: 90px;
-    margin: 0;
+    min-inline-size: 80px;
     padding: 0;
   }
-  #legend,
-  #safety {
-    font-size: 14px;
+  #cursor {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--signal);
   }
-  #safety {
-    margin-block-start: 2px;
-  }
-  #explain {
-    font-weight: 600;
-    margin-block-end: 2px;
-  }
-  #current {
-    margin-block-start: 12px;
-  }
-  #runs code {
-    font-size: 12px;
-    opacity: 0.8;
-  }
-  #choice label,
-  #choice textarea {
-    display: block;
-    inline-size: 100%;
-  }
-  #choice textarea {
-    min-block-size: 72px;
-    padding: 10px;
-    color: var(--map-ink);
-    background: var(--map-paper);
-    font: 14px monospace;
-  }
-  #target {
-    white-space: pre-wrap;
-  }
-  #run > details {
-    margin-block-end: 18px;
-  }
-  @media (max-width: 950px) {
-    #inspect {
-      max-block-size: 22vh;
-    }
+  @media (max-width: 740px) {
     #map {
-      block-size: 44vh;
+      block-size: 38vh;
+    }
+    #tools,
+    #trace,
+    #legend {
+      padding: 8px;
+    }
+    #find {
+      margin: 0;
+    }
+    #legend small {
+      display: none;
     }
   }
 }
