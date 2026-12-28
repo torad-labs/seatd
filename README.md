@@ -80,6 +80,8 @@ seatd inspect shipment7
 
 Import from `@seatd/program` (and Layer-2 helpers from `@seatd/gym` and `@seatd/signals`). Use `cap.program` for an owned executable, `cap.service` for a shared persistent worker, or `callerAction` / `programAction` when the caller or launch objective supplies execution. Build a plan only when you need a portable artifact. A caller with its own evidence requirements can supply `--objective FILE`. [Write rules](wiki/Language.md) · [Run a service or ask a person](wiki/Managed-Lab.md) · [Program SDK](docs/program-sdk.md) · [Recovery](wiki/Operations.md)
 
+From the source checkout, open the [local program console](docs/program-console.md) with `bun run apps/programs/src/console.ts /absolute/path/to/daemon-root [ROLE]` in the owner's login session. Use the private URL it prints to inspect runs, answer menus or cancel a run.
+
 ## Status and platforms
 
 Seatd is pre-1.0 (version 0.4.1). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.

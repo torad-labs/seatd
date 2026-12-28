@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programs • Seatd</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/console.css">
+<script type="module" src="/console.js"></script>
+<header><b>Seatd / Programs</b><span id="sync" role="status">Connecting…</span><button type="button" id="refresh">Refresh</button></header>
+<main>
+<nav aria-label="Program runs">
+<h2>Runs</h2>
+<input id="search" type="search" aria-label="Find a run or batch" placeholder="Find run or batch">
+<select id="filter" aria-label="Phase"><option value="">All phases</option><option value="choosing">Needs input</option><option>waiting</option><option>pending</option><option>committed</option><option>sent</option><option>answered</option><option>closed</option><option>starting</option><option>settling</option><option>queued</option></select>
+<div id="runs"></div>
+<footer><button type="button" disabled id="prev">Previous</button><button type="button" disabled id="next">Next</button></footer>
+</nav>
+<article id="run">
+<h1 tabindex="-1" id="title">Select a run</h1>
+<div id="summary"></div>
+<div id="actions"></div>
+<div id="notice" role="status"></div>
+<div id="choice"></div>
+<div id="current"></div>
+<div id="split">
+<section><h2>Plan</h2><div id="plan"></div></section>
+<section><h2>Inspector</h2><div id="inspect">Choose a rule or event to see its evidence.</div></section>
+</div>
+<h2>Recorded history</h2>
+<footer><button type="button" id="latest">Latest</button><button type="button" id="newer">Newer</button><button type="button" id="older">Older</button></footer>
+<div id="events"></div>
+</article>
+</main>
+<dialog><form method="dialog"><h2 id="confirm">Confirm action</h2><p id="target"></p><footer><button type="submit" autofocus>Go back</button><button type="submit" value="yes" id="accept">Confirm</button></footer></form></dialog>
+</html>
