@@ -1,4 +1,5 @@
 import { closeAndSettle } from "./_acp-model-close.ts";
+import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
@@ -67,14 +68,22 @@ const EXCEPTIONS: readonly Exception[] = [
       "queue, and given at every further failure, it would run once more each time.",
     cite: "unreadAtEnd, givenBack",
     holdsFor: isGivenBackSpent,
+    // The turn's own message, given again to the `agy` opened after an exit and stopped there by a Send now.
+    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: undefined },
     minimal: [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
+      { kind: "exit" },
       { kind: "user" },
-      { kind: "user" },
+      { kind: "user", priority: "later" },
       { kind: "finish", end: "cancelled" },
+      { kind: "user" },
+      { kind: "send_now", pick: 0 },
       { kind: "finish", end: "failed" },
+      { kind: "finish", end: "failed" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "send_now", pick: 3 },
     ],
   },
   ...CONFIG_EXCEPTIONS,

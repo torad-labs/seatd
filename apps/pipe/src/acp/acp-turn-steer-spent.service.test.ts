@@ -120,34 +120,29 @@ function givenToAgy(scene: ReadScene): string {
   return JSON.stringify(scene.agys.flatMap((seen) => seen.agy.calls));
 }
 
-test("two messages agy let go of unread at a Stop and then failed when given back are each shown once with the line under them and answered once, the second as stopped with no second word of why", async () => {
-  const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"));
-  agyOf(scene).finish(FOURTH_PROMPT, FAILED);
-  await settled(scene);
+/** The second message is not the person's: it is not shown, and leaves Desktop's queue as gone. */
+const SECOND_UNSHOWN: Fate = {
+  shown: ["echo u-2", NOT_READ],
+  rows: ["u-2"],
+  taken: [true, false],
+  gone: [false, true],
+  answers: [1, 1],
+};
 
-  expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
-  expect(fateOf(scene)).toEqual(SHOWN_AND_ANSWERED);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
-  expect(JSON.stringify(resultsOf(scene, "u-3"))).not.toContain("third time");
-});
+test("two messages agy let go of unread at a Stop and then failed when given back are each answered once: the person's are shown with the line and the second answered as stopped with no second word of why, and one that is not the person's is not shown and its result says it was not sent a third time", async () => {
+  for (const [second, fate, end, isSaid] of [
+    [{}, SHOWN_AND_ANSWERED, "cancelled", false],
+    [{ origin: { kind: "coordinator" } }, SECOND_UNSHOWN, undefined, true],
+  ] as const) {
+    const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"), 1, second);
+    agyOf(scene).finish(FOURTH_PROMPT, FAILED);
+    await settled(scene);
 
-test("a message that is not the person's, let go of unread at a Stop and then failed when given back, is not shown and its result says it was not sent a third time", async () => {
-  const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"), 1, {
-    origin: { kind: "coordinator" },
-  });
-  agyOf(scene).finish(FOURTH_PROMPT, FAILED);
-  await settled(scene);
-
-  expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
-  expect(fateOf(scene)).toEqual({
-    shown: ["echo u-2", NOT_READ],
-    rows: ["u-2"],
-    taken: [true, false],
-    gone: [false, true],
-    answers: [1, 1],
-  });
-  expect(endOf(resultsOf(scene, "u-3")[0])[0]).toBe(true);
-  expect(String(resultsOf(scene, "u-3")[0]?.result)).toContain("not sent a third time");
+    expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
+    expect(fateOf(scene)).toEqual(fate);
+    expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, end]);
+    expect(JSON.stringify(resultsOf(scene, "u-3")).includes("not sent a third time")).toBe(isSaid);
+  }
 });
 
 test("messages agy let go of unread twice are each shown once at the Stop with the line under them and leave the queue at the turn's end, though agy exits before the second's answer is written", async () => {
