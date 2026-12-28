@@ -282,7 +282,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # scripts/product-check.ts runs all five acp-stop-product files against the assigned forms
+      # scripts/product-check.ts runs the Stop and Gemini delivery files against the assigned forms
       # with separate reports, and exits 1 unless, for each, the launcher is there, each file ran, and exactly
       # the check's scenarios ran, all passing and none skipped (scripts/product-check-verdict.ts). The scenarios run
       # on the same pinned native Bun as the build; each starts the form's seatd-pipe as it was unpacked.

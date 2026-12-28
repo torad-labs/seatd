@@ -9,7 +9,7 @@ import {
 } from "./product-check-verdict.ts";
 
 /*
- * What a release may conclude from a run of the Desktop Stop product check. A green `bun test` that ran fewer
+ * What a release may conclude from a run of the Desktop Stop and Gemini delivery product check. A green `bun test` that ran fewer
  * scenarios, skipped one, or checked a launcher it built itself would ship a `seatd-pipe` nothing had checked, and
  * so would a check of one of the two forms the launcher ships in under both their names.
  */

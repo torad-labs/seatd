@@ -1,4 +1,4 @@
-// Runs the Desktop Stop product check against built `seatd-pipe` programs, for the release workflow
+// Runs the Desktop Stop and Gemini delivery product check against built `seatd-pipe` programs, for the release workflow
 // (`.github/workflows/release.yml`): `bun scripts/product-check.ts <label>=<seatd-pipe> [<label>=<seatd-pipe> ...]`.
 // Each argument is one form the launcher ships in, by a label and the path of its unpacked `seatd-pipe`; a release
 // names two, its slim archive's own file and its full archive's symlink to the multi-call `seatd`. Every form gets
