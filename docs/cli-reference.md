@@ -2267,10 +2267,13 @@ Live checks use real agent turns. Both automatic triggers are off by default. A 
 
 `ps` and `stop` use the caller’s credentials. Unscoped roles and live seats have lifecycle access, not host history or administrative authority. An attach token remains scoped to its own seat. Use `cancel ID` to target a program explicitly. Use `show ID` for the full journal, `inspect ID` for outstanding work and `reconcile ID` for interrupted work.
 
-- `batch PLAN WORK --id ID` admits a checked worklist; `withdraw ID SLOT` cancels one item.
-- `link attach ID PORT TRIGGER REVISION PLAN` registers a child. Use `link links ID`, then `link trigger ID PORT TRIGGER EPOCH` or the handover commands. `link cancel ID PORT TRIGGER EPOCH` targets just one child.
-- `tap subscribe ID PROFILE`, `tap annotate ID RECORD` and `tap revoke ID SUBSCRIBER REVISION` administer readers. Use `events` for delivery and acknowledgement.
-- `choose ID` reads a pending decision. Supply the selection file as the next argument. `decisions ID` displays the recorded answers.
+- `batch PLAN WORK --id ID [--objective FILE]` admits a checked worklist (`--objective` is optional when embedded in `PLAN`); `withdraw ID SLOT` cancels one item and `abandon ID SLOT ORIGINAL-RUN` frees a retired disputed slot.
+- `link attach ID PORT TRIGGER REVISION PLAN` registers a child (programs can also dynamically `attach` runtime-authored `Source`/`ProgramPlan`s and multi-slot `Batch`es directly from rules). Use `link links ID`, then `link trigger ID PORT TRIGGER EPOCH` or the handover commands. `link cancel ID PORT TRIGGER EPOCH` targets just one child.
+- `tap subscribe ID PROFILE [--slot SLOT]`, `tap annotate ID RECORD` and `tap revoke ID SUBSCRIBER REVISION [--slot SLOT]` administer readers. Use `events` for delivery and acknowledgement.
+- `choose ID [SELECTION.json] [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT]` reads or answers a pending decision on a run or batch slot. `decisions ID [--slot SLOT]` displays the recorded answers.
+- `awake ID TOKEN PAYLOAD [--awakeable-id ID]` resolves a waiting `ctx.awakeable` callback token from an external trainer, service or script (`PAYLOAD` may be inline JSON or a `.json` file).
+- `keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID]` delivers an idempotent external event into a `scope.keyed` partition (for example, a completed tracking run or per-category signal).
+- `review [--jsonl] --cwd DIR [--sealed PATH] [--read-only-from DIR] [--verdict-option VALUE] [--instructions TEXT] [--tries PATH] [--logs PATH] [--data PATH] [--mlflow URI] [--history PATH] [--skill PATH] [--model MODEL] [--effort LEVEL] [--max-turns N] [--timeout-ms MS]` runs a read-only, OS-confined (`bwrap` / Seatbelt) training-audit review on owned hosts only, masking sealed splits and returning one validated JSON finding (or fail-open skip envelope) for `@seatd/gym`'s `trainingReview`.
 
 
 A program can be an ordinary executable or a set of rules that reacts to events. A workflow is one use of a program. Start the daemon once. Use the same root for processes, runs and operator decisions.

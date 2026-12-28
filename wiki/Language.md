@@ -62,7 +62,7 @@ Use `buildProgram(path, objective?)` from `@seatd/program/compiler` for TypeScri
 
 ## SDK entry points
 
-Import `program`, `on`, `reduce`, `port`, `stop`, `emit`, `cap`, `cluster` and `spec` from `@seatd/program`. Use `port<T>(name, schema)` for typed event data. An action's qualified name joins its capability and operation, for example `reader.read`.
+Import `program`, `on`, `reduce`, `port`, `stop`, `emit`, `attach`, `choose`, `awakeable`, `cap`, `cluster` and `spec` from `@seatd/program`. Use `port<T>(name, schema)` for typed event data. An action's qualified name joins its capability and operation, for example `reader.read`. Every node in a program can invoke not only an executable or shared `cap.service`, but also a **full child Seatd program or multi-slot batch** via `attach`, an inline `cluster` sub-program, or a replaceable human/model policy menu via `choose`.
 
 - `reduce(event, (state, data) => patch)` computes the next state before the controller reads it.
 - `on({ when, reads, requests, stops }, (data, ctx) => intent)` declares the state keys and exits a handler can use. Access a declared key as `ctx.state.key`. Return an action, an event or a terminal decision. Declare emitted ports in `emits`.
@@ -154,7 +154,7 @@ Declare each state key once in `initial`; its value fixes its type. A binary `ch
 - Each effect needs at least one outcome. Provide one controller and at most one reducer per event, including start. Controller and reducer IDs share a uniqueness constraint; duty IDs must not collide with them.
 - Each program record (including state, shape, effects, outcomes, patch and reads) has at most 64 keys. Expressions are bounded to depth 32, nested values to depth 8, and arrays to 256 elements.
 - Synchronous `emit` graphs are checked for acyclicity at build time (`EMIT_CYCLE` is rejected).
-- `contract.limit` is an integer from 1 through 64. It counts requests, including the first one and every feedback request. At least one success path and every subscription must be reachable from start within that budget.
+- `contract.limit` is an integer from 1 through 256 (`MAX_REQUESTS = 256`; episodes default to 64 unless raised up to 256). It counts requests in that program, including the first one, feedback requests and rule-issued `attach` continuations (each child program or multi-slot batch `attach` spends 1 parent request while running its own up-to-256-request program or multi-hundred-slot batch). At least one success path and every subscription must be reachable from start within that budget.
 - Only the proof event may use `stop("success")` or `stop("graduated")`, including inside a `choose` or `match`. A request beyond the limit closes as `exhausted`. Unused ordinary slots are not extra settlement opportunities.
 
 ## Fixed check subscriptions

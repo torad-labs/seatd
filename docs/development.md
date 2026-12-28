@@ -2,26 +2,32 @@
 
 [Technical reference](README.md) · [Architecture](architecture.md) · [Program SDK](program-sdk.md) · [Glossary](glossary.md) · [Contributing](../CONTRIBUTING.md)
 
-Seatd is a **general, expandable program runtime** — a program for any program. It supervises processes, terminals, streams and sandboxes, and coordinates arbitrarily rich multi-stage computations over them from verified evidence.
+Seatd is a **general, fractal program runtime and orchestrator language** — **a program for any program**, where **ordinary software execution and machine learning share one reactive model** and **every node in a Seatd program can itself be a full-functioning Seatd program**.
 
-Whether you are orchestrating two Unix tools, driving a fleet of coding agents, running a 50 Hz continuous audio/latent distillation warmup followed by closed-loop interactive evaluations on a resident GPU service, or building a new domain DSL on top of Seatd, the same architectural rule holds:
+Whether you are orchestrating two Unix tools, driving an autonomous Git engineering fleet, running a 50 Hz continuous audio/latent warmup followed by closed-loop interactive evaluations on a resident GPU service, or running a **multi-day self-improving organism** that spawns new Seatd sub-programs, new deterministic gates, and new training loops until its topology at the end of the week looks completely different from Day 1, two architectural principles hold:
 
-> **Model the whole lifecycle as a Seatd program, and extend Layer-2 libraries when a new domain or modality needs new types — never wrap Seatd inside an ad-hoc, untracked outer script just because one existing Layer-2 struct was designed for a different modality.**
+> 1. **Avoid the outer-loop trap:** Model the whole lifecycle in Seatd and extend Layer-2 dialects (`@seatd/gym`, `@seatd/signals`, or your own packages) when a modality needs new types — never wrap Seatd inside an untracked outer script just because one existing Layer-2 struct targets a different modality.
+> 2. **Avoid the static-pipeline trap:** Never flatten Seatd into a rigid conveyor belt (`step1 → step2 → step3 → review`). Build a **small deterministic core** with immutable outer gates and budgets that **expands organically** (spawning specialist agents, candidate checks, practice batches, and nested child Seatd programs) when an iteration hits a hard problem, **contracts back to a single verified receipt** when branches close, and retains only the sub-programs and exercises that measurably improve independent performance.
 
-This guide covers how Seatd's three layers fit together, how to build complex multi-stage systems on Seatd, how to extend Layer-2 libraries (`@seatd/gym`, `@seatd/signals`, `@seatd/pipe-adapter`) or Seatd's Layer-0/Layer-1 internals, and every codebase boundary enforced by the repository's static checks.
+This guide covers how Seatd's three layers fit together, how to design living, fractal, self-improving systems on Seatd, how to extend Layer-2 dialects (`@seatd/gym`, `@seatd/signals`, `@seatd/pipe-adapter`) or Seatd's Layer-0/Layer-1 internals, and every codebase boundary enforced by the repository's static checks.
 
 ---
 
 ## Contents
 
 1. [The three-layer platform architecture](#1-the-three-layer-platform-architecture)
-2. [Choosing the right abstraction (and avoiding the outer-loop trap)](#2-choosing-the-right-abstraction-and-avoiding-the-outer-loop-trap)
-3. [End-to-end extension recipes](#3-end-to-end-extension-recipes)
-   - [3.1 Multi-stage continuous warmup + sealed evaluation + interactive curriculum](#31-multi-stage-continuous-warmup--sealed-evaluation--interactive-curriculum)
-   - [3.2 Extending `@seatd/signals` and views beyond discrete `NativeSpan` tokens](#32-extending-seatdsignals-and-views-beyond-discrete-nativespan-tokens)
-   - [3.3 Writing custom executable pipe adapters (`@seatd/pipe-adapter` & `seatd/agent-turn@1`)](#33-writing-custom-executable-pipe-adapters-seatdpipe-adapter--seatdagent-turn1)
-   - [3.4 Portable fragments, static handle factories and caller-owned actions](#34-portable-fragments-static-handle-factories-and-caller-owned-actions)
-   - [3.5 Untrusted execution: OS confinement (`isolate` + `SEATD_BROKER_FD`) vs Core WebAssembly](#35-untrusted-execution-os-confinement-isolate--seatd_broker_fd-vs-core-webassembly)
+2. [Thinking in Seatd: living organisms, fractal program nodes, and co-evolving topology](#2-thinking-in-seatd-living-organisms-fractal-program-nodes-and-co-evolving-topology)
+   - [2.1 Three ways people use Seatd — and why only the third unlocks it](#21-three-ways-people-use-seatd--and-why-only-the-third-unlocks-it)
+   - [2.2 Programs all the way down: five ways a node is itself a full Seatd program](#22-programs-all-the-way-down-five-ways-a-node-is-itself-a-full-seatd-program)
+   - [2.3 Trainable, replaceable coordinators and automatic causal signals everywhere](#23-trainable-replaceable-coordinators-and-automatic-causal-signals-everywhere)
+   - [2.4 Choosing the right layer across modalities](#24-choosing-the-right-layer-across-modalities)
+3. [End-to-end architecture & extension recipes](#3-end-to-end-architecture--extension-recipes)
+   - [3.1 Living, multi-day RSI organism: co-evolving topology and weights](#31-living-multi-day-rsi-organism-co-evolving-topology-and-weights)
+   - [3.2 Multi-stage continuous warmup + shared GPU services (`cap.service`) + replaceable policy menus](#32-multi-stage-continuous-warmup--shared-gpu-services-capservice--replaceable-policy-menus)
+   - [3.3 Extending `@seatd/signals` and views beyond discrete `NativeSpan` tokens](#33-extending-seatdsignals-and-views-beyond-discrete-nativespan-tokens)
+   - [3.4 Writing custom executable pipe adapters (`@seatd/pipe-adapter` & `seatd/agent-turn@1`)](#34-writing-custom-executable-pipe-adapters-seatdpipe-adapter--seatdagent-turn1)
+   - [3.5 Portable fragments, static handle factories and caller-owned actions](#35-portable-fragments-static-handle-factories-and-caller-owned-actions)
+   - [3.6 Untrusted execution: OS confinement (`isolate` + `SEATD_BROKER_FD`) vs Core WebAssembly](#36-untrusted-execution-os-confinement-isolate--seatd_broker_fd-vs-core-webassembly)
 4. [Workspace & module map (`apps/*` and `packages/*`)](#4-workspace--module-map-apps-and-packages)
 5. [Codebase rules enforced by tooling](#5-codebase-rules-enforced-by-tooling)
    - [5.1 File role suffixes (`ast-grep`)](#51-file-role-suffixes-ast-grep)
@@ -86,39 +92,408 @@ Because Layer 2 has no privileged backdoor into Layer 1, **nothing in Layer 2 is
 
 ---
 
-## 2. Choosing the right abstraction (and avoiding the outer-loop trap)
+## 2. Thinking in Seatd: living organisms, fractal program nodes, and co-evolving topology
 
-A common mistake when adopting Seatd from an existing Python or shell codebase is looking at one built-in Layer-2 helper — for example, `NativeSpan` (`prompt`, `generated`, `mask`, `behavior.sampled` token IDs and logprobs) in `@seatd/signals` — and concluding: *"Phase A of our pipeline trains continuous 50 Hz latent vectors rather than discrete tokens, so Phase A must stay in an outside Python script and only call Seatd in Phase B."*
+Most orchestration frameworks start with an LLM agent and bolt tools onto it, or freeze a DAG of shell commands beforehand. Seatd starts from the opposite premise: **any running program can be an actor, an environment, a verifier, or a decision-maker, and every node in a Seatd program can itself be a full-functioning Seatd program.** `@seatd/program` is the orchestrator language; `@seatd/gym` and `@seatd/signals` are open Layer-2 dialects (just as React is a library on JavaScript).
 
-That framing treats one Layer-2 struct as the boundary of Seatd. When an outer script coordinates Phase A and Phase B outside Seatd:
-- Crash recovery between phases, service ticket accounting, and workspace quarantine fall back to unverified ad-hoc files;
-- Pre-phase and post-phase evaluations are no longer causally tied to the exact admitted service revision and seed manifest in one replayable journal;
-- Downstream observers (`tap`, `GymViewProjector`, `@seatd/signals`) lose unified lineage across warmup, benchmark gating, interactive training, and graduation.
+### 2.1 Three ways people use Seatd — and why only the third unlocks it
 
-Instead, map each part of your system to the layer designed for it:
+| Pattern | What it looks like | Why it falls short (or wins) |
+| --- | --- | --- |
+| **Anti-pattern A: Outer-loop glue** | An external Python/bash loop runs warmup, grading, and retries in ad-hoc scripts and calls Seatd only for isolated leaf commands. | Splits crash recovery across unverified files, breaks `cap.service` ticket fairness, and severs causal lineage between warmup checkpoints, benchmark gates, and interactive rollouts. |
+| **Anti-pattern B: Rigid linear pipeline** | Every stage is inside Seatd, but wired as a fixed conveyor belt (`collect → grade → train → test → review`), spending the same heavy graph on every round and never growing new structure. | Underutilizes Seatd by an order of magnitude: easy iterations pay full ceremony, stalled iterations cannot invent new specialist loops or checks, and the program on Day 7 has the exact same static shape it had on Day 1. |
+| **Native Seatd: Living, self-evolving organism** | A **small deterministic core** with an immutable outer constitution (`CheckObjective`, budgets, promotion rule, sealed `examiner`) reacts to evidence: **compressing** to fast deterministic steps when an iteration is clean, and **expanding** into agent-authored child Seatd programs, specialist loops, candidate deterministic gates, and targeted practice batches when stalled — keeping what measurably transfers and pruning the rest. | **Weights and computational topology co-evolve together.** Over days of execution, the organism accumulates verified checks, decomposition sub-programs, and specialized training loops tailored to real bottlenecks — while remaining mathematically unable to weaken its own gates, budgets, or held-out exams. |
+
+```mermaid
+flowchart TD
+  Core["Small Deterministic Core + Immutable Constitution<br/>(CheckObjective · budgets · sealed examiner · active playbook)"]
+  Gate["Fast Mechanistic Gates First<br/>(Rust/TS verifiers · WASM · spec guards · active evolved checks)"]
+  Core --> Gate
+  Gate -->|"Clean / easy iteration<br/>(0 agents spawned, near-zero cost)"| Promote["Independent Sealed Exam & Promotion<br/>(contracts immediately)"]
+  Gate -->|"Hard / stalled failure cluster"| Expand["Organic Expansion<br/>(spawn analyst / architect agents · trainingReview · scope.keyed)"]
+  Expand -->|"Agent synthesizes data-only Source / ProgramPlan<br/>+ optional LessonPlan BatchManifest"| Attach["Runtime Verified Child Program Node (attach)<br/>(checked against pinned port.child objective;<br/>can spawn grandchild Seatd programs & concurrent batches)"]
+  Attach -->|"Invalid / over-budget proposal"| Refused["Typed Refusal Outcome<br/>(parent stays healthy; drops or revises)"]
+  Attach -->|"Branch settles & retires all seats/pipes/tickets"| Judge["Independent Gate & Transfer Check<br/>(never self-graded by proposing agent)"]
+  Judge -->|"Positive transfer (@seatd/signals transfer@1)"| Evolve["Graduate Check / Exercise / Sub-Program<br/>into Active Playbook for Future Days"]
+  Judge -->|"No gain or regression (sign: -1 withdrawal)"| Prune["Drop Branch & Record Prediction History"]
+  Evolve --> Promote
+  Prune --> Core
+  Promote -->|"Next epoch / multi-day loop"| Core
+```
+
+### 2.2 Programs all the way down: five ways a node is itself a full Seatd program
+
+Never assume a node in a Seatd graph has to be a bash script, a Python wrapper, or a single model prompt. In Seatd, **nodes are fractal — any node can be a complete Seatd program** with its own event loop, state, reducers, `spec` safety monitors, `cluster` of tools and agents, `BatchRunner` concurrency pool, and child extension ports:
+
+| Fractal node mechanism | How a parent program invokes it | Concurrency, budget & authority |
+| --- | --- | --- |
+| **1. Runtime-attached child & grandchild Seatd programs (`attach` → `compileBatchProposal`)** | A rule calls `attach(Port, { proposal, batch })` or `attach(Port, { artifactId })` (committed over `SEATD_BROKER_FD` from an `isolate` sandbox). `proposal` can be a compiled `ProgramPlan` **or raw data-only `Source` JSON written during the run by an agent** (`apps/programs/src/adapters/sqlite/link-proposal.sqlite.ts`). | Spends **1 request** in the parent (out of `MAX_REQUESTS = 256`) while running an entire child `ProgramPlan` (`child:<uuid>`). Each rule continuation mints `continuation:sha256([port, operation])`, so **one port can be expanded `0` times on an easy round or `N` times across stalled skills/rounds** up to `maxProposals` and `maxChildren`. If `port.child` declares nested `extension` ports (`maxDepth >= 2`), the child Seatd program can spawn **grandchild Seatd programs**. |
+| **2. Single-rule multi-slot batch attachment (`lessonAttachment` + `BatchRunner`)** | Pass `{ proposal, batch }` to `attach` (or `lessonAttachment(lessonPlan)` from `@seatd/gym`). Seatd routes the child directly through `BatchRunner` (`apps/programs/src/composition/batch-attachment.ts`). | Runs hundreds of concurrent trial/agent slots (`capacity`, `maxReplacements`, `stopAfterSuccesses`, shared `cap.service` ticket rotation) in **1 parent request** with zero external driver loop, returning `batchStatus`, `expected`, `success`, `loss`, and `graded` when all slots retire. |
+| **3. Multi-port parallel waiting frontiers (`requires` + `extension.ports`)** | Declare multiple `requires` evidence ports (`after: []` for parallel peers, or `anyOf` alternatives) backed by distinct `extension.ports` with different child `CheckObjective` shapes; attach and trigger them concurrently (`seatd link attach` / `trigger`). | Runs **heterogeneous child Seatd programs simultaneously** while the parent waits at `cut.phase === "waiting"`, advancing only when required independent receipts settle (`apps/programs/src/adapters/sqlite/links.sqlite.integration.test.ts`). |
+| **4. Asynchronous multi-day / multi-loop fan-out (`seatd run` / `batch` + `seatd keyed` / `awake`)** | While a single rule-issued `attach` holds `cut.phase === "sent"` until its child or batch returns, a fast launcher capability can start multiple long-running, differently shaped `seatd run` / `seatd batch` loops (including on isolated `--root` sub-stores) and return immediately; each child loop wakes the living parent via `seatd keyed ID SCOPE KEY EVENT PAYLOAD --event-id ...` or `seatd awake ID TOKEN PAYLOAD`. | Gives a multi-day organism **unbounded horizon and concurrent heterogeneous loops**: new loops spin up on demand, stream progress, supersede obsolete loops via `scope.keyed(..., { policy: "replace-by-key" })` (`cancelTurn`), and collapse cleanly when done (`apps/programs/e2e/external-wakes.e2e.test.ts`). |
+| **5. Inline sub-program clusters & reusable fragments (`clusters: [unitA, unitB]`, `fragment` / `compose`)** | Pass complete `Unit` sub-programs (`Unit extends Source`, owning private `initial` state, `reducers`, `rules`, `caps`, `drainOrder`, and `budget`) into `clusters`, or compose namespaced rule banks via `fragment` and `compose`. | Modularizes complex logic into self-contained Seatd sub-programs inside a single verified `ProgramPlan`, sharing `cap.service` providers without multiplying server processes (`apps/programs/e2e/cluster-attachment.e2e.test.ts`). |
+
+**Who writes the child's grant? (`verifyLink` invariant):**
+In `attach`, **only the parent/ancestor `CheckObjective` (`extension.ports[i].child`, `actions`, `realmPolicy`, `reserveMs`) defines the authority envelope** — never the agent's runtime proposal (`packages/program/src/reactions.policy.ts`). At runtime, an agent writes arbitrary child **control flow** (`Source` state, reducers, rules, branching, clusters, and `Batch` slots) within the capabilities granted on `port.child`. Seatd never dynamically `import()`s or executes arbitrary JavaScript from a proposal, and an invalid or over-budget proposal never crashes the parent — it debits 1 proposal and commits the port's typed `refused: { status: "refused", reason }` outcome. *(When a trusted architect node needs to synthesize and rehearse a standalone `.ts` Seatd program with brand-new local tool bindings, bind a capability that runs `seatd check` + `seatd test` + `seatd run --root SUBROOT` inside an isolated sandbox.)*
+
+### 2.3 Trainable, replaceable coordinators and automatic causal signals everywhere
+
+Because Seatd represents coordination as typed events, state, and bounded choices rather than imperative glue code, **two properties emerge that static workflow engines cannot offer**:
+
+1. **The coordinator itself is replaceable and trainable:**
+   - Start with a 100% deterministic coordinator (`match` guards and pure `expr` predicates) with zero AI in the control loop.
+   - Delegate uncertain routing decisions to a human or frontier model through a bounded policy menu (`choose` / `chooseMenu` / `movePort` answered via `seatd choose` or `programs.call("select", { id, selection, servedCheckpoint })`).
+   - Because `@seatd/signals` records the exact causal link between every authenticated coordinator decision and its downstream verified outcome (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`), you can **train a small local model on those coordinator trajectories and hot-swap it into the policy role** — or run **hybrid coordination** where deterministic rules handle known cases at zero cost and the learned policy handles ambiguity.
+2. **Every Seatd program is potentially a training environment (bidirectional composition):**
+   - An ordinary Seatd program doing real work (autonomous Git implementation + compiler + test + code review, scientific hypothesis testing, or incident triage) already records every proposed action, applied effect, repair trajectory, and delayed reviewer counter-report in causal order.
+   - Mount that unchanged operational program inside `@seatd/gym` `exercise(...)` to swap live repositories/services for deterministic fixture worlds, **or** attach `@seatd/signals` (`observeProgram`) to live work so verified wins, repair pairs, and delayed `sign: -1` regression withdrawals flow automatically into `signals.sqlite`.
+
+### 2.4 Choosing the right layer across modalities
+
+Never leave a stage (such as continuous 50 Hz audio/latent warmup) in an untracked outer script just because one built-in Layer-2 struct (`NativeSpan` discrete token arrays) targets token sampling. Map each concern to its layer:
 
 | What your workload needs | How to build it in Seatd |
 | --- | --- |
 | Run a single CLI, REPL, build, or persistent terminal | Layer 0: `seat`, `seatd declare` / `start`, or `seatd run --id NAME COMMAND ...` |
-| Drive a resident GPU trainer, inference server, database, or RPC worker across many steps | Layer 1: `cap.service` (shared capacity/queue + `served` revision tickets) or `cap.program` with `io: "jsonl"` |
-| Coordinate multi-stage pipelines (data/teacher prep → dense continuous warmup → pre-gym benchmark → interactive rollout loop → graduation) | Layer 1 + Layer 2: A parent `program` / `cluster` (or dynamically attached child `LessonPlan`s via `attach` / `link`) driving each stage as a verified capability or child batch |
-| Evaluate or train an agent/model in a resettable world without leaking answer keys | Layer 2: `@seatd/gym` (`environment`, `exercise`, `episode`, `lesson`, `trials`) with `isSealed: true` `examiner` monitor and `mode: "evaluate"` training-view blocking |
-| Attribute delayed, multi-agent, or retractable credit to specific model checkpoints | Layer 2: `@seatd/signals` (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`) over authorized `tap` deltas |
-| Export training records for a non-token modality (continuous audio/video frames, latent activation shards, SDFT teacher-student vector pairs, preference pairs) | Use `"outcome"` exports + typed receipt artifact digests (`shardPath`, `sha256`, `frameCount`, `loss`) today, **or** add a typed export variant alongside `NativeSpan` in `@seatd/signals` |
+| Drive a resident GPU trainer, inference server, database, or RPC worker across many branches | Layer 1: `cap.service` (shared capacity/queue + `served` revision tickets) or `cap.program` with `io: "jsonl"` |
+| Build a self-improving, multi-day system that grows new agents, checks, loops, and sub-programs on hard problems and shrinks on easy ones | Layer 1 + Layer 2: Small deterministic parent core + `trainingReview` / `io: "agent"` architect nodes + runtime `attach(Port, { proposal, batch })` / `seatd keyed` child loops + `@seatd/signals` `transfer@1` selection |
+| Evaluate or train an agent/model in a resettable world without leaking answer keys | Layer 2: `@seatd/gym` (`environment`, `exercise`, `episode`, `lesson`, `trials`, `lessonAttachment`) with `isSealed: true` `examiner` monitor and `mode: "evaluate"` training-view blocking |
+| Run a read-only, fail-open root-cause & hypothesis audit over tries, logs, data, and experiment history | Layer 2: `@seatd/gym` `trainingReview(id, { cwd, readOnlyFrom, sealedPaths, verdictOptions, extraInstructions })` (`seatd review`) |
+| Attribute delayed, multi-agent, curriculum-transfer, or retractable credit to model checkpoints | Layer 2: `@seatd/signals` (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`) over authorized `tap` deltas |
+| Export training records for a non-token modality (continuous audio/video frames, latent activation shards, SDFT teacher-student vector pairs) | Use `"outcome"` exports + typed receipt artifact digests (`shardPath`, `sha256`, `frameCount`, `loss`) today, **or** add a typed export variant alongside `NativeSpan` in `@seatd/signals` |
 | Drive a custom protocol peer with mid-turn cancellation | Layer 0 + Layer 1: Custom executable `@seatd/pipe-adapter` advertising `seatd/agent-turn@1` (`prompt`, `cancelTurn`, `turn.started`, `turn.completed`, `application`) |
 
 ---
 
-## 3. End-to-end extension recipes
+## 3. End-to-end architecture & extension recipes
 
-### 3.1 Multi-stage continuous warmup + sealed evaluation + interactive curriculum
+### 3.1 Living, multi-day RSI organism: co-evolving topology and weights
 
-Suppose you have a resident GPU training/inference engine (serving forward/backward continuous latent updates and model checkpoints) and a two-stage training recipe:
-1. **Stage A (Dense continuous warmup):** Align a continuous adapter over batches of 50 Hz frame latents and teacher targets, returning a verified checkpoint digest (`checkpoint: "step-24650"`, `valCosine`, `shardDigest`).
-2. **Stage B (Baseline sealed benchmark):** Evaluate `step-24650` on a sealed benchmark manifest (`mode: "evaluate"`, zero training taps permitted) to pin the pre-interactive score.
-3. **Stage C (Reactive closed-loop Gym curriculum):** Run multi-chunk interactive episodes (`wait` vs `respond`, turn gates, tool delegation) under `@seatd/gym` + `@seatd/signals`, followed by post-curriculum sealed evaluation and graduation.
+This is the flagship Seatd pattern for recursive self-improvement (RSI) and autonomous research. Look closely at what stays **fixed** versus what **breathes and evolves**:
 
-Instead of gluing Stages A, B, and C together in an external Python driver, express the **coordinator** as a `@seatd/program` cluster (or parent program with child `LessonPlan` attachments) and expose the GPU engine as a `cap.service` / `io: "jsonl"` worker:
+- **Fixed outer constitution (untouchable by any agent):** The deterministic core pins the fast mechanistic gate (`gate.evaluate`), the sealed held-out benchmark (`examiner.certify` guarded by `spec(..., { isSealed: true })`), the action/time/descendant budgets (`extension`), and the kernel-masked `sealedPaths` (`confirm`).
+- **Compresses on an easy iteration:** `gate.evaluate` runs cheap deterministic checks (plus any checks previously graduated into `playbookRef`). When `stalledCategory === ""` (all categories progressing), the core skips diagnosis and expansion completely — `0` LLM agents and `0` child trees are spawned — and goes straight to candidate update and sealed certification.
+- **Expands organically on a hard iteration:** When `gate.evaluate` flags a stalled failure cluster (for example `"table-pagination"`), the core wakes:
+  1. `trainingReview` (read-only over `readOnlyFrom` tries/logs/history, `confirm` masked by OS confinement, returning a categorical `verdict` from `verdictOptions: ["broken-env", "capability-gap", "noise"]` plus one falsifiable `proposedChange` and `predictedResult`);
+  2. If `verdict === "capability-gap"`, `architect.synthesize` — an agent node that authors **a brand-new child Seatd program (`proposal` JSON) and targeted practice batch (`batch` JSON)**, potentially including a new deterministic pre-check and multi-step drill;
+  3. `attach(PracticeBranch, { proposal, batch })` — Seatd compiles and verifies the agent-authored child program against `extension.ports[0].child`, executes the entire multi-slot practice wave on `BatchRunner` in **1 parent request**, and retires every worker seat and service ticket as soon as the branch settles!
+- **Evolves topology over days:** An independent transfer check (`examiner.certify`, never the architect agent!) compares post-branch performance against the parent baseline. Winning checks and practice recipes are folded into `playbook.commit` (`playbookRef`) so future iterations inherit the new topology; non-transferring or refused proposals are dropped cleanly and logged to `historyPath` so future reviewers never repeat dead ends.
+
+```ts
+import { attach, cap, expr, on, port, program, reduce, spec, stop } from "@seatd/program";
+import { trainingReview } from "@seatd/gym";
+
+// 1. Fast mechanistic gate (runs active evolved checks + deterministic failure-cluster detector).
+const Gate = cap.program("gate", {
+  cmd: ["./bin/fast-gate"],
+  io: "jsonl",
+  actions: {
+    evaluate: {
+      input: { checkpoint: "string", playbookRef: "string", round: "number" },
+      outcomes: {
+        GateClean: { checkpoint: "string", passRate: "number", triesPath: "string" },
+        GateStalled: {
+          checkpoint: "string",
+          stalledCategory: "string",
+          triesPath: "string",
+          logsPath: "string",
+        },
+      },
+    },
+  },
+});
+
+// 2. Read-only, OS-confined diagnosis judge (never runs on rentals, never sees confirm, fail-open).
+const Reviewer = trainingReview("reviewer", {
+  cwd: "/home/user/runs/current",
+  readOnlyFrom: ["/home/user/runs/current/evidence"],
+  sealedPaths: ["/home/user/datasets/confirm"],
+  verdictOptions: ["broken-env", "capability-gap", "noise"],
+  extraInstructions: "Classify the stalled category and propose one falsifiable drill or check.",
+});
+
+// 3. Architect agent: synthesizes a data-only child Seatd ProgramPlan/Source + BatchManifest for the gap.
+const Architect = cap.program("architect", {
+  cmd: ["./bin/synthesize-seatd-subprogram"],
+  io: "jsonl",
+  actions: {
+    synthesize: {
+      input: {
+        checkpoint: "string",
+        category: "string",
+        proposedChange: "string",
+        predictedResult: "string",
+        playbookRef: "string",
+      },
+      outcomes: {
+        BranchSynthesized: {
+          proposal: "string",
+          batch: "string",
+          candidateCheckRef: "string",
+        },
+      },
+    },
+  },
+});
+
+// 4. Dynamic child-program extension port: runs the agent-authored Seatd program/batch in 1 parent request.
+const PracticeBranch = port<{ proposal: string; batch: string }>("practiceBranch", {
+  proposal: "string",
+  batch: "string",
+});
+const BranchReturned = port<{
+  child: string;
+  batchStatus: string;
+  expected: number;
+  success: number;
+  loss: number;
+  graded: number;
+}>("branch.returned", {
+  child: "string",
+  batchStatus: "string",
+  expected: "number",
+  success: "number",
+  loss: "number",
+  graded: "number",
+});
+const BranchRefused = port<{ reason: string }>("branch.refused", { reason: "string" });
+
+// 5. Shared GPU trainer + evolutionary playbook ledger + sealed independent examiner.
+const Trainer = cap.service("trainer", {
+  cmd: ["./bin/trainer-service"],
+  io: "jsonl",
+  revision: "trainer-v1",
+  capacity: 1,
+  queue: 8,
+  actions: {
+    update: {
+      input: { parentCheckpoint: "string", sourceRef: "string" },
+      outcomes: {
+        CheckpointReady: { candidateCheckpoint: "string", parentCheckpoint: "string" },
+      },
+    },
+  },
+});
+const trainer = Trainer.client("learner", { use: ["update"], namespace: "rsi" });
+
+const Playbook = cap.program("playbook", {
+  cmd: ["./bin/playbook-store"],
+  io: "jsonl",
+  actions: {
+    evolve: {
+      input: {
+        playbookRef: "string",
+        candidateCheckRef: "string",
+        promotedCheckpoint: "string",
+        didTransfer: "boolean",
+      },
+      outcomes: {
+        PlaybookUpdated: { playbookRef: "string", activeChecks: "number" },
+      },
+    },
+  },
+});
+
+const Examiner = cap.program("examiner", {
+  cmd: ["./bin/sealed-examiner"],
+  io: "jsonl",
+  actions: {
+    certify: {
+      input: { candidateCheckpoint: "string", parentCheckpoint: "string" },
+      outcomes: {
+        ExamPromoted: { checkpoint: "string", score: "number", delta: "number" },
+        ExamDropped: { parentCheckpoint: "string", score: "number", delta: "number" },
+        ExamGraduated: { checkpoint: "string", score: "number" },
+      },
+    },
+  },
+});
+
+const Constitution = spec("immutable-promotion-gate", {
+  isSealed: true,
+  observes: ["CheckpointReady", "ExamPromoted", "ExamDropped", "ExamGraduated"],
+  state: {},
+  initial: "idle",
+  successStates: ["certified"],
+  states: {
+    idle: { kind: "cold", on: { CheckpointReady: "judging" } },
+    judging: {
+      kind: "hot",
+      on: { ExamPromoted: "idle", ExamDropped: "idle", ExamGraduated: "certified" },
+    },
+    certified: { kind: "cold" },
+  },
+});
+
+const reviewFlow = Reviewer.rules({
+  when: "GateStalled",
+  reads: { triesPath: "lastTriesPath", logsPath: "lastLogsPath" },
+  defaults: { historyPath: "/home/user/runs/current/evidence/predictions.jsonl" },
+});
+
+export default program({
+  name: "living-rsi-organism",
+  caps: [Gate, Reviewer.capability, Architect, Trainer, Playbook, Examiner],
+  specs: [Constitution],
+  limit: 128,
+  timeoutMs: 86_400_000,
+  effects: {
+    practiceBranch: {
+      input: PracticeBranch.schema,
+      outcomes: {
+        "branch.returned": BranchReturned.schema,
+        "branch.refused": BranchRefused.schema,
+      },
+    },
+  },
+  initial: {
+    checkpoint: "ckpt-0",
+    candidateCheckpoint: "",
+    playbookRef: "playbook-seed",
+    candidateCheckRef: "",
+    stalledCategory: "",
+    lastTriesPath: "",
+    lastLogsPath: "",
+    round: 1,
+    maxRounds: 24,
+    ...reviewFlow.initial,
+  },
+  reducers: [
+    reduce("GateClean", (_, ev) => ({ stalledCategory: "", lastTriesPath: ev.triesPath })),
+    reduce("GateStalled", (_, ev) => ({
+      stalledCategory: ev.stalledCategory,
+      lastTriesPath: ev.triesPath,
+      lastLogsPath: ev.logsPath,
+    })),
+    ...reviewFlow.reducers,
+    reduce("BranchSynthesized", (_, ev) => ({ candidateCheckRef: ev.candidateCheckRef })),
+    reduce("CheckpointReady", (_, ev) => ({ candidateCheckpoint: ev.candidateCheckpoint })),
+    reduce("ExamPromoted", (state, ev) => ({
+      checkpoint: ev.checkpoint,
+      round: state.round + 1,
+    })),
+    reduce("ExamDropped", (state, ev) => ({
+      checkpoint: ev.parentCheckpoint,
+      round: state.round + 1,
+    })),
+    reduce("PlaybookUpdated", (_, ev) => ({
+      playbookRef: ev.playbookRef,
+      candidateCheckRef: "",
+    })),
+  ],
+  rules: [
+    // Start each iteration with cheap deterministic gates + currently evolved playbook checks.
+    on({ when: "program.started", requests: [Gate.actions.evaluate] }, (start) =>
+      Gate.actions.evaluate({ checkpoint: start.subject, playbookRef: "playbook-seed", round: 1 }),
+    ),
+
+    // FAST CONTRACTION PATH: gate passed -> train directly on clean tries (0 agents or child trees spawned).
+    on({ when: "GateClean", reads: ["checkpoint"], requests: [trainer.actions.update] }, (ev, ctx) =>
+      trainer.actions.update({ parentCheckpoint: ctx.state.checkpoint, sourceRef: ev.triesPath }),
+    ),
+
+    // ORGANIC EXPANSION PATH: gate stalled -> run confined read-only trainingReview, then branch on categorical verdict.
+    ...reviewFlow.rules,
+    on(
+      {
+        when: reviewFlow.settledPort,
+        reads: ["checkpoint", "stalledCategory", "playbookRef", "lastTriesPath"],
+        requests: [Architect.actions.synthesize, trainer.actions.update],
+      },
+      (rev, ctx) =>
+        rev.verdict === "capability-gap" && !rev.isNoChange
+          ? Architect.actions.synthesize({
+              checkpoint: ctx.state.checkpoint,
+              category: ctx.state.stalledCategory,
+              proposedChange: rev.proposedChange,
+              predictedResult: rev.predictedResult,
+              playbookRef: ctx.state.playbookRef,
+            })
+          : trainer.actions.update({
+              parentCheckpoint: ctx.state.checkpoint,
+              sourceRef: ctx.state.lastTriesPath,
+            }),
+    ),
+
+    // Attach & execute the agent-authored child Seatd program + multi-slot practice batch in 1 parent request.
+    on({ when: "BranchSynthesized", attaches: [PracticeBranch] }, (plan) =>
+      attach(PracticeBranch, { proposal: plan.proposal, batch: plan.batch }),
+    ),
+
+    // Branch settled (seats & service tickets already retired): update weights from the child receipt.
+    on({ when: BranchReturned, reads: ["checkpoint"], requests: [trainer.actions.update] }, (done, ctx) =>
+      trainer.actions.update({ parentCheckpoint: ctx.state.checkpoint, sourceRef: done.child }),
+    ),
+
+    // Invalid/over-budget child proposal never crashes the organism: drop candidate check and continue safely.
+    on(
+      { when: BranchRefused, reads: ["checkpoint", "lastTriesPath"], requests: [trainer.actions.update] },
+      (_, ctx) =>
+        trainer.actions.update({
+          parentCheckpoint: ctx.state.checkpoint,
+          sourceRef: ctx.state.lastTriesPath,
+        }),
+    ),
+
+    // Independent sealed exam judges every candidate update (never the proposing architect).
+    on({ when: "CheckpointReady", requests: [Examiner.actions.certify] }, (ready) =>
+      Examiner.actions.certify({
+        candidateCheckpoint: ready.candidateCheckpoint,
+        parentCheckpoint: ready.parentCheckpoint,
+      }),
+    ),
+
+    // Graduate checks/sub-programs that produced real transfer; prune ones that regressed or stalled.
+    on(
+      { when: "ExamPromoted", reads: ["playbookRef", "candidateCheckRef"], requests: [Playbook.actions.evolve] },
+      (win, ctx) =>
+        Playbook.actions.evolve({
+          playbookRef: ctx.state.playbookRef,
+          candidateCheckRef: ctx.state.candidateCheckRef,
+          promotedCheckpoint: win.checkpoint,
+          didTransfer: true,
+        }),
+    ),
+    on(
+      { when: "ExamDropped", reads: ["playbookRef", "candidateCheckRef"], requests: [Playbook.actions.evolve] },
+      (loss, ctx) =>
+        Playbook.actions.evolve({
+          playbookRef: ctx.state.playbookRef,
+          candidateCheckRef: ctx.state.candidateCheckRef,
+          promotedCheckpoint: loss.parentCheckpoint,
+          didTransfer: false,
+        }),
+    ),
+
+    // Continue evolving across days until ExamGraduated or round ceiling.
+    on(
+      {
+        when: "PlaybookUpdated",
+        reads: ["checkpoint", "round", "maxRounds"],
+        requests: [Gate.actions.evaluate],
+        stops: ["exhausted"],
+      },
+      (pb, ctx) =>
+        ctx.state.round <= ctx.state.maxRounds
+          ? Gate.actions.evaluate({
+              checkpoint: ctx.state.checkpoint,
+              playbookRef: pb.playbookRef,
+              round: ctx.state.round,
+            })
+          : stop("exhausted"),
+    ),
+    on({ when: "ExamGraduated", stops: ["graduated"] }, (grad) => stop("graduated", grad)),
+  ],
+});
+```
+
+See `apps/programs/e2e/curriculum.e2e.test.ts` (`_curriculum-program.ts` and `_curriculum-attachment.ts`), `apps/programs/e2e/multi-role-gym-k3.e2e.test.ts`, and `apps/programs/e2e/batch-attachment-review.e2e.test.ts` for shipped end-to-end tests proving runtime agent-authored proposals, `SEATD_BROKER_FD` confined synthesis, multi-slot batch attachments, fail-open `trainingReview`, and `transfer@1` causal curriculum credit.
+
+---
+
+### 3.2 Multi-stage continuous warmup + shared GPU services (`cap.service`) + replaceable policy menus
+
+When an individual phase or child sub-program inside your organism coordinates a resident GPU engine (for example, 50 Hz continuous frame/latent warmup followed by sealed baseline evaluation and interactive waves), bind the engine as a shared `cap.service` (`revision`, `capacity`, `queue`) so parent and child programs borrow tickets fairly without duplicating GPU processes — and use `choose` / `chooseMenu` wherever you want a routing decision to be inspectable, policy-steerable, or later replaceable by a trained coordinator model (`servedCheckpoint`):
 
 ```ts
 import { cap, cluster, expr, on, port, reduce, spec, stop } from "@seatd/program";
@@ -251,7 +626,7 @@ And when each wave itself is an entire multi-slot `@seatd/gym` batch (`lesson("w
 
 ---
 
-### 3.2 Extending `@seatd/signals` and views beyond discrete `NativeSpan` tokens
+### 3.3 Extending `@seatd/signals` and views beyond discrete `NativeSpan` tokens
 
 `@seatd/signals` supports three distinct patterns for turning program evidence into training updates:
 
@@ -270,7 +645,7 @@ And when each wave itself is an entire multi-slot `@seatd/gym` batch (`lesson("w
 
 ---
 
-### 3.3 Writing custom executable pipe adapters (`@seatd/pipe-adapter` & `seatd/agent-turn@1`)
+### 3.4 Writing custom executable pipe adapters (`@seatd/pipe-adapter` & `seatd/agent-turn@1`)
 
 When an external process speaks a custom wire protocol (a GPU training worker, a custom model server, a language server, or an internal agent CLI), wrap it with `@seatd/pipe-adapter` instead of scraping stdout:
 
@@ -286,7 +661,7 @@ When an external process speaks a custom wire protocol (a GPU training worker, a
 
 ---
 
-### 3.4 Portable fragments, static handle factories and caller-owned actions
+### 3.5 Portable fragments, static handle factories and caller-owned actions
 
 `@seatd/program` lowers inline TypeScript into a pure JSON `ProgramPlan` at build time (`buildProgram` / `seatd build`). No user JavaScript ever runs inside the daemon.
 
@@ -302,7 +677,7 @@ To build large, modular program libraries cleanly:
 
 ---
 
-### 3.5 Untrusted execution: OS confinement (`isolate` + `SEATD_BROKER_FD`) vs Core WebAssembly
+### 3.6 Untrusted execution: OS confinement (`isolate` + `SEATD_BROKER_FD`) vs Core WebAssembly
 
 Never rely on an ephemeral working directory for security; ephemeral seats still run as the host Unix user. Seatd provides two true confinement boundaries:
 

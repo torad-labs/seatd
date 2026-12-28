@@ -2,7 +2,7 @@
 
 [Developer guide](development.md) · [Language](../wiki/Language.md) · [Extending Seatd](../wiki/Extending-Seatd.md) · [Offline handbook](handbook.html) · [CLI](cli-reference.md#programs) · [Examples](../examples/programs/)
 
-Seatd runs ordinary executables and programs that coordinate them — a program for any program. A workflow is a program that moves work toward a result. A shared service (such as a resident GPU trainer or catalog) can keep handling requests across runs. An attended program can wait for someone or a model policy to decide. Multi-stage curricula, evaluations (`@seatd/gym`) and causal credit pipelines (`@seatd/signals`) all compile down to the same events, authority checks and journal.
+Seatd runs ordinary executables and reactive programs that coordinate them — **a program for any program**, where **every node in a Seatd program can itself be a full-functioning Seatd program**. A shared service (such as a resident GPU trainer or catalog) keeps handling ticketed requests across runs and child trees. Any routing decision can start deterministic (`match`) and progressively delegate to or train a policy model (`choose` + `servedCheckpoint`). Multi-day self-improving organisms, dynamic child sub-programs (`attach`), evaluations (`@seatd/gym`), and causal credit pipelines (`@seatd/signals`) all compile down to the same events, authority checks, and journal.
 
 ## Start with one command
 
@@ -195,15 +195,35 @@ abandon the result with `seatd --root DIR abandon ID SLOT RUN`. Use the original
 member run from show. This frees capacity only after verified retirement, preserves the
 uncertain disposition and issues no replacement request.
 
-## Attached programs
+## Attached programs and fractal program nodes
+
+Every node in a Seatd program can itself be a full Seatd program: an inline `cluster` unit (`Unit extends Source`), a composed `fragment`, an asynchronous child loop waking its parent via `seatd keyed` / `seatd awake`, or a **verified attached child program or batch (`attach`)** — including one **synthesized at runtime by an agent**.
 
 A managed program objective declares an `extension` with `maxProposals`, `maxActions`,
-`maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, a child objective,
-the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role.
-For an initial wait, declare required evidence with that id, producer and generation 1. For a mid-run attachment, declare the port and its typed outcomes, then issue the attachment from its owning rule. The original parent journals the settled child result. A failed child cannot certify success or cancel unrelated siblings.
-The parent remains responsible for checking the returned application reference. The child gets
-the original subject and its own scoped endpoint, never the parent's control authority.
-See the [printer example](../apps/programs/e2e/_attachment.ts).
+`maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, an immutable child objective (`child`),
+the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role and `realmPolicy`.
+For an initial wait (where multiple heterogeneous children can run in parallel before the parent starts), declare required evidence with that `id`, `producer` and `generation: 1`. For a **mid-run dynamic expansion**, declare the port and its typed success/refusal outcomes in `effects`, then issue `attach` from a rule:
+
+```ts
+import { attach, on, port } from "@seatd/program";
+
+const DrillBranch = port<{ proposal: string; batch: string }>("drillBranch", {
+  proposal: "string",
+  batch: "string",
+});
+
+// Expand dynamically when a hard problem requires an agent-authored child program or practice batch:
+const expandRule = on({ when: "BranchSynthesized", attaches: [DrillBranch] }, (plan) =>
+  attach(DrillBranch, { proposal: plan.proposal, batch: plan.batch }),
+);
+```
+
+At runtime (`link-proposal.sqlite.ts`), `proposal` may be a compiled `ProgramPlan` JSON **or raw data-only `Source` JSON** (which Seatd compiles on the spot via `compileProgram(source, port.child)`), or `{ artifactId }` committed over `SEATD_BROKER_FD` by an OS-confined (`isolate`) builder agent. Seatd never dynamically `import()`s or executes arbitrary JavaScript from a proposal: `verifyLink` checks the child against the parent's pinned `port.child` `CheckObjective` (`actions` and `realmPolicy` subsets, `timeoutMs + cleanupMs + reserveMs`, required proof, and `isSealed: true` monitors).
+
+- **Easy iterations skip `attach` completely** (`0` child processes spawned).
+- **Hard iterations can expand the same port repeatedly:** Each rule-issued `attach` mints its own `continuation:sha256([port, operation])` slot, up to `maxProposals` and `maxChildren`.
+- **Recursive subtrees (`maxDepth >= 2`):** When `port.child` declares its own nested `extension` ports, an attached child Seatd program can dynamically attach **grandchild Seatd programs** within its escrowed share of the ancestor's budget.
+- **Typed refusals and automatic contraction:** An invalid or over-budget agent proposal never crashes the parent — it debits one proposal and delivers the port's typed `refused: { reason, status: "refused" }` outcome. When a child program or batch settles, Seatd retires all its owned seats, pipes, sandboxes, and borrowed `cap.service` tickets automatically, collapsing the branch down to one verified receipt in the parent journal. The child gets the original subject and its own scoped endpoint, never the parent's control authority. See the [printer example](../apps/programs/e2e/_attachment.ts) and [confined runtime synthesis](../apps/programs/e2e/_curriculum-program.ts).
 
 Use the authenticated program service. The host checks the proposed plan against the declared
 objective and reserves its subtree. Registration does not launch it. Here the parent is still
