@@ -1,6 +1,5 @@
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -10,6 +9,8 @@ import { claimChild, returnChild } from "./attachment-continuation.ts";
 import {
   assertSettledPortReturn,
   cancellationTarget,
+  deadlineForLink,
+  hasProvenSettledChild,
   listAttachments,
   settledChildOutcome,
   summary,
@@ -94,7 +95,7 @@ class Attachments {
   private schedule(link: Link): void {
     const { child } = link;
     this.unschedule(child);
-    const deadline = wakeAt(link.deadline, this.rows.read(child));
+    const deadline = deadlineForLink(link, this.rows, { journal: this.journal });
     const timer = setTimeout(
       () => {
         this.timers.delete(child);
@@ -102,7 +103,7 @@ class Attachments {
         if (!current || ["returned", "cancelled", "failed"].includes(current.state)) {
           return;
         }
-        if (Date.now() < deadline) {
+        if (Date.now() < deadlineForLink(current, this.rows, { journal: this.journal })) {
           this.schedule(current);
           return;
         }
@@ -194,7 +195,7 @@ class Attachments {
       return;
     }
     const { cut } = this.journal.read(id);
-    const { admission } = this.journal.history(id);
+    const admission = this.journal.admission(id);
     const now = Date.now();
     let canReturn = cut.phase === "waiting";
     if (link.continuation) {
@@ -287,9 +288,15 @@ class Attachments {
     if (this.links.parent(link.child)?.state !== link.state) {
       return;
     }
+    if (status === "incomplete" && Date.now() < deadlineForLink(link, this.rows, { journal: this.journal })) {
+      this.schedule(link);
+      return;
+    }
     await this.cancel(link.child);
-    const stopped = this.rows.read(link.child);
-    if (stopped?.fault !== undefined) {
+    if (hasProvenSettledChild(this.rows, link.child, status)) {
+      return this.deliver(link);
+    }
+    if (this.rows.read(link.child)?.fault !== undefined) {
       return this.finish(link, { status: "incomplete" });
     }
     await this.finish(link, { status });

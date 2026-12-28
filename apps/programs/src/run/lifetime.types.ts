@@ -79,6 +79,7 @@ interface Lifetime {
   cancelled?: true;
   settled?: true;
   isRetired?: boolean;
+  isRetiring?: true;
   fault?: string;
 }
 

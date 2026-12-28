@@ -78,6 +78,23 @@ test("a quota error after an MCP call and tool result on a running agy ends the 
   });
 });
 
+test("a quota failure and exit after a tool result end once without replay on the next process", async () => {
+  await inSession(async (session) => {
+    const { world, conversationId } = session;
+    await toolDone(session, await toolInFlight(session, "completed-call"));
+    await (await world.agy()).cue({ cue: "giveUp", message: QUOTA, canRetry: true });
+    await turnEnd(session, 0);
+    expect(world.frames.filter((frame) => JSON.stringify(frame).includes(QUOTA))).toHaveLength(1);
+    await turn(session, "New work after reset.");
+    expect(await conversationOf(session)).toBe(conversationId);
+    expect(await closeSession(session)).toBe(0);
+    expect(resultsIn(world.frames)).toBe(TWO_RESULTS);
+    const given = await messagesGivenIn(world.root);
+    expect(given.filter(({ text }) => text.includes("Start the work."))).toHaveLength(1);
+    expect(given.filter(({ text }) => text.includes("New work after reset."))).toHaveLength(1);
+  });
+});
+
 test("an idle agy killed after reporting an open quota error neither repeats the quota text nor warns of a crash", async () => {
   await inSession(async (session) => {
     const { world, conversationId } = session;

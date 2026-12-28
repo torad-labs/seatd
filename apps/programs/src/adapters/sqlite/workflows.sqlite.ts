@@ -36,8 +36,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS plans(digest TEXT PRIMARY KEY, plan TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS endings(run TEXT PRIMARY KEY, at INTEGER NOT NULL);
   INSERT OR IGNORE INTO endings
-    SELECT id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM runs WHERE status<>'running';
-  PRAGMA user_version = 1;`;
+    SELECT id, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM runs WHERE status<>'running';`;
 
 class WorkflowStore implements Disposable {
   readonly db: Database;
@@ -49,13 +48,18 @@ class WorkflowStore implements Disposable {
       db.run("PRAGMA journal_mode = WAL");
       db.run("PRAGMA synchronous = FULL");
       db.run("PRAGMA foreign_keys = ON");
-      const version = db
-        .query<{ version: number }, []>("SELECT user_version AS version FROM pragma_user_version")
-        .get();
-      if (version === null || version.version > 1) {
-        throw new Error("unsupported workflows database version");
-      }
-      db.transaction(() => db.run(SCHEMA)).immediate();
+      db.transaction(() => {
+        const version = db
+          .query<{ version: number }, []>("SELECT user_version AS version FROM pragma_user_version")
+          .get();
+        if (version === null || version.version > 2) {
+          throw new Error("unsupported workflows database version");
+        }
+        db.run(SCHEMA);
+        if (version.version === 0) {
+          db.run("PRAGMA user_version = 1");
+        }
+      }).immediate();
       this.db = db;
     } catch (error) {
       db.close();

@@ -2,6 +2,7 @@ import { connectToDaemon } from "@seatd/client/fleet-connection";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { daemonAddress } from "./daemon-address.adapter.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import { EndpointDeadlineError } from "./late-cleanup.policy.ts";
 
 type Operation<T> = (client: SeatdClient) => Promise<T>;
 
@@ -43,7 +44,7 @@ async function withDaemon<T>(root: string, run: Operation<T>, limit?: Limit): Pr
   const remaining = limit.deadline - Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (remaining <= MAX_DELAY) {
-    timer = setTimeout(() => stop.reject(new Error("Endpoint deadline elapsed")), remaining);
+    timer = setTimeout(() => stop.reject(new EndpointDeadlineError()), remaining);
   }
   const bounded = (client: SeatdClient): Promise<T> => Promise.race([run(client), stop.promise]);
   limit.signal.addEventListener("abort", abort);

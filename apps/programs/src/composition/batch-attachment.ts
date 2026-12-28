@@ -172,7 +172,10 @@ function freezeSubtree(
   }
   const row = ctx.rows.read(id);
   if (row && !row.settled) {
-    ctx.rows.cancel(row, ctx.journal);
+    const isAlreadyClosed = row.live !== undefined && ctx.journal.read(id).cut.phase === "closed";
+    if (!isAlreadyClosed) {
+      ctx.rows.cancel(row, ctx.journal);
+    }
     acc.stops.push(id);
   }
 }

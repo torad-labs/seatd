@@ -114,7 +114,7 @@ class Links {
     limits: Extension;
     available: ReturnType<typeof remaining>;
   } {
-    const { admission } = this.journal.history(id);
+    const admission = this.journal.admission(id);
     const limits = admission.plan.objective.extension;
     if (!limits) {
       throw new Error("Parent has no extension ports");

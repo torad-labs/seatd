@@ -1,4 +1,5 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { matches } from "../../run/choice.policy.ts";
 import type { Cut, Menu, Selection } from "../../run/reactions.types.ts";
 import { reactions } from "./reactions.sqlite.ts";
@@ -71,12 +72,25 @@ class Choices {
     return true;
   }
 
+  private priorMenu(id: string, selection: JsonValue | undefined): Menu | null {
+    if (!isJsonObjectValue(selection) || typeof selection.revision !== "number") {
+      throw new Error("Invalid policy selection");
+    }
+    const row = this.db
+      .query<{ menu: string }, [string, number]>(
+        `SELECT entry->'$.cut.choice' AS menu FROM reaction_entries WHERE run=? AND seq=?
+       AND entry->>'$.cut.choice.revision'=seq`,
+      )
+      .get(id, selection.revision);
+    return row && JSON.parse(row.menu);
+  }
+
   submit(payload: JsonObject, actor: string): { reply: unknown; resume?: string } {
     const { id, action, selection } = payload;
     if (typeof id !== "string" || !this.db.query("SELECT 1 FROM reaction_runs WHERE run=?").get(id)) {
       throw new Error(unavailable);
     }
-    const { admission, entries } = this.journal.history(id);
+    const admission = this.journal.admission(id);
     const { cut, revision } = this.journal.read(id);
     if (actor !== "host" && actor !== admission.objective.policy?.role) {
       throw new Error(unavailable);
@@ -84,9 +98,7 @@ class Choices {
     if (action === "menu") {
       return { reply: offer(cut, actor) };
     }
-    const prior = entries.find(
-      ({ seq, cut: step }) => step.choice?.revision === seq && matches(step.choice, selection),
-    )?.cut.choice;
+    const prior = this.priorMenu(id, selection);
     if (!(prior && (actor === "host" || actor === prior.role) && matches(prior, selection))) {
       throw new Error("Invalid policy selection");
     }

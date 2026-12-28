@@ -16,6 +16,8 @@ Seatd separates **process supervision**, **reactive coordination**, and **domain
 | **Layer 1 — Universal reactive program kernel** | `@seatd/program`, `apps/programs`, `@seatd/client` | Build-time TypeScript DSL (`program`, `cluster`, `cap.program`, `cap.service`, `cap.stream`, `callerAction`, `programAction`, `reduce`, `on`, `spec`, `scope.keyed`, `awakeable`, `attach`, `fragments`) lowered into pure `ProgramPlan` JSON data. Drives any combination of executables and long-lived services with durable operation claims, verified receipts, read-only `tap` projections, and zero-dispatch offline replay. Layer 1 hardcodes zero domain nouns. |
 | **Layer 2 — Extensible domain libraries** | `@seatd/gym`, `@seatd/signals`, and your own domain packages | Multi-role environments, sealed `examiner` grading, `native` / `interactive` / `evaluate` lessons, repeatable `trials`, signed causal model credit (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`), and training export/consumption ledgers in an external `signals.sqlite`. Every Layer-2 construct compiles to Layer-1 plans and read-only taps — so multi-stage pipelines (dense continuous warmup, teacher caches, benchmark gates, closed-loop episodes, graduation) stay inside Seatd, and new modalities extend Layer 2 cleanly instead of falling back to ad-hoc outer glue scripts. |
 
+[Desktop pipe inbox](docs/desktop-pipe-bridge.md): Send now waits for the bridge to confirm whether a queued message entered or was taken back. Only a confirmed withdrawal permits a priority resend.
+
 ## 60-second quickstart
 
 A warehouse scanner sends `ab-123`. One program normalizes the label; another checks it. Now drop a digit. The commands still run, but the shipment must stop.
@@ -86,7 +88,7 @@ Run `seatd console` in the owner's login session to open the [local program cons
 
 ## Status and platforms
 
-Seatd is pre-1.0 (version 0.4.1). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
+Seatd is pre-1.0 (version 0.5.0). See the [upgrade and rollback notes](docs/releases/0.5.0.md). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
 
 | Release target | Requirements |
 | --- | --- |

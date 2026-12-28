@@ -221,9 +221,14 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
   };
 }
 
-async function retireEndpoint(root: string, spec: Spec, signal: AbortSignal): Promise<void> {
+async function retireEndpoint(
+  root: string,
+  spec: Spec,
+  signal: AbortSignal,
+  cleanupMs = spec.endpoint.cleanupMs,
+): Promise<void> {
   const { bundle, launchKey } = identities(spec);
-  const limit = { signal, deadline: Date.now() + spec.endpoint.cleanupMs };
+  const limit = { signal, deadline: Date.now() + cleanupMs };
   checkTime(limit);
   try {
     await command(root, { op: "release", bundle }, limit);

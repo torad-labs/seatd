@@ -78,19 +78,23 @@ async function drainClusterFinalizers(
 async function retireManagedEndpoint(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
-  cap: EndpointCapability,
-  capLive: CapabilityLive | undefined,
+  options: {
+    readonly cap: EndpointCapability;
+    readonly capLive: CapabilityLive | undefined;
+    readonly cleanupMs: number;
+  },
 ): Promise<void> {
+  const { cap, capLive, cleanupMs } = options;
   if (cap.kind === "terminal") {
     if (capLive?.kind === "terminal") {
       await retireTerminalEndpoint(ctx.root, capLive, {
-        cleanupMs: cap.endpoint.cleanupMs,
+        cleanupMs,
         signal: ctx.signal,
       });
     }
     return;
   }
-  await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal);
+  await retireEndpoint(ctx.root, endpointSpecFor(row, cap), ctx.signal, cleanupMs);
 }
 
 type RetirementContext = ClusterRuntimeContext & { exited: ReadonlySet<string> };
@@ -104,12 +108,13 @@ function requireCleanRelease(id: string, status: string, isClean: boolean): void
 async function retireLeasedEndpoint(
   ctx: RetirementContext,
   row: Lifetime,
-  options: { readonly cap: EndpointCapability; readonly isClean: boolean },
+  options: { readonly cap: EndpointCapability; readonly isClean: boolean; readonly minCleanupMs?: number },
 ): Promise<void> {
   const { cap, isClean } = options;
+  const cleanupMs = Math.max(cap.endpoint.cleanupMs, options.minCleanupMs ?? 0);
   const lease = row.leaseBindings?.[cap.id];
   const hasExitProof = cap.kind === "terminal" && ctx.exited.has(cap.id);
-  const leaseLimit = { deadline: Date.now() + cap.endpoint.cleanupMs, signal: ctx.signal };
+  const leaseLimit = { deadline: Date.now() + cleanupMs, signal: ctx.signal };
   let retireFailure: unknown;
   if (lease !== undefined) {
     try {
@@ -125,7 +130,7 @@ async function retireLeasedEndpoint(
     }
   }
   try {
-    await retireManagedEndpoint(ctx, row, cap, row.capLives?.[cap.id]);
+    await retireManagedEndpoint(ctx, row, { cap, capLive: row.capLives?.[cap.id], cleanupMs });
   } catch (error) {
     retireFailure ??= error;
   }
@@ -154,9 +159,9 @@ async function retireLeasedEndpoint(
 async function retireOneCapability(
   ctx: RetirementContext,
   row: Lifetime,
-  options: { readonly cap: Capability; readonly isClean: boolean },
+  options: { readonly cap: Capability; readonly isClean: boolean; readonly minCleanupMs?: number },
 ): Promise<void> {
-  const { cap, isClean } = options;
+  const { cap, isClean, minCleanupMs } = options;
   if (cap.kind === "service") {
     retireServiceCap(ctx, row, cap);
     return;
@@ -184,14 +189,18 @@ async function retireOneCapability(
   if (cap.endpoint.confinement?.provider === "wasm-v1") {
     ctx.broker.revoke(capLaunchKey(row.key, cap.id));
   }
-  await retireLeasedEndpoint(ctx, row, { cap, isClean });
+  await retireLeasedEndpoint(ctx, row, {
+    cap,
+    isClean,
+    ...(minCleanupMs !== undefined && { minCleanupMs }),
+  });
 }
 
 /** Retires all capabilities in reverse-dependency `drainOrder` (dependents before providers). */
 async function retireClusterCapabilities(
   ctx: RetirementContext,
   row: Lifetime,
-  options: { readonly isClean: boolean },
+  options: { readonly isClean: boolean; readonly minCleanupMs?: number },
 ): Promise<readonly string[]> {
   const ordered = teardownOrder(row.plan.caps ?? [], row.plan.clusters);
   const retiredOrder: string[] = [];
@@ -203,7 +212,11 @@ async function retireClusterCapabilities(
       return;
     }
     try {
-      await retireOneCapability(ctx, row, { cap, isClean: options.isClean && firstError === undefined });
+      await retireOneCapability(ctx, row, {
+        cap,
+        isClean: options.isClean && firstError === undefined,
+        ...(options.minCleanupMs !== undefined && { minCleanupMs: options.minCleanupMs }),
+      });
     } catch (error) {
       firstError ??= error;
     }

@@ -90,7 +90,7 @@ async function cancelQueuedMessage(
     state.deps.writeLine(controlError(requestId, "cancel_async_message: message_uuid must be a string"));
     return;
   }
-  recallWaitingSteer(state, messageUuid);
+  recallWaitingSteer(state, messageUuid, "withdraw");
   const matchIndex = state.queuedActions.findIndex(
     (entry) => entry.kind === "user" && entry.uuid === messageUuid,
   );

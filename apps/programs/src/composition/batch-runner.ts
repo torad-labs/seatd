@@ -2,16 +2,19 @@
 import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
-import { measured } from "./batch-grade.ts";
+import { measureSlot } from "./batch-grade.ts";
+import { isDeferredSlotRetirement } from "./deferred-retirement.ts";
 import type { Command } from "./program-router.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
 
 type Slot = BatchRecord["slots"][number];
 type Controller = ReturnType<typeof runCoordinator>;
 const MAX_DELAY = 2_147_483_647;
+const DEFERRED_RETIRE_PARK_MS = 250;
 function running(slot: Slot): boolean {
   return slot.state === "active" || slot.state === "withdrawing";
 }
@@ -20,6 +23,7 @@ class BatchRunner {
   private readonly queue: Batches;
   private readonly journal: ReturnType<typeof reactions>;
   private readonly leases: Endpoints;
+  private readonly links: Links;
   private readonly store: WorkflowStore;
   private readonly controller: Controller;
   private readonly signal: AbortSignal;
@@ -31,6 +35,7 @@ class BatchRunner {
     this.store = store;
     this.queue = new Batches(store);
     this.leases = new Endpoints(store);
+    this.links = new Links(store);
     this.journal = reactions(store);
     this.controller = controller;
     this.signal = signal;
@@ -71,7 +76,7 @@ class BatchRunner {
 
   private start(group: BatchRecord, slot: Slot): void {
     const { run, state, subject, ticket } = slot;
-    if (this.busy.get(run) === state || (state === "active" && this.parked.has(run))) {
+    if (this.busy.get(run) === state || (running(slot) && this.parked.has(run))) {
       return;
     }
     this.busy.set(run, state);
@@ -110,6 +115,7 @@ class BatchRunner {
   }
 
   private park(run: string, deadline: number): void {
+    this.unpark(run);
     const delay = Math.min(MAX_DELAY, Math.max(0, deadline - Date.now()));
     this.parked.set(
       run,
@@ -145,12 +151,16 @@ class BatchRunner {
       this.park(run, lifetime.started + lifetime.plan.objective.timeoutMs);
       return;
     }
+    if (isDeferredSlotRetirement(this.links, this.leases, { run, lifetime })) {
+      this.park(run, Date.now() + DEFERRED_RETIRE_PARK_MS);
+      return;
+    }
     if (lifetime?.settled && (lifetime.isRetired === false || lifetime.fault !== undefined)) {
       this.queue.finish(run, { disposition: "uncertain", isQuarantined: true });
       return;
     }
     if (group.batch.completion && state === "active" && prior !== "uncertain") {
-      const disposition = this.measure(run, lifetime);
+      const disposition = measureSlot(this.journal, run, lifetime);
       this.queue.finish(run, {
         disposition,
         isUnissued: disposition === "expired",
@@ -168,24 +178,6 @@ class BatchRunner {
       disposition = "uncertain";
     }
     this.queue.finish(run, { disposition, isQuarantined: disposition === "uncertain" });
-  }
-
-  private measure(run: string, lifetime: ReturnType<Endpoints["read"]>): string {
-    if (!lifetime?.settled || lifetime.fault !== undefined || lifetime.cancelled) {
-      return "uncertain";
-    }
-    // Only an expiry before any request can enter the replacement branch.
-    if (!lifetime.live) {
-      return "expired";
-    }
-    const { cut } = this.journal.read(run);
-    if (cut.disposition === "expired" && cut.cleanup === "proven" && !cut.request) {
-      const { entries } = this.journal.history(run);
-      if (!entries.some((entry) => entry.cut.request)) {
-        return "expired";
-      }
-    }
-    return measured(cut, lifetime.plan);
   }
 
   private view(group: BatchRecord): unknown {
@@ -262,6 +254,13 @@ class BatchRunner {
     return Promise.resolve(this.queue.events(group.id));
   }
 
+  private cancelGroup(id: string, group: BatchRecord, slotId: string | undefined): void {
+    this.queue.cancel(id, slotId);
+    for (const slot of group.slots) {
+      this.unpark(slot.run);
+    }
+  }
+
   submit(command: Command): Promise<unknown> | undefined {
     const { action, id } = command;
     if (action === "batch") {
@@ -284,8 +283,8 @@ class BatchRunner {
       throw new Error("Unknown slotId");
     }
     if (action === "cancel" || action === "withdraw") {
-      this.queue.cancel(id, command.slotId);
-    } else if (action !== "batch" && action !== "recover" && action !== "reconcile") {
+      this.cancelGroup(id, group, command.slotId);
+    } else if (!["batch", "recover", "reconcile"].includes(action)) {
       throw new Error("Expected a batch command");
     }
     const waiter = this.waiters.get(id) ?? Promise.withResolvers<unknown>();

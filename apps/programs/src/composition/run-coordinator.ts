@@ -10,6 +10,7 @@ import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
+import { createDeferredRetirements } from "./deferred-retirement.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
@@ -256,10 +257,12 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const binding = Promise.withResolvers<ContinueRun>();
   const journal = reactions(store);
   const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
+  let scheduleDeferred: ((id: string) => void) | undefined;
   const ctx: Context = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
+    onDeferredRetirement: (id: string) => scheduleDeferred?.(id),
     continuation: binding.promise,
     openings: new Map(),
     store,
@@ -272,21 +275,19 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     timers: new Map(),
     renewals: new Map(),
   };
+  const deferred = createDeferredRetirements(ctx);
+  scheduleDeferred = (id: string): void => deferred.schedule(id);
   registerAbortCleanup(ctx);
   const restoring = restorePendingRuns(ctx, pending);
+  deferred.restore();
   return {
     bindAttachments: binding.resolve,
     bindSubprograms(subprograms: SubprogramRuntime): void {
       ctx.subprograms = subprograms;
     },
     observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
-    submit(command: Command): Promise<unknown> | undefined {
-      const ready = restoring.get(command.id);
-      if (ready !== undefined) {
-        return ready.then(() => submit(ctx, command));
-      }
-      return submit(ctx, command);
-    },
+    submit: (command: Command) =>
+      restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
     wake: (id: string) => wake(ctx, id),
   };
 }

@@ -1,5 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import type { Link, LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { childResult } from "../run/child-result.policy.ts";
@@ -49,6 +50,32 @@ function cancellationTarget(links: Links, command: LinkCommand, actor: string): 
   return selected;
 }
 
+function deadlineForLink(
+  link: Link,
+  rows: Endpoints,
+  options: { readonly journal: ReturnType<typeof reactions> },
+): number {
+  const row = rows.read(link.child);
+  if (
+    row &&
+    !row.settled &&
+    row.live !== undefined &&
+    options.journal.read(link.child).cut.phase === "closed"
+  ) {
+    return options.journal.read(link.id).cut.deadline;
+  }
+  return wakeAt(link.deadline, row);
+}
+
+function hasProvenSettledChild(rows: Endpoints, child: string, status: "cancelled" | "incomplete"): boolean {
+  if (status !== "incomplete") {
+    return false;
+  }
+  const stopped = rows.read(child);
+  return stopped?.settled === true && stopped.fault === undefined && stopped.cancelled !== true;
+}
+
+
 function assertSettledPortReturn(
   command: Command,
   rows: Endpoints,
@@ -79,18 +106,24 @@ function settledChildOutcome(
   if (!row?.settled) {
     return "pending";
   }
-  if (!row.live || row.fault !== undefined || Date.now() >= link.deadline) {
+  if (!row.live || row.fault !== undefined) {
     return { status: "incomplete" };
   }
   if (row.cancelled) {
     return { status: "cancelled" };
   }
-  return childResult(options.journal.read(link.child).cut);
+  const { cut } = options.journal.read(link.child);
+  if (Date.now() >= link.deadline && cut.cleanup !== "proven" && row.isRetiring !== true) {
+    return { status: "incomplete" };
+  }
+  return childResult(cut);
 }
 
 export {
   assertSettledPortReturn,
   cancellationTarget,
+  deadlineForLink,
+  hasProvenSettledChild,
   linkCommand,
   listAttachments,
   settledChildOutcome,

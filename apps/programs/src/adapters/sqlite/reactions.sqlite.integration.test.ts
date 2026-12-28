@@ -67,3 +67,30 @@ test("upgrading a journal preserves only the historical prefix for unpinned agen
   using reopened = new WorkflowStore(path);
   expect(reactions(reopened).history(run).turnThrough).toBe(1);
 });
+
+test("the downgrade fence and first compact entry survive or roll back together", () => {
+  using dir = storeDirectory();
+  const path = `${dir.path}/version.sqlite`;
+  {
+    using store = new WorkflowStore(path);
+    admitPair(store, {});
+    const journal = reactions(store);
+    store.db.run(`CREATE TEMP TRIGGER interrupt BEFORE INSERT ON reaction_entries
+      BEGIN SELECT RAISE(ABORT,'interrupted'); END`);
+    expect(() => journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 })).toThrow("interrupted");
+    expect(store.db.query("SELECT user_version AS version FROM pragma_user_version").get()).toEqual({
+      version: 1,
+    });
+  }
+  {
+    using store = new WorkflowStore(path);
+    const journal = reactions(store);
+    expect(journal.read(run).revision).toBe(0);
+    journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 });
+  }
+  using reopened = new WorkflowStore(path);
+  expect(reopened.db.query("SELECT user_version AS version FROM pragma_user_version").get()).toEqual({
+    version: 2,
+  });
+  expect(reactions(reopened).read(run).revision).toBe(1);
+});

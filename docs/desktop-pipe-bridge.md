@@ -41,6 +41,14 @@ The `agy` translator takes news from the driver of one connection, never by the 
 What it says beside an answer goes in informational frames and is never a Desktop control request. Model and effort readback reports the session's
 applied values, not host configuration files.
 
+For an inbox message waiting at the next model call, Send now can reclaim the original before the hook
+takes it. Once the hook takes it, the daemon waits for that UUID's outcome, even past the quick polling
+window. Intake completes Send now without a second copy. Only a confirmed withdrawal permits a fresh
+priority UUID. Losing the bridge without a verdict still leaves delivery uncertain.
+
+A failed turn writes a system `turn_duration` record with the reason as well as its live result, so a
+transcript reader need not infer ongoing work from the last tool result. Silence alone ends no turn.
+
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry:
 `agy`'s transcript showing the message is, or `agy` finishing the turn it was given in. A turn that ends any other
 way keeps its watcher through one final transcript poll. A matching read confirms that input, not the

@@ -1,4 +1,5 @@
 import { watchEndpoint } from "../composition/platform.ts";
+import { EndpointDeadlineError } from "./late-cleanup.policy.ts";
 
 interface Limit {
   readonly deadline: number;
@@ -8,7 +9,7 @@ interface Limit {
 function checkTime({ deadline, signal }: Limit): void {
   signal.throwIfAborted();
   if (Date.now() >= deadline) {
-    throw new Error("Endpoint deadline elapsed");
+    throw new EndpointDeadlineError();
   }
 }
 

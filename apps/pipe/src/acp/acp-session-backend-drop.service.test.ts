@@ -122,6 +122,9 @@ test("a spent quota ends the turn with agy's words at once, including right afte
     updateOf({ sessionUpdate: "tool_call_update", toolCallId: "mcp-send", status: "completed" }),
   );
   await waitUntil(() => JSON.stringify(postTool.harness.emitted).includes("tool_result"));
+  postTool.clock.advance(TWO_MINUTES);
+  expect(postTool.results()).toEqual([]);
+  expect(postTool.harness.records.at(-1)?.isBusy).toBe(true);
   await postTool.finish(gaveUp(afterToolQuota));
   expect(postTool.clock.pending()).toBe(0);
   expect(postTool.results()).toHaveLength(1);
@@ -138,6 +141,14 @@ test("a spent quota ends the turn with agy's words at once, including right afte
   expect(promptTextOf(postTool.agy, MULTIPLIER)).toContain("Resume work");
   await postTool.finish(DONE);
   await postTool.close();
+  const endings = postTool.harness.transcriptLines.filter((line) => line.includes('"turn_duration"'));
+  expect(endings).toHaveLength(1);
+  expect(JSON.parse(endings[0] ?? "")).toMatchObject({
+    type: "system",
+    subtype: "turn_duration",
+    userMessageUuid: "first",
+    error: expect.stringContaining(afterToolQuota),
+  });
   expect(postTool.results()[1]?.user_message_uuid).toBe("after-reset");
   expect(postTool.results()[1]?.is_error).toBe(false);
 });

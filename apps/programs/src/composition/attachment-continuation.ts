@@ -147,7 +147,7 @@ function returnChild(ctx: Context, link: Link, result: ChildResult): boolean {
         ctx.links.settle(link, { status: "cancelled" });
         return false;
       }
-      const { input: subject, version } = ctx.journal.history(link.id).admission;
+      const { input: subject, version } = ctx.journal.admission(link.id);
       const fact = {
         id: link.port,
         producer: link.port,

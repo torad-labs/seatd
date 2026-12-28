@@ -27,7 +27,7 @@ function current(cut: Cut): JsonObject {
     scope,
     epoch: state.epoch,
     active: state.activeKey !== undefined,
-    superseded: state.supersededKeys.length,
+    superseded: Math.max(0, state.epoch - 1),
   }));
   const evidence = (cut.proofs ?? [])
     .slice(-detailLimit)

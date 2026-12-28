@@ -54,6 +54,15 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
       .map(({ record }): Lifetime => JSON.parse(record));
   }
 
+  retiring(): Lifetime[] {
+    return this.db
+      .query<{ record: string }, []>(
+        "SELECT record FROM endpoints WHERE json_extract(record,'$.isRetiring') = 1",
+      )
+      .all()
+      .map(({ record }): Lifetime => JSON.parse(record));
+  }
+
   bind(row: Lifetime, live: Live, journal: Journal): void {
     const { run, key, plan, subject, started } = row;
     this.db

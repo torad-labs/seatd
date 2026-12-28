@@ -1,6 +1,7 @@
 import type { Fields } from "@seatd/program/reactions";
 import { resumeBudget } from "../../run/cluster-budget.policy.ts";
 import { duplicate } from "../../run/evidence.policy.ts";
+import { workingSet } from "../../run/reaction-window.policy.ts";
 import {
   type Admission,
   advance,
@@ -9,19 +10,19 @@ import {
   type Entry,
   type History,
   initial,
-  type Receipt,
 } from "../../run/reactions.policy.ts";
 import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { recordOrigin } from "./causal.sqlite.ts";
 import { type Cursors, positions, project } from "./projections.sqlite.ts";
 import { type Capture, captureProof } from "./proof-revisions.sqlite.ts";
+import { ReactionQueries } from "./reaction-queries.sqlite.ts";
 import {
   findAwakeableRun,
   readAwakeables,
   readFinalizers,
-  receiptBytes,
   repeatedTurn,
+  staleKey,
   syncSideTables,
   turnPrefix,
   verifiedInput,
@@ -51,9 +52,11 @@ function claimedOperation(input: Entry["input"], cut: Cut): string {
 
 /** Installed only when the coordinator opens the subscription surface. */
 class ReactionStore {
+  readonly queries: ReactionQueries;
   private readonly db: WorkflowStore["db"];
   constructor(store: WorkflowStore) {
     this.db = store.db;
+    this.queries = new ReactionQueries(store.db);
     initializeJournal(store.db);
   }
   private current(run: string): Row {
@@ -99,29 +102,11 @@ class ReactionStore {
     return JSON.parse(this.current(run).admission);
   }
 
-  private accepted(run: string, incoming: Receipt): boolean {
-    const prior = this.db
-      .query<{ proof: string }, [string, string]>(
-        `SELECT json_extract(entry, '$.input.receipt') AS proof FROM reaction_entries
-      WHERE run=? AND json_extract(entry, '$.input.receipt.request.operation')=?`,
-      )
-      .get(run, incoming.request.operation);
-    if (!prior) {
-      return false;
-    }
-    if (receiptBytes(JSON.parse(prior.proof)) !== receiptBytes(incoming)) {
-      throw new Error("Conflicting receipt for settled operation");
-    }
-    return true;
-  }
-
   read(run: string): { revision: number; cut: Cut } {
     const row = this.current(run);
     return { revision: row.revision, cut: JSON.parse(row.snapshot) };
   }
 
-  // An explicit source identity survives key replacement, archiving and restart.
-  // Unidentified historical inputs keep their original name-based contract.
   /** The row revision fences every input of this single-scope proposal, including its outbox. */
   commit(run: string, revision: number, { input, at, serviceLaunch }: CommitOptions): Cut | undefined {
     const row = this.current(run);
@@ -140,14 +125,18 @@ class ReactionStore {
       before = resumeBudget(admission, before, row.started, this.history(run).entries);
     }
     input = verifiedInput(this.db, run, { input, admission, phase: before.phase });
-    if ((input.kind === "receipt" || input.kind === "lateReceipt") && this.accepted(run, input.receipt)) {
+    if (
+      (input.kind === "receipt" || input.kind === "lateReceipt") &&
+      this.queries.accepted(run, input.receipt)
+    ) {
       return before;
     }
     const { db } = this;
     return db
       .transaction(() => {
         const step = { seq: revision + 1, at, input: this.reconcile(input, admission, before) };
-        const cut = advance(admission, before, step);
+        const next = advance(admission, before, { ...step, isStale: staleKey(db, run, before, step.input) });
+        const cut = workingSet(before, next);
         const changed = db.run(
           "UPDATE reaction_runs SET revision=?, phase=?, deadline=?, snapshot=? WHERE run=? AND revision=?",
           [step.seq, cut.phase, cut.deadline, JSON.stringify(cut), run, revision],
@@ -163,13 +152,14 @@ class ReactionStore {
             [run, claimedOperation(step.input, cut), JSON.stringify(serviceLaunch)],
           );
         }
+        this.queries.fence();
         db.run("INSERT INTO reaction_entries VALUES (?,?,?)", [
           run,
           step.seq,
-          JSON.stringify({ ...step, cut }),
+          JSON.stringify({ ...step, compact: true, cut }),
         ]);
         recordOrigin(db, run, before, { ...step, cut });
-        syncSideTables(db, run, cut);
+        syncSideTables(db, run, next);
         return cut;
       })
       .immediate();

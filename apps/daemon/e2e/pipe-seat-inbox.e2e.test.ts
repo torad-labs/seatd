@@ -193,6 +193,7 @@ test(
     expect(scene.inbox.receiptsOf(id)).toEqual(["accepted", "entering", "held", "entered", "settled"]);
     await scene.desktop.write(END_TURN);
     const { stdout } = await scene.desktop.end();
+    expect(messageLines(stdout)).toHaveLength(2);
     const [first, again] = messageLines(stdout);
     expect(first).toMatchObject({ priority: "next" });
     expect(again).toMatchObject({ priority: "now", message: { content: WORDS } });
