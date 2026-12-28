@@ -8,6 +8,8 @@
   },
   "exports": {
     ".": "./src/gym.ts",
-    "./views": "./src/views.ts"
+    "./views": "./src/views.ts",
+    "./review": "./src/review.ts",
+    "./review-worker": "./src/review-worker.adapter.ts"
   }
 }

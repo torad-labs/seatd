@@ -230,6 +230,31 @@ Only the named role can activate. This transfers an unstarted obligation at its 
 not ownership of a remote process already writing. Cancel the root to withdraw its subtree.
 A nested attachment names the child ID from links, not a guessed seat or process ID.
 
+A parent rule may also attach an entire multi-slot `Batch` (such as a compiled `@seatd/gym`
+`LessonPlan` formatted via `lessonAttachment(lessonPlan)`) in one parent request by supplying
+both `proposal` and `batch` in the `attach` payload. Seatd routes the child directly through
+`BatchRunner` and returns `batchStatus`, `expected`, `success`, `loss`, `graded`, `skipped`,
+`invalid` and `replacements` on `returned`, keeping multi-hundred-slot campaigns well under
+the per-program 256-request ceiling with no outside driver loop.
+
+## External event wakes
+
+Three routes wake a waiting program from external processes, trainers, remote Rig jobs or
+post-run hooks:
+
+```sh
+# 1. One-shot callback token minted by ctx.awakeable(...) and passed to a launched job:
+seatd --root "$ROOT" awake RUN CALLBACK_TOKEN '{"checkpoint":"step-400","loss":0.31}'
+
+# 2. Named Seatd channels (also signaled automatically by `rig run --notify TOPIC`):
+seatd --root "$ROOT" signal-channel rig.round04.succeeded
+
+# 3. Unsolicited keyed events routed into scope.keyed(...) with idempotent --event-id:
+seatd --root "$ROOT" keyed RUN mlflow run-99 mlflow.finished '{"mlflowRunId":"run-99"}' --event-id evt-99
+```
+
+Both `seatd awake` and `seatd keyed` accept either an inline JSON object or a `.json` file path.
+
 ## Program observations
 
 A host may grant an existing run an optional reader. No changes to the program or its
@@ -275,7 +300,8 @@ ordinary boolean decides and a policy answer is recorded separately for comparis
 ```sh
 seatd --root "$ROOT" choose RUN --role operator
 seatd --root "$ROOT" choose RUN selection.json --role operator
-seatd --root "$ROOT" decisions RUN
+seatd --root "$ROOT" choose BATCH selection.json --slot ep-0 --role participant --served-checkpoint step-400
+seatd --root "$ROOT" decisions RUN [--slot SLOT]
 ```
 
 Return the menu’s run, decision, revision and checkpoint with one offered option. In attended mode a manual choice without a policy waits for the host. Repeating an accepted answer is idempotent; a conflicting answer cannot overwrite it.
