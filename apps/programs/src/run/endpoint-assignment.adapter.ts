@@ -44,10 +44,14 @@ async function verifyAssignment(
   active(await assignmentOf(root, assignment, limit), row, assignment.id);
 }
 
-async function archiveAssignment(root: string, row: ManagedLaunch, limit: Limit): Promise<void> {
+async function archiveAssignment(
+  root: string,
+  row: ManagedLaunch,
+  limit: Limit,
+): Promise<string | undefined> {
   const { assignment, episode } = row;
   if (assignment === undefined || episode === undefined) {
-    return;
+    return episode;
   }
   // Closed attempts can keep their pre-adoption seat ID. The daemon checks the
   // immutable episode chain on archive, including replay after a lost reply.
@@ -55,13 +59,19 @@ async function archiveAssignment(root: string, row: ManagedLaunch, limit: Limit)
   if (task.seat !== row.seat) {
     throw new Error("Endpoint assignment changed");
   }
+  let currentEpisode = episode;
   if (!["failed", "verified", "cancelled", "reported"].includes(task.state)) {
     if (task.seatId !== episode) {
-      throw new Error("Endpoint episode changed");
+      const lineage = await command(root, { op: "lineage", episode }, limit);
+      if (lineage.launchKey !== row.launchKey || lineage.episode !== task.seatId) {
+        throw new Error("Endpoint episode changed");
+      }
+      currentEpisode = lineage.episode;
     }
-    await command(root, { op: "cancel", ...assignment, episode }, limit);
+    await command(root, { op: "cancel", ...assignment, episode: currentEpisode }, limit);
   }
-  await command(root, { op: "archive", ...assignment, episode }, limit);
+  await command(root, { op: "archive", ...assignment, episode: currentEpisode }, limit);
+  return currentEpisode;
 }
 
 export { active, archiveAssignment, verifyAssignment };

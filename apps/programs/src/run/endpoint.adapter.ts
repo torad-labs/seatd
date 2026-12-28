@@ -264,8 +264,8 @@ async function retireEndpoint(
   if (episode === undefined) {
     throw new Error("Endpoint registration still in progress");
   }
-  await archiveAssignment(root, row, limit);
-  const retired = await command(root, { op: "retire", launchKey, episode }, limit);
+  const activeEpisode = (await archiveAssignment(root, row, limit)) ?? episode;
+  const retired = await command(root, { op: "retire", launchKey, episode: activeEpisode }, limit);
   if (retired.status !== "settled") {
     await confirmRetired(root, retired, limit);
   }

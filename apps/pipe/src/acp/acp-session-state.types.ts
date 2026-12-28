@@ -85,8 +85,8 @@ interface WakeupHooks {
   onHostMessageWaiting(isWaiting: boolean): void;
   /** Desktop wrote a message line: a person's typed one is the message Desktop held, if it held one, now given. */
   onHostMessage(line: JsonRecord): void;
-  /** Reads what `agy` has written of the turn so far, so a compaction it made is drawn before the turn's end. */
-  beforeTurnEnd(): Promise<void>;
+  /** Reads what `agy` has written of the turn so far, so a compaction or reply tail is drawn before the turn's end. */
+  beforeTurnEnd(options?: { readonly isNativeReplyEnd?: boolean }): Promise<void>;
   afterUserTurn(): Promise<void>;
   /** `agy` answered the prompt it held after its turn ended at the reply: nothing more of that turn can come. */
   onHeldPromptAnswered(): void;

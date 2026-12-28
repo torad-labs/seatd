@@ -13,12 +13,10 @@ import {
   isReplyTheTurnsEnd,
 } from "./acp-turn-end.service.ts";
 import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
-import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 import { oweReplyTail } from "./acp-wakeup-copies.service.ts";
 import {
   clearIdleTimer,
   clearReplySettleTimer,
-  closeSelfTurn,
   continuedTurnText,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
@@ -43,10 +41,25 @@ const DEFAULT_REPLY_SETTLE_MS = 2000;
  * Draws the end of the reply the driver has not streamed yet, which the driver then owes
  * (`acp-wakeup-copies.service.ts`).
  */
-function drawReplyTail(state: WakeupState, live: LiveSession, content: string, drawn: string): void {
+function drawReplyTail(
+  state: WakeupState,
+  live: LiveSession,
+  reply: {
+    readonly content: string;
+    readonly drawn: string;
+    readonly stepIndex?: number | undefined;
+  },
+): void {
+  const { content, drawn, stepIndex } = reply;
   const tail = replyTailOf(drawn, content);
   if (tail.length === 0) {
+    if (content.length > 0 && drawn.trimStart().startsWith(content.trimStart()) && stepIndex !== undefined) {
+      live.connection.markStepDrawn?.(stepIndex);
+    }
     return;
+  }
+  if (stepIndex !== undefined) {
+    live.connection.markStepDrawn?.(stepIndex);
   }
   live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: tail } });
   state.userTurnText = drawn + tail;
@@ -81,6 +94,7 @@ function cancelPendingReply(state: WakeupState): void {
 function settlePendingReply(state: WakeupState): void {
   const content = state.pendingReplyContent;
   const drawn = state.pendingReplyDrawn;
+  const stepIndex = state.pendingReplyStepIndex;
   const { live } = state.session;
   if (content === undefined || state.session.isClosed || live === undefined) {
     clearReplySettleTimer(state);
@@ -91,7 +105,7 @@ function settlePendingReply(state: WakeupState): void {
   }
   clearReplySettleTimer(state);
   if (content !== null) {
-    drawReplyTail(state, live, content, drawn);
+    drawReplyTail(state, live, { content, drawn, stepIndex });
   }
   endTurnAtSettledReply(state.session);
 }
@@ -150,37 +164,6 @@ function finishPendingReplyIfReady(state: WakeupState): void {
   }
 }
 
-/**
- * Desktop says whether a person's message waits. One that waits closes an active unsolicited self-turn, or, in a
- * person's turn, is remembered so the reply ends the turn as soon as it can: at once if it is already pending.
- */
-function handleHostMessageWaiting(state: WakeupState, isWaiting: boolean): void {
-  if (state.session.isFinalizingTurn) {
-    state.pendingPostTurnEvents.push({ kind: "message_waiting", isWaiting });
-    return;
-  }
-  if (!isWaiting) {
-    state.isMessageWaiting = false;
-    return;
-  }
-  if (!state.session.isTurnRunning && state.selfTurnSource !== "none") {
-    closeSelfTurn(state, "end_turn");
-    return;
-  }
-  state.isMessageWaiting = state.session.isTurnRunning;
-  finishPendingReplyIfReady(state);
-}
-
-/**
- * Desktop wrote a message line. A person's typed message is the one Desktop held, if it held one: no message waits
- * any more. A message from seatd's inbox, or one Desktop sent for something other than the person, is not that one.
- */
-function handleHostMessage(state: WakeupState, line: JsonRecord): void {
-  if (line.seatdInbox !== true && isTypedTurn({ origin: queuedOriginOf(line) })) {
-    state.isMessageWaiting = false;
-  }
-}
-
 function handlePendingTextChunk(state: WakeupState, text: string): void {
   const content = state.pendingReplyContent;
   if (content === undefined) {
@@ -234,10 +217,16 @@ function onUserTurnUpdate(state: WakeupState, update: JsonRecord): void {
 function holdPendingReply(
   state: WakeupState,
   live: LiveSession,
-  reply: { readonly content: string; readonly drawn: string; readonly hasTextOutput: boolean },
+  reply: {
+    readonly content: string;
+    readonly drawn: string;
+    readonly hasTextOutput: boolean;
+    readonly stepIndex?: number | undefined;
+  },
 ): void {
   state.pendingReplyContent = reply.content;
   state.pendingReplyDrawn = reply.drawn;
+  state.pendingReplyStepIndex = reply.stepIndex;
   if (isReplyDueNow(state)) {
     settlePendingReply(state);
     return;
@@ -301,19 +290,24 @@ function flushUserTurnPlannerStep(
   const hasTextOutput = state.hasUserTurnTextOutput;
   state.hasUserTurnTextOutput = false;
   if (isReplyTheTurnsEnd(state.session)) {
-    drawReplyTail(state, live, step.content, drawn);
+    drawReplyTail(state, live, { content: step.content, drawn, stepIndex: step.stepIndex });
     endTurnAtReply(state.session);
     return;
   }
-  holdPendingReply(state, live, { content: step.content, drawn, hasTextOutput });
+  holdPendingReply(state, live, {
+    content: step.content,
+    drawn,
+    hasTextOutput,
+    stepIndex: step.stepIndex,
+  });
 }
 
 export {
   cancelPendingReply,
   DEFAULT_REPLY_SETTLE_MS,
+  drawReplyTail,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
-  handleHostMessage,
-  handleHostMessageWaiting,
   onUserTurnUpdate,
+  persistFlushedTurn,
 };

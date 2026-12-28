@@ -2,7 +2,7 @@ import { endCall, makeCall, startJob } from "./_acp-fake-agy-jobs.ts";
 import { type JsonObject, numberOf, objectOf, textOf } from "./_acp-fake-agy-json.ts";
 import { callMcp } from "./_acp-fake-agy-mcp.ts";
 import { startSubagent, subagentsOf, takeSubagentStep } from "./_acp-fake-agy-subagents.ts";
-import { endTurn, next, say, takeWord, write } from "./_acp-fake-agy-turns.ts";
+import { endTurn, flushFull, next, say, takeWord, write } from "./_acp-fake-agy-turns.ts";
 import { exitSoon, giveUp, type World } from "./_acp-fake-agy-wire.adapter.ts";
 
 /*
@@ -32,7 +32,11 @@ async function runModelCue(world: World, cue: JsonObject): Promise<JsonObject | 
   }
   if (kind === "say") {
     await world.turn;
-    say(world, text);
+    say(world, text, { shouldHoldFull: cue.shouldHoldFull === true });
+    return {};
+  }
+  if (kind === "flushFull") {
+    flushFull(world);
     return {};
   }
   if (kind === "endTurn") {

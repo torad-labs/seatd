@@ -1,21 +1,10 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
-import { EndpointDeadlineError } from "../run/late-cleanup.policy.ts";
-import { DaemonRefusal } from "../run/managed.adapter.ts";
+import { isRetryableRetirementError } from "../run/late-cleanup.policy.ts";
 import { currentRow, retireRun, type SettlementContext } from "./run-settlement.ts";
 
 const RETIRE_STEP_MIN_MS = 12_000;
 const RETIRE_RETRY_BACKOFF_MS = 50;
-
-function isRetryableRetirementError(error: unknown): boolean {
-  if (error instanceof EndpointDeadlineError) {
-    return true;
-  }
-  if (error instanceof DaemonRefusal || !(error instanceof Error)) {
-    return false;
-  }
-  return error.message.includes("daemon connection unavailable");
-}
 
 function notifyRetiredAncestors(ctx: SettlementContext, run: string): void {
   ctx.host.changed(run);

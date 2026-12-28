@@ -27,6 +27,9 @@ function command<R extends ManagedRequest>(
     if (reply.error.kind === "refused") {
       throw new DaemonRefusal(reply.error);
     }
+    if (reply.error.kind === "protocol") {
+      throw new DaemonRefusal({ error: ERROR_CODE.malformed, reason: reply.error.reason });
+    }
     throw new Error("managed command outcome unknown");
   }
   return withDaemon(root, execute, limit);

@@ -23,6 +23,7 @@ interface WakeupState {
   readonly session: AcpSessionState;
   watcher: WakeupWatcher | undefined;
   isResumingTurn: boolean;
+  isFinalizingWithReply: boolean;
   /**
    * The turn `agy` began on its own: drawn from what the driver tells, or with nothing drawn yet while `agy` has only
    * been woken, though the session works from the wake.
@@ -75,6 +76,7 @@ interface WakeupState {
   /** No pending reply when undefined. A null preview leaves all text to the driver. */
   pendingReplyContent: string | null | undefined;
   pendingReplyDrawn: string;
+  pendingReplyStepIndex: number | undefined;
   /** True while a pending reply's open message was kept unclosed for the settle wait, so continuation flushes it. */
   isPendingReplyUnflushed: boolean;
   /** Ordered post-turn driver updates and held-prompt answers buffered while a user turn finalized asynchronously. */
@@ -106,6 +108,7 @@ function clearReplySettleTimer(state: WakeupState): void {
   state.replySettleTimer = undefined;
   state.pendingReplyContent = undefined;
   state.pendingReplyDrawn = "";
+  state.pendingReplyStepIndex = undefined;
   state.isPendingReplyUnflushed = false;
   state.isReplyDelayed = false;
 }
@@ -278,6 +281,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     session,
     watcher: undefined,
     isResumingTurn: false,
+    isFinalizingWithReply: false,
     selfTurnSource: "none",
     selfTurnStartedAt: 0,
     userTurnText: "",
@@ -298,6 +302,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     replySettleTimer: undefined,
     pendingReplyContent: undefined,
     pendingReplyDrawn: "",
+    pendingReplyStepIndex: undefined,
     isPendingReplyUnflushed: false,
     pendingPostTurnEvents: [],
     isReplyDelayed: false,

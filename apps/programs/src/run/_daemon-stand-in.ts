@@ -34,6 +34,7 @@ interface StandInOptions {
   readonly reserve?: OnLaunch;
   readonly release?: OnLaunch;
   readonly inspect?: OnLaunch;
+  readonly lineage?: OnLaunch;
   readonly peerAuthority?: OnLaunch;
   readonly cancel?: OnLaunch;
   readonly archive?: OnLaunch;

@@ -21,11 +21,40 @@ function holdsSharedWorkspace(row: Lifetime): boolean {
   return endpoint?.template.workspace === "shared";
 }
 
+const TRANSIENT_RETIRE_REFUSALS: ReadonlySet<string> = new Set([
+  "worker is cancelling",
+  "managed work is cancelling",
+  "managed operation incomplete; reconcile the keyed receipt",
+]);
+
+function isTransientRetireRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "isMalformed" in error &&
+    error.isMalformed === false &&
+    TRANSIENT_RETIRE_REFUSALS.has(error.message)
+  );
+}
+
+function isRetryableRetirementError(error: unknown): boolean {
+  if (error instanceof EndpointDeadlineError || isTransientRetireRefusal(error)) {
+    return true;
+  }
+  if (!(error instanceof Error) || "isMalformed" in error) {
+    return false;
+  }
+  return (
+    error.message.includes("daemon connection unavailable") ||
+    error.message === "managed command outcome unknown"
+  );
+}
+
 /**
  * Once an isolated run has already recorded its closed terminal cut and drained
- * every declared `onExit` finalizer, a teardown timeout enters deferred retirement:
- * the parent reads the finished result from the closed cut while `isRetired` stays
- * `false` and `cleanup` stays `"pending"` until process stop is confirmed.
+ * every declared `onExit` finalizer, a teardown timeout or in-flight daemon
+ * cancellation refusal enters deferred retirement: the parent reads the finished
+ * result from the closed cut while `isRetired` stays `false` and `cleanup` stays
+ * `"pending"` until process stop is confirmed.
  */
 function canDeferRetirement(
   row: Lifetime,
@@ -47,7 +76,7 @@ function canDeferRetirement(
   if (holdsSharedWorkspace(row)) {
     return false;
   }
-  return options.error instanceof EndpointDeadlineError;
+  return isRetryableRetirementError(options.error);
 }
 
-export { canDeferRetirement, EndpointDeadlineError };
+export { canDeferRetirement, EndpointDeadlineError, isRetryableRetirementError };
