@@ -158,7 +158,7 @@ function buildSingleSummaryFields(
   if (options.row?.cancelled === true) {
     fallbackDisposition = "cancelled";
   }
-  const disposition = options.cut?.disposition ?? fallbackDisposition;
+  const disposition = options.cut?.pendingDisposition ?? options.cut?.disposition ?? fallbackDisposition;
   let success = 0;
   if (disposition === "success" || disposition === "graduated") {
     success = 1;

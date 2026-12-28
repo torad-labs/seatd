@@ -190,8 +190,30 @@ function restorePendingRuns(
   }
 }
 
+function createCoordinatorRestorer(
+  ctx: Parameters<typeof restorePendingRuns>[0],
+  pending: readonly Lifetime[],
+  options: { readonly shouldDefer?: boolean; onRestore(): void },
+): { readonly restoring: Map<string, Promise<unknown>>; restore(): void } {
+  const restoring = new Map<string, Promise<unknown>>();
+  let hasRestored = false;
+  const restore = (): void => {
+    if (hasRestored) {
+      return;
+    }
+    hasRestored = true;
+    restorePendingRuns(ctx, pending, restoring);
+    options.onRestore();
+  };
+  if (options.shouldDefer !== true) {
+    restore();
+  }
+  return { restoring, restore };
+}
+
 export {
   activeDeadline,
+  createCoordinatorRestorer,
   isReadablePendingRun,
   registerAbortCleanup,
   restorePendingRuns,

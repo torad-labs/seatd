@@ -1,6 +1,6 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
-import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { type SpawnedLoopRecord, SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
@@ -29,6 +29,10 @@ interface SpawnedLoopsOptions {
   readonly groups: BatchRunner;
   readonly signal: AbortSignal;
   failed(error: unknown): void;
+}
+
+function isRunSettledAndRetired(row: Lifetime | undefined): boolean {
+  return row?.settled === true && row.isRetiring !== true;
 }
 
 class SpawnedLoops implements SubprogramRuntime {
@@ -94,7 +98,7 @@ class SpawnedLoops implements SubprogramRuntime {
   }
 
   onRunChanged(runId: string): void {
-    if (this.signal.aborted || this.rows.read(runId)?.settled !== true) {
+    if (this.signal.aborted || !isRunSettledAndRetired(this.rows.read(runId))) {
       return;
     }
     this.notifySettledWaiters(runId);
@@ -116,7 +120,7 @@ class SpawnedLoops implements SubprogramRuntime {
   }
 
   private waitForRunSettled(runId: string, signal: AbortSignal): Promise<void> {
-    if (this.rows.read(runId)?.settled === true) {
+    if (isRunSettledAndRetired(this.rows.read(runId))) {
       return Promise.resolve();
     }
     signal.throwIfAborted();
@@ -136,7 +140,7 @@ class SpawnedLoops implements SubprogramRuntime {
       };
       callbacks.add(onSettled);
       signal.addEventListener("abort", onAbort, { once: true });
-      if (this.rows.read(runId)?.settled === true) {
+      if (isRunSettledAndRetired(this.rows.read(runId))) {
         callbacks.delete(onSettled);
         onSettled();
       }
@@ -260,7 +264,7 @@ class SpawnedLoops implements SubprogramRuntime {
       }
       return;
     }
-    if (this.rows.read(record.child)?.settled === true) {
+    if (isRunSettledAndRetired(this.rows.read(record.child))) {
       void this.finishNaturalLoop(record).catch((error: unknown) => this.reportError(error));
     }
   }

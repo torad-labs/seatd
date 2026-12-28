@@ -10,7 +10,7 @@ import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
-import { createDeferredRetirements } from "./deferred-retirement.ts";
+import { awaitDeferredCallerRow, createDeferredRetirements } from "./deferred-retirement.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
@@ -27,9 +27,9 @@ import {
 import { driveSingle } from "./run-single.ts";
 import {
   activeDeadline,
+  createCoordinatorRestorer,
   isReadablePendingRun,
   registerAbortCleanup,
-  restorePendingRuns,
   scheduleDeadline,
   startRenewal,
 } from "./run-timers.ts";
@@ -40,6 +40,7 @@ interface Context extends SettlementContext {
   recovering: Set<string>;
   wake(id: string): void;
   scheduleWake(id: string, when: number): void;
+  waitDeferredRetirement(id: string, signal: AbortSignal): Promise<void>;
   continuation: Promise<ContinueRun>;
   openings: Map<string, PromiseWithResolvers<void>>;
   store: WorkflowStore;
@@ -49,6 +50,15 @@ interface Context extends SettlementContext {
 
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
+}
+
+async function awaitFinalCallerOutcome(
+  ctx: Context,
+  id: string,
+  options: { readonly signal: AbortSignal; readonly isBackground: boolean },
+): Promise<unknown> {
+  const latest = await awaitDeferredCallerRow(ctx, ctx.waitDeferredRetirement, { id, ...options });
+  return outcome(ctx, latest);
 }
 
 async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
@@ -141,7 +151,7 @@ async function processLifetime(
   } finally {
     await finishLifetime(ctx, row, deadline);
   }
-  return outcome(ctx, currentRow(ctx, id));
+  return await awaitFinalCallerOutcome(ctx, id, { signal, isBackground });
 }
 
 function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unknown> {
@@ -150,7 +160,7 @@ function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unkn
     return prior.result;
   }
   if (row.settled) {
-    return Promise.resolve(outcome(ctx, row));
+    return awaitFinalCallerOutcome(ctx, row.run, { signal: ctx.host.signal, isBackground });
   }
   const stop = new AbortController();
   const signal = AbortSignal.any([ctx.host.signal, stop.signal]);
@@ -240,11 +250,14 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const journal = reactions(store);
   const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
   let scheduleDeferred: ((id: string) => void) | undefined;
+  let waitDeferred: ((id: string, signal: AbortSignal) => Promise<void>) | undefined;
   const ctx: Context = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
     onDeferredRetirement: (id: string) => scheduleDeferred?.(id),
+    waitDeferredRetirement: (id: string, signal: AbortSignal) =>
+      waitDeferred?.(id, signal) ?? Promise.resolve(),
     continuation: binding.promise,
     openings: new Map(),
     store,
@@ -259,20 +272,12 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   };
   const deferred = createDeferredRetirements(ctx);
   scheduleDeferred = (id: string): void => deferred.schedule(id);
+  waitDeferred = (id: string, signal: AbortSignal): Promise<void> => deferred.wait(id, signal);
   registerAbortCleanup(ctx);
-  const restoring = new Map<string, Promise<unknown>>();
-  let hasRestored = false;
-  const restore = (): void => {
-    if (hasRestored) {
-      return;
-    }
-    hasRestored = true;
-    restorePendingRuns(ctx, pending, restoring);
-    deferred.restore();
-  };
-  if (host.shouldDeferRestore !== true) {
-    restore();
-  }
+  const { restore, restoring } = createCoordinatorRestorer(ctx, pending, {
+    ...(host.shouldDeferRestore !== undefined && { shouldDefer: host.shouldDeferRestore }),
+    onRestore: () => deferred.restore(),
+  });
   return {
     bindAttachments: binding.resolve,
     bindSubprograms(subprograms: SubprogramRuntime): void {

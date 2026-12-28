@@ -57,7 +57,12 @@ async function waitSettledEndpoint(
 ): Promise<Awaited<ReturnType<typeof snapshot>>> {
   return await waitUntil(`${runId} settled`, async () => {
     const snap = await snapshot(daemon, runId);
-    if (snap.endpoint.settled === true) {
+    if (
+      snap.endpoint.settled === true &&
+      snap.endpoint.isRetiring !== true &&
+      snap.cut.cleanup !== "pending" &&
+      snap.cut.disposition !== "settling"
+    ) {
       return snap;
     }
   });

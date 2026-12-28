@@ -2,7 +2,7 @@ import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { EndpointDeadlineError } from "../run/late-cleanup.policy.ts";
 import { DaemonRefusal } from "../run/managed.adapter.ts";
-import { retireRun, type SettlementContext } from "./run-settlement.ts";
+import { currentRow, retireRun, type SettlementContext } from "./run-settlement.ts";
 
 const RETIRE_STEP_MIN_MS = 1000;
 const RETIRE_RETRY_BACKOFF_MS = 50;
@@ -161,40 +161,80 @@ function abortableSleep(signal: AbortSignal, ms: number): Promise<void> {
 
 interface DeferredRetirements {
   schedule(run: string): void;
+  wait(run: string, signal: AbortSignal): Promise<void>;
   restore(): void;
 }
 
-function createDeferredRetirements(ctx: SettlementContext): DeferredRetirements {
-  const inFlight = new Set<string>();
+async function driveDeferredLoop(ctx: SettlementContext, run: string): Promise<void> {
+  if (ctx.host.signal.aborted) {
+    return;
+  }
+  const status = await retireDeferredOnce(ctx, run);
+  if (status !== "pending" || ctx.host.signal.aborted) {
+    return;
+  }
+  await abortableSleep(ctx.host.signal, RETIRE_RETRY_BACKOFF_MS);
+  return await driveDeferredLoop(ctx, run);
+}
 
-  async function drive(run: string): Promise<void> {
-    if (ctx.host.signal.aborted) {
-      return;
+function waitForInFlightRetirement(
+  pending: Promise<void>,
+  signal: AbortSignal,
+  hostSignal: AbortSignal,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    void pending.then(
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted || hostSignal.aborted) {
+          reject(signal.reason ?? hostSignal.reason);
+          return;
+        }
+        resolve();
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function createDeferredRetirements(ctx: SettlementContext): DeferredRetirements {
+  const inFlight = new Map<string, Promise<void>>();
+
+  function ensureInFlight(run: string): Promise<void> {
+    const existing = inFlight.get(run);
+    if (existing !== undefined) {
+      return existing;
     }
-    const status = await retireDeferredOnce(ctx, run);
-    if (status !== "pending" || ctx.host.signal.aborted) {
-      return;
-    }
-    await abortableSleep(ctx.host.signal, RETIRE_RETRY_BACKOFF_MS);
-    return await drive(run);
+    const work = driveDeferredLoop(ctx, run).finally(() => {
+      inFlight.delete(run);
+    });
+    inFlight.set(run, work);
+    return work;
   }
 
   function schedule(run: string): void {
     if (ctx.host.signal.aborted || inFlight.has(run)) {
       return;
     }
-    inFlight.add(run);
-    void drive(run).then(
-      () => {
-        inFlight.delete(run);
-      },
-      (error: unknown) => {
-        inFlight.delete(run);
-        if (!ctx.host.signal.aborted) {
-          ctx.host.failed?.(error);
-        }
-      },
-    );
+    const pending = ensureInFlight(run);
+    void pending.catch((error: unknown) => {
+      if (!ctx.host.signal.aborted) {
+        ctx.host.failed?.(error);
+      }
+    });
+  }
+
+  function wait(run: string, signal: AbortSignal): Promise<void> {
+    if (ctx.rows.read(run)?.isRetiring !== true) {
+      return Promise.resolve();
+    }
+    signal.throwIfAborted();
+    return waitForInFlightRetirement(ensureInFlight(run), signal, ctx.host.signal);
   }
 
   function restore(): void {
@@ -203,8 +243,29 @@ function createDeferredRetirements(ctx: SettlementContext): DeferredRetirements 
     }
   }
 
-  return { schedule, restore };
+  return { schedule, wait, restore };
+}
+
+function isInternalSubrun(id: string): boolean {
+  return id.startsWith("child:") || id.startsWith("batch:");
+}
+
+async function awaitDeferredCallerRow(
+  ctx: SettlementContext,
+  waitDeferred: (id: string, signal: AbortSignal) => Promise<void>,
+  options: { readonly id: string; readonly signal: AbortSignal; readonly isBackground: boolean },
+): Promise<Lifetime> {
+  const { id, isBackground, signal } = options;
+  let latest = currentRow(ctx, id);
+  if (!isInternalSubrun(id) && latest.isRetiring === true) {
+    await waitDeferred(id, signal);
+    latest = currentRow(ctx, id);
+    if (latest.fault !== undefined && !isBackground) {
+      throw new Error(latest.fault);
+    }
+  }
+  return latest;
 }
 
 export type { DeferredRetirements };
-export { createDeferredRetirements, isDeferredSlotRetirement, retireDeferredOnce };
+export { awaitDeferredCallerRow, createDeferredRetirements, isDeferredSlotRetirement, retireDeferredOnce };
