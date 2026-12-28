@@ -14,6 +14,7 @@ import { ServicePool } from "../run/service-pool.service.ts";
 import { canonicalEnvironmentId } from "../run/workspace-target.service.ts";
 import { binding, objective, rules, run } from "./_inspection.ts";
 import { causalInspection, outcome, showEndpoint } from "./causal-inspection.ts";
+import { retireDeferredOnce } from "./deferred-retirement.ts";
 import { type SettlementContext, settleRun } from "./run-settlement.ts";
 
 const cleanupMs = 1000;
@@ -211,5 +212,74 @@ test("an old closed cut replays before and after completing its interrupted reti
   }
   expect(replay(ctx.journal.history(run))).toMatchObject({ phase: "closed", disposition: "success" });
   await settleRun(ctx, row, Date.now());
+  expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
+});
+
+function controlledRetireLaunch(dirPath: string): {
+  markSettled(): void;
+  reply(): { readonly ok: true; readonly result: Record<string, string | boolean> };
+} {
+  const launchState = { status: "retiring" };
+  return {
+    markSettled(): void {
+      launchState.status = "settled";
+    },
+    reply: () => ({
+      ok: true,
+      result: {
+        launchKey: "worker",
+        scoped: true,
+        declaration: "worker",
+        status: launchState.status,
+        cwd: dirPath,
+        directory: dirPath,
+        session: `${run}:worker`,
+        seat: "worker",
+        episode: "seat_1",
+      },
+    }),
+  };
+}
+
+test("an isolated finished run keeps isRetired false and cleanup pending until stop is confirmed", async () => {
+  const shortCleanupMs = 80;
+  using dir = replayDirectory();
+  const daemonLaunch = controlledRetireLaunch(dir.path);
+  using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {
+    retire: daemonLaunch.reply,
+    inspect: daemonLaunch.reply,
+  });
+  using store = new WorkflowStore(":memory:");
+  const ctx = context(store, dir.path);
+  const plan = compileReactions("inspection", rules, {
+    objective: {
+      ...objective,
+      endpoint: {
+        template: { id: "worker", adapter: "test", argv: ["worker"], cwd: dir.path, workspace: "isolated" },
+        catalog: { adapter: "test", revision: "v1" },
+        actions: ["inspect"],
+        cleanupMs: shortCleanupMs,
+      },
+    },
+  });
+  const row: Lifetime = { run, key: "worker", subject: "record", started: 1, plan };
+  const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
+  ctx.rows.bind(row, live, ctx.journal);
+  passInspection(ctx);
+  await settleRun(ctx, row, Date.now());
+  expect(ctx.rows.read(run)).toMatchObject({ settled: true, isRetired: false, isRetiring: true });
+  expect(ctx.rows.read(run)?.fault).toBeUndefined();
+  expect(replay(ctx.journal.history(run))).toMatchObject({
+    cleanup: "pending",
+    disposition: "settling",
+    pendingDisposition: "success",
+  });
+  expect(await retireDeferredOnce(ctx, run)).toBe("pending");
+
+  daemonLaunch.markSettled();
+  expect(await retireDeferredOnce(ctx, run)).toBe("retired");
+  expect(ctx.rows.read(run)).toMatchObject({ settled: true, isRetired: true });
+  expect(ctx.rows.read(run)?.isRetiring).toBeUndefined();
+  expect(ctx.rows.read(run)?.fault).toBeUndefined();
   expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
 });
