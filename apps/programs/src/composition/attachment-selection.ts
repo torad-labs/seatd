@@ -75,6 +75,21 @@ function hasProvenSettledChild(rows: Endpoints, child: string, status: "cancelle
   return stopped?.settled === true && stopped.fault === undefined && stopped.cancelled !== true;
 }
 
+function isReadyChildLink(
+  link: Link,
+  rows: Endpoints,
+  options: { readonly journal: ReturnType<typeof reactions> },
+): boolean {
+  const { child, id, plan, deadline } = link;
+  const { cut } = options.journal.read(id);
+  const now = Date.now();
+  let canReturn = cut.phase === "waiting";
+  if (link.continuation) {
+    canReturn = cut.phase === "sent" && cut.request?.operation === link.trigger;
+  }
+  const hasBudget = Boolean(rows.read(child)) || now + plan.objective.timeoutMs <= deadline;
+  return canReturn && now < deadline && hasBudget;
+}
 
 function assertSettledPortReturn(
   command: Command,
@@ -124,6 +139,7 @@ export {
   cancellationTarget,
   deadlineForLink,
   hasProvenSettledChild,
+  isReadyChildLink,
   linkCommand,
   listAttachments,
   settledChildOutcome,

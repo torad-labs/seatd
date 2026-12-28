@@ -1,7 +1,8 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import type { Command } from "./program-router.ts";
-import { applyRunInput, currentRow, type SettlementContext } from "./run-settlement.ts";
+import { currentRow, type SettlementContext } from "./run-settlement.ts";
 
 interface Context extends SettlementContext {
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
@@ -31,6 +32,41 @@ async function replaceActive(
     ctx.recovering.add(id);
   }
   return resume(latest);
+}
+
+function applyRunInput(ctx: SettlementContext, row: Lifetime, command: Command): Lifetime {
+  const { id, action } = command;
+  if (action === "awakeable" && command.awakeable !== undefined) {
+    const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
+    const { revision } = ctx.journal.read(id);
+    ctx.journal.commit(id, revision, {
+      input: { kind: "awake", token, payload: command.awakeable.payload },
+      at: Date.now(),
+    });
+    ctx.host.changed(id);
+    return row;
+  }
+  if (action === "keyed" && command.keyed !== undefined) {
+    const { scope, key, event, eventId, payload } = command.keyed;
+    const input = {
+      kind: "keyed" as const,
+      scope,
+      key,
+      event,
+      ...(eventId !== undefined && { eventId }),
+      payload,
+    };
+    ctx.journal.commit(id, ctx.journal.read(id).revision, { input, at: Date.now() });
+    const fenced = fenceSupersededEpoch(ctx.rows.broker, row, ctx.journal.read(id).cut);
+    let updated = row;
+    if (fenced.epoch !== (row.activeEpoch ?? 1)) {
+      updated = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
+      ctx.rows.save(updated);
+    }
+    ctx.host.changed(id);
+    return updated;
+  }
+  return row;
 }
 
 function resumeInput(
