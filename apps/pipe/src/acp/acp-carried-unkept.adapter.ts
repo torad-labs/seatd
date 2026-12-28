@@ -44,7 +44,6 @@ function recordOf(row: CarriedRowRecord): CarriedRowRecord {
     isBackgrounded: row.isBackgrounded,
     invocation: row.invocation,
     task: row.task,
-    ofCall: row.ofCall,
     stop: row.stop,
   };
 }

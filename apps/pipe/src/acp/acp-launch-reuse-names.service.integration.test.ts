@@ -6,7 +6,6 @@ import {
   listedNow,
   recordedRows,
   rowsShownFor,
-  TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
 import {
@@ -34,6 +33,7 @@ import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { COMMAND, inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
+import { leftRowsOf } from "./_acp-task-rows.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -116,8 +116,10 @@ test(
         expect(listedNow(scene)).toContain(original);
         scene.agySays(backgroundedCall());
         await waitUntil(() => endsOf(scene, original).length === 1, "the call's answer");
-        expect(rowsShownFor(scene, TASK)).toHaveLength(1);
-        const row = taskRowId(scene.emitted, TASK);
+        // The answer came after the turn, so no result names the task: Desktop knows its row by the call alone.
+        const [row = "", ...others] = leftRowsOf(scene.emitted, OPEN_CALL);
+        expect(others).toEqual([]);
+        expect(row).not.toBe("");
         expect(listedNow(scene)).toContain(row);
         expect(listedNow(scene)).not.toContain(original);
         expect(await recordedRows(witnessOf(scene))).toContain(row);
@@ -155,7 +157,8 @@ test(
         );
         expect(endsOf(scene, second)).toEqual([]);
         expect(await recordedRows(witness)).toContain(second);
-        const first = { row: taskRowId(scene.emitted, TASK), shell };
+        const first = { row: leftRowsOf(scene.emitted, OPEN_CALL).at(-1) ?? "", shell };
+        expect(first.row).not.toBe("");
         expect(listedNow(scene)).toContain(first.row);
         expect(isProcessRunning(nextShell.pid)).toBe(true);
 

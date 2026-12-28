@@ -123,9 +123,10 @@ one row it has. Desktop is never told the task's own name.
   each frame as the frame leaves for Desktop (`codex-open.service.ts`).
 - Desktop asks of a command by the call it drew (`background_tasks`). The same policy turns that call into the task's
   name for the session. A call open again under the same id is asked of as itself.
-- A row carried over a lost `agy`, or into a resumed session, keeps its call in its record. It names the call again
-  when it is shown again, so a translator started since tells it under the same call. A row recorded before the call
-  was kept names none, and such a translator tells it under its task's name.
+- A row shown again while the same launcher runs, as after `agy` is lost and another takes the conversation, stays
+  under the call it has. A launcher started since, as for a resumed session, tells a carried row under its task's
+  name, so Desktop draws it as a row of its own there: a call id is not kept apart across a resume yet, and a
+  carried row told under its call could share an id with a new call.
 
 A foreground call that failed or was cancelled has its row end before its error result. Desktop holds a failed or
 stopped end on a call with no result yet, and drops it when the result is an error. An end that comes after the

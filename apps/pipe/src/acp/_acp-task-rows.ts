@@ -7,8 +7,8 @@ import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
  * use. The row of a task `agy` left of a call is under the task's own name on the session's wire, and under the
  * call's tool use in what Desktop is sent (`desktop-task-row-call.policy.ts`), where the task's name is never told.
  * So a test that asks for a task's row by the task's name is answered here on either: a call's result names the task
- * it left, and the first backgrounded row started under that call is the task's, whichever of the two Desktop was
- * sent first. This is the one place that reads a task's row by name, so no scenario knows which of the two it reads.
+ * that use of the call left, and the backgrounded row started under that use is the task's. This is the one place
+ * that reads a task's row by name, so no scenario knows which of the two it reads.
  */
 
 /** A row Desktop was shown, and what it is known by: the task its call's result named, else the row's tool use. */
@@ -46,57 +46,78 @@ function tasksLeftIn(frame: JsonRecord): readonly (readonly [string, string])[] 
   return left;
 }
 
-/**
- * The tasks each call's results named whose rows are under that call, by the call's tool use, oldest first: a call
- * id used again leaves a task each time. A task with a row under its own name is left out: that row is the task's,
- * and no row of its call is taken for it. The whole of `frames` is read first, because a task's row may be started
- * before or after the result that names the task.
- */
-function tasksUnderCalls(frames: readonly JsonRecord[]): Map<string, string[]> {
-  const left = new Map<string, string[]>();
-  for (const [call, task] of frames.flatMap(tasksLeftIn)) {
-    left.set(call, [...(left.get(call) ?? []), task]);
+/** One use of a call id: the task its result said it left running, and the backgrounded row started under it. */
+interface CallUse {
+  task: string | undefined;
+  row: string | undefined;
+}
+
+/** The tool uses the frame draws: the calls of an assistant message. */
+function callsDrawnIn(frame: JsonRecord): readonly string[] {
+  if (frame.type !== "assistant") {
+    return [];
   }
+  return arrayField(recordField(frame, "message"), "content")
+    .filter(isJsonRecord)
+    .filter((block) => block.type === "tool_use")
+    .flatMap((block) => stringField(block, "id") ?? []);
+}
+
+/** What the frames say of each row, as they are read in order. */
+interface RowsRead {
+  /** The newest use of each call id: a call id drawn again is a use of its own. */
+  readonly uses: Map<string, CallUse>;
+  /** The use a backgrounded row was first started under, when its call was drawn in these frames. */
+  readonly useOfRow: Map<string, CallUse>;
+  /** The tool use each row was first started under. */
+  readonly firstUnder: Map<string, string>;
+  /** Each time a row was shown, in order. */
+  readonly shown: string[];
+}
+
+/** A row's start: the first one ties a backgrounded row to the newest use of the call it is under. */
+function readStart(read: RowsRead, frame: JsonRecord): void {
+  const rowId = stringField(frame, "task_id");
+  const toolUse = stringField(frame, "tool_use_id");
+  if (frame.subtype !== "task_started" || rowId === undefined || toolUse === undefined) {
+    return;
+  }
+  read.shown.push(rowId);
+  if (read.firstUnder.has(rowId)) {
+    return;
+  }
+  read.firstUnder.set(rowId, toolUse);
+  const use = read.uses.get(toolUse);
+  if (frame.is_backgrounded === true && use !== undefined && use.row === undefined) {
+    use.row = rowId;
+    read.useOfRow.set(rowId, use);
+  }
+}
+
+/**
+ * Each time Desktop was shown a row, oldest first; a row shown again is given again, under the name it had. A
+ * backgrounded row started under a call is the row of the task that use of the call left running, whichever of the
+ * row and the result naming the task came first. A row started under a call these frames never drew, as one carried
+ * from an earlier session is, is known by the tool use it is under.
+ */
+function shownRowsIn(frames: readonly JsonRecord[]): readonly ShownRow[] {
+  const read: RowsRead = { uses: new Map(), useOfRow: new Map(), firstUnder: new Map(), shown: [] };
   for (const frame of frames) {
-    const named = stringField(frame, "tool_use_id");
-    if (frame.subtype === "task_started" && named !== undefined) {
-      for (const tasks of left.values()) {
-        const at = tasks.indexOf(named);
-        if (at >= 0) {
-          tasks.splice(at, 1);
-        }
+    for (const call of callsDrawnIn(frame)) {
+      read.uses.set(call, { task: undefined, row: undefined });
+    }
+    for (const [call, task] of tasksLeftIn(frame)) {
+      const use = read.uses.get(call);
+      if (use !== undefined) {
+        use.task = task;
       }
     }
+    readStart(read, frame);
   }
-  return left;
-}
-
-/**
- * What a row first shown by `frame` under `toolUse` is known by: a backgrounded row under a call whose result named
- * a task is that task's, the oldest such task no row has taken, and `left` gives the task up to it.
- */
-function nameOfNewRow(left: Map<string, string[]>, frame: JsonRecord, toolUse: string): string {
-  if (frame.is_backgrounded !== true) {
-    return toolUse;
-  }
-  return left.get(toolUse)?.shift() ?? toolUse;
-}
-
-/** Each time Desktop was shown a row, oldest first; a row shown again is given again, under the name it had. */
-function shownRowsIn(frames: readonly JsonRecord[]): readonly ShownRow[] {
-  const left = tasksUnderCalls(frames);
-  const names = new Map<string, string>();
-  const shown: ShownRow[] = [];
-  for (const frame of frames) {
-    const rowId = stringField(frame, "task_id");
-    const toolUse = stringField(frame, "tool_use_id");
-    if (frame.subtype === "task_started" && rowId !== undefined && toolUse !== undefined) {
-      const name = names.get(rowId) ?? nameOfNewRow(left, frame, toolUse);
-      names.set(rowId, name);
-      shown.push({ rowId, name });
-    }
-  }
-  return shown;
+  return read.shown.map((rowId) => ({
+    rowId,
+    name: read.useOfRow.get(rowId)?.task ?? read.firstUnder.get(rowId) ?? "",
+  }));
 }
 
 /**
@@ -109,4 +130,16 @@ function rowsShownOf(frames: readonly JsonRecord[], name: string): readonly stri
     .map((row) => row.rowId);
 }
 
-export { rowsShownOf, shownRowsIn };
+/**
+ * Each time Desktop was shown a backgrounded row under the call it drew as `call`: the row of the task that call
+ * left running, as Desktop knows it. A task whose leaving no result of a turn told, as one left after its turn had
+ * ended, has no name in what Desktop is sent, and is asked of by its call here.
+ */
+function leftRowsOf(frames: readonly JsonRecord[], call: string): readonly string[] {
+  return frames
+    .filter((frame) => frame.subtype === "task_started" && frame.is_backgrounded === true)
+    .filter((frame) => frame.tool_use_id === call)
+    .flatMap((frame) => stringField(frame, "task_id") ?? []);
+}
+
+export { leftRowsOf, rowsShownOf, shownRowsIn };

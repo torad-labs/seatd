@@ -238,7 +238,7 @@ function sayUnresolved(state: AcpSessionState, row: CarriedRow, words: string): 
 /** What is said of a command found gone whose row's record does not let the row be ended. */
 const UNENDED_WORDS = "State unknown: it could not be verified whether this command still runs.";
 
-/** Shows the row under the id it had, a task's row as the row of the call it was left of, as what was found. */
+/** Shows the row under the id it had, as what was found of its command. */
 function draw(
   state: AcpSessionState,
   port: CarriedLaunches,
@@ -255,8 +255,6 @@ function draw(
     taskStartedFrame(contextOf(state), {
       taskId: row.rowId,
       toolUseId: row.toolUseId,
-      // A task's row names the call it was left of again: a translator started since holds no memory of the row.
-      ofCall: row.ofCall,
       taskType: row.taskType,
       description: descriptionOf(row),
       subagentType: undefined,
