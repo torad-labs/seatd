@@ -10,6 +10,7 @@ import {
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
   A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
+  A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
@@ -139,6 +140,14 @@ const LATE_STEPS: readonly [string, readonly QuietOp[], string, readonly string[
     A_STOP_MID_SELF_TURN_AFTER_SAME_REPLY,
     "idle",
     ["a Stop", "texts said"],
+  ],
+  [
+    // The second reply is the record the ended turn awaited: left awaited, it took `agy`'s own reply for that record,
+    // and the turn of its own, its call open, was shown running with nothing left to end it.
+    "seed 18472240: agy's own reply after a second reply read while it held the prompt",
+    A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD,
+    "idle",
+    ["texts said"],
   ],
 ];
 // Check the state before the model closes its input. Teardown would otherwise hide an open card or turn.
