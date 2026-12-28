@@ -1,5 +1,6 @@
 import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import { EndpointDeadlineError } from "./late-cleanup.policy.ts";
 import { command } from "./managed.adapter.ts";
 
 const RETIRE_POLL_MS = 50;
@@ -21,12 +22,11 @@ async function confirmRetired(root: string, launch: ManagedLaunch, limit: Limit)
     try {
       await changed(directory, { ...limit, deadline: stepDeadline }, inspectRetired);
     } catch (error) {
-      const isStepTimeout = error instanceof Error && error.message === "Endpoint deadline elapsed";
-      if (limit.signal.aborted || !isStepTimeout) {
+      if (limit.signal.aborted || !(error instanceof EndpointDeadlineError)) {
         throw error;
       }
       if (Date.now() >= limit.deadline) {
-        throw new Error(`No settlement receipt for ${launchKey}`, { cause: error });
+        throw new EndpointDeadlineError(`No settlement receipt for ${launchKey}`, { cause: error });
       }
       return await pollRetired();
     }

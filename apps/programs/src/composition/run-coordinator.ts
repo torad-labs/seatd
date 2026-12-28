@@ -1,9 +1,4 @@
-/**
- * Single-run execution coordinator for managed programs, capabilities and clusters.
- *
- * Owns active run lifetimes, deadline and lease-renewal timers, mid-flight invalidation
- * aborts, restart lease recovery and LIFO finalizer/retirement settlement (`run-settlement.ts`).
- */
+/** Single-run execution coordinator for managed programs, capabilities and clusters. */
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -15,6 +10,7 @@ import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
+import { createDeferredRetirements } from "./deferred-retirement.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
@@ -248,10 +244,12 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const binding = Promise.withResolvers<ContinueRun>();
   const journal = reactions(store);
   const pending = rows.pending().filter((row) => readable(row, journal, host));
+  let scheduleDeferred: ((id: string) => void) | undefined;
   const ctx: Context = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
+    onDeferredRetirement: (id: string) => scheduleDeferred?.(id),
     continuation: binding.promise,
     openings: new Map(),
     store,
@@ -264,6 +262,8 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     timers: new Map(),
     renewals: new Map(),
   };
+  const deferred = createDeferredRetirements(ctx);
+  scheduleDeferred = (id: string): void => deferred.schedule(id);
   host.signal.addEventListener("abort", () => {
     for (const timer of ctx.timers.values()) {
       clearTimeout(timer);
@@ -287,16 +287,12 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
       void starting.result.then(clear, clear);
     }
   }
+  deferred.restore();
   return {
     bindAttachments: binding.resolve,
     observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
-    submit(command: Command): Promise<unknown> | undefined {
-      const ready = restoring.get(command.id);
-      if (ready !== undefined) {
-        return ready.then(() => submit(ctx, command));
-      }
-      return submit(ctx, command);
-    },
+    submit: (command: Command) =>
+      restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
     wake: (id: string) => wake(ctx, id),
   };
 }

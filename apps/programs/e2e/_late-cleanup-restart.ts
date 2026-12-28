@@ -30,56 +30,87 @@ interface LateCleanupFixtureOptions {
   readonly sigtermHoldMs: number;
   readonly workHoldMs?: number;
   readonly childTimeoutMs?: number;
+  readonly isJobOneExitGated?: boolean;
 }
 
 interface PeerEventRecord {
   readonly ev: string;
   readonly name: string;
+  readonly pid: number;
+  readonly at: number;
 }
 
-async function writeGatedJsonlPeer(
+function buildPeerSignalLines(
   home: string,
-  options: { readonly sigtermHoldMs: number; readonly workHoldMs: number },
-): Promise<string> {
-  const script = `${home}/late-cleanup-peer.js`;
-  await Bun.write(
-    script,
-    [
-      `const home = ${JSON.stringify(home)};`,
-      `const holdMs = ${options.sigtermHoldMs};`,
-      `const workMs = ${options.workHoldMs};`,
-      "if (holdMs > 0) {",
-      "  const hold = () => { setTimeout(() => process.exit(0), holdMs); };",
-      "  process.on('SIGTERM', hold);",
-      "  process.on('SIGHUP', hold);",
-      "}",
-      "const append = async (ev, name) => {",
-      "  const entry = JSON.stringify({ ev, name, pid: process.pid, at: Date.now() }) + '\\n';",
-      "  const path = home + '/peer-ledger.jsonl';",
-      "  const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : '';",
-      "  await Bun.write(path, prev + entry);",
-      "};",
-      "for await (const line of console) {",
-      "  if (!line.trim()) continue;",
-      "  const msg = JSON.parse(line);",
-      "  const kind = msg.name ?? msg.kind ?? msg.action ?? 'work';",
-      "  await append('start', kind);",
-      "  if (kind === 'work') {",
-      "    if (workMs > 0) { await Bun.sleep(workMs); }",
-      "    else { while (!(await Bun.file(home + '/release').exists())) { await Bun.sleep(20); } }",
-      "    await append('end', kind);",
-      "    const out = { id: msg.id, outcome: 'worked', fields: { trail: 'child-ok', answer: 42 } };",
-      "    await Bun.stdout.write(JSON.stringify(out) + '\\n');",
-      "  } else {",
-      "    const proposal = await Bun.file(home + '/child-source.json').text();",
-      "    await append('end', kind);",
-      "    const out = { id: msg.id, outcome: 'authored', fields: { proposal } };",
-      "    await Bun.stdout.write(JSON.stringify(out) + '\\n');",
-      "  }",
-      "}",
-    ].join("\n"),
-  );
-  return script;
+  options: { readonly sigtermHoldMs: number; readonly workHoldMs: number; readonly isGated: boolean },
+): string[] {
+  return [
+    `const home = ${JSON.stringify(home)};`,
+    `const holdMs = ${options.sigtermHoldMs};`,
+    `const workMs = ${options.workHoldMs};`,
+    `const isGated = ${options.isGated};`,
+    "const role = process.argv[2] ?? 'child-work';",
+    "let activeJob = 'work';",
+    "let isClosing = false;",
+    "const append = async (ev, name) => {",
+    "  const entry = JSON.stringify({ ev, name, pid: process.pid, at: Date.now() }) + '\\n';",
+    "  const path = home + '/peer-ledger.jsonl';",
+    "  const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : '';",
+    "  await Bun.write(path, prev + entry);",
+    "};",
+    "const nextJobName = async () => {",
+    "  const seqPath = home + '/job-seq.txt';",
+    "  const prev = (await Bun.file(seqPath).exists()) ? Number(await Bun.file(seqPath).text()) : 0;",
+    "  const next = prev + 1;",
+    "  await Bun.write(seqPath, String(next));",
+    "  return 'job-' + String(next);",
+    "};",
+    "if (role === 'child-work' && (holdMs > 0 || isGated)) {",
+    "  const onStop = async () => {",
+    "    if (isClosing) return;",
+    "    isClosing = true;",
+    "    await append('sigterm', activeJob);",
+    "    if (isGated && activeJob === 'job-1') {",
+    "      while (!(await Bun.file(home + '/allow-exit-1').exists())) { await Bun.sleep(20); }",
+    "    } else if (holdMs > 0) { await Bun.sleep(holdMs); }",
+    "    await append('exited', activeJob);",
+    "    process.exit(0);",
+    "  };",
+    "  process.on('SIGTERM', () => { void onStop(); });",
+    "  process.on('SIGHUP', () => { void onStop(); });",
+    "}",
+  ];
+}
+
+function buildPeerScriptSource(
+  home: string,
+  options: { readonly sigtermHoldMs: number; readonly workHoldMs: number; readonly isGated: boolean },
+): string {
+  return [
+    ...buildPeerSignalLines(home, options),
+    "for await (const line of console) {",
+    "  if (!line.trim()) continue;",
+    "  const msg = JSON.parse(line);",
+    "  const kind = msg.name ?? msg.kind ?? msg.action ?? 'work';",
+    "  if (kind === 'work') {",
+    "    activeJob = isGated ? await nextJobName() : 'work';",
+    "    await append('start', activeJob);",
+    "    if (workMs > 0) { await Bun.sleep(workMs); }",
+    "    else if (!isGated) {",
+    "      while (!(await Bun.file(home + '/release').exists())) { await Bun.sleep(20); }",
+    "    }",
+    "    await append('end', activeJob);",
+    "    const out = { id: msg.id, outcome: 'worked', fields: { trail: 'child-ok', answer: 42 } };",
+    "    await Bun.stdout.write(JSON.stringify(out) + '\\n');",
+    "  } else {",
+    "    await append('start', kind);",
+    "    const proposal = await Bun.file(home + '/child-source.json').text();",
+    "    await append('end', kind);",
+    "    const out = { id: msg.id, outcome: 'authored', fields: { proposal } };",
+    "    await Bun.stdout.write(JSON.stringify(out) + '\\n');",
+    "  }",
+    "}",
+  ].join("\n");
 }
 
 function buildChildBundle(
@@ -87,7 +118,7 @@ function buildChildBundle(
   options: { readonly script: string; readonly cleanupMs: number; readonly timeoutMs: number },
 ): { readonly childObjective: CheckObjective; readonly childSourceJson: string } {
   const tool = cap.program("tool", {
-    cmd: [process.execPath, options.script],
+    cmd: [process.execPath, options.script, "child-work"],
     cwd: home,
     io: "jsonl",
     cleanupMs: options.cleanupMs,
@@ -151,10 +182,15 @@ function buildParentObjective(options: {
 async function buildLateCleanupParentPlan(options: LateCleanupFixtureOptions): Promise<ProgramPlan> {
   const { cleanupMs, home, sigtermHoldMs } = options;
   const childTimeoutMs = options.childTimeoutMs ?? CHILD_TIMEOUT_MS;
-  const script = await writeGatedJsonlPeer(home, {
-    sigtermHoldMs,
-    workHoldMs: options.workHoldMs ?? 0,
-  });
+  const script = `${home}/late-cleanup-peer.js`;
+  await Bun.write(
+    script,
+    buildPeerScriptSource(home, {
+      sigtermHoldMs,
+      workHoldMs: options.workHoldMs ?? 0,
+      isGated: options.isJobOneExitGated === true,
+    }),
+  );
   const { childObjective, childSourceJson } = buildChildBundle(home, {
     script,
     cleanupMs,
@@ -162,7 +198,7 @@ async function buildLateCleanupParentPlan(options: LateCleanupFixtureOptions): P
   });
   await Bun.write(`${home}/child-source.json`, childSourceJson);
   const authorTool = cap.program("authorTool", {
-    cmd: [process.execPath, script],
+    cmd: [process.execPath, script, "author"],
     cwd: home,
     io: "jsonl",
     cleanupMs,
@@ -217,14 +253,18 @@ async function readPeerEvents(home: string): Promise<readonly PeerEventRecord[]>
 
 async function waitForPeerEvent(home: string, ev: string, options: { readonly name: string }): Promise<void> {
   const deadline = Date.now() + WAIT_TIMEOUT_MS;
-  while (Date.now() < deadline) {
+  async function poll(): Promise<void> {
     const events = await readPeerEvents(home);
     if (events.some((entry) => entry.ev === ev && entry.name === options.name)) {
       return;
     }
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for peer event ${ev}:${options.name}`);
+    }
     await Bun.sleep(POLL_MS);
+    return await poll();
   }
-  throw new Error(`Timed out waiting for peer event ${ev}:${options.name}`);
+  await poll();
 }
 
 async function waitForSettledRun(
@@ -232,14 +272,19 @@ async function waitForSettledRun(
   id: string,
 ): Promise<Awaited<ReturnType<typeof snapshot>>> {
   const deadline = Date.now() + WAIT_TIMEOUT_MS;
-  while (Date.now() < deadline) {
+  async function poll(): Promise<Awaited<ReturnType<typeof snapshot>>> {
     const snap = await snapshot(daemon, id);
-    if (snap.endpoint.settled === true) {
+    if (snap.endpoint.settled === true && snap.endpoint.isRetiring !== true) {
       return snap;
     }
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${id} to settle`);
+    }
     await Bun.sleep(POLL_MS);
+    return await poll();
   }
-  throw new Error(`Timed out waiting for ${id} to settle`);
+  return await poll();
 }
 
+export type { PeerEventRecord };
 export { buildLateCleanupParentPlan, readPeerEvents, waitForPeerEvent, waitForSettledRun };

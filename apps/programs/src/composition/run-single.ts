@@ -52,17 +52,19 @@ async function checkerForSingle(
   if (spec.endpoint.confinement?.provider === "isolate") {
     const { profile } = spec.endpoint.confinement;
     const epoch = ctx.rows.read(spec.run)?.activeEpoch ?? 1;
+    const liveIsolate = {
+      kind: "isolate" as const,
+      launchKey: spec.key,
+      profile,
+      epoch,
+      binding: live.binding,
+    };
+    const { root, rows } = ctx;
     return isolateChecker({
-      root: ctx.root,
-      broker: ctx.rows.broker,
+      root,
+      broker: rows.broker,
       endpoint: spec.endpoint,
-      live: {
-        kind: "isolate",
-        launchKey: spec.key,
-        profile,
-        epoch,
-        binding: live.binding,
-      },
+      live: liveIsolate,
       deadline: spec.deadline,
       signal,
     });
@@ -79,20 +81,15 @@ async function drainSingleFinalizers(
     return;
   }
   const { live, signal } = options;
-  const cleanupSpec: Spec = {
-    run: row.run,
-    key: row.key,
-    endpoint,
-    deadline: Date.now() + endpoint.cleanupMs,
-  };
+  const deadline = Date.now() + endpoint.cleanupMs;
   const journal = guardedJournal(ctx.journal, signal);
-  const checker = await checkerForSingle(ctx, cleanupSpec, live, signal);
-  await drainFinalizerStack({
-    run: row.run,
-    journal,
-    checker,
-    bindingFor: (): Binding => live.binding,
-  });
+  const checker = await checkerForSingle(
+    ctx,
+    { run: row.run, key: row.key, endpoint, deadline },
+    live,
+    signal,
+  );
+  await drainFinalizerStack({ run: row.run, journal, checker, bindingFor: (): Binding => live.binding });
 }
 async function syncSingleEpochAndFinalizers(
   ctx: SingleDriveContext,
@@ -115,14 +112,11 @@ async function syncSingleEpochAndFinalizers(
   }
 }
 function commitWasmProof(ctx: SingleDriveContext, spec: Spec, cut: Cut): boolean {
-  const { run } = spec;
   if (spec.endpoint.confinement?.provider === "wasm-v1" && cut.phase === "sent" && cut.request) {
     const receipt = ctx.rows.broker.proof(spec.key, cut.request);
     if (receipt) {
-      ctx.journal.commit(run, ctx.journal.read(run).revision, {
-        input: { kind: "receipt", receipt },
-        at: Date.now(),
-      });
+      const { revision } = ctx.journal.read(spec.run);
+      ctx.journal.commit(spec.run, revision, { input: { kind: "receipt", receipt }, at: Date.now() });
       return true;
     }
   }
@@ -242,10 +236,17 @@ async function driveSingle(
   return advanceSingle(ctx, spec, live, signal);
 }
 
+interface SettleSingleOptions {
+  readonly deadline: number;
+  readonly signal: AbortSignal;
+  readonly isClean: boolean;
+  readonly minCleanupMs?: number;
+}
+
 async function settleSingle(
   ctx: SingleDriveContext,
   row: Lifetime,
-  options: { readonly deadline: number; readonly signal: AbortSignal; readonly isClean: boolean },
+  options: SettleSingleOptions,
 ): Promise<unknown> {
   const { run, key, plan } = row;
   if (!plan.endpoint) {
@@ -266,12 +267,10 @@ async function settleSingle(
   }
   let retireFailure: unknown;
   if (plan.endpoint.confinement?.provider !== "isolate") {
+    const cleanupMs = Math.max(plan.endpoint.cleanupMs, options.minCleanupMs ?? 0);
+    const spec = { run, key, endpoint: plan.endpoint, deadline: options.deadline };
     try {
-      await retireEndpoint(
-        ctx.root,
-        { run, key, endpoint: plan.endpoint, deadline: options.deadline },
-        options.signal,
-      );
+      await retireEndpoint(ctx.root, spec, options.signal, cleanupMs);
     } catch (error) {
       retireFailure = error;
     }

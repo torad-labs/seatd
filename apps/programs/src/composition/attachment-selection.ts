@@ -112,7 +112,7 @@ function settledChildOutcome(
     return { status: "cancelled" };
   }
   const { cut } = options.journal.read(link.child);
-  if (Date.now() >= link.deadline && cut.cleanup !== "proven") {
+  if (Date.now() >= link.deadline && cut.cleanup !== "proven" && row.isRetiring !== true) {
     return { status: "incomplete" };
   }
   return childResult(cut);

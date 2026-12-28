@@ -1,6 +1,12 @@
 import type { Lifetime } from "./lifetime.types.ts";
-import { DaemonRefusal } from "./managed.adapter.ts";
 import type { Cut } from "./reactions.types.ts";
+
+class EndpointDeadlineError extends Error {
+  constructor(message = "Endpoint deadline elapsed", options?: ErrorOptions) {
+    super(message, options);
+    this.name = "EndpointDeadlineError";
+  }
+}
 
 function holdsSharedWorkspace(row: Lifetime): boolean {
   const { caps, endpoint } = row.plan;
@@ -15,21 +21,13 @@ function holdsSharedWorkspace(row: Lifetime): boolean {
   return endpoint?.template.workspace === "shared";
 }
 
-function isLateTeardownTimeout(error: unknown): boolean {
-  if (!(error instanceof Error) || error instanceof DaemonRefusal) {
-    return false;
-  }
-  return (
-    error.message === "Endpoint deadline elapsed" || error.message.startsWith("No settlement receipt for ")
-  );
-}
-
 /**
  * Once an isolated run has already recorded its closed terminal cut and drained
- * every declared `onExit` finalizer, a slow process/scope teardown after proof
- * must not overwrite the recorded result with a settlement failure.
+ * every declared `onExit` finalizer, a teardown timeout enters deferred retirement:
+ * the parent reads the finished result from the closed cut while `isRetired` stays
+ * `false` and `cleanup` stays `"pending"` until process stop is confirmed.
  */
-function canPreserveFinishedResult(
+function canDeferRetirement(
   row: Lifetime,
   cut: Cut | undefined,
   options: { readonly isClosedBeforeRetire: boolean; readonly error: unknown },
@@ -49,7 +47,7 @@ function canPreserveFinishedResult(
   if (holdsSharedWorkspace(row)) {
     return false;
   }
-  return isLateTeardownTimeout(options.error);
+  return options.error instanceof EndpointDeadlineError;
 }
 
-export { canPreserveFinishedResult };
+export { canDeferRetirement, EndpointDeadlineError };

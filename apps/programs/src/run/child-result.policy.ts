@@ -12,13 +12,14 @@ function childResult(cut: Cut): ChildResult {
   if (cut.terminalLabel === "incomplete" || cut.terminalLabel === "not-ready") {
     return { status: "incomplete" };
   }
-  if (cut.disposition === "failure") {
+  const disposition = cut.pendingDisposition ?? cut.disposition;
+  if (disposition === "failure") {
     return { status: "failure", ...(cut.returned !== undefined && { value: cut.returned }) };
   }
   if (
     reference === undefined ||
     reference === "" ||
-    (cut.disposition !== "success" && cut.disposition !== "graduated")
+    (disposition !== "success" && disposition !== "graduated")
   ) {
     return { status: "incomplete" };
   }

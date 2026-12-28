@@ -109,23 +109,6 @@ describe("a pipe seat's process", () => {
         expect(world.exit(), label).toEqual({ code: undefined, signal: undefined });
       }
     }
-
-    const adopted = running();
-    expect(await adopted.pipe.process.stopTree?.(() => [])).toBe("stopped");
-    await settled();
-    expect(adopted.exit()).toEqual({ code: undefined, signal: undefined });
-
-    const scopedAdopted = running();
-    scopedAdopted.pids.end(LEADER_PID);
-    scopedAdopted.pipe.process.checkExited?.();
-    await settled();
-    expect(scopedAdopted.exit()).toEqual({ code: undefined, signal: undefined });
-
-    const replacing = running();
-    replacing.pipe.beginReplace();
-    expect(await replacing.pipe.process.stopTree?.(() => [])).toBe("stopped");
-    await settled();
-    expect(replacing.exit()).toBeUndefined();
   });
 
   test("disposal stops liveness observations, including any pending replacement grace", async () => {

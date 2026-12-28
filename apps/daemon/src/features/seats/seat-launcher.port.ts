@@ -69,8 +69,6 @@ export interface SeatProcess extends Disposable {
    * where its scope's stop does not reach it, as once it moved to another scope. `failed` when it may still run.
    */
   stopTree?(spared: SparedProcesses): Promise<ScopeStopOutcome>;
-  /** Nudges an immediate liveness check after an answered scope stop when no live reporter owns the exit. */
-  checkExited?(): void;
   /**
    * Whether the seat is between two programs: its caller said it is replacing this one, so this one's end is not the
    * seat's. Absent for a process nothing replaces.

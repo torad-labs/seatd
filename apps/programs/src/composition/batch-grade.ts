@@ -1,5 +1,7 @@
 import { isCertified } from "@seatd/program/monitor";
 import type { BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
+import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { Cut } from "../run/reactions.types.ts";
 
 // The endpoint's terminal control decision alone is not evidence of a grade.
@@ -89,4 +91,27 @@ function negative(cut: Cut, plan: BatchRecord["plan"]): string {
   return "missing-grade";
 }
 
-export { measured };
+function measureSlot(
+  journal: ReturnType<typeof reactions>,
+  run: string,
+  lifetime: Lifetime | undefined,
+): string {
+  if (!lifetime?.settled || lifetime.fault !== undefined || lifetime.cancelled) {
+    return "uncertain";
+  }
+  if (!lifetime.live) {
+    return "expired";
+  }
+  const { cut } = journal.read(run);
+  if (
+    cut.disposition === "expired" &&
+    cut.cleanup === "proven" &&
+    !cut.request &&
+    !journal.queries.hasRequest(run)
+  ) {
+    return "expired";
+  }
+  return measured(cut, lifetime.plan);
+}
+
+export { measured, measureSlot };
