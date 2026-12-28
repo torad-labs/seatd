@@ -132,7 +132,7 @@ const SECOND_UNSHOWN: Fate = {
 test("two messages agy let go of unread at a Stop and then failed when given back are each answered once: the person's are shown with the line and the second answered as stopped with no second word of why, and one that is not the person's is not shown and its result says it was not sent a third time", async () => {
   for (const [second, fate, end, isSaid] of [
     [{}, SHOWN_AND_ANSWERED, "cancelled", false],
-    [{ origin: { kind: "coordinator" } }, SECOND_UNSHOWN, undefined, true],
+    [{ origin: { kind: "coordinator" } }, SECOND_UNSHOWN, null, true],
   ] as const) {
     const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"), 1, second);
     agyOf(scene).finish(FOURTH_PROMPT, FAILED);
