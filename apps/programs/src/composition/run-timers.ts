@@ -1,7 +1,8 @@
-import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
+import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
 
 interface TimerContext {
   readonly journal: ReturnType<typeof reactions>;
@@ -133,4 +134,67 @@ function activeDeadline(due: number, timeoutMs: number): number {
   return due;
 }
 
-export { activeDeadline, scheduleDeadline, startRenewal };
+function registerAbortCleanup(ctx: {
+  readonly host: { readonly signal: AbortSignal };
+  readonly rows: Endpoints;
+  readonly timers: Map<string, ReturnType<typeof setTimeout>>;
+  readonly renewals: Map<string, ReturnType<typeof setInterval>>;
+}): void {
+  ctx.host.signal.addEventListener("abort", () => {
+    for (const timer of ctx.timers.values()) {
+      clearTimeout(timer);
+    }
+    ctx.timers.clear();
+    releaseDaemonStreams(ctx.rows);
+    for (const timer of ctx.renewals.values()) {
+      clearInterval(timer);
+    }
+    ctx.renewals.clear();
+  });
+}
+
+function isReadablePendingRun(
+  row: { readonly run: string; readonly live?: unknown },
+  journal: ReturnType<typeof reactions>,
+  host: { failed(error: unknown): void },
+): boolean {
+  try {
+    return row.live === undefined || Boolean(journal.read(row.run));
+  } catch (error) {
+    host.failed(new Error(`Cannot restore program ${row.run}: ${String(error)}`));
+    return false;
+  }
+}
+
+function restorePendingRuns(
+  ctx: {
+    readonly journal: ReturnType<typeof reactions>;
+    readonly active: ReadonlyMap<string, { readonly result: Promise<unknown> }>;
+    wake(id: string): void;
+  },
+  pending: readonly Lifetime[],
+  restoring: Map<string, Promise<unknown>>,
+): void {
+  for (const row of pending) {
+    ctx.wake(row.run);
+    const starting = ctx.active.get(row.run);
+    const isPaused =
+      row.live !== undefined && ["waiting", "choosing"].includes(ctx.journal.read(row.run).cut.phase);
+    if (starting && row.leaseBindings && isPaused) {
+      const clear = (): void => {
+        restoring.delete(row.run);
+      };
+      restoring.set(row.run, starting.result);
+      void starting.result.then(clear, clear);
+    }
+  }
+}
+
+export {
+  activeDeadline,
+  isReadablePendingRun,
+  registerAbortCleanup,
+  restorePendingRuns,
+  scheduleDeadline,
+  startRenewal,
+};

@@ -161,40 +161,80 @@ function abortableSleep(signal: AbortSignal, ms: number): Promise<void> {
 
 interface DeferredRetirements {
   schedule(run: string): void;
+  wait(run: string, signal: AbortSignal): Promise<void>;
   restore(): void;
 }
 
-function createDeferredRetirements(ctx: SettlementContext): DeferredRetirements {
-  const inFlight = new Set<string>();
+async function driveDeferredLoop(ctx: SettlementContext, run: string): Promise<void> {
+  if (ctx.host.signal.aborted) {
+    return;
+  }
+  const status = await retireDeferredOnce(ctx, run);
+  if (status !== "pending" || ctx.host.signal.aborted) {
+    return;
+  }
+  await abortableSleep(ctx.host.signal, RETIRE_RETRY_BACKOFF_MS);
+  return await driveDeferredLoop(ctx, run);
+}
 
-  async function drive(run: string): Promise<void> {
-    if (ctx.host.signal.aborted) {
-      return;
+function waitForInFlightRetirement(
+  pending: Promise<void>,
+  signal: AbortSignal,
+  hostSignal: AbortSignal,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    void pending.then(
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted || hostSignal.aborted) {
+          reject(signal.reason ?? hostSignal.reason);
+          return;
+        }
+        resolve();
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function createDeferredRetirements(ctx: SettlementContext): DeferredRetirements {
+  const inFlight = new Map<string, Promise<void>>();
+
+  function ensureInFlight(run: string): Promise<void> {
+    const existing = inFlight.get(run);
+    if (existing !== undefined) {
+      return existing;
     }
-    const status = await retireDeferredOnce(ctx, run);
-    if (status !== "pending" || ctx.host.signal.aborted) {
-      return;
-    }
-    await abortableSleep(ctx.host.signal, RETIRE_RETRY_BACKOFF_MS);
-    return await drive(run);
+    const work = driveDeferredLoop(ctx, run).finally(() => {
+      inFlight.delete(run);
+    });
+    inFlight.set(run, work);
+    return work;
   }
 
   function schedule(run: string): void {
     if (ctx.host.signal.aborted || inFlight.has(run)) {
       return;
     }
-    inFlight.add(run);
-    void drive(run).then(
-      () => {
-        inFlight.delete(run);
-      },
-      (error: unknown) => {
-        inFlight.delete(run);
-        if (!ctx.host.signal.aborted) {
-          ctx.host.failed?.(error);
-        }
-      },
-    );
+    const pending = ensureInFlight(run);
+    void pending.catch((error: unknown) => {
+      if (!ctx.host.signal.aborted) {
+        ctx.host.failed?.(error);
+      }
+    });
+  }
+
+  function wait(run: string, signal: AbortSignal): Promise<void> {
+    if (ctx.rows.read(run)?.isRetiring !== true) {
+      return Promise.resolve();
+    }
+    signal.throwIfAborted();
+    return waitForInFlightRetirement(ensureInFlight(run), signal, ctx.host.signal);
   }
 
   function restore(): void {
@@ -203,7 +243,7 @@ function createDeferredRetirements(ctx: SettlementContext): DeferredRetirements 
     }
   }
 
-  return { schedule, restore };
+  return { schedule, wait, restore };
 }
 
 export type { DeferredRetirements };

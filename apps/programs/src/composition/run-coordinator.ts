@@ -6,7 +6,6 @@ import type { Observation } from "../run/evidence.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
-import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
 import { outcome, showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
@@ -25,7 +24,14 @@ import {
   settleRun,
 } from "./run-settlement.ts";
 import { driveSingle } from "./run-single.ts";
-import { activeDeadline, scheduleDeadline, startRenewal } from "./run-timers.ts";
+import {
+  activeDeadline,
+  isReadablePendingRun,
+  registerAbortCleanup,
+  restorePendingRuns,
+  scheduleDeadline,
+  startRenewal,
+} from "./run-timers.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
 interface Context extends SettlementContext {
@@ -33,6 +39,7 @@ interface Context extends SettlementContext {
   recovering: Set<string>;
   wake(id: string): void;
   scheduleWake(id: string, when: number): void;
+  waitDeferredRetirement(id: string, signal: AbortSignal): Promise<void>;
   continuation: Promise<ContinueRun>;
   openings: Map<string, PromiseWithResolvers<void>>;
   store: WorkflowStore;
@@ -40,11 +47,27 @@ interface Context extends SettlementContext {
   host: Host;
 }
 
-function isRecoverablePause(ctx: Context, id: string): boolean {
-  return ["waiting", "choosing"].includes(ctx.journal.read(id).cut.phase);
+function isInternalSubrun(id: string): boolean {
+  return id.startsWith("child:") || id.startsWith("batch:");
 }
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
   return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
+}
+
+async function awaitFinalCallerOutcome(
+  ctx: Context,
+  id: string,
+  options: { readonly signal: AbortSignal; readonly isBackground: boolean },
+): Promise<unknown> {
+  let latest = currentRow(ctx, id);
+  if (!isInternalSubrun(id) && latest.isRetiring === true) {
+    await ctx.waitDeferredRetirement(id, options.signal);
+    latest = currentRow(ctx, id);
+    if (latest.fault !== undefined && !options.isBackground) {
+      throw new Error(latest.fault);
+    }
+  }
+  return outcome(ctx, latest);
 }
 
 async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
@@ -137,7 +160,7 @@ async function processLifetime(
   } finally {
     await finishLifetime(ctx, row, deadline);
   }
-  return outcome(ctx, currentRow(ctx, id));
+  return await awaitFinalCallerOutcome(ctx, id, { signal, isBackground });
 }
 
 function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unknown> {
@@ -146,7 +169,7 @@ function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unkn
     return prior.result;
   }
   if (row.settled) {
-    return Promise.resolve(outcome(ctx, row));
+    return awaitFinalCallerOutcome(ctx, row.run, { signal: ctx.host.signal, isBackground });
   }
   const stop = new AbortController();
   const signal = AbortSignal.any([ctx.host.signal, stop.signal]);
@@ -229,27 +252,21 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   );
 }
 
-function readable(row: Lifetime, journal: Context["journal"], host: Host): boolean {
-  try {
-    return !row.live || Boolean(journal.read(row.run));
-  } catch (error) {
-    host.failed(new Error(`Cannot restore program ${row.run}: ${String(error)}`));
-    return false;
-  }
-}
-
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
   const binding = Promise.withResolvers<ContinueRun>();
   const journal = reactions(store);
-  const pending = rows.pending().filter((row) => readable(row, journal, host));
+  const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
   let scheduleDeferred: ((id: string) => void) | undefined;
+  let waitDeferred: ((id: string, signal: AbortSignal) => Promise<void>) | undefined;
   const ctx: Context = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
     onDeferredRetirement: (id: string) => scheduleDeferred?.(id),
+    waitDeferredRetirement: (id: string, signal: AbortSignal) =>
+      waitDeferred?.(id, signal) ?? Promise.resolve(),
     continuation: binding.promise,
     openings: new Map(),
     store,
@@ -264,29 +281,10 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   };
   const deferred = createDeferredRetirements(ctx);
   scheduleDeferred = (id: string): void => deferred.schedule(id);
-  host.signal.addEventListener("abort", () => {
-    for (const timer of ctx.timers.values()) {
-      clearTimeout(timer);
-    }
-    ctx.timers.clear();
-    releaseDaemonStreams(ctx.rows);
-    for (const timer of ctx.renewals.values()) {
-      clearInterval(timer);
-    }
-    ctx.renewals.clear();
-  });
+  waitDeferred = (id: string, signal: AbortSignal): Promise<void> => deferred.wait(id, signal);
+  registerAbortCleanup(ctx);
   const restoring = new Map<string, Promise<unknown>>();
-  for (const row of pending) {
-    wake(ctx, row.run);
-    const starting = ctx.active.get(row.run);
-    if (starting && row.leaseBindings && row.live && isRecoverablePause(ctx, row.run)) {
-      const clear = (): void => {
-        restoring.delete(row.run);
-      };
-      restoring.set(row.run, starting.result);
-      void starting.result.then(clear, clear);
-    }
-  }
+  restorePendingRuns(ctx, pending, restoring);
   deferred.restore();
   return {
     bindAttachments: binding.resolve,
