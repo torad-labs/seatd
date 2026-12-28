@@ -417,22 +417,31 @@ declare the seats they start.
 
 ## Upgrading or restarting the daemon without losing seats
 
-**From 0.4.0 to the integrated program host.** The daemon now serves programs on
-`seatd.sock`. Version 0.4.0's updater does not check for the separate writer on
-`workflows.sock`. Do this for each root before upgrading:
+**Upgrading from 0.4.0 or 0.4.1 to [0.5.0](releases/0.5.0.md).** Check each
+root separately. The 0.4.1 daemon already serves programs on `seatd.sock` by
+default. If it does and no separate coordinator is running, skip the writer
+handoff in step 2, not the backup. For a mixed installation, check the actual
+services and launch arguments, not just the CLI version. The 0.4.0 updater
+does not check `workflows.sock`; 0.4.1 checks it but does not remove launch overrides.
 
 1. Stop new submissions. Finish any legacy v1 graphs, cleanup and unanswered cases
-   with their original coordinator. Ordinary 0.4.0 program runs, finished or
+   with their original coordinator. Ordinary 0.4.x program runs, finished or
    unfinished, can reopen in place. Record their IDs and the output of `seatd list`.
 2. If installed, stop the old writer with
    `systemctl --user disable --now seatd-workflows.service` (Linux). On macOS use
    `launchctl bootout gui/$(id -u)/ai.torad.seatd-workflows` and move its plist out
    of `~/Library/LaunchAgents` for safekeeping. Stop any manually started writer
    too. Leave the terminal holder running. Never remove a socket or lock to force a takeover.
-3. Keep the 0.4.0 binaries and service definitions. Make consistent SQLite backups
+3. Keep the installed binaries, service definitions and drop-ins. Make consistent SQLite backups
    of both `seatd.db` and `workflows.sqlite` with the SQLite backup command, not
-   a copy of an open database without its WAL. Keep them private. Run
-   `seatd upgrade` and check `seatd list` and `seatd show RUN_ID` before resuming work.
+   a copy of an open database without its WAL. Keep them private and verify that they open.
+4. Check `systemctl --user cat seatd.service` for an `ExecStart` override.
+   After the separate writer stops, move a dedicated legacy drop-in outside
+   `seatd.service.d`, or remove just `--external-workflows` if it also sets
+   other options. Run `systemctl --user daemon-reload` and verify the effective
+   command with `systemctl --user show seatd.service -p ExecStart`. For launchd
+   or a manual launcher, remove the flag from the saved arguments too.
+5. Run `seatd upgrade` and check `seatd list` and `seatd show RUN_ID` before resuming work.
    Do not start the old service again. If it still holds the writer, terminals
    remain available; stop it as above and programs will retry automatically.
    For a damaged store, stop the daemon, preserve the database and sidecars and
@@ -440,11 +449,13 @@ declare the seats they start.
 
 **Rollback:** Pause submissions and reconcile work since the backup first; restoring
 an older journal cannot undo external effects. Save the current databases too.
+After 0.5.0 writes compact program history, 0.4.x cannot read it. Returning to
+0.4.x then requires the pre-upgrade backup, not just a binary rollback.
 Use `seatd upgrade --rollback` only if the saved release opens the current schemas.
 If it refuses, do not bypass the guard. To restore the pre-upgrade state, stop
 both writers, move the current databases with their WAL and SHM files aside,
-restore the matched backups and 0.4.0 installation and units, then start its
-daemon first. Only once the integrated writer is gone, re-enable the old service
+restore the matched backups, old installation, units and any original drop-ins.
+Reload the service manager and start the old daemon first. Only once the integrated writer is gone, re-enable the old service
 if previously used (`systemctl --user enable --now seatd-workflows.service` or
 restore the plist and use `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd-workflows.plist`).
 Verify seats and program IDs before admitting work.
