@@ -3,20 +3,18 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import {
-  assistantFrame,
+  finishedBlockFrames,
   resultFrame,
   streamEventFrame,
   thinkingTokensFrame,
 } from "../acp/acp-frames.policy.ts";
 import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import {
-  assistantMessageOf,
   blockDeltaEvent,
   blockStartEvent,
-  blockStopEvent,
   messageEndEvents,
   messageStartEvent,
-  toolUseEvents,
+  toolUseStartEvents,
   writtenBlockOf,
 } from "../acp/acp-message-events.policy.ts";
 import type { DesktopHost, LiveMessage, OpenTurn } from "./desktop-translator.types.ts";
@@ -26,7 +24,7 @@ import { framedWire } from "./translator-wire.policy.ts";
 
 /*
  * What the model writes in its turn, as Desktop shows it while it is written: a message opens with the first piece,
- * and closes, whole, at whatever comes after it. Only a program that tells each piece (`said`) has live messages.
+ * and each block is committed as it closes. Only a program that tells each piece (`said`) has live messages.
  */
 
 /** How often Desktop is told that the model still thinks. */
@@ -52,41 +50,51 @@ function isLiveProgram(host: LiveHost): boolean {
 
 function openMessage(host: LiveHost, events: JsonRecord[], id?: string): LiveMessage {
   if (host.live === undefined) {
-    host.live = { id: id ?? `msg_${host.nextUuid()}`, blocks: [], open: undefined };
+    host.live = { id: id ?? `msg_${host.nextUuid()}`, blocks: [], lostResults: [], open: undefined };
     events.push(messageStartEvent(host.live.id, host.model));
   }
   return host.live;
 }
 
-function closeBlock(live: LiveMessage, events: JsonRecord[]): void {
-  if (live.open !== undefined) {
-    events.push(blockStopEvent(live.blocks.length));
-    live.blocks.push(writtenBlockOf(live.open.kind, live.open.text));
-    live.open = undefined;
+function closeBlock(host: LiveHost, live: LiveMessage, uuid?: string): string[] {
+  const { open } = live;
+  if (open === undefined) {
+    return [];
   }
+  let block: JsonRecord;
+  if (open.kind === "tool_use") {
+    ({ block } = open);
+  } else {
+    block = writtenBlockOf(open.kind, open.text);
+  }
+  const index = live.blocks.length;
+  live.blocks.push(block);
+  live.open = undefined;
+  return finishedBlockFrames(framesOf(host), block, {
+    id: live.id,
+    model: host.model,
+    index,
+    uuid: uuid ?? host.nextUuid(),
+  }).map((frame) => framedWire(frame));
 }
 
-/** Closes the open message, if there is one: Desktop gets the whole of it, and why the model stopped there. */
 function closeLive(host: LiveHost, stopReason: string, uuid?: string): string[] {
-  const { live, sessionId, model } = host;
+  const { live } = host;
   if (live === undefined) {
     return [];
   }
-  const events: JsonRecord[] = [];
-  closeBlock(live, events);
-  events.push(...messageEndEvents(stopReason));
+  const frames = closeBlock(host, live, uuid);
   host.live = undefined;
-  const message = assistantMessageOf({ id: live.id, model, content: live.blocks, stopReason });
-  return [
-    ...streamed(host, events),
-    framedWire(assistantFrame(sessionId, message, { uuid: uuid ?? host.nextUuid() })),
-  ];
+  return [...frames, ...streamed(host, messageEndEvents(stopReason)), ...live.lostResults];
 }
 
 /** Closes the open message in the middle of its turn, which goes on. */
 function endMessage(host: LiveHost): string[] {
   let stopReason = "pause_turn";
-  if (host.live?.blocks.some((block) => block.type === "tool_use") === true) {
+  if (
+    host.live?.open?.kind === "tool_use" ||
+    host.live?.blocks.some((block) => block.type === "tool_use") === true
+  ) {
     stopReason = "tool_use";
   }
   return closeLive(host, stopReason);
@@ -116,14 +124,15 @@ function write(
   }
   const events: JsonRecord[] = [];
   const live = openMessage(host, events);
+  const frames: string[] = [];
   if (live.open?.kind !== kind) {
-    closeBlock(live, events);
+    frames.push(...closeBlock(host, live));
     live.open = { kind, text: "" };
     events.push(blockStartEvent(live.blocks.length, writtenBlockOf(kind, "")));
   }
   live.open.text += text;
   events.push(blockDeltaEvent(live.blocks.length, kind, text));
-  const frames = streamed(host, events);
+  frames.push(...streamed(host, events));
   if (kind === "text") {
     turn.spoken += text;
   } else if (host.thinkingBeatAt === undefined || host.now - host.thinkingBeatAt >= THINKING_BEAT_MS) {
@@ -145,14 +154,26 @@ function liveCall(
   }
   const events: JsonRecord[] = [];
   const live = openMessage(host, events);
-  closeBlock(live, events);
-  events.push(...toolUseEvents(live.blocks.length, { id, name, input }));
-  live.blocks.push({ type: "tool_use", id, name, input });
-  return streamed(host, events);
+  const frames = closeBlock(host, live);
+  events.push(...toolUseStartEvents(live.blocks.length, { id, name, input }));
+  live.open = { kind: "tool_use", block: { type: "tool_use", id, name, input } };
+  frames.push(...streamed(host, events));
+  // The agy record follows the call with its saved UUID. Other drivers have no transcript to join.
+  if (host.context?.catalog.facts.messageBoundary === undefined) {
+    frames.push(...closeBlock(host, live));
+  }
+  return frames;
+}
+
+function savedBlock(host: DesktopHost, live: LiveMessage, uuid: string): string[] {
+  if (live.open?.kind === "text" && host.activeTurn !== undefined) {
+    host.activeTurn.committedThrough = host.activeTurn.spoken.length;
+  }
+  return closeBlock(host, live, uuid);
 }
 
 /** The agent can identify a message, but all its blocks still come from the turn's own facts. */
-function messageBoundary(host: DesktopHost, { id, status, uuid, reason }: Fields): string[] {
+function messageBoundary(host: DesktopHost, { id, status, uuid, reason, index }: Fields): string[] {
   const hook = host.hookReply;
   if ((host.activeTurn === undefined && hook === undefined) || !isName(id)) {
     return [];
@@ -165,6 +186,9 @@ function messageBoundary(host: DesktopHost, { id, status, uuid, reason }: Fields
       frames.push(...write(host, { spoken: "" }, { kind: "text", text: hook.text }));
     }
     return frames;
+  }
+  if (status === "block" && host.live?.id === id && isName(uuid) && index === host.live.blocks.length) {
+    return savedBlock(host, host.live, uuid);
   }
   if (status === "closed" && host.live?.id === id && isName(uuid) && isName(reason)) {
     const frames = closeLive(host, reason, uuid);

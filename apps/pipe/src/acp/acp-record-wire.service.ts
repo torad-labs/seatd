@@ -6,7 +6,7 @@ import { drawnCallOf } from "./acp-interaction-calls.policy.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { askedLineOf, recordActionOf } from "./acp-record-actions.policy.ts";
-import { displayOf } from "./acp-record-display.policy.ts";
+import { createDisplayReader } from "./acp-record-display.policy.ts";
 
 /*
  * The session as an adapter runs it (`--agy-wire=record`, `drivers/agy`): each line it writes is a fact of the
@@ -57,6 +57,7 @@ function displays(write: Edges["writeLine"]): {
   present(line: JsonRecord): void;
   reply(name: SdkReply, payload: JsonRecord): string | undefined;
 } {
+  const displayOf = createDisplayReader();
   const mcp = new Set<string>();
   const hooks = new Set<string>();
   /** Whether `id` was a call the client had not answered, which it is now told to drop. */

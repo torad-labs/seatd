@@ -1,6 +1,7 @@
 import type { JsonRecord, JsonValue, SessionLook, TurnEnd, TurnUsage } from "./acp.types.ts";
 import { hasNonZeroUsage } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
+import { assistantMessageOf, blockStopEvent } from "./acp-message-events.policy.ts";
 import { SHARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
 import { STOPPED_REASON, stoppedResultFieldsOf } from "./acp-stop-reason.policy.ts";
 import { modelUsageOf, usageCountsOf } from "./acp-usage-fields.policy.ts";
@@ -77,6 +78,20 @@ function assistantFrame(
     ["uuid", options.uuid],
     ["session_id", sessionId],
   ]);
+}
+
+/** The assistant frame and its transcript line share one UUID, even in messages with many tools. */
+function finishedBlockFrames(
+  context: FrameContext,
+  block: JsonRecord,
+  at: { readonly id: string; readonly model: string; readonly index: number; readonly uuid: string },
+): readonly JsonRecord[] {
+  const { id, model, uuid, index } = at;
+  const message = assistantMessageOf({ id, model, content: [block], stopReason: null });
+  return [
+    assistantFrame(context.sessionId, message, { uuid }),
+    streamEventFrame(context, blockStopEvent(index)),
+  ];
 }
 
 const FAILED_TOOL_TEXT = "Tool failed";
@@ -269,6 +284,7 @@ export {
   binaryVersionResponse,
   CLAUDE_TOOL_NAMES,
   errorResultFrame,
+  finishedBlockFrames,
   resultFrame,
   sessionStateChangedFrame,
   sessionUsageResponse,

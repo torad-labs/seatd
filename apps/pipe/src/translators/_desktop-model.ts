@@ -9,7 +9,7 @@ import type { ModelOp } from "../acp/_acp-session-model-ops.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import type { SessionFact } from "../acp/acp-interaction-work.types.ts";
 import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
-import { displayOf } from "../acp/acp-record-display.policy.ts";
+import { createDisplayReader } from "../acp/acp-record-display.policy.ts";
 import { agyAdapter } from "../drivers/agy/agy-adapter.service.ts";
 import { holdTogether } from "../drivers/pipe-adapter.contract.ts";
 import type { DriverResult } from "../drivers/pipe-adapter.types.ts";
@@ -173,6 +173,7 @@ async function openReplay(): Promise<Replay> {
 
 /** The run told again to the other route, and what each had told Desktop when all was quiet and when all was over. */
 async function toldAgain(trace: Trace, recorded: readonly Recorded[]): Promise<BothRoutes> {
+  const displayOf = createDisplayReader();
   const replay = await openReplay();
   const drawn: JsonRecord[] = [];
   const told = (): Told => ({

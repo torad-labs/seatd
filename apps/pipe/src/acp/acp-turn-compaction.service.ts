@@ -2,7 +2,7 @@ import { compactBoundaryFrame, compactingStatusFrame, compactionLinesOf } from "
 import type { Compaction } from "./acp-compaction.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
-import { closeMessage, writeFinishedBlocks } from "./acp-turn-stream.service.ts";
+import { closeMessage, recordBlock } from "./acp-turn-stream.service.ts";
 import { queueRawTranscriptLine } from "./acp-turn-transcript.service.ts";
 
 /*
@@ -82,19 +82,20 @@ function endCompactingShown(state: DrawerState, outcome: "compacted" | "over"): 
 
 /** The open message is one `agy` still holds: the transcript has it after the boundary too, under an id of its own. */
 function writeOpenMessageAgain(state: DrawerState): void {
-  if (state.writtenBlocks === 0) {
+  if (state.messageBlocks.length === 0) {
     return;
   }
-  state.writtenBlocks = 0;
   state.writtenMessageId = `msg_${state.deps.uuid()}`;
-  writeFinishedBlocks(state, null);
+  for (const block of state.messageBlocks) {
+    recordBlock(state, state.writtenMessageId, block, null);
+  }
 }
 
 /** `agy` compacted: the transcript ends there too, with `agy`'s summary as the start of what follows. */
 function compactTranscript(state: DrawerState, compaction: Compaction): void {
+  closeMessageDrawnBefore(state, cutoffOf(state, compaction));
   endCompactingShown(state, "compacted");
   state.deps.onTurnOutput?.({ kind: "compaction", status: "finished", tokensBefore: compaction.preTokens });
-  closeMessageDrawnBefore(state, cutoffOf(state, compaction));
   forgetWrittenToolUses(state);
   const boundaryUuid = state.deps.uuid();
   const summaryUuid = state.deps.uuid();

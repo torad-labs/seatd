@@ -13,6 +13,7 @@ import {
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { blockGaps, checkLostCall, checkStreamedSteer, parallelReads } from "./_desktop-blocks.ts";
 import { compared, framesApart, linesOf } from "./_desktop-comparison.ts";
 import type { DesktopRoute } from "./_desktop-routes.ts";
 import { ended, FIRST, MODEL, message, SECOND, started, stopRunningTurn } from "./_desktop-scenario.ts";
@@ -36,11 +37,13 @@ async function askEach(route: DesktopRoute, requests: readonly JsonRecord[]): Pr
   }
 }
 
-test("a turn that thinks, speaks, calls a tool and answers", async () => {
+test("both routes join thinking, repeated progress and parallel reads to their own history rows", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
     const [agy] = route.scene.agys;
     await started(route, "List them");
     think(agy, "Which folder?");
+    say(agy, "Let me look.");
+    parallelReads(agy);
     say(agy, "Let me look.");
     callTool(agy, "call-1");
     say(agy, "There are ");
@@ -48,7 +51,11 @@ test("a turn that thinks, speaks, calls a tool and answers", async () => {
     await barrier(agy);
     route.scene.prompts[0]?.resolve(END_TURN);
     await ended(route);
+    expect(
+      blockGaps(route, ["thinking", "text", "tool_use", "tool_use", "text", "tool_use", "text"]),
+    ).toEqual([]);
   });
+  expect(await checkLostCall()).toEqual([]);
   expect(told.translator).toEqual(told.bridge);
   expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
@@ -116,6 +123,7 @@ test("a second message while the first runs", async () => {
 });
 
 test("a second message agy is seen to read while the first runs", async () => {
+  expect(await checkStreamedSteer()).toEqual([]);
   const { gaps, fields, told } = await compared(async (route) => {
     const [agy] = route.scene.agys;
     await started(route, "Go");

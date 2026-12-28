@@ -27,6 +27,12 @@ A Stop of a child seat pressed while seatd is away is held, and sent once the la
 (`pipe-child-seats-stop.service.ts`): it names one episode, so it can reach no other seat. It is answered as failed
 only when the launcher ends or seatd refuses the seat for good.
 
+For each block of a Gemini message the launcher streams the pieces, sends a single-block `assistant`
+frame with that block’s transcript UUID, then sends `content_block_stop`. All blocks share the message ID.
+The stop reason follows in `message_delta`. This lets Desktop merge live output with history by UUID
+even when a progress update precedes several parallel calls. Closing the message never resends those blocks.
+A late compaction copies the open message into the resumed history without displaying it again.
+
 When `agy` marks a reply's content as shortened, the Desktop watcher reads the full reply for that conversation
 and step from `transcript_full.jsonl` before comparing it with the live stream. If the full record does not arrive
 in time, the stream supplies the text. The preview with a missing middle never becomes a separate answer.

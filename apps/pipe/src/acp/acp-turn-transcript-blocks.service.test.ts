@@ -57,6 +57,10 @@ test("a call is in the transcript while its tool runs, after what agy thought an
   const whileRunning = transcriptRecords(world);
   const drawn = ["thinking: The suites first.", "text: Running them.", "tool_use: cmd-1", "tool_use: cmd-2"];
   expect(writtenLines(world)).toEqual(drawn);
+  const committed = world.harness.emitted.filter((line) => line.type === "assistant");
+  expect(committed.map((frame) => frame.uuid)).toEqual(
+    whileRunning.filter((line) => line.type === "assistant").map((line) => line.uuid),
+  );
   expect(whileRunning.some((line) => isResultOf(line, "cmd-1") || isResultOf(line, "cmd-2"))).toBe(false);
 
   await finishCommand(world, "cmd-2");
@@ -89,7 +93,7 @@ test("the lines of one message carry its id, and say why it stopped once that is
   expect(messages.map((message) => message?.stop_reason)).toEqual(["tool_use", "tool_use", null, "end_turn"]);
 });
 
-test("Desktop uses the last transcript line's uuid for each completed message, even on a late duplicate result", async () => {
+test("Desktop can reconcile every block with its saved row, even on a late duplicate result", async () => {
   const world = await startTurn();
   await say(world, "Running them.");
   await runCommand(world, "cmd-1");
@@ -102,9 +106,11 @@ test("Desktop uses the last transcript line's uuid for each completed message, e
   const lines = transcriptRecords(world).filter((line) => line.type === "assistant");
   const shown = world.harness.emitted.filter((line) => line.type === "assistant");
   const messageOf = (line: JsonRecord): string | undefined => stringField(recordField(line, "message"), "id");
-  const lastLines = shown.map((frame) => lines.findLast((line) => messageOf(line) === messageOf(frame)));
-  expect(shown).toHaveLength(2);
-  expect(shown.map((frame) => frame.uuid)).toEqual(lastLines.map((line) => line?.uuid));
+  expect(shown.map((frame) => frame.uuid)).toEqual(lines.map((line) => line.uuid));
+  expect(shown.map(messageOf)).toEqual(lines.map(messageOf));
+  expect(shown.map((frame) => recordField(frame, "message")?.content)).toEqual(
+    lines.map((line) => recordField(line, "message")?.content),
+  );
 });
 
 test("a call its turn ended without an answer to is still written once, and before its answer", async () => {

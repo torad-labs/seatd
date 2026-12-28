@@ -53,6 +53,8 @@ interface OpenTurn {
   spoken: string;
   /** How much of that it had said when it last took a message in: a reply to that message comes after it. */
   spokenBefore: number;
+  /** How much of spoken has a transcript UUID, including words streamed ahead of a steer receipt. */
+  committedThrough: number;
   readonly opener: string | null;
   /** A Stop reached it. */
   isInterrupted: boolean;
@@ -67,8 +69,13 @@ interface LiveMessage {
   readonly id: string;
   /** The blocks that are whole. */
   readonly blocks: JsonRecord[];
+  /** Synthetic results for lost calls can precede the last block's identity on the record wire. */
+  readonly lostResults: string[];
   /** The one being written after them. */
-  open: { readonly kind: "text" | "thinking"; text: string } | undefined;
+  open:
+    | { readonly kind: "text" | "thinking"; text: string }
+    | { readonly kind: "tool_use"; readonly block: JsonRecord }
+    | undefined;
 }
 
 /** A setting Desktop changes, by the action that changes it. */

@@ -38,6 +38,14 @@ function appOf({ app, isClipped }: Fields): JsonRecord | undefined {
   return { content: arrayField(app, "content"), ...recordField(app, "mcpMeta") };
 }
 
+function showToolResult(host: DesktopHost, result: string, isLost: boolean): string[] {
+  if (isLost && host.live?.open !== undefined && host.context?.catalog.facts.messageBoundary !== undefined) {
+    host.live.lostResults.push(result);
+    return [];
+  }
+  return [...closeLive(host, "tool_use"), result];
+}
+
 function handleToolFact(
   host: DesktopHost,
   fact: Extract<CoreFact, { readonly name: "toolStarted" | "toolEnded" }>,
@@ -53,6 +61,7 @@ function handleToolFact(
     if (host.activeTurn !== undefined) {
       host.activeTurn.spoken = "";
       host.activeTurn.spokenBefore = 0;
+      host.activeTurn.committedThrough = 0;
     }
     if (isLiveProgram(host)) {
       return liveCall(host, shown);
@@ -71,14 +80,12 @@ function handleToolFact(
     text = fact.payload.output ?? CUT_CALL_TEXT;
   }
   const isError = fact.payload.result === "error";
-  return [
-    ...closeLive(host, "tool_use"),
-    toolResultFrame(
-      host.sessionId,
-      { call: displayedCallOf(fact.payload), text, isError },
-      { uuid: host.nextUuid(), toolResult: appOf(fact.payload) },
-    ),
-  ];
+  const result = toolResultFrame(
+    host.sessionId,
+    { call: displayedCallOf(fact.payload), text, isError },
+    { uuid: host.nextUuid(), toolResult: appOf(fact.payload) },
+  );
+  return showToolResult(host, result, fact.payload.result === "lost");
 }
 
 /** The retry failed to open, but this message did run on the lost connection. Preserve that turn's result. */

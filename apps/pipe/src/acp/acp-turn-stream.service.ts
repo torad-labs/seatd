@@ -1,16 +1,15 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
-import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
+import { finishedBlockFrames, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
 import type { RunningTask } from "./acp-interaction-work.types.ts";
 import { createAppResults } from "./acp-mcp-app-results.service.ts";
 import {
   assistantMessageOf,
   blockDeltaEvent,
   blockStartEvent,
-  blockStopEvent,
   messageEndEvents,
   messageStartEvent,
-  toolUseEvents,
+  toolUseStartEvents,
   writtenBlockOf,
 } from "./acp-message-events.policy.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
@@ -67,58 +66,48 @@ function ensureMessage(state: DrawerState): void {
   state.messageOpenedAt = state.deps.now();
   state.blockIndex = 0;
   state.messageBlocks = [];
-  state.writtenBlocks = 0;
-  state.messageLineUuid = undefined;
   emitStream(state, messageStartEvent(state.messageId, state.currentModel));
 }
 
-function closeOpenBlock(state: DrawerState): void {
-  if (state.openBlock === undefined) {
-    return;
-  }
-  emitStream(state, blockStopEvent(state.openBlock.index));
-  state.messageBlocks.push(writtenBlockOf(state.openBlock.kind, state.openBlock.text));
-  state.openBlock = undefined;
+/** A late compaction can copy the open message into the new history without re-emitting it to Desktop. */
+function recordBlock(state: DrawerState, id: string, block: JsonRecord, stopReason: string | null): string {
+  const uuid = state.deps.uuid();
+  const message = assistantMessageOf({ id, model: state.currentModel, content: [block], stopReason });
+  recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
+  return uuid;
 }
 
-/**
- * Writes the open message's finished blocks to the transcript, a line for each under one message id, as Claude Code
- * does. A block is written when it is finished and not when the message is: a message with a tool call ends only with
- * the call's result, and whoever follows the transcript would see neither the call nor the words before it while the
- * tool runs. `stopReason` is null while it isn't known yet why the message will stop.
- */
-function writeFinishedBlocks(state: DrawerState, stopReason: string | null): void {
-  const { writtenMessageId: id, currentModel: model } = state;
-  if (id === undefined) {
+function finishBlock(state: DrawerState, index: number, block: JsonRecord, stopReason: string | null): void {
+  const { messageId: id, writtenMessageId, currentModel: model } = state;
+  if (id === undefined || writtenMessageId === undefined) {
     return;
   }
-  for (const block of state.messageBlocks.slice(state.writtenBlocks)) {
-    const uuid = state.deps.uuid();
-    const message = assistantMessageOf({ id, model, content: [block], stopReason });
-    recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
-    state.messageLineUuid = uuid;
+  state.messageBlocks.push(block);
+  const uuid = recordBlock(state, writtenMessageId, block, stopReason);
+  for (const frame of finishedBlockFrames(state.frameContext, block, { id, model, index, uuid })) {
+    state.deps.writeLine(frame);
   }
-  state.writtenBlocks = state.messageBlocks.length;
+}
+
+function closeOpenBlock(state: DrawerState, stopReason: string | null): void {
+  const { openBlock } = state;
+  if (openBlock !== undefined) {
+    state.openBlock = undefined;
+    finishBlock(state, openBlock.index, writtenBlockOf(openBlock.kind, openBlock.text), stopReason);
+  }
 }
 
 function closeMessage(state: DrawerState, stopReason: string): void {
   if (state.messageId === undefined) {
     return;
   }
-  closeOpenBlock(state);
-  writeFinishedBlocks(state, stopReason);
-  const id = state.messageId;
-  const blocks = state.messageBlocks;
-  // The message Desktop is given goes by its last line in the transcript.
-  const uuid = state.messageLineUuid ?? state.deps.uuid();
+  closeOpenBlock(state, stopReason);
   state.messageId = undefined;
   state.writtenMessageId = undefined;
   state.messageBlocks = [];
   for (const event of messageEndEvents(stopReason)) {
     emitStream(state, event);
   }
-  const message = assistantMessageOf({ id, model: state.currentModel, content: blocks, stopReason });
-  state.deps.writeLine(assistantFrame(state.deps.owner.sessionId, message, { uuid }));
 }
 
 function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: string): void {
@@ -127,8 +116,7 @@ function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: strin
   }
   ensureMessage(state);
   if (state.openBlock !== undefined && state.openBlock.kind !== kind) {
-    closeOpenBlock(state);
-    writeFinishedBlocks(state, null);
+    closeOpenBlock(state, null);
   }
   if (state.openBlock === undefined) {
     const index = state.blockIndex;
@@ -154,15 +142,14 @@ function emitToolUse(state: DrawerState, toolCallId: string, card: ToolCard): bo
   state.unansweredToolUses.add(toolCallId);
   const { name: tool, title, input } = card;
   ensureMessage(state);
+  closeOpenBlock(state, "tool_use");
   state.deps.onTurnOutput?.({ kind: "tool", call: toolCallId, tool, title, input });
-  closeOpenBlock(state);
   const index = state.blockIndex;
   state.blockIndex += 1;
-  for (const event of toolUseEvents(index, { id: toolCallId, name: tool, input })) {
+  for (const event of toolUseStartEvents(index, { id: toolCallId, name: tool, input })) {
     emitStream(state, event);
   }
-  state.messageBlocks.push({ type: "tool_use", id: toolCallId, name: tool, input });
-  writeFinishedBlocks(state, "tool_use");
+  finishBlock(state, index, { type: "tool_use", id: toolCallId, name: tool, input }, "tool_use");
   return true;
 }
 
@@ -202,8 +189,6 @@ function createDrawerState(
     blockIndex: 0,
     openBlock: undefined,
     messageBlocks: [],
-    writtenBlocks: 0,
-    messageLineUuid: undefined,
     lastThinkingBeatAt: 0,
   };
 }
@@ -214,5 +199,5 @@ export {
   createDrawerState,
   emitBackgroundTasksSnapshot,
   emitToolUse,
-  writeFinishedBlocks,
+  recordBlock,
 };
