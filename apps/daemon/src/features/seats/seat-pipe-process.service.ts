@@ -97,15 +97,21 @@ function reportGraceMs(deps: PipeProcessDeps, seat: SeatName): number {
 function watchLeader(
   deps: PipeProcessDeps,
   watch: LeaderWatch,
-  latch: ExitLatch,
-  isActive: () => boolean,
-): () => void {
+  options: { readonly latch: ExitLatch; isActive(): boolean },
+): { stop(): void; checkNow(): void } {
   const { clock, logger } = deps;
+  const { latch } = options;
   const { leader } = watch;
   let timer: TimerId | undefined;
   let goneSince: number | undefined;
+  const clearTimer = (): void => {
+    if (timer !== undefined) {
+      clock.clearTimer(timer);
+      timer = undefined;
+    }
+  };
   const lookAgain = (): void => {
-    if (isActive() && !latch.isDone()) {
+    if (options.isActive() && !latch.isDone() && timer === undefined) {
       timer = clock.setTimer(deps.livenessPollMs, look);
     }
   };
@@ -124,8 +130,8 @@ function watchLeader(
     latch.finish(VANISHED);
   };
   function look(): void {
-    timer = undefined;
-    if (!isActive() || latch.isDone()) {
+    clearTimer();
+    if (!options.isActive() || latch.isDone()) {
       return;
     }
     if (watch.isFound && deps.isLauncherPresent(leader.seat)) {
@@ -134,7 +140,7 @@ function watchLeader(
     }
     void isLeaderRunning(deps, watch).then(
       (isThere) => {
-        if (isActive()) {
+        if (options.isActive()) {
           answered(isThere);
         }
       },
@@ -148,12 +154,7 @@ function watchLeader(
     );
   }
   lookAgain();
-  return (): void => {
-    if (timer !== undefined) {
-      clock.clearTimer(timer);
-      timer = undefined;
-    }
-  };
+  return { stop: clearTimer, checkNow: look };
 }
 
 function pipeInputRefusal(seat: SeatName): string {
@@ -163,6 +164,7 @@ function pipeInputRefusal(seat: SeatName): string {
 interface PipeSlot {
   watch: LeaderWatch;
   stopWatching(): void;
+  checkNow(): void;
   replaceTimer: TimerId | undefined;
   currentPid: number;
 }
@@ -176,7 +178,9 @@ function clearReplaceTimer(clock: Clock, slot: PipeSlot): void {
 
 function watchSlot(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch, next: LeaderWatch): void {
   slot.watch = next;
-  slot.stopWatching = watchLeader(deps, next, latch, () => slot.watch === next);
+  const control = watchLeader(deps, next, { latch, isActive: (): boolean => slot.watch === next });
+  slot.stopWatching = control.stop;
+  slot.checkNow = control.checkNow;
 }
 
 function pauseForReplace(
@@ -186,6 +190,7 @@ function pauseForReplace(
   onExpired: (() => void) | undefined,
 ): void {
   slot.stopWatching();
+  slot.checkNow = (): void => undefined;
   clearReplaceTimer(deps.clock, slot);
   const paused = watchAgain(slot.watch);
   slot.watch = paused;
@@ -209,6 +214,18 @@ function cancelReplace(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch):
   }
 }
 
+async function stopPipeLeader(
+  deps: PipeProcessDeps,
+  slot: PipeSlot,
+  options: { readonly latch: ExitLatch; readonly seat: SeatName; readonly spared: SparedProcesses },
+): Promise<ScopeStopOutcome> {
+  const outcome = await stopLeader(deps, slot.watch, options.spared);
+  if (slot.replaceTimer === undefined && outcome !== "failed" && reportGraceMs(deps, options.seat) === 0) {
+    options.latch.finish(VANISHED);
+  }
+  return outcome;
+}
+
 /** Starts holding the leader as a seat process. `onDisposed` hears the machine let it go. */
 function startPipeProcess(
   deps: PipeProcessDeps,
@@ -218,11 +235,13 @@ function startPipeProcess(
   const slot: PipeSlot = {
     watch: watchOf(deps, leader),
     stopWatching: () => undefined,
+    checkNow: () => undefined,
     replaceTimer: undefined,
     currentPid: leader.pid,
   };
   const stopAll = (): void => {
     slot.stopWatching();
+    slot.checkNow = (): void => undefined;
     clearReplaceTimer(deps.clock, slot);
   };
   const latch = exitLatch(stopAll);
@@ -245,7 +264,13 @@ function startPipeProcess(
       },
       resize: (): void => undefined,
       signal: (signal: SeatSignal): void => signalLeader(deps, slot.watch, signal),
-      stopTree: (spared: SparedProcesses): Promise<ScopeStopOutcome> => stopLeader(deps, slot.watch, spared),
+      stopTree: (spared: SparedProcesses): Promise<ScopeStopOutcome> =>
+        stopPipeLeader(deps, slot, { latch, seat: leader.seat, spared }),
+      checkExited: (): void => {
+        if (slot.replaceTimer === undefined) {
+          slot.checkNow();
+        }
+      },
       isBeingReplaced: (): boolean => slot.replaceTimer !== undefined,
       onData: (): void => undefined,
       exited: latch.exited,

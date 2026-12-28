@@ -102,6 +102,7 @@ export function runScopeStop(
   const { stop } = options;
   const answer = (outcome: ScopeStopOutcome): ScopeStopOutcome => {
     options.onEvent(scopeStopEvent(outcome, stop));
+    generation.runtime.process?.checkExited?.();
     settleAnsweredKill(generation, options.onEvent);
     return outcome;
   };

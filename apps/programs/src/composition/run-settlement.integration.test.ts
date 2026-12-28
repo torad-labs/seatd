@@ -213,3 +213,47 @@ test("an old closed cut replays before and after completing its interrupted reti
   await settleRun(ctx, row, Date.now());
   expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
 });
+
+test("an isolated finished run preserves its proven result when post-proof retirement overruns cleanupMs", async () => {
+  const shortCleanupMs = 80;
+  using dir = replayDirectory();
+  const retiringLaunch = (): { readonly ok: true; readonly result: Record<string, string | boolean> } => ({
+    ok: true,
+    result: {
+      launchKey: "worker",
+      scoped: true,
+      declaration: "worker",
+      status: "retiring",
+      cwd: dir.path,
+      directory: dir.path,
+      session: `${run}:worker`,
+      seat: "worker",
+      episode: "seat_1",
+    },
+  });
+  using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {
+    retire: retiringLaunch,
+    inspect: retiringLaunch,
+  });
+  using store = new WorkflowStore(":memory:");
+  const ctx = context(store, dir.path);
+  const plan = compileReactions("inspection", rules, {
+    objective: {
+      ...objective,
+      endpoint: {
+        template: { id: "worker", adapter: "test", argv: ["worker"], cwd: dir.path, workspace: "isolated" },
+        catalog: { adapter: "test", revision: "v1" },
+        actions: ["inspect"],
+        cleanupMs: shortCleanupMs,
+      },
+    },
+  });
+  const row: Lifetime = { run, key: "worker", subject: "record", started: 1, plan };
+  const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
+  ctx.rows.bind(row, live, ctx.journal);
+  passInspection(ctx);
+  await settleRun(ctx, row, Date.now());
+  expect(ctx.rows.read(run)).toMatchObject({ settled: true, isRetired: true });
+  expect(ctx.rows.read(run)?.fault).toBeUndefined();
+  expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
+});

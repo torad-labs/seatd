@@ -10,6 +10,7 @@ import {
 import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
 import { pollClusterStreams } from "../run/cluster-streams.service.ts";
 import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.service.ts";
+import { canPreserveFinishedResult } from "../run/late-cleanup.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
@@ -110,6 +111,38 @@ async function retireRun(ctx: SettlementContext, row: Lifetime, deadline: number
   return finalizerError;
 }
 
+async function attemptRunRetirement(
+  ctx: SettlementContext,
+  run: string,
+  options: { readonly latest: Lifetime; readonly deadline: number },
+): Promise<{ readonly isRetired: boolean; readonly cleanupError: unknown }> {
+  const beforeRetire = currentRow(ctx, run);
+  const isClosedBeforeRetire =
+    beforeRetire.fault === undefined &&
+    beforeRetire.cancelled !== true &&
+    beforeRetire.live !== undefined &&
+    ctx.journal.read(run).cut.phase === "closed";
+  try {
+    const cleanupError = await retireRun(ctx, beforeRetire, options.deadline);
+    return { isRetired: true, cleanupError };
+  } catch (error) {
+    // Before admission there is no journal or application to quarantine.
+    // Keep the reservation withdrawing until its release is acknowledged.
+    if (!options.latest.live && options.latest.cancelled && run.startsWith("batch:")) {
+      throw error;
+    }
+    const afterRetire = currentRow(ctx, run);
+    let afterCut: Cut | undefined;
+    if (afterRetire.live !== undefined) {
+      ({ cut: afterCut } = ctx.journal.read(run));
+    }
+    if (canPreserveFinishedResult(afterRetire, afterCut, { isClosedBeforeRetire, error })) {
+      return { isRetired: true, cleanupError: undefined };
+    }
+    return { isRetired: false, cleanupError: error };
+  }
+}
+
 async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number): Promise<void> {
   const { run } = row;
   const latest = currentRow(ctx, run);
@@ -132,19 +165,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     const current = currentRow(ctx, run);
     ctx.rows.save({ ...current, fault: current.fault ?? String(error) });
   }
-  let cleanupError: unknown;
-  let isRetired = false;
-  try {
-    cleanupError = await retireRun(ctx, currentRow(ctx, run), deadline);
-    isRetired = true;
-  } catch (error) {
-    // Before admission there is no journal or application to quarantine.
-    // Keep the reservation withdrawing until its release is acknowledged.
-    if (!latest.live && latest.cancelled && run.startsWith("batch:")) {
-      throw error;
-    }
-    cleanupError = error;
-  }
+  const { cleanupError, isRetired } = await attemptRunRetirement(ctx, run, { latest, deadline });
   persistSettlement(ctx, run, isRetired, cleanupError);
   releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));

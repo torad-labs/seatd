@@ -1,14 +1,20 @@
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
 import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { childResult } from "../run/child-result.policy.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
 import type { Request } from "../run/reactions.policy.ts";
 import { claimChild, returnChild } from "./attachment-continuation.ts";
-import { cancellationTarget, listAttachments, summary } from "./attachment-selection.ts";
+import {
+  assertSettledPortReturn,
+  cancellationTarget,
+  deadlineForLink,
+  hasProvenSettledChild,
+  listAttachments,
+  settledChildOutcome,
+  summary,
+} from "./attachment-selection.ts";
 import { cancelAttachmentSubtree, driveBatchAttachment, evaluateSettledBatch } from "./batch-attachment.ts";
 import type { BatchRunner } from "./batch-runner.ts";
 import type { Command } from "./program-router.ts";
@@ -89,7 +95,7 @@ class Attachments {
   private schedule(link: Link): void {
     const { child } = link;
     this.unschedule(child);
-    const deadline = wakeAt(link.deadline, this.rows.read(child));
+    const deadline = deadlineForLink(link, this.rows, { journal: this.journal });
     const timer = setTimeout(
       () => {
         this.timers.delete(child);
@@ -97,7 +103,7 @@ class Attachments {
         if (!current || ["returned", "cancelled", "failed"].includes(current.state)) {
           return;
         }
-        if (Date.now() < deadline) {
+        if (Date.now() < deadlineForLink(current, this.rows, { journal: this.journal })) {
           this.schedule(current);
           return;
         }
@@ -131,21 +137,8 @@ class Attachments {
   }
 
   guard(command: Command): Promise<unknown> | undefined {
-    const { id, action } = command;
-    const row = this.rows.read(id);
-    if (!row?.plan.objective.extension) {
-      return;
-    }
-    const fact = command.observation;
-    if (
-      fact &&
-      row.plan.objective.extension.ports.some((port) => port.id === fact.id) &&
-      !this.journal.read(id).cut.frontier?.mailbox.some((entry) => entry.fact.id === fact.id)
-    ) {
-      throw new Error("Only a settled attachment may return to an extension port");
-    }
-    if (action === "cancel") {
-      return this.cancel(id);
+    if (assertSettledPortReturn(command, this.rows, { journal: this.journal })) {
+      return this.cancel(command.id);
     }
   }
 
@@ -216,31 +209,20 @@ class Attachments {
   }
 
   private async deliver(link: Link): Promise<void> {
-    const { child, deadline } = link;
-    if (this.links.parent(child)?.state !== "running") {
+    if (this.links.parent(link.child)?.state !== "running") {
       return;
     }
-    if (link.batch !== undefined) {
-      const batchOutcome = evaluateSettledBatch(link, this.batches);
-      if (batchOutcome === "pending") {
-        this.schedule(link);
-        return;
-      }
-      await this.finish(link, batchOutcome);
-      return;
+    let outcome: ChildResult | "pending";
+    if (link.batch === undefined) {
+      outcome = settledChildOutcome(link, this.rows, { journal: this.journal });
+    } else {
+      outcome = evaluateSettledBatch(link, this.batches);
     }
-    const row = this.rows.read(child);
-    if (!row?.settled) {
+    if (outcome === "pending") {
       this.schedule(link);
       return;
     }
-    if (!row.live || row.fault !== undefined || Date.now() >= deadline) {
-      return this.finish(link, { status: "incomplete" });
-    }
-    if (row.cancelled) {
-      return this.finish(link, { status: "cancelled" });
-    }
-    await this.finish(link, childResult(this.journal.read(child).cut));
+    await this.finish(link, outcome);
   }
 
   private async finish(link: Link, result: ChildResult): Promise<void> {
@@ -286,9 +268,15 @@ class Attachments {
     if (this.links.parent(link.child)?.state !== link.state) {
       return;
     }
+    if (status === "incomplete" && Date.now() < deadlineForLink(link, this.rows, { journal: this.journal })) {
+      this.schedule(link);
+      return;
+    }
     await this.cancel(link.child);
-    const stopped = this.rows.read(link.child);
-    if (stopped?.fault !== undefined) {
+    if (hasProvenSettledChild(this.rows, link.child, status)) {
+      return this.deliver(link);
+    }
+    if (this.rows.read(link.child)?.fault !== undefined) {
       return this.finish(link, { status: "incomplete" });
     }
     await this.finish(link, { status });
