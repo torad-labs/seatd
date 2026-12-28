@@ -51,6 +51,25 @@ test("withdrawal before the hook leaves an identical steer and the same worker r
   });
 });
 
+test("an inbox steer can be taken back before the next model call and sent now exactly once", async () => {
+  await inSession(async (session) => {
+    const uuid = crypto.randomUUID();
+    const text = "Use the updated draft";
+    const message = { ...userLine(text), seatdInbox: true };
+    session.world.send({ ...message, priority: "next", uuid });
+    await control(session, { subtype: "get_settings" });
+    expect(await action(session, uuid, "cancel_async_message")).toMatchObject({ cancelled: true });
+    expect(await action(session, uuid, "cancel_async_message")).toMatchObject({ cancelled: false });
+    session.world.send({ ...message, priority: "now", uuid: crypto.randomUUID() });
+    // The model finishes thinking and reaches its next hook.
+    await (await session.world.agy()).cue({ cue: "endTurn" });
+    await held(session, text);
+    await answer(session, "Finished");
+    expect((await promptsOf(session)).filter((prompt) => prompt.includes(text))).toEqual([text]);
+    expect(await closeSession(session)).toBe(0);
+  });
+});
+
 test("Send Now reclaims an unsent steer once and keeps the owner through interruption", async () => {
   await inSession(async (session) => {
     const owner = (await session.world.agy()).pid;

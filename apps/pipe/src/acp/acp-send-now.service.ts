@@ -317,7 +317,7 @@ function handleUpdateQueuedControl(state: AcpSessionState, requestId: string, re
 
 function sendNow(state: AcpSessionState, requestId: string, uuid: string): void {
   if (!isReached(state, uuid)) {
-    recallWaitingSteer(state, uuid);
+    recallWaitingSteer(state, uuid, "now");
   }
   state.deps.observeSendNow?.(requestId, {
     queue: state.queuedActions.map((action) => {

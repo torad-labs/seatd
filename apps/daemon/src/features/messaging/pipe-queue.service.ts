@@ -79,14 +79,19 @@ function kick(state: PipeState): void {
     });
 }
 
-/** Reads the transcript every CANCEL_LOOK_MS while a cancel is judged, and stops once none is. */
+/** After the settle window the regular tick keeps watching for a scoped verdict. */
 function lookSoon(state: PipeState): void {
   if (state.cancelLook !== undefined) {
     return;
   }
   state.cancelLook = state.clock.setTimer(CANCEL_LOOK_MS, (): void => {
     state.cancelLook = undefined;
-    if (state.isEnded || !state.messages.some((message) => message.cancel !== undefined)) {
+    const now = state.clock.now();
+    const needsLook = state.messages.some(
+      ({ cancel, target }) =>
+        cancel !== undefined && (target?.cancelScope === undefined || now < cancel.judgeAt),
+    );
+    if (state.isEnded || !needsLook) {
       return;
     }
     kick(state);
