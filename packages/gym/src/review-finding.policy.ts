@@ -1,4 +1,5 @@
 import type { ReviewFindingValidation, ValidateReviewFindingOptions } from "./review.types.ts";
+import { isRecord, unwrapEnvelope } from "./review-envelope.policy.ts";
 
 const MAX_FIELD_CHARS = 16_384;
 const PLACEHOLDERS = new Set(["tbd", "todo", "n/a", "na", "none", "null", "undefined", "unknown", "..."]);
@@ -13,99 +14,64 @@ const NO_CHANGE_PATTERNS = new Set([
 
 const MULTI_PROPOSAL_LIST = /(?:^|\n)\s*1[.)]\s+\S/u;
 const SECOND_NUMBERED_ITEM = /(?:^|\n|\s)2[.)]\s+\S/u;
-const FENCED_JSON = /```(?:json)?\s*(?<jsonBody>[\s\S]*?)```/iu;
 const TRAILING_PUNCTUATION = /[.!]+$/u;
 const WHITESPACE_RUN = /\s+/gu;
 const BULLET_LINE = /^[-*]\s+\S/u;
 const TRAILING_SLASHES = /\/+$/u;
 
-const REVIEW_FINDING_JSON_SCHEMA: Readonly<Record<string, unknown>> = {
-  type: "object",
-  additionalProperties: false,
-  required: ["evidence", "cause", "strongestOtherCause", "proposedChange", "predictedResult"],
-  properties: {
-    evidence: {
-      type: "string",
-      description:
-        "Concrete counts, failure buckets, metric values, tensor/norm checks, and file/run references from the inspected run.",
-    },
-    cause: {
-      type: "string",
-      description: "Primary mechanistic explanation supported by the cited evidence.",
-    },
-    strongestOtherCause: {
-      type: "string",
-      description:
-        "Strongest credible competing explanation (including measurement or grader fault) and how evidence distinguishes it.",
-    },
-    proposedChange: {
-      type: "string",
-      description:
-        "Exactly one concrete change to test next against the current parent on the same cases, or 'no_change' / 'No change needed'.",
-    },
-    predictedResult: {
-      type: "string",
-      description:
-        "Falsifiable quantitative or behavioral prediction for the next round if this change is applied (or if kept unchanged).",
-    },
+const BASE_FINDING_PROPERTIES: Readonly<Record<string, unknown>> = {
+  evidence: {
+    type: "string",
+    description:
+      "Concrete counts, failure buckets, metric values, tensor/norm checks, and file/run references from the inspected run.",
+  },
+  cause: {
+    type: "string",
+    description: "Primary mechanistic explanation supported by the cited evidence.",
+  },
+  strongestOtherCause: {
+    type: "string",
+    description:
+      "Strongest credible competing explanation (including measurement or grader fault) and how evidence distinguishes it.",
+  },
+  proposedChange: {
+    type: "string",
+    description:
+      "Exactly one concrete change to test next against the current parent on the same cases, or 'no_change' / 'No change needed'.",
+  },
+  predictedResult: {
+    type: "string",
+    description:
+      "Falsifiable quantitative or behavioral prediction for the next round if this change is applied (or if kept unchanged).",
   },
 };
 
-function isRecord(candidate: unknown): candidate is Record<string, unknown> {
-  return typeof candidate === "object" && candidate !== null && !Array.isArray(candidate);
+function buildReviewFindingJsonSchema(verdictOptions?: readonly string[]): Readonly<Record<string, unknown>> {
+  const baseRequired = ["evidence", "cause", "strongestOtherCause", "proposedChange", "predictedResult"];
+  if (verdictOptions === undefined || verdictOptions.length === 0) {
+    return {
+      type: "object",
+      additionalProperties: false,
+      required: baseRequired,
+      properties: BASE_FINDING_PROPERTIES,
+    };
+  }
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: [...baseRequired, "verdict"],
+    properties: {
+      ...BASE_FINDING_PROPERTIES,
+      verdict: {
+        type: "string",
+        enum: [...verdictOptions],
+        description: "Required categorical gate verdict chosen from the allowed options.",
+      },
+    },
+  };
 }
 
-function parseSlicedJson(trimmed: string, directDetail: string): unknown {
-  const firstBrace = trimmed.indexOf("{");
-  const lastBrace = trimmed.lastIndexOf("}");
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    try {
-      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
-    } catch (sliceError) {
-      return { parseError: String(sliceError), directError: directDetail };
-    }
-  }
-  return undefined;
-}
-
-function tryParseJson(rawText: string): unknown {
-  const trimmed = rawText.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  try {
-    return JSON.parse(trimmed);
-  } catch (directError) {
-    const fencedBody = FENCED_JSON.exec(trimmed)?.groups?.jsonBody;
-    if (fencedBody !== undefined) {
-      try {
-        return JSON.parse(fencedBody.trim());
-      } catch (fencedError) {
-        return { parseError: String(fencedError), directError: String(directError) };
-      }
-    }
-    return parseSlicedJson(trimmed, String(directError));
-  }
-}
-
-function unwrapEnvelope(raw: unknown): unknown {
-  let candidate: unknown = raw;
-  if (typeof candidate === "string") {
-    candidate = tryParseJson(candidate);
-  }
-  if (!isRecord(candidate)) {
-    return candidate;
-  }
-  for (const wrapperKey of ["structured_output", "structuredOutput", "finding"] as const) {
-    if (isRecord(candidate[wrapperKey])) {
-      return candidate[wrapperKey];
-    }
-  }
-  if (typeof candidate.result === "string" || isRecord(candidate.result)) {
-    return unwrapEnvelope(candidate.result);
-  }
-  return candidate;
-}
+const REVIEW_FINDING_JSON_SCHEMA: Readonly<Record<string, unknown>> = buildReviewFindingJsonSchema();
 
 function normalizeChangeToken(text: string): string {
   return text.trim().toLowerCase().replace(TRAILING_PUNCTUATION, "").replace(WHITESPACE_RUN, " ");
@@ -142,11 +108,12 @@ function hasMultipleProposedChanges(proposedChange: string): boolean {
   if (MULTI_PROPOSAL_LIST.test(proposedChange) && SECOND_NUMBERED_ITEM.test(proposedChange)) {
     return true;
   }
-  const bulletLines = proposedChange
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => BULLET_LINE.test(line));
-  return bulletLines.length > 1;
+  return (
+    proposedChange
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => BULLET_LINE.test(line)).length > 1
+  );
 }
 
 function containsSealedReference(
@@ -162,7 +129,7 @@ function containsSealedReference(
   return undefined;
 }
 
-type CheckedFields =
+function extractCoreFields(record: Record<string, unknown>):
   | {
       readonly isOk: true;
       readonly evidence: string;
@@ -171,9 +138,7 @@ type CheckedFields =
       readonly proposedChange: string;
       readonly predictedResult: string;
     }
-  | { readonly isOk: false; readonly detail: string };
-
-function extractFiveFields(record: Record<string, unknown>): CheckedFields {
+  | { readonly isOk: false; readonly detail: string } {
   const evidence = readCheckedField(record, "evidence", { shouldAllowNoChange: false });
   if (!evidence.isValid) {
     return { isOk: false, detail: evidence.detail };
@@ -204,6 +169,23 @@ function extractFiveFields(record: Record<string, unknown>): CheckedFields {
   };
 }
 
+function extractVerdict(
+  record: Record<string, unknown>,
+  verdictOptions: readonly string[] | undefined,
+): { readonly isOk: true; readonly verdict: string } | { readonly isOk: false; readonly detail: string } {
+  let rawVerdict = "";
+  if (typeof record.verdict === "string") {
+    rawVerdict = record.verdict.trim();
+  }
+  if (verdictOptions !== undefined && verdictOptions.length > 0 && !verdictOptions.includes(rawVerdict)) {
+    return {
+      isOk: false,
+      detail: `verdict '${rawVerdict}' must be one of: ${verdictOptions.join(", ")}`,
+    };
+  }
+  return { isOk: true, verdict: rawVerdict };
+}
+
 type PreconditionResult =
   | { readonly isOk: true; readonly record: Record<string, unknown> }
   | Exclude<ReviewFindingValidation, { readonly isOk: true }>;
@@ -213,6 +195,9 @@ function checkPreconditions(raw: unknown): PreconditionResult {
     return { isOk: false, reason: "empty-output", detail: "reviewer produced empty output" };
   }
   const unwrapped = unwrapEnvelope(raw);
+  if (unwrapped === undefined) {
+    return { isOk: false, reason: "empty-output", detail: "reviewer produced empty output" };
+  }
   if (!isRecord(unwrapped)) {
     return {
       isOk: false,
@@ -245,9 +230,13 @@ function validateReviewFinding(
   if (!checked.isOk) {
     return checked;
   }
-  const fields = extractFiveFields(checked.record);
+  const fields = extractCoreFields(checked.record);
   if (!fields.isOk) {
     return { isOk: false, reason: "invalid-finding", detail: fields.detail };
+  }
+  const verdictCheck = extractVerdict(checked.record, options?.verdictOptions);
+  if (!verdictCheck.isOk) {
+    return { isOk: false, reason: "invalid-finding", detail: verdictCheck.detail };
   }
   if (hasMultipleProposedChanges(fields.proposedChange)) {
     return {
@@ -263,6 +252,7 @@ function validateReviewFinding(
       fields.strongestOtherCause,
       fields.proposedChange,
       fields.predictedResult,
+      verdictCheck.verdict,
     ],
     options?.sealedPaths ?? [],
   );
@@ -281,9 +271,10 @@ function validateReviewFinding(
       strongestOtherCause: fields.strongestOtherCause,
       proposedChange: fields.proposedChange,
       predictedResult: fields.predictedResult,
+      verdict: verdictCheck.verdict,
       isNoChange: isNoChangeProposal(fields.proposedChange),
     },
   };
 }
 
-export { REVIEW_FINDING_JSON_SCHEMA, validateReviewFinding };
+export { buildReviewFindingJsonSchema, REVIEW_FINDING_JSON_SCHEMA, validateReviewFinding };

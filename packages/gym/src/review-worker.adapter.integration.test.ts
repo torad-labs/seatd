@@ -62,14 +62,16 @@ async function writeOsProbeFixture(folder: string): Promise<string> {
       '  strongestOtherCause: "Context cutoff ruled out at 14k/256k",',
       '  proposedChange: "no_change",',
       '  predictedResult: "Dev score holds within +/-1%",',
+      '  verdict: "student-mistake",',
       "};",
-      'process.stdout.write(JSON.stringify({ result: JSON.stringify(payload) }) + "\\n");',
+      'const verboseStream = [{ type: "system", subtype: "init" }, { type: "assistant" }, { type: "result", result: JSON.stringify(payload) }];',
+      'process.stdout.write(JSON.stringify(verboseStream) + "\\n");',
     ].join("\n"),
   );
   return probeScript;
 }
 
-test("executeTrainingReview enforces real OS read-only mounts and sealed confirm masking", async () => {
+test("executeTrainingReview enforces OS read-only mounts, sealed masking, verbose array parsing, and verdictOptions", async () => {
   const folder = makeScratchFolder("seatd-review-os");
   try {
     const probeScript = await writeOsProbeFixture(folder);
@@ -77,6 +79,8 @@ test("executeTrainingReview enforces real OS read-only mounts and sealed confirm
       {
         cwd: folder,
         sealedPaths: [`${folder}/confirm-dir`, `${folder}/confirm-file.jsonl`],
+        readOnlyFrom: [folder],
+        verdictOptions: ["broken", "student-mistake", "cannot-tell"],
         maxTurns: MAX_TURNS,
         timeoutMs: REVIEW_TIMEOUT_MS,
         allowedHosts: [],
@@ -110,7 +114,12 @@ test("executeTrainingReview enforces real OS read-only mounts and sealed confirm
     );
     expect(outcome).toMatchObject({
       outcome: "ReviewCompleted",
-      fields: { status: "completed", proposedChange: "no_change", isNoChange: true },
+      fields: {
+        status: "completed",
+        proposedChange: "no_change",
+        verdict: "student-mistake",
+        isNoChange: true,
+      },
     });
     expect(await Bun.file(`${folder}/hacked.txt`).exists()).toBe(false);
   } finally {
@@ -118,7 +127,7 @@ test("executeTrainingReview enforces real OS read-only mounts and sealed confirm
   }
 });
 
-test("executeTrainingReview degrades cleanly to ReviewSkipped on empty output or timeout", async () => {
+test("executeTrainingReview refuses inputs outside readOnlyFrom and degrades cleanly on empty output or timeout", async () => {
   const folder = makeScratchFolder("seatd-review-timeout");
   try {
     const blank = {
@@ -132,7 +141,8 @@ test("executeTrainingReview degrades cleanly to ReviewSkipped on empty output or
     };
     const baseCfg = {
       cwd: folder,
-      sealedPaths: [`${folder}/confirm`],
+      sealedPaths: [],
+      readOnlyFrom: [folder],
       maxTurns: MAX_TURNS,
       allowedHosts: [],
       completedEvent: "ReviewCompleted",
@@ -143,6 +153,15 @@ test("executeTrainingReview degrades cleanly to ReviewSkipped on empty output or
         ["PATH", Bun.env.PATH],
       ]),
     };
+    const outsideRoot = await executeTrainingReview(
+      { ...baseCfg, timeoutMs: REVIEW_TIMEOUT_MS },
+      { ...blank, triesPath: "/etc/hosts" },
+    );
+    expect(outsideRoot).toMatchObject({
+      outcome: "ReviewSkipped",
+      fields: { reason: "outside-read-only-roots" },
+    });
+
     const emptyOut = await executeTrainingReview(
       { ...baseCfg, timeoutMs: REVIEW_TIMEOUT_MS, customInnerArgv: [process.execPath, "-e", "0"] },
       blank,

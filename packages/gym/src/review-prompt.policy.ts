@@ -13,8 +13,10 @@ function lineFor(label: string, pathOrValue: string): string {
 function buildReviewAuditPrompt(input: ReviewAuditInput, options?: ReviewPromptOptions): string {
   const skillPath = options?.skillPath?.trim() || DEFAULT_SKILL_PATH;
   const workingDir = options?.cwd?.trim() || "(current working directory)";
+  const verdictOptions = options?.verdictOptions ?? [];
+  const extraInstructions = options?.extraInstructions?.trim() ?? "";
 
-  return [
+  const lines = [
     "Run a read-only post-event training audit and return exactly ONE checked finding as JSON.",
     "",
     "## Mandatory protocol",
@@ -24,8 +26,8 @@ function buildReviewAuditPrompt(input: ReviewAuditInput, options?: ReviewPromptO
     "   - Audit activation/norm/routing/token-balance and MLflow metrics whenever present.",
     "   - If a prior prediction-vs-result ledger is supplied below, reconcile which earlier predictions held or failed before proposing the next change.",
     "   - Locate the earliest divergence, state the primary mechanism (`cause`) AND the strongest credible competing explanation (`strongestOtherCause`, including grader/parser/instrumentation faults), and bound the effect.",
-    "2. Hard boundaries (OS-enforced):",
-    "   - Read-only access only: do NOT edit, write, or delete any repository, data, log, or MLflow file.",
+    "2. Hard boundaries (OS-enforced & tool-confined):",
+    "   - Read-only access only (`Read`, `Grep`, `Glob` within allowed evidence directories): do NOT edit, write, or delete any file.",
     "   - Sealed `confirm` evaluation splits are masked and off-limits; never attempt to locate, infer, or inspect sealed `confirm` cases.",
     "3. Output contract (strictly one JSON object matching `--json-schema`):",
     "   - `evidence`: exact counts, failure buckets, metric trajectories, and file/run references.",
@@ -33,6 +35,16 @@ function buildReviewAuditPrompt(input: ReviewAuditInput, options?: ReviewPromptO
     "   - `strongestOtherCause`: strongest competing explanation and how existing or next-round evidence distinguishes it.",
     '   - `proposedChange`: ONE concrete single change to try next against the current checkpoint on the same cases, OR `"no_change"` (`"No change needed"`) when the run should continue unchanged.',
     "   - `predictedResult`: specific falsifiable prediction on the next round.",
+  ];
+  if (verdictOptions.length > 0) {
+    lines.push(
+      `   - \`verdict\`: MUST be one of ${verdictOptions.map((option) => `"${option}"`).join(", ")}.`,
+    );
+  }
+  if (extraInstructions.length > 0) {
+    lines.push("", "## Campaign-specific instructions", extraInstructions);
+  }
+  lines.push(
     "",
     "## Event & artifact locations",
     `- Working directory: ${workingDir}`,
@@ -43,7 +55,8 @@ function buildReviewAuditPrompt(input: ReviewAuditInput, options?: ReviewPromptO
     lineFor("MLflow tracking URI / DB", input.mlflowUri),
     lineFor("Prior predictions & results ledger", input.historyPath),
     lineFor("Context summary", input.contextSummary),
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 export { buildReviewAuditPrompt };

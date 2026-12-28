@@ -7,6 +7,9 @@ const DEFAULT_TIMEOUT_MS = 600_000;
 interface ReviewWorkerConfig {
   readonly cwd: string;
   readonly sealedPaths: readonly string[];
+  readonly readOnlyFrom?: readonly string[] | undefined;
+  readonly extraInstructions?: string | undefined;
+  readonly verdictOptions?: readonly string[] | undefined;
   readonly skillPath?: string | undefined;
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
@@ -30,6 +33,9 @@ interface MutableCliState {
   isJsonl: boolean;
   cwd: string;
   sealedPaths: string[];
+  readOnlyFrom: string[];
+  extraInstructions: string | undefined;
+  verdictOptions: string[];
   skillPath: string | undefined;
   model: string | undefined;
   effort: string | undefined;
@@ -55,6 +61,15 @@ const VALUE_OPTION_HANDLERS: Readonly<Record<string, ValueOptionHandler>> = {
   },
   "--sealed": (state: MutableCliState, optionValue: string): void => {
     state.sealedPaths.push(optionValue);
+  },
+  "--read-only-from": (state: MutableCliState, optionValue: string): void => {
+    state.readOnlyFrom.push(optionValue);
+  },
+  "--instructions": (state: MutableCliState, optionValue: string): void => {
+    state.extraInstructions = optionValue;
+  },
+  "--verdict-option": (state: MutableCliState, optionValue: string): void => {
+    state.verdictOptions.push(optionValue);
   },
   "--skill": (state: MutableCliState, optionValue: string): void => {
     state.skillPath = optionValue;
@@ -108,6 +123,9 @@ function createDefaultCliState(): MutableCliState {
     isJsonl: false,
     cwd: "",
     sealedPaths: [],
+    readOnlyFrom: [],
+    extraInstructions: undefined,
+    verdictOptions: [],
     skillPath: undefined,
     model: undefined,
     effort: undefined,
@@ -123,6 +141,24 @@ function createDefaultCliState(): MutableCliState {
     mlflowUri: "",
     historyPath: "",
     contextSummary: "",
+  };
+}
+
+function buildWorkerConfigFromState(state: MutableCliState): ReviewWorkerConfig {
+  return {
+    cwd: state.cwd,
+    sealedPaths: state.sealedPaths,
+    ...(state.readOnlyFrom.length > 0 && { readOnlyFrom: state.readOnlyFrom }),
+    ...(state.extraInstructions !== undefined && { extraInstructions: state.extraInstructions }),
+    ...(state.verdictOptions.length > 0 && { verdictOptions: state.verdictOptions }),
+    ...(state.skillPath !== undefined && { skillPath: state.skillPath }),
+    ...(state.model !== undefined && { model: state.model }),
+    ...(state.effort !== undefined && { effort: state.effort }),
+    maxTurns: state.maxTurns,
+    timeoutMs: state.timeoutMs,
+    allowedHosts: state.allowedHosts,
+    completedEvent: state.completedEvent,
+    skippedEvent: state.skippedEvent,
   };
 }
 
@@ -147,18 +183,7 @@ function parseReviewCliArgs(argv: readonly string[]): ParsedReviewCli {
   }
   return {
     isJsonl: state.isJsonl,
-    config: {
-      cwd: state.cwd,
-      sealedPaths: state.sealedPaths,
-      ...(state.skillPath !== undefined && { skillPath: state.skillPath }),
-      ...(state.model !== undefined && { model: state.model }),
-      ...(state.effort !== undefined && { effort: state.effort }),
-      maxTurns: state.maxTurns,
-      timeoutMs: state.timeoutMs,
-      allowedHosts: state.allowedHosts,
-      completedEvent: state.completedEvent,
-      skippedEvent: state.skippedEvent,
-    },
+    config: buildWorkerConfigFromState(state),
     singleInput: {
       triggerEvent: state.triggerEvent,
       triesPath: state.triesPath,
@@ -245,12 +270,15 @@ function checkInputsOutsideSealed(
 }
 
 function validateConfigPaths(config: ReviewWorkerConfig): string | undefined {
-  if (!config.cwd.startsWith("/") || config.sealedPaths.length === 0) {
-    return "cwd and at least one sealedPaths entry must be absolute paths";
+  const allowedRoots = config.readOnlyFrom ?? [];
+  if (!config.cwd.startsWith("/") || (config.sealedPaths.length === 0 && allowedRoots.length === 0)) {
+    return "cwd must be absolute and at least one sealedPaths or readOnlyFrom entry is required";
   }
-  const invalidSealed = config.sealedPaths.find((sealed) => !sealed.startsWith("/") || sealed.includes("\0"));
-  if (invalidSealed !== undefined) {
-    return `invalid sealed path '${invalidSealed}'`;
+  const invalidPath = [...config.sealedPaths, ...allowedRoots].find(
+    (entry) => !entry.startsWith("/") || entry.includes("\0"),
+  );
+  if (invalidPath !== undefined) {
+    return `invalid path '${invalidPath}'`;
   }
   return undefined;
 }

@@ -1,4 +1,4 @@
-import { REVIEW_FINDING_JSON_SCHEMA } from "./review-finding.policy.ts";
+import { buildReviewFindingJsonSchema } from "./review-finding.policy.ts";
 
 type SealedTargetKind = "directory" | "file" | "missing";
 
@@ -23,6 +23,8 @@ interface ReviewSandboxSpec {
 interface BuildClaudeReviewArgsOptions {
   readonly launcherArgv: readonly string[];
   readonly promptText: string;
+  readonly addDirs?: readonly string[] | undefined;
+  readonly verdictOptions?: readonly string[] | undefined;
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
   readonly maxTurns: number;
@@ -57,22 +59,33 @@ function buildClaudeReviewArgv(options: BuildClaudeReviewArgsOptions): readonly 
     ...options.launcherArgv,
     "-p",
     options.promptText,
+    "--restricted",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
     "--output-format",
     "json",
     "--json-schema",
-    JSON.stringify(REVIEW_FINDING_JSON_SCHEMA),
+    JSON.stringify(buildReviewFindingJsonSchema(options.verdictOptions)),
     "--no-session-persistence",
     "--tools",
-    "Read,Grep,Glob,Bash",
-    "--disallowedTools",
-    "Edit,Write,NotebookEdit,WebFetch,WebSearch",
-    "--permission-mode",
-    "bypassPermissions",
+    "Read,Grep,Glob",
     "--permission-prompts",
     "none",
     "--max-turns",
     String(options.maxTurns),
   ];
+  const seenDirs = new Set<string>();
+  for (const rawDir of options.addDirs ?? []) {
+    const trimmed = rawDir.trim();
+    if (trimmed.startsWith("/")) {
+      const normalized = normalizePosixPath(trimmed);
+      if (!seenDirs.has(normalized)) {
+        seenDirs.add(normalized);
+        args.push("--add-dir", normalized);
+      }
+    }
+  }
   if (options.model !== undefined && options.model.trim().length > 0) {
     args.push("--model", options.model.trim());
   }
@@ -205,4 +218,10 @@ function buildConfinedReviewCommand(spec: ReviewSandboxSpec): readonly string[] 
 }
 
 export type { BuildClaudeReviewArgsOptions, ResolvedSealedPath, ReviewSandboxSpec, SealedTargetKind };
-export { buildClaudeReviewArgv, buildConfinedReviewCommand, buildDarwinSeatbeltProfile, isPathEqualOrWithin };
+export {
+  buildClaudeReviewArgv,
+  buildConfinedReviewCommand,
+  buildDarwinSeatbeltProfile,
+  isPathEqualOrWithin,
+  normalizePosixPath,
+};

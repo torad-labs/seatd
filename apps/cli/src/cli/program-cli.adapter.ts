@@ -39,7 +39,7 @@ const PROGRAM_HELP = new Map([
   ["keyed", "seatd keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID]"],
   [
     "review",
-    "seatd review [--jsonl] --cwd DIR --sealed PATH [--tries PATH] [--logs PATH] [--data PATH] [--mlflow URI] [--history PATH] [--trigger EVENT] [--summary TEXT] [--skill PATH] [--model MODEL] [--effort LEVEL] [--max-turns N] [--timeout-ms MS]",
+    "seatd review [--jsonl] --cwd DIR [--sealed PATH] [--read-only-from DIR] [--verdict-option VALUE] [--instructions TEXT] [--tries PATH] [--logs PATH] [--data PATH] [--mlflow URI] [--history PATH] [--trigger EVENT] [--summary TEXT] [--skill PATH] [--model MODEL] [--effort LEVEL] [--max-turns N] [--timeout-ms MS]",
   ],
   [
     "events",

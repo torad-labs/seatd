@@ -6,6 +6,7 @@ interface ReviewFinding {
   readonly strongestOtherCause: string;
   readonly proposedChange: string;
   readonly predictedResult: string;
+  readonly verdict: string;
   readonly isNoChange: boolean;
 }
 
@@ -32,6 +33,7 @@ type ReviewFindingValidation =
 
 interface ValidateReviewFindingOptions {
   readonly sealedPaths?: readonly string[] | undefined;
+  readonly verdictOptions?: readonly string[] | undefined;
 }
 
 type RentalHostVerdict =
@@ -53,6 +55,8 @@ interface RentalHostCheckOptions {
 interface ReviewPromptOptions {
   readonly skillPath?: string | undefined;
   readonly cwd?: string | undefined;
+  readonly extraInstructions?: string | undefined;
+  readonly verdictOptions?: readonly string[] | undefined;
 }
 
 interface TrainingReviewOutcomes {
@@ -62,7 +66,10 @@ interface TrainingReviewOutcomes {
 
 interface TrainingReviewConfig {
   readonly cwd: string;
-  readonly sealedPaths: readonly string[];
+  readonly sealedPaths?: readonly string[] | undefined;
+  readonly readOnlyFrom?: string | readonly string[] | undefined;
+  readonly extraInstructions?: string | undefined;
+  readonly verdictOptions?: readonly string[] | undefined;
   readonly runnerCmd?: readonly string[] | undefined;
   readonly skillPath?: string | undefined;
   readonly model?: string | undefined;
@@ -93,6 +100,7 @@ interface TrainingReviewRules {
     readonly reviewStatus: string;
     readonly proposedChange: string;
     readonly predictedResult: string;
+    readonly verdict: string;
     readonly isNoChange: boolean;
     readonly skipReason: string;
   }>;
@@ -122,6 +130,7 @@ interface TrainingReviewUnit {
               readonly strongestOtherCause: "string";
               readonly proposedChange: "string";
               readonly predictedResult: "string";
+              readonly verdict: "string";
               readonly isNoChange: "boolean";
             }
           | {

@@ -15,6 +15,7 @@ import {
 } from "./gym.ts";
 import {
   buildReviewAuditPrompt,
+  buildReviewFindingJsonSchema,
   detectRentalHost,
   REVIEW_FINDING_JSON_SCHEMA,
   validateReviewFinding,
@@ -66,7 +67,9 @@ function makeEnvRecord(entries: readonly (readonly [string, string | undefined])
 function buildCompiledReviewProgram(folder: string): ReturnType<typeof compileProgram> {
   const reviewer = trainingReview("reviewer", {
     cwd: folder,
-    sealedPaths: [`${folder}/confirm`],
+    readOnlyFrom: folder,
+    extraInstructions: "Classify whether failures come from harness breakage or student mistakes.",
+    verdictOptions: ["broken", "student-mistake", "cannot-tell"],
     model: "claude-opus-4-6",
     allowedHosts: ["torad-server"],
   });
@@ -169,11 +172,12 @@ function buildSampleLessonAttachment(folder: string): ReturnType<typeof lessonAt
   return lessonAttachment(lessonPlan);
 }
 
-test("review schemas, sandbox builders, prompts, and LessonPlan attachments compile cleanly", () => {
+test("review schemas and restricted sandbox argv omit Bash and bypassPermissions", () => {
   const folder = makeScratchFolder("seatd-review-policies");
   try {
     expect(typeof runReviewWorkerCli).toBe("function");
     expect(REVIEW_FINDING_JSON_SCHEMA.required).toContain("strongestOtherCause");
+    expect(buildReviewFindingJsonSchema(["broken", "student-mistake"]).required).toContain("verdict");
     expect(isPathEqualOrWithin(`${folder}/confirm/a.jsonl`, `${folder}/confirm`)).toBe(true);
     expect(
       buildDarwinSeatbeltProfile([{ requestedPath: "/tmp/c", realPath: "/tmp/c", kind: "file" }]),
@@ -181,8 +185,14 @@ test("review schemas, sandbox builders, prompts, and LessonPlan attachments comp
     const args = buildClaudeReviewArgv({
       launcherArgv: ["claude-splice"],
       promptText: "p",
+      addDirs: [folder],
+      verdictOptions: ["broken", "student-mistake", "cannot-tell"],
       maxTurns: MAX_TURNS,
     });
+    expect(args).toContain("--restricted");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("Read,Grep,Glob");
+    expect(args).not.toContain("bypassPermissions");
     expect(
       buildConfinedReviewCommand({
         backend: "linux-bwrap",
@@ -197,8 +207,16 @@ test("review schemas, sandbox builders, prompts, and LessonPlan attachments comp
         env: makeEnvRecord([["HOME", folder]]),
       }),
     ).toContain("--ro-bind");
-    expect(
-      buildReviewAuditPrompt({
+  } finally {
+    removeScratchFolder(folder);
+  }
+});
+
+test("review prompts, extraInstructions, verdictOptions, and LessonPlan attachments compile cleanly", () => {
+  const folder = makeScratchFolder("seatd-review-prompt");
+  try {
+    const prompt = buildReviewAuditPrompt(
+      {
         triggerEvent: "batch.graded",
         triesPath: `${folder}/tries.jsonl`,
         logsPath: "",
@@ -206,17 +224,24 @@ test("review schemas, sandbox builders, prompts, and LessonPlan attachments comp
         mlflowUri: "",
         historyPath: "",
         contextSummary: "s",
-      }),
-    ).toContain("training-audit");
+      },
+      { extraInstructions: "Focus on selector drift", verdictOptions: ["broken", "cannot-tell"] },
+    );
+    expect(prompt).toContain("Focus on selector drift");
+    expect(prompt).toContain('"broken", "cannot-tell"');
     expect(
-      validateReviewFinding({
-        evidence: "counts",
-        cause: "c",
-        strongestOtherCause: "o",
-        proposedChange: "1. a\n2. b",
-        predictedResult: "p",
-      }),
-    ).toMatchObject({ isOk: false, reason: "multiple-changes-proposed" });
+      validateReviewFinding(
+        {
+          evidence: "counts",
+          cause: "c",
+          strongestOtherCause: "o",
+          proposedChange: "no_change",
+          predictedResult: "p",
+          verdict: "guessed",
+        },
+        { verdictOptions: ["broken", "student-mistake", "cannot-tell"] },
+      ),
+    ).toMatchObject({ isOk: false, reason: "invalid-finding" });
     expect(detectRentalHost(makeEnvRecord([["RIG_RENTAL", "1"]]))).toMatchObject({ isAllowed: false });
     expect(buildCompiledReviewProgram(folder).subscriptions.ReviewSkipped).toBe("review-flow");
     expect(JSON.parse(buildSampleLessonAttachment(folder).batch).slots).toHaveLength(1);
@@ -229,7 +254,7 @@ test("review-worker CLI refuses rental hosts with ReviewSkipped", async () => {
   const folder = makeScratchFolder("seatd-review-cli");
   try {
     const cliChild = Bun.spawn(
-      [process.execPath, WORKER_SCRIPT, "--cwd", folder, "--sealed", `${folder}/confirm`],
+      [process.execPath, WORKER_SCRIPT, "--cwd", folder, "--read-only-from", folder],
       {
         cwd: folder,
         env: makeEnvRecord([

@@ -57,7 +57,7 @@ async function writePeers(home: string): Promise<{ readonly toolPeer: string; re
       "  if (mode === 'skip') {",
       "    await Bun.stdout.write(JSON.stringify({ id: msg.id, outcome: 'ReviewSkipped', fields: { status: 'skipped', reason: 'empty-output', detail: 'simulated empty review' } }) + '\\n');",
       "  } else {",
-      "    await Bun.stdout.write(JSON.stringify({ id: msg.id, outcome: 'ReviewCompleted', fields: { status: 'completed', evidence: '3/3 slots passed', cause: 'batching aligned', strongestOtherCause: 'easy split', proposedChange: 'no_change', predictedResult: 'hold 3/3', isNoChange: true } }) + '\\n');",
+      "    await Bun.stdout.write(JSON.stringify({ id: msg.id, outcome: 'ReviewCompleted', fields: { status: 'completed', evidence: '3/3 slots passed', cause: 'batching aligned', strongestOtherCause: 'easy split', proposedChange: 'no_change', predictedResult: 'hold 3/3', verdict: 'cannot-tell', isNoChange: true } }) + '\\n');",
       "  }",
       "}",
     ].join("\n"),

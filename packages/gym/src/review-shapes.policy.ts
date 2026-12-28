@@ -19,6 +19,7 @@ const REVIEW_COMPLETED_SHAPE = {
   strongestOtherCause: "string",
   proposedChange: "string",
   predictedResult: "string",
+  verdict: "string",
   isNoChange: "boolean",
 } as const;
 
@@ -32,6 +33,7 @@ const REVIEW_SETTLED_SHAPE = {
   reviewStatus: "string",
   proposedChange: "string",
   predictedResult: "string",
+  verdict: "string",
   isNoChange: "boolean",
   skipReason: "string",
 } as const;

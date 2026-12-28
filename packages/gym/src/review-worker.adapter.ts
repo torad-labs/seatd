@@ -8,6 +8,12 @@ import {
   validateConfigPaths,
 } from "./review-cli.policy.ts";
 import {
+  buildReviewInnerArgv,
+  checkAllowedRoots,
+  type ReviewOutcomeEnvelope,
+  skippedEnvelope,
+} from "./review-command.policy.ts";
+import {
   buildSanitizedChildEnv,
   classifyPath,
   detectSandboxBackend,
@@ -18,61 +24,15 @@ import {
 } from "./review-env.adapter.ts";
 import { validateReviewFinding } from "./review-finding.policy.ts";
 import { detectRentalHost } from "./review-host.policy.ts";
-import { buildReviewAuditPrompt } from "./review-prompt.policy.ts";
-import {
-  buildClaudeReviewArgv,
-  buildConfinedReviewCommand,
-  type ResolvedSealedPath,
-} from "./review-sandbox.policy.ts";
+import { buildConfinedReviewCommand, type ResolvedSealedPath } from "./review-sandbox.policy.ts";
 
 const MAX_STDERR_TAIL = 500;
-
-interface ReviewOutcomeEnvelope {
-  readonly outcome: string;
-  readonly fields: Readonly<Record<string, string | boolean>>;
-}
-
-function skippedEnvelope(skippedEvent: string, reason: string, detail: string): ReviewOutcomeEnvelope {
-  return {
-    outcome: skippedEvent,
-    fields: { status: "skipped", reason, detail },
-  };
-}
 
 function errorMessageOf(caughtError: unknown): string {
   if (caughtError instanceof Error) {
     return caughtError.message;
   }
   return String(caughtError);
-}
-
-function resolveInnerCommand(
-  config: ReviewWorkerConfig,
-  input: ReviewAuditInput,
-  env: Readonly<Record<string, string | undefined>>,
-): readonly string[] | ReviewOutcomeEnvelope {
-  if (config.customInnerArgv === undefined) {
-    const launcherArgv = resolveSpliceClaudeLauncher(env);
-    if (launcherArgv === undefined) {
-      return skippedEnvelope(
-        config.skippedEvent,
-        "splice-claude-unavailable",
-        "claude-splice (or splice + claude) was not found on PATH",
-      );
-    }
-    const promptText = buildReviewAuditPrompt(input, {
-      cwd: config.cwd,
-      ...(config.skillPath !== undefined && { skillPath: config.skillPath }),
-    });
-    return buildClaudeReviewArgv({
-      launcherArgv,
-      promptText,
-      ...(config.model !== undefined && { model: config.model }),
-      ...(config.effort !== undefined && { effort: config.effort }),
-      maxTurns: config.maxTurns,
-    });
-  }
-  return config.customInnerArgv;
 }
 
 interface SpawnedReviewRun {
@@ -125,6 +85,7 @@ function settleProcessOutput(
   }
   const validation = validateReviewFinding(run.stdoutText, {
     sealedPaths: sealedTargets.flatMap((entry) => [entry.requestedPath, entry.realPath]),
+    ...(config.verdictOptions !== undefined && { verdictOptions: config.verdictOptions }),
   });
   if (validation.isOk) {
     return {
@@ -136,6 +97,7 @@ function settleProcessOutput(
         strongestOtherCause: validation.finding.strongestOtherCause,
         proposedChange: validation.finding.proposedChange,
         predictedResult: validation.finding.predictedResult,
+        verdict: validation.finding.verdict,
         isNoChange: validation.finding.isNoChange,
       },
     };
@@ -214,10 +176,14 @@ async function executeTrainingReview(
     return skippedEnvelope(
       config.skippedEvent,
       "confinement-unavailable",
-      "neither bwrap nor sandbox-exec is available to enforce read-only and sealed-path confinement",
+      "neither bwrap nor sandbox-exec is available to enforce read-only confinement",
     );
   }
-  const cwdCheck = await classifyPath(config.cwd);
+  const [cwdCheck, sealedTargets, allowedRoots] = await Promise.all([
+    classifyPath(config.cwd),
+    Promise.all(config.sealedPaths.map((entry) => classifyPath(entry))),
+    Promise.all((config.readOnlyFrom ?? []).map((entry) => classifyPath(entry))),
+  ]);
   if (cwdCheck.kind !== "directory") {
     return skippedEnvelope(
       config.skippedEvent,
@@ -225,12 +191,23 @@ async function executeTrainingReview(
       `working directory '${config.cwd}' is missing`,
     );
   }
-  const sealedTargets = await Promise.all(config.sealedPaths.map((entry) => classifyPath(entry)));
+  const rootViolation = checkAllowedRoots(cwdCheck, input, allowedRoots);
+  if (rootViolation !== undefined) {
+    return skippedEnvelope(config.skippedEvent, "outside-read-only-roots", rootViolation);
+  }
   const sealedOverlap = checkInputsOutsideSealed(cwdCheck, input, sealedTargets);
   if (sealedOverlap !== undefined) {
     return skippedEnvelope(config.skippedEvent, "sealed-input-refused", sealedOverlap);
   }
-  const innerArgv = resolveInnerCommand(config, input, env);
+  let launcherArgv: readonly string[] | undefined;
+  if (config.customInnerArgv === undefined) {
+    launcherArgv = resolveSpliceClaudeLauncher(env);
+  }
+  const innerArgv = buildReviewInnerArgv(config, input, {
+    homeDir: env.HOME ?? "/tmp",
+    launcherArgv,
+    allowedRoots,
+  });
   if ("outcome" in innerArgv) {
     return innerArgv;
   }
@@ -248,8 +225,8 @@ async function executeTrainingReview(
 async function runReviewWorkerCli(argv: readonly string[]): Promise<void> {
   const parsed = parseReviewCliArgs(argv);
   if (!parsed.isJsonl) {
-    const result = await executeTrainingReview(parsed.config, parsed.singleInput);
-    await Bun.stdout.write(`${JSON.stringify(result)}\n`);
+    const single = await executeTrainingReview(parsed.config, parsed.singleInput);
+    await Bun.stdout.write(`${JSON.stringify(single)}\n`);
     return;
   }
   for await (const rawLine of console) {
@@ -276,5 +253,5 @@ if (Bun.main === import.meta.path) {
 }
 
 export type { ReviewWorkerConfig } from "./review-cli.policy.ts";
-export type { ReviewOutcomeEnvelope };
+export type { ReviewOutcomeEnvelope } from "./review-command.policy.ts";
 export { executeTrainingReview, runReviewWorkerCli };
