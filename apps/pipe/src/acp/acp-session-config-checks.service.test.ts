@@ -32,6 +32,29 @@ function setModel(id: string, model: string): TraceEvent {
   return { kind: "control", id, request: { subtype: "set_model", model } };
 }
 
+/** An effort sent, replaced, then sent again under its id to a model without it, with the answers to its two copies. */
+function effortSentTwice(...answers: readonly [TraceEvent, TraceEvent]): Trace {
+  const effort = (id: string, effortLevel: string): TraceEvent => ({
+    kind: "control",
+    id,
+    request: { subtype: "apply_flag_settings", settings: { effortLevel } },
+  });
+  return [
+    ...OPENED,
+    effort("d-2", "max"),
+    { kind: "config", launch: 0, option: "effort", value: "max", refusal: undefined },
+    setModel("d-3", ARGON_NAME),
+    { kind: "config", launch: 0, option: "model", value: ARGON_ID, refusal: undefined },
+    effort("d-4", "low"),
+    { kind: "config", launch: 0, option: "effort", value: "low", refusal: undefined },
+    effort("d-2", "max"),
+    ...answers,
+    answer("d-3"),
+    answer("d-4"),
+    SETTLED,
+  ];
+}
+
 function verdictsOf(trace: Trace): readonly (readonly [string, string | undefined, boolean])[] {
   return violationsOf(trace, { isEnd: true }).map((found) => [
     found.subject,
@@ -98,6 +121,14 @@ test("the checker holds each accepted model change to the live setting, even acr
   expect(aboutOf(answeredTogether(undefined), "d-3")).toEqual([]);
   expect(aboutOf(answeredTogether(XENON_REFUSED), "d-4")).toEqual([
     ["a model answered as taken that agy does not hold", "d-4", false],
+  ]);
+
+  // Of two copies under one id, the first was taken and the later refused, in whichever order they are answered.
+  // Both taken, the later claims an effort agy gave up before that copy was sent.
+  const laterRefused = refusal("d-2", `${ARGON_ID} has no "max" effort (available: low, medium)`);
+  expect(aboutOf(effortSentTwice(laterRefused, answer("d-2")), "d-2")).toEqual([]);
+  expect(aboutOf(effortSentTwice(answer("d-2"), answer("d-2")), "d-2")).toEqual([
+    ["an effort answered as taken that agy does not hold", "d-2", false],
   ]);
 });
 
