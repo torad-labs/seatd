@@ -95,6 +95,7 @@ export interface PipeState extends PipeQueueDeps, AnsweringState {
   /** The pass in flight, which an action waits for, and whether something asked for another meanwhile. */
   busy: Promise<void> | undefined;
   isDirty: boolean;
+  deadline: TimerId | undefined;
   isEnded: boolean;
   isDetached: boolean;
   /** Until then, a launcher that has not asked for input may just be starting, or registering again. */

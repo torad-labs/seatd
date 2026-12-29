@@ -1,5 +1,5 @@
 import type { InboxAnswer, InboxMessageAnswer, InboxRequest } from "@seatd/protocol/inbox";
-import type { Clock } from "#kernel/clock.port.ts";
+import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { SenderEvidence } from "#kernel/launcher.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -139,10 +139,12 @@ export interface QueueState extends TurnQueueDeps {
   /** The pass in flight, which a cancel waits for, and whether something asked for another when it ended. */
   busy: Promise<void> | undefined;
   isDirty: boolean;
+  deadline: TimerId | undefined;
   isEnded: boolean;
   isDetached: boolean;
   /** Aborts when the queue ends, which stops every entry that has not finished typing. */
   readonly lifetime: AbortController;
+  hasWatchFailure: boolean;
   nowCount: number;
 }
 
@@ -155,7 +157,7 @@ export interface TurnQueue {
   receive(request: QueueRequest, follower: InboxFollower): void;
   /** A connection closed: nothing is lost, its messages stay queued. */
   drop(follower: InboxFollower): void;
-  /** Once a second: the head tries again, and the box is looked at for messages that came back. */
+  /** A restored queue or a profile change needs a fresh look, even without a new input event. */
   tick(): void;
   ready(): void;
   /**

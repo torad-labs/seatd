@@ -3,8 +3,8 @@ import type { LogFields, Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { MessagingService } from "./messaging.service.ts";
 
-/** How often the messaging pump looks at the outbox (docs/cli-reference.md). */
-const MESSAGING_PUMP_INTERVAL_MS = 1000;
+/** First retry for an unreadable row. Healthy seats have no periodic scan. */
+const RETRY_MS = 1000;
 
 /**
  * The longest the pump waits before it looks again while its cycles keep failing. The wait doubles
@@ -25,13 +25,13 @@ interface MessagingPumpDeps {
 }
 
 interface PumpState {
-  timer: TimerId | undefined;
+  readonly retries: Map<SeatName | undefined, TimerId>;
   dispatch: TimerId | undefined;
   readonly pending: Set<SeatName>;
   unsubscribe: (() => void) | undefined;
   readonly cycles: Set<Promise<void>>;
   isStopped: boolean;
-  failures: number;
+  readonly failures: Map<SeatName | undefined, number>;
 }
 
 interface MessagingPump {
@@ -42,7 +42,7 @@ interface MessagingPump {
 }
 
 function pumpDelayMs(consecutiveFailures: number): number {
-  return Math.min(MESSAGING_PUMP_INTERVAL_MS * 2 ** consecutiveFailures, MESSAGING_PUMP_MAX_BACKOFF_MS);
+  return Math.min(RETRY_MS * 2 ** consecutiveFailures, MESSAGING_PUMP_MAX_BACKOFF_MS);
 }
 
 function pumpFailureFields(pumpError: unknown): LogFields {
@@ -63,44 +63,58 @@ function nextPumpLook(
   return { consecutiveFailures, retryInMs: pumpDelayMs(consecutiveFailures) };
 }
 
-/**
- * Notes how many looks in a row could not read the outbox. The next look is armed already, so a change of that count
- * arms it anew, further off or back at the interval.
- */
-function countFailures(deps: MessagingPumpDeps, state: PumpState, failures: number): void {
-  if (failures === state.failures) {
-    return;
-  }
-  state.failures = failures;
-  if (state.timer !== undefined) {
-    deps.clock.clearTimer(state.timer);
-    state.timer = undefined;
-  }
-  armPump(deps, state);
-  if (failures === 0 && state.pending.size > 0 && !state.isStopped) {
-    scheduleDispatch(deps, state);
-  }
-}
-
-function notePumpFailure(deps: MessagingPumpDeps, state: PumpState, pumpError: unknown): void {
+/** Only the initial discovery or a failure to enumerate the store needs another full read.
+ * Later failures retain their recipient. No redraw spends a store retry early. */
+function retry(
+  deps: MessagingPumpDeps,
+  state: PumpState,
+  failure: {
+    readonly recipient: SeatName | undefined;
+    readonly error: unknown;
+  },
+): void {
+  const { recipient, error } = failure;
   if (state.isStopped) {
-    deps.logger.warn("messaging pump ended with an error during teardown", pumpFailureFields(pumpError));
+    deps.logger.warn("messaging pump ended with an error during teardown", pumpFailureFields(error));
     return;
   }
-  const next = nextPumpLook(state.failures, pumpError);
-  countFailures(deps, state, next.consecutiveFailures);
+  if (state.retries.has(recipient)) {
+    return;
+  }
+  const next = nextPumpLook(state.failures.get(recipient) ?? 0, error);
   deps.logger.error("messaging pump cycle failed; looking again later", {
-    ...pumpFailureFields(pumpError),
+    ...pumpFailureFields(error),
     ...next,
+    recipient,
   });
+  state.failures.set(recipient, next.consecutiveFailures);
+  state.retries.set(
+    recipient,
+    deps.clock.setTimer(next.retryInMs, (): void => {
+      state.retries.delete(recipient);
+      if (state.isStopped || !deps.isReady()) {
+        return;
+      }
+      if (recipient === undefined) {
+        state.pending.clear();
+      } else {
+        state.pending.delete(recipient);
+      }
+      runPumpCycle(deps, state, recipient);
+    }),
+  );
 }
 
 function runPumpCycle(deps: MessagingPumpDeps, state: PumpState, recipient?: SeatName): void {
   const cycle = deps.messaging
     .pump(recipient)
     .then(
-      (): void => countFailures(deps, state, 0),
-      (pumpError: unknown): void => notePumpFailure(deps, state, pumpError),
+      (): void => {
+        if (!state.retries.has(recipient)) {
+          state.failures.delete(recipient);
+        }
+      },
+      (error: unknown): void => retry(deps, state, { recipient, error }),
     )
     .finally((): void => {
       state.cycles.delete(cycle);
@@ -108,38 +122,26 @@ function runPumpCycle(deps: MessagingPumpDeps, state: PumpState, recipient?: Sea
   state.cycles.add(cycle);
 }
 
-/**
- * Arms the next look. A look does not wait for the one before it, which lasts as long as its slowest seat: a lane still
- * being driven keeps its rows, and every other seat's go on.
- */
-function armPump(deps: MessagingPumpDeps, state: PumpState): void {
-  if (state.isStopped || state.timer !== undefined) {
-    return;
-  }
-  state.timer = deps.clock.setTimer(pumpDelayMs(state.failures), (): void => {
-    state.timer = undefined;
-    armPump(deps, state);
-    if (deps.isReady()) {
-      state.pending.clear();
-      runPumpCycle(deps, state);
-    }
-  });
-}
-
 /** A hint can come inside a surrounding Done transaction. Never read or type until it has unwound.
  * Detach the batch before starting any lane: a new hint always owns another turn. */
 function wake(deps: MessagingPumpDeps, state: PumpState, seat: SeatName): void {
+  if (state.retries.has(seat)) {
+    return;
+  }
   state.pending.add(seat);
   scheduleDispatch(deps, state);
 }
 
 function scheduleDispatch(deps: MessagingPumpDeps, state: PumpState): void {
-  if (state.dispatch !== undefined || state.failures > 0) {
+  if (
+    state.dispatch !== undefined ||
+    (state.retries.has(undefined) && (state.failures.get(undefined) ?? 0) > 0)
+  ) {
     return;
   }
   state.dispatch = deps.clock.setTimer(0, (): void => {
     state.dispatch = undefined;
-    if (state.failures > 0) {
+    if (state.retries.has(undefined) && (state.failures.get(undefined) ?? 0) > 0) {
       return;
     }
     const batch = [...state.pending];
@@ -154,13 +156,13 @@ function scheduleDispatch(deps: MessagingPumpDeps, state: PumpState): void {
 
 function createMessagingPump(deps: MessagingPumpDeps): MessagingPump {
   const state: PumpState = {
-    timer: undefined,
+    retries: new Map(),
     dispatch: undefined,
     pending: new Set(),
     unsubscribe: undefined,
     cycles: new Set<Promise<void>>(),
     isStopped: false,
-    failures: 0,
+    failures: new Map(),
   };
   return {
     settled: (): Promise<void> => Promise.all(state.cycles).then((): void => undefined),
@@ -169,7 +171,6 @@ function createMessagingPump(deps: MessagingPumpDeps): MessagingPump {
         return;
       }
       state.unsubscribe = deps.messaging.onWork((seat) => wake(deps, state, seat));
-      armPump(deps, state);
       if (deps.isReady()) {
         runPumpCycle(deps, state);
       }
@@ -181,10 +182,10 @@ function createMessagingPump(deps: MessagingPumpDeps): MessagingPump {
       if (state.dispatch !== undefined) {
         deps.clock.clearTimer(state.dispatch);
       }
-      if (state.timer !== undefined) {
-        deps.clock.clearTimer(state.timer);
-        state.timer = undefined;
+      for (const timer of state.retries.values()) {
+        deps.clock.clearTimer(timer);
       }
+      state.retries.clear();
     },
   };
 }

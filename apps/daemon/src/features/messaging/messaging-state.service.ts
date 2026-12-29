@@ -1,4 +1,4 @@
-import type { Clock } from "#kernel/clock.port.ts";
+import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
@@ -101,6 +101,7 @@ export interface ClaimStore {
 export interface MessagingState {
   wake: ((seat: SeatName) => void) | undefined;
   readonly blocked: Map<string, () => void>;
+  readonly observations: Map<SeatName, { timer: TimerId; at: number; ids: Set<string> }>;
   readonly watchInput: ((seat: SeatName, ready: () => void) => () => void) | undefined;
   readonly pasteConfirmWindowMs: number;
   readonly modalHoldWindowMs: number;

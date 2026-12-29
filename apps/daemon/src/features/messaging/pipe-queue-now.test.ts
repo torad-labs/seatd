@@ -60,7 +60,7 @@ test("now re-sends when cleared_on_cancel is read before the launcher says it wr
   const asker = world.listener();
 
   await world.send({ kind: "now", id: "m1" }, asker);
-  // Claude Code has written its removal; the once-a-second look reads it while the launcher's answer is still out.
+  // Claude Code has written its removal; the pending transcript observation reads it while the launcher's answer is still out.
   await world.tick();
   expect(caller.heard.some((heard) => "receipt" in heard && heard.receipt === "cancelled")).toBe(false);
   release();

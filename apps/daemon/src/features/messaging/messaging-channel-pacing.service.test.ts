@@ -54,6 +54,7 @@ function channelState(
     waits: new Map(),
     wake: undefined,
     blocked: new Map(),
+    observations: new Map(),
     watchInput: undefined,
   };
 }

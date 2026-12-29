@@ -1,4 +1,4 @@
-import { INBOX_ACTION_REFUSAL, type InboxRequest } from "@seatd/protocol/inbox";
+import { INBOX_ACTION_REFUSAL, INBOX_HOLD, INBOX_REFUSAL, type InboxRequest } from "@seatd/protocol/inbox";
 import type { TimerId } from "#kernel/clock.port.ts";
 import { squeezed } from "#kernel/input-box.ts";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
@@ -7,7 +7,13 @@ import { aheadOf, cancel, pending, sendNow, status, stop } from "./turn-queue-ac
 import { admitLine } from "./turn-queue-admission.service.ts";
 import { deliver } from "./turn-queue-answers.service.ts";
 import { drivePass, endUnfinished } from "./turn-queue-entry.service.ts";
-import { type QueuePass, sharedCalls, startPass } from "./turn-queue-passes.service.ts";
+import {
+  cancelDeadline,
+  type QueuePass,
+  RETRY_MS,
+  sharedCalls,
+  startPass,
+} from "./turn-queue-passes.service.ts";
 import { identityOf, restoreAnswers } from "./turn-queue-rebuild.service.ts";
 import { acceptsRequest } from "./turn-queue-request.service.ts";
 import type {
@@ -19,10 +25,40 @@ import type {
   TurnQueue,
   TurnQueueDeps,
 } from "./turn-queue-state.service.ts";
-import { watchBox } from "./turn-queue-watch.service.ts";
+import { isWatching, watchBox, watchDelay } from "./turn-queue-watch.service.ts";
+
+/** A held screen changes by frame event. A quiet screen needs one independent look after Enter
+ * and the final evidence deadline. A failed write or unreachable holder needs a retry. */
+function nextTerminalLook(state: QueueState): number | undefined {
+  const now = state.clock.now();
+  let delay = Number.POSITIVE_INFINITY;
+  if (state.hasWatchFailure) {
+    delay = RETRY_MS;
+  }
+  for (const message of state.messages) {
+    if (message.status === "waiting") {
+      const reason = message.hold?.reason;
+      if (
+        reason === undefined ||
+        reason === INBOX_HOLD.terminalUnreachable ||
+        reason === INBOX_REFUSAL.storeFailed
+      ) {
+        delay = Math.min(delay, RETRY_MS);
+      }
+    }
+    if (message.isWatched && message.status === "entered" && message.boxClearedAt === undefined) {
+      delay = Math.min(delay, watchDelay(now - message.watchFrom));
+    }
+  }
+  if (Number.isFinite(delay)) {
+    return delay;
+  }
+  return undefined;
+}
 
 /** One pass over the queue and one look at the box. */
 const PASS: QueuePass<QueueState> = {
+  nextDelay: nextTerminalLook,
   failure: "the turn queue could not take a message in",
   run: async (state: QueueState): Promise<void> => {
     await drivePass(state);
@@ -194,6 +230,7 @@ function inputReady(state: QueueState): () => void {
   state.lifetime.signal.addEventListener(
     "abort",
     () => {
+      cancelDeadline(state);
       if (timer !== undefined) {
         state.clock.clearTimer(timer);
       }
@@ -201,13 +238,14 @@ function inputReady(state: QueueState): () => void {
     { once: true },
   );
   return (): void => {
-    if (state.isEnded || timer !== undefined || !needsInput()) {
+    const watch = isWatching(state) && !state.busy;
+    if (state.isEnded || timer !== undefined || !(needsInput() || watch)) {
       return;
     }
     timer = state.clock.setTimer(0, (): void => {
       timer = undefined;
       // A redraw from our own paste is not a later observation of an idle, cleared turn.
-      if (state.isReady() && needsInput()) {
+      if (state.isReady() && (needsInput() || (watch && isWatching(state)))) {
         kick(state);
       }
     });
@@ -224,10 +262,12 @@ function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
     seatFollowers: new Set(),
     busy: undefined,
     isDirty: false,
+    deadline: undefined,
     isEnded: false,
     isDetached: false,
     lifetime: new AbortController(),
     nowCount: 0,
+    hasWatchFailure: false,
   };
   seedWaiting(state, waiting ?? []);
   const queue: TurnQueueParts = { state, actions: createPendingActions(state) };

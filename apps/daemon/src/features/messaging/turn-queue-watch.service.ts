@@ -2,12 +2,13 @@ import { squeezed } from "#kernel/input-box.ts";
 import type { TurnBox, TurnLook } from "./turn-entry.port.ts";
 import { emit, emitAs } from "./turn-queue-answers.service.ts";
 import { isQueueActive } from "./turn-queue-marks.service.ts";
+import { RETRY_MS } from "./turn-queue-passes.service.ts";
 import type { QueuedMessage, QueueState } from "./turn-queue-state.service.ts";
 import { keepOrLog } from "./turn-queue-store.service.ts";
 
 /**
- * How long a watch may run without one look later than the enter seeing the box clear again. The watch's own pace
- * is a look a second, so this is ninety of them: an honest program's box is seen clear at the first, since Enter
+ * How long a watch may run without a later look seeing the box clear again. A separate first
+ * observation follows entry; later redraws provide evidence. A program usually clears on Enter and
  * left it empty, and every wait the profiles and lane timings name is far under it — `pasteFold.settleMs`
  * (Claude's: 150 ms) and the pipe input lane's 3 s to 6 s windows. A box that never clears is called within a
  * minute and a half, not hours (docs/harness-profiles.md).
@@ -28,9 +29,21 @@ function boxText(box: TurnBox): string {
   return "";
 }
 
+/** A transient failure of a watch answer needs a later observation even on a still frame.
+ * emitAs restores the previous watch. A failed receipt never puts a turn back into waiting. */
+function emitWatch(
+  state: QueueState,
+  message: QueuedMessage,
+  ...change: [QueuedMessage["status"], Parameters<typeof emitAs>[3]]
+): void {
+  if (!emitAs(state, message, ...change)) {
+    state.hasWatchFailure = true;
+  }
+}
+
 /** A message that is no longer anyone's concern: it ends, or it was taken and left the box. */
 function endAtDesk(state: QueueState, message: QueuedMessage): void {
-  emitAs(state, message, "final", { id: message.id, receipt: "handled-at-desk" });
+  emitWatch(state, message, "final", { id: message.id, receipt: "handled-at-desk" });
 }
 
 /**
@@ -38,7 +51,7 @@ function endAtDesk(state: QueueState, message: QueuedMessage): void {
  * answer says only that the watch ended, not that a turn ran; it is the last a follower reads.
  */
 function settleWatch(state: QueueState, message: QueuedMessage): void {
-  emitAs(state, message, "entered", { id: message.id, receipt: "settled" });
+  emitWatch(state, message, "entered", { id: message.id, receipt: "settled" });
 }
 
 /** The box holds the whole text of the message, or is scrolled and shows nothing but its end. */
@@ -53,7 +66,7 @@ function holdsMessage(box: TurnBox, message: QueuedMessage): boolean {
 /** The box holds a message that was entered: the program moved it back, unsent. */
 function returnIfInBox(state: QueueState, message: QueuedMessage, box: TurnBox): void {
   if (message.isWatched && message.status === "entered" && holdsMessage(box, message)) {
-    emitAs(state, message, "returned", { id: message.id, receipt: "returned" });
+    emitWatch(state, message, "returned", { id: message.id, receipt: "returned" });
   }
 }
 
@@ -88,7 +101,7 @@ function judgeAfterEnter(
     return;
   }
   if (seen.box.kind === "text" && holdsMessage(seen.box, message)) {
-    emitAs(state, message, "returned", { id: message.id, receipt: "returned" });
+    emitWatch(state, message, "returned", { id: message.id, receipt: "returned" });
     return;
   }
   if (seen.activity === "working") {
@@ -104,6 +117,7 @@ function judgeAfterEnter(
     message.watchFrom = state.clock.now();
     if (!emit(state, message, { id: message.id, receipt: "entered" })) {
       Object.assign(message, previous);
+      state.hasWatchFailure = true;
     }
     return;
   }
@@ -125,7 +139,7 @@ function unconfirmPastBound(state: QueueState, message: QueuedMessage, now: numb
   ) {
     return;
   }
-  emitAs(state, message, "final", {
+  emitWatch(state, message, "final", {
     id: message.id,
     receipt: "unconfirmed",
     reason: "box-never-cleared",
@@ -170,6 +184,7 @@ function settleWatched(state: QueueState, seen: Extract<TurnLook, { kind: "seen"
  * message to watch is looked at, so no other seat pays for it.
  */
 async function watchBox(state: QueueState): Promise<void> {
+  state.hasWatchFailure = false;
   if (!(isQueueActive(state) && isWatching(state))) {
     return;
   }
@@ -198,4 +213,14 @@ async function watchBox(state: QueueState): Promise<void> {
   }
 }
 
-export { watchBox };
+function watchDelay(age: number): number {
+  if (age < RETRY_MS) {
+    return RETRY_MS - age;
+  }
+  if (age < WATCH_CONFIRMED_BOUND_MS) {
+    return WATCH_CONFIRMED_BOUND_MS - age;
+  }
+  return RETRY_MS;
+}
+
+export { isWatching, watchBox, watchDelay };

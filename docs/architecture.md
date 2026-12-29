@@ -930,5 +930,11 @@ not safe to repeat. No acknowledgement from a terminal can be inferred merely fr
 
 Turn inboxes start work on admission, serialize actions with entry and recheck waiting heads
 on input changes. A wake during a pass buys another pass. Checking for another wake and releasing
-the owner happen together. A periodic look still reconciles sockets and profile changes, retries
-faults, observes transcript files and peer availability, and enforces time-based waits and pruning.
+the owner happen together. Seat changes, renames and profile reloads reconcile sockets. Newly opened
+queues start their restored work. There is no recurring full outbox scan or fleet queue tick.
+An idle inbox retains only an hourly prune. Unresolved recovery and failed socket operations
+arrange a retry. Active messages own their input subscriptions and deadlines: pacing windows,
+a first independent post-Enter observation, confirmation bounds and the launcher grace period.
+Only open transcript evidence, transient holder failures and external peer discovery without
+a notification use one-second observations. The interval preserves the former evidence latency
+bound without charging empty seats. Cancellation retains its shorter observation window.

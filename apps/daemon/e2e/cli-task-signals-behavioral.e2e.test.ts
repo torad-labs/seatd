@@ -47,6 +47,8 @@ for (const [command, status] of [
           extraArgs: ["-c", `printf 'private-terminal\\n'; read -r line; ${command}`],
         }),
       );
+      // Finish the spawn's zero-delay socket reconciliation before measuring reader timers.
+      root.clock.advance(0);
       const { id, first } = await enable(daemon, SEAT, "--extended");
       const baseline = root.clock.pendingTimers;
       const waiting = seatdAt(home.rootDir, [

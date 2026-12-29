@@ -164,7 +164,7 @@ function buildInbox(deps: InboxWiringDeps): InboxRuntime {
     watchInput: inputWatcher(seatsGraph),
     changes: (changed: () => void) =>
       seatsGraph.seatChanges.subscribe((fact) => {
-        if (fact.kind === "entered" || fact.kind === "removed") {
+        if (fact.kind !== "screen") {
           changed();
         }
       }),

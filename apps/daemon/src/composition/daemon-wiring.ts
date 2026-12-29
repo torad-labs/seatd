@@ -79,7 +79,10 @@ function bootIdOf(base: RootBase): string | undefined {
 function seatRenamesOf(deps: ServerWiringDeps, stack: AsyncDisposableStack): SeatRenaming {
   const { base, seatsGraph, fleet } = deps;
   const names = createSeatRenames({
-    renamed: fleet.renamed,
+    renamed: (seat: SeatName): void => {
+      deps.onRename();
+      fleet.renamed?.(seat);
+    },
     seats: seatsGraph.seats,
     declarations: base.storage.declarations,
     workspaces: base.storage.workspaces,
@@ -209,6 +212,7 @@ export interface ServerWiringDeps {
   /** The daemon's verdict on its profiles file, which `harnessProfilesCheck` answers. */
   readonly harnessProfiles: HarnessProfilesCheck;
   /** Where a seat's turn-inbox socket is, for `list` and `seatInfo`. */
+  onRename(): void;
   inboxOf(name: SeatName): string | undefined;
 }
 

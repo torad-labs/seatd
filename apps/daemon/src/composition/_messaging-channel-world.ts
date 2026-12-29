@@ -176,12 +176,15 @@ function channelFor(deps: {
         return options.prepareRefusal;
       }
       const reservedAt = clock.now();
-      if (
-        options.pacing !== undefined &&
-        (pacer.isColdStarting(reservedAt, options.pacing) ||
-          !pacer.reserve(seat, message.text, { now: reservedAt, limits: options.pacing }))
-      ) {
-        return { kind: "deferred" };
+      if (options.pacing !== undefined) {
+        const warm = pacer.warmAt(options.pacing);
+        if (warm > reservedAt) {
+          return { kind: "deferred", retryAt: warm };
+        }
+        const retryAt = pacer.reserve(seat, message.text, { now: reservedAt, limits: options.pacing });
+        if (retryAt > reservedAt) {
+          return { kind: "deferred", retryAt };
+        }
       }
       return {
         kind: "ready",

@@ -1,6 +1,7 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import { SCREEN_HOLDS_TEXT } from "./delivery.policy.ts";
 import type { HoldReason, StoredDelivery } from "./delivery.types.ts";
+import { park, watchHead } from "./delivery-wakes.service.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
 import { actuating, advance, defer, refuse, waitForText } from "./messaging-outbox.service.ts";
@@ -141,6 +142,10 @@ function passNative(state: MessagingState, row: StoredDelivery): Gated {
   }
   if (prepared.kind === "deferred") {
     state.waits.delete(row.messageId);
+    // Without a time limit the outstanding slot is released by confirmation or expiry.
+    if (prepared.retryAt !== undefined) {
+      park(state, row, { shouldWatchInput: false, delay: prepared.retryAt - state.clock.now() });
+    }
     return { kind: "paused" };
   }
   const targeted = { ...row, nativeSessionId: prepared.target.sessionId };
@@ -268,18 +273,7 @@ export async function driveLane(state: MessagingState, rows: readonly StoredDeli
     }
     if (outcome === "waiting") {
       // Includes a launcher or terminal that became unavailable *after* preflight.
-      if (
-        state.wake &&
-        state.watchInput &&
-        !state.blocked.has(row.messageId) &&
-        state.waits.has(row.messageId)
-      ) {
-        const { recipient } = row;
-        state.blocked.set(
-          row.messageId,
-          state.watchInput(recipient, () => state.wake?.(recipient)),
-        );
-      }
+      watchHead(state, row);
       break;
     }
   }
