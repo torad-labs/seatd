@@ -26,33 +26,17 @@ function whileNotSwitching<Value>(state: SwitchState, value: Value): Value | und
   return value;
 }
 
-function keptAddedFoldersOf(state: SwitchState): readonly string[] {
-  const kept: string[] = [];
-  for (const [folder, bound] of state.addedPlaces) {
-    if (bound !== undefined && bound === state.deps.realPlaceOf(folder)) {
-      kept.push(folder);
-    }
-  }
-  return kept;
-}
-
 /**
  * What the next program is launched from, a replacement and a rollback alike: the first launch without a folder that
- * moved since it was bound (`pipe-permission-replay`), with the accepted effort and valid added folders, in the mode
- * the record carries (`pipe-mode-record`), on the session it has unless a fresh one is given.
+ * moved since it was bound (`pipe-permission-replay`), in the mode the record carries (`pipe-mode-record`), on the
+ * session it has unless a fresh one is given.
  */
 function nextLaunchOf(
   state: SwitchState,
   freshSessionId?: string,
-): SwitchState & {
-  readonly addedFolders: readonly string[];
-  readonly effort: string | undefined;
-  readonly permissionMode: string | undefined;
-} {
+): SwitchState & { readonly permissionMode: string | undefined } {
   return {
     ...state,
-    addedFolders: keptAddedFoldersOf(state),
-    effort: state.settings.effort(),
     initial: boundLaunchOf(state),
     permissionMode: state.modes.carried(),
     sessionId: freshSessionId ?? state.sessionId,

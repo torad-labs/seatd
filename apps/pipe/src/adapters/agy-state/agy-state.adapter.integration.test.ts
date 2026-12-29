@@ -176,28 +176,3 @@ test("homeRootTask recovers after a transient rejection and after a transient un
     expect(await agy.resolveOutside(`${realGeminiRoot}/oauth_creds.json`)).toBeUndefined();
   });
 });
-
-test("sign-in stamp reflects unified-session and credential-user-scope metadata without exposing contents or following links", async () => {
-  await withFixture(async (home) => {
-    const agy = createTranslatorAgyState(home);
-    const initial = await agy.readSignInStamp?.();
-    expect(initial).toBe("u=-;c=-");
-
-    const unified = agyFixturePathOf(home, "antigravity-unified-session");
-    const scope = `${home}/.config/antigravity/credential-user-scope`;
-    await Bun.write(unified, "");
-    await Bun.write(scope, "account-one-scope");
-    const signedIn = await agy.readSignInStamp?.();
-    expect(signedIn).not.toBe(initial);
-    expect(signedIn).not.toContain("account-one-scope");
-
-    await Bun.write(scope, "account-two-longer-scope");
-    const switched = await agy.readSignInStamp?.();
-    expect(switched).not.toBe(signedIn);
-    expect(switched).not.toContain("account-two-longer-scope");
-
-    await Bun.$`rm ${scope} && ln -s ${home}/explicit.json ${scope}`.quiet();
-    const linked = await agy.readSignInStamp?.();
-    expect(linked?.endsWith(";c=-")).toBe(true);
-  });
-});

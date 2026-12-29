@@ -211,34 +211,12 @@ test("a folder added to the session is given to the next program once, unless it
       await asked("notes", add("/data/notes"));
       await asked("notes-again", add("/data/notes"));
       await asked("link", add("/data/link"));
-      await asked("effort", {
-        request: { subtype: "apply_flag_settings", settings: { effortLevel: "xhigh" } },
-      });
       places.set("/data/link", "/secret");
-      const next = await switched();
-      const given = next.read?.join("") ?? "";
-      expect(next.argv).toContain("--effort=xhigh");
-      expect(next.argv).toContain("--add-dir=/data/notes");
-      expect(next.argv).not.toContain("--add-dir=/data/link");
+      const given = (await switched()).read?.join("") ?? "";
       expect(given.match(/add_directory/gu)).toHaveLength(1);
       expect(given).toContain('"mount_path":"/data/notes"');
       expect(given).not.toContain("/data/link");
     },
     { realPlaceOf: (path: string): string | undefined => places.get(path) },
   );
-});
-
-test("a worktree entered internally via the process session record becomes the replacement launch folder", async () => {
-  const worktree = "/home/user/project/.claude/worktrees/feature";
-  await inSession(async ({ host, switched }) => {
-    const [first] = host.started;
-    if (first === undefined) {
-      throw new Error("expected initial process");
-    }
-    host.setSessionId(first.pid, "s-worktree");
-    host.setSessionCwd(first.pid, worktree);
-    const next = await switched();
-    expect(next.cwd).toBe(worktree);
-    expect(next.argv).toContain("--resume=s-worktree");
-  });
 });
