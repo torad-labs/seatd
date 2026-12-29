@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { cli, invoke, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+import { waitForRelease } from "./_batch-peer.ts";
+import { CLI, cli, invoke, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
 /**
  * A seat drives a program root as the host does, with its own token: it starts a program, inspects it, answers its
- * menu and stops it. A run names the seat that started it and every seat that changed it. Each command is the real `seatd`, with the
- * seat's token in its environment as every seat has it.
+ * menu and stops it. A run names the seat that started it and every seat that changed it. A seat a program started
+ * keeps to the runs it starts itself. Each command is the real `seatd`, with the seat's token in its environment as
+ * every seat has it.
  */
 
 const attended = `
@@ -133,6 +135,64 @@ test(
     await expect(invoke(place, role, ["inspect", "hosts"])).rejects.toThrow("unknown live seat token");
     await expect(invoke(place, role, [...START, "theirs"])).rejects.toThrow("unknown live seat token");
     expect(await invoke(place, role, ["ps"])).toMatchObject({ result: { programs: ["hosts"] } });
+    // What it may do goes through, and leaves no seat's name on a run: it is no seat.
+    await invoke(place, role, ["run", "--id", "plain", "--", "cat"]);
+    await invoke(place, role, ["stop", "hosts"]);
+    expect((await snapshot(daemon, "hosts")).cut).toMatchObject({
+      phase: "closed",
+      disposition: "invalidated",
+    });
+    const inspected = await Promise.all(["hosts", "plain"].map((run) => cli(place, "inspect", run)));
+    for (const run of inspected) {
+      expect(run).not.toHaveProperty("startedBy");
+      expect(run).not.toHaveProperty("seatActions");
+    }
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a program's own seat drives the run it starts itself, and is refused the run that started it and the host's",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { host, place } = daemon;
+    await Bun.write(`${place.home}/decision.ts`, attended);
+    await cli(place, ...START, "hosts");
+    // The plain command of `run -- argv` is a seat a program started. It sends each request as itself, with the
+    // token in its own environment, and leaves what it was told in files.
+    const seatd = [process.execPath, CLI, "--root", place.root, "--json"].join(" ");
+    const script = [
+      `${seatd} choose hosts > hosts.out 2> hosts.err`,
+      `${seatd} inspect job > own.out 2> own.err`,
+      `${seatd} run --program decision.ts --id child > child.out 2> child.err`,
+      `${seatd} inspect child > inspect.out 2> inspect.err`,
+      `${seatd} ps > ps.out 2> ps.err`,
+      ": > told",
+      "exec cat",
+    ].join("\n");
+    await host.runProgram({ id: "job", cwd: place.home, argv: ["/bin/sh", "-c", script] });
+    await waitForRelease(place.home, "told");
+    const said = (file: string): Promise<string> => Bun.file(`${place.home}/${file}`).text();
+    /** Everything one request was told, on either stream. */
+    const told = async (name: string): Promise<string> =>
+      (await Promise.all([said(`${name}.out`), said(`${name}.err`)])).join("");
+
+    expect(await told("hosts")).toContain(
+      "Seat job was started by program run job, and run hosts was started by the host",
+    );
+    expect(await told("own")).toContain(
+      "Seat job was started by program run job, and run job was started by the host",
+    );
+    expect(JSON.parse(await said("child.out"))).toMatchObject({ status: "parked" });
+    expect(JSON.parse(await said("inspect.out"))).toMatchObject({ startedBy: { seat: "job" } });
+    expect(JSON.parse(await said("ps.out"))).toMatchObject({
+      result: { programs: ["hosts", "job", "child"] },
+    });
+    // The host's run was not answered by the seat it refused, and holds no seat's name.
+    expect(await told("hosts")).not.toContain("options");
+    expect(await cli(place, "inspect", "hosts")).not.toHaveProperty("seatActions");
+    await host.stopProgram({ id: "job" });
   },
   LIMIT_MS,
 );
@@ -164,6 +224,8 @@ test(
     await expect(invoke(place, unknown, ["whoami"])).rejects.toThrow("PRINCIPAL_DENIED");
     await expect(invoke(place, unknown, [...START, "never"])).rejects.toThrow("unknown live seat token");
     expect(await cli(place, "ps")).toMatchObject({ result: { programs: ["there"] } });
+    // On its own root a token its daemon does not know is refused too, never sent as the host.
+    await expect(invoke(own.daemon.place, unknown, ["whoami"])).rejects.toThrow("PRINCIPAL_DENIED");
   },
   LIMIT_MS,
 );

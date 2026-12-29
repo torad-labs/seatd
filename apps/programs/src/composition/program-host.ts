@@ -18,7 +18,7 @@ import { linkCommand } from "./attachment-selection.ts";
 import { programRoster } from "./prebind-inspection.ts";
 import { startProgramCoordinators } from "./program-coordinators.ts";
 import type { Command } from "./program-router.ts";
-import { RunStarters } from "./run-starters.ts";
+import { RunStarters, startsRun } from "./run-starters.ts";
 
 type Journal = ReactionStore;
 
@@ -48,7 +48,7 @@ type Authorized = (
   | { side: JsonObject; actor: string }
   | { command: Command; lifecycleOnly?: true }
   | { link: LinkCommand; actor: string }
-) & { seat?: Starter };
+) & { seat?: Starter; heldBy?: string };
 
 function principal(
   root: string,
@@ -96,13 +96,40 @@ function hasToken(payload: JsonValue): payload is JsonObject & { token: string }
 }
 
 /**
+ * The seat a request came from, and the run that started it when it is a program's own. Such a seat's lifecycle
+ * requests are answered as they always were. It starts a program, and sends anything on a run it started, as any
+ * seat does. The rest is refused with whose run it is (`RunStarters`).
+ */
+function seatOf(
+  caller: Principal,
+  payload: JsonObject,
+  starters: RunStarters,
+): { seat?: Starter; heldBy?: string; lifecycleOnly?: true } {
+  if (caller.kind !== "seat") {
+    return {};
+  }
+  const seat = { seat: caller.seat, episode: caller.episode };
+  const heldBy = starters.holderOf(caller.seat);
+  if (heldBy === undefined) {
+    return { seat };
+  }
+  if (isLifecycle(payload)) {
+    return { seat, heldBy, lifecycleOnly: true };
+  }
+  if (startsRun(payload.action) || starters.isStarter(seat, payload.id)) {
+    return { seat, heldBy };
+  }
+  throw starters.refusal(seat, heldBy, payload);
+}
+
+/**
  * What a request may do. The host and a seat act as the host: a seat drives a program root as the host does, and its
  * start names it as the run's starter (`RunStarters`). A role acts as itself, on the side and link requests open to it.
  */
 async function authorized(
   root: string,
   payload: JsonValue,
-  { journal, matches }: { journal: Journal; matches: OwnerMatch },
+  { journal, matches, starters }: { journal: Journal; matches: OwnerMatch; starters: RunStarters },
 ): Promise<Authorized> {
   if (!hasToken(payload)) {
     throw new Error("Program command requires host credentials");
@@ -117,9 +144,9 @@ async function authorized(
   if (caller.kind === "role") {
     actor = caller.role;
   }
-  let seat: { seat?: Starter } = {};
-  if (caller.kind === "seat") {
-    seat = { seat: { seat: caller.seat, episode: caller.episode } };
+  const seat = seatOf(caller, side, starters);
+  if (seat.lifecycleOnly) {
+    return { command: parse(payload), ...seat };
   }
   if (typeof side.action === "string" && sides.has(side.action)) {
     return { side, actor, ...seat };
@@ -202,7 +229,7 @@ function programHost(
   };
   resources.use(
     options.bind(async (payload, authenticated, matches) => {
-      const request = await authorized(root, payload, { journal, matches });
+      const request = await authorized(root, payload, { journal, matches, starters });
       lifetimeSignal.throwIfAborted();
       authenticated().throwIfAborted();
       const reply = await serve(request);

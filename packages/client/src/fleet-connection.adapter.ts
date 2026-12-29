@@ -163,4 +163,4 @@ async function connectToDaemon(input: {
   return err({ kind: "client", failure: connected.error });
 }
 
-export { connectToDaemon, isSeatsOwnToken, isUnknownToken, readToken, rootsOwnToken };
+export { connectToDaemon, readToken, rootsOwnToken };
