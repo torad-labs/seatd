@@ -142,7 +142,7 @@ class AgyTurn {
     this.saying = message;
     this.phase = "saying";
     try {
-      await this.runner.current({ canReplace: this.edges.canReplace() });
+      await this.runner.current();
     } catch (error: unknown) {
       if (this.saying !== message) {
         return;

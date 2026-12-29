@@ -1,6 +1,5 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
-import type { LiveSessionRecord } from "../acp/acp-session-lookup.types.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { GROUP, inScene, PROGRAM, SCOPE, SEAT, SEAT_TOKEN, until, WRAPPER } from "./_pipe-scene.ts";
@@ -172,9 +171,9 @@ function launchedWith(deps: PipeRunDeps, options: SessionOptions = {}): PipeRunD
   if (read !== undefined) {
     launched = {
       ...launched,
-      sessionRecordOfPid: async (pid: number): Promise<LiveSessionRecord | undefined> => {
+      sessionIdOfPid: async (pid: number): Promise<string | undefined> => {
         await read();
-        return deps.sessionRecordOfPid(pid);
+        return deps.sessionIdOfPid(pid);
       },
     };
   }

@@ -6,8 +6,6 @@ const MCP_CONFIG = "config/mcp_config.json";
 const SUMMARIES_DB = "antigravity-cli/conversation_summaries.db";
 /** Written when the password store did not answer: for an hour no `agy` reads the store again (agy 1.6.4). */
 const STORE_SILENT_NOTE = "antigravity-cli/cache/antigravity-keyring-unavailable";
-/** Touched in `~/.gemini` whenever `agy` signs in or switches accounts. */
-const UNIFIED_SESSION_NOTE = "antigravity-unified-session";
 const TRANSCRIPT_NAME = "transcript.jsonl";
 const FULL_TRANSCRIPT_NAME = "transcript_full.jsonl";
 const SESSION_ID = /^[A-Za-z0-9._-]+$/u;
@@ -40,14 +38,6 @@ function absolutePathOf(path: string): string | undefined {
 
 function agyRootOf(home: string): string | undefined {
   return absolutePathOf(`${home}/.gemini`);
-}
-
-/** Where `agy` records the active signed-in user scope (`~/.config/antigravity/credential-user-scope`). */
-function credentialScopePathOf(home: string | undefined): string | undefined {
-  if (home === undefined || home.length === 0) {
-    return undefined;
-  }
-  return absolutePathOf(`${home}/.config/antigravity/credential-user-scope`);
 }
 
 function pathUnderRoot(root: string, relative: string): string {
@@ -100,7 +90,6 @@ export {
   BRAIN_DIR,
   CATALOG_DIR,
   conversationFilesOf,
-  credentialScopePathOf,
   FULL_TRANSCRIPT_NAME,
   isSessionId,
   isWithinRoot,
@@ -113,5 +102,4 @@ export {
   serverDirOf,
   TRANSCRIPT_NAME,
   taskLogOf,
-  UNIFIED_SESSION_NOTE,
 };
