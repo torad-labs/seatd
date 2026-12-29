@@ -11,7 +11,8 @@ import { framed } from "./pipe-lines.policy.ts";
  * The setup request of a program that speaks Claude Code's stream (`initialize`), which a caller with no front of
  * its own sends so the program loads what it was started with, such as its plugins. The program is asked once.
  * Whoever asks while it has not answered is given that answer, and whoever asks after its yes is told so at once.
- * Only the yes or the no is recorded, as a `setup` fact, never what the program answered with.
+ * The `setup` fact holds only the yes or the no. What the program answered with is in the journal as the line it
+ * wrote, like every other line of its output, and nowhere else.
  */
 class ClaudeSetup {
   readonly source: Evidence;

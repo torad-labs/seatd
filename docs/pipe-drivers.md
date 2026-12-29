@@ -180,7 +180,7 @@ refusal carries the program's own words.
 `initialize` sends a program of `claude-stream` or `codex` its own setup request, for a caller that has no front
 which sends it. The program is asked once: whoever asks while it has not answered is given that answer, and whoever
 asks after its yes is told so at once. It is settled as a `setup` fact, `ready` or `failed` with the program's own
-words, and its receipt as `applied` or `refused`. What the program answered with is not copied into the fact.
+words, and its receipt as `applied` or `refused`. What the program answered with is not copied into the fact: it is in the journal as the line the program wrote, like all its output.
 `desktop` lets a call run only when Desktop approved exactly the call its card showed: an edited argument, another
 call's id or an error refuses it. A refusal preserves the distinction between the person's decision, an unavailable
 card and a different call or input. None grants permission. A call whose `input` is missing or clipped is refused

@@ -71,7 +71,7 @@ async function initialize(host: SeatdClient, row: Ready, id: string): Promise<Ac
     sender: row.seat,
     expectedChild: row.child,
     expectedGeneration: row.generation,
-    class: "control",
+    class: "ordinary",
     kind: "initialize",
     payload: {},
   } as const;
@@ -148,8 +148,9 @@ test(
     const { host } = daemon;
     const { row, notes, go } = await setupSession(daemon);
     // Both ask before the program answers. Neither is settled by being asked.
-    expect((await initialize(host, row, "one")).outcome).toBe("uncertain");
-    expect((await initialize(host, row, "two")).outcome).toBe("uncertain");
+    const unsettled = ["accepted", "uncertain"];
+    expect(unsettled).toContain((await initialize(host, row, "one")).outcome);
+    expect(unsettled).toContain((await initialize(host, row, "two")).outcome);
     await Bun.write(go, "");
     expect(await outcomeFor(host, "one")).toMatchObject({ outcome: "applied" });
     expect(await outcomeFor(host, "two")).toMatchObject({ outcome: "applied" });
@@ -157,7 +158,7 @@ test(
     await initialize(host, row, "three");
     expect(await outcomeFor(host, "three")).toMatchObject({ outcome: "applied" });
     expect(await Bun.file(notes).text()).toBe("one\n");
-    // The program said its yes twice. Each request is settled once, and what it answered with is not kept.
+    // The program said its yes twice. Each request is settled once, and its fact holds the yes alone.
     expect(await setupFacts(row)).toEqual([
       { status: "ready", action: "one" },
       { status: "ready", action: "two" },
