@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
-import { observe } from "./pipe-adapter.contract.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 
 /* The setup request of a program that speaks Claude Code's stream is sent once, and settled by its own answer. */
@@ -16,8 +15,10 @@ async function opened(): Promise<PipeAdapter> {
   await adapter.driver.initialize(1);
   return adapter;
 }
-async function settled(adapter: PipeAdapter, line: string): Promise<unknown[]> {
-  return (await observe(adapter, line)).map((fact) => [fact.name, fact.payload]);
+/** What the adapter tells of a line its program wrote, the program being that of `generation`. */
+async function settled(adapter: PipeAdapter, chunk: string, generation = 1): Promise<unknown[]> {
+  const groups = await Promise.all(adapter.observers.map((reader) => reader.observe({ generation, chunk })));
+  return groups.flat().map((fact) => [fact.name, fact.payload]);
 }
 
 test("the setup is asked of the program once, and everyone who asked is given its yes", async () => {
@@ -77,8 +78,8 @@ test("a setup the program never answered fails when the program is gone, and its
   const next = await adapter.driver.act({ ...action, generation: 2, id: "two" });
   expect(next.input).toHaveLength(1);
   // The program before it is not the one that answers now.
-  expect(await settled(adapter, answer("one", { subtype: "success" }))).toEqual([]);
-  expect(await settled(adapter, answer("two", { subtype: "success" }))).toEqual([
+  expect(await settled(adapter, answer("one", { subtype: "success" }), 2)).toEqual([]);
+  expect(await settled(adapter, answer("two", { subtype: "success" }), 2)).toEqual([
     ["setup", { status: "ready", action: "two" }],
   ]);
 });
