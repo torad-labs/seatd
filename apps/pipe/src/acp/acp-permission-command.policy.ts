@@ -47,7 +47,7 @@ const SHELL_OPTION = /^[-+]./u;
 const SHELL_OPTION_WITH_VALUE = /^(?:[-+]\w*o|--rcfile|--init-file)$/u;
 const RUNS_NEXT_WORD = /^-(?:\w*c|-command$)/u;
 /** An escaped character. An escaped newline is none at all to the shell: the next line goes on where it stood. */
-const ESCAPED = /\\([\s\S])/gu;
+const ESCAPED = /\\[\s\S]/gu;
 /** What the shell rewrites before it runs a command, so the command's text is not what runs. */
 const REWRITTEN = /[$`]|(?:^|[\s;&|(])(?:eval|source|\.)\s/u;
 /** A redirection and its target, which may stand before the command it is for (`2>log rm x`). */
@@ -181,8 +181,8 @@ function withQuotesWhole(command: string): string {
 
 /** `command` as written and with its continued lines joined: a comment ends with its line, whatever it ends in. */
 function readingsOf(command: string): readonly string[] {
-  const joined = command.replace(ESCAPED, (text, character: string) => {
-    if (character === "\n") {
+  const joined = command.replace(ESCAPED, (text) => {
+    if (text === "\\\n") {
       return "";
     }
     return text;
