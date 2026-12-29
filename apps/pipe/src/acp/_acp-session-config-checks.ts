@@ -1,11 +1,11 @@
 import { START_FAILURE } from "./_acp-model-answers.ts";
 import { desktopOf, effortsOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
+import { claimViolations } from "./_acp-session-config-claims.ts";
 import { type PickerReply, pickerRepliesOf, type Refusal } from "./_acp-session-config-ledger.ts";
-import { heldShownViolations, isReplaced, takenShownViolations } from "./_acp-session-config-shown.ts";
+import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED } from "./acp-control.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The model picker's invariants, from the side of the person at Desktop's model and effort pickers, each bound to one
@@ -34,20 +34,6 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * A message an effort refusal keeps from running is the flow invariants' case (`_acp-session-flow-checks.ts`).
  */
 
-function appliedOf(reply: PickerReply): {
-  readonly model: string | undefined;
-  readonly effort: string | undefined;
-  readonly isUltracodeOff: boolean;
-} {
-  const applied = recordField(reply.body, "applied");
-  return {
-    model: stringField(applied, "model"),
-    effort: stringField(applied, "effort"),
-    // agy has no Ultracode: settings say it is not in effect and cannot be turned on.
-    isUltracodeOff: applied?.ultracode === false && applied.ultracodeAvailable === false,
-  };
-}
-
 function takenViolations(replies: readonly PickerReply[]): readonly Violation[] {
   return replies
     .filter(
@@ -64,76 +50,6 @@ function takenViolations(replies: readonly PickerReply[]): readonly Violation[] 
       subject: `a model agy offers, refused ${reply.stand}`,
       about: reply.id,
     }));
-}
-
-const CLAIM = "no answer claims a model or an effort agy refused or does not hold";
-
-type UnheldClaim =
-  | "a change answered before initialize, which agy then refused"
-  | "a change answered while no agy held settings, which agy then refused";
-
-/** `agy` refused the value a change asked for the next time it was asked for it, from the request on. */
-function isRefusedWhenAsked(trace: Trace, reply: PickerReply): boolean {
-  let option = "effort";
-  if (reply.subtype === "set_model") {
-    option = "model";
-  }
-  const asked = trace.find(
-    (event, at) =>
-      at > reply.sentAt &&
-      event.kind === "config" &&
-      event.option === option &&
-      (reply.value === event.value || reply.value === desktopOf(event.value)),
-  );
-  return asked?.kind === "config" && asked.refusal !== undefined;
-}
-
-/** A change answered success with no `agy` holding settings: judged by what `agy` does when next asked. */
-function unheldClaimOf(trace: Trace, reply: PickerReply): UnheldClaim | undefined {
-  // A read names what the session starts agy with, held to the change taken last by `takenShownViolations`.
-  if (reply.subtype === "get_settings" || !isRefusedWhenAsked(trace, reply)) {
-    return undefined;
-  }
-  if (reply.isLaunchFlag) {
-    return "a change answered before initialize, which agy then refused";
-  }
-  return "a change answered while no agy held settings, which agy then refused";
-}
-
-function claimOf(trace: Trace, reply: PickerReply): string | undefined {
-  const { holding } = reply;
-  if (holding === undefined) {
-    return unheldClaimOf(trace, reply);
-  }
-  if (reply.subtype === "set_model" && desktopOf(holding.model) !== reply.value) {
-    return "a model answered as taken that agy does not hold";
-  }
-  if (reply.subtype === "effort" && holding.effort !== reply.value) {
-    return "an effort answered as taken that agy does not hold";
-  }
-  const applied = appliedOf(reply);
-  if (reply.subtype === "get_settings" && applied.model !== desktopOf(holding.model)) {
-    return "settings naming a model agy does not hold";
-  }
-  if (reply.subtype === "get_settings" && applied.effort !== undefined && applied.effort !== holding.effort) {
-    return "settings naming an effort agy does not hold";
-  }
-  if (reply.subtype === "get_settings" && !applied.isUltracodeOff) {
-    return "settings claiming an Ultracode agy cannot run";
-  }
-  return undefined;
-}
-
-function claimViolations(trace: Trace, replies: readonly PickerReply[]): readonly Violation[] {
-  return replies
-    .filter((reply) => reply.isSuccess && !isReplaced(replies, reply))
-    .flatMap((reply) => {
-      const subject = claimOf(trace, reply);
-      if (subject === undefined) {
-        return [];
-      }
-      return [{ invariant: CLAIM, subject, about: reply.id }];
-    });
 }
 
 /** Whether a refusal came at an open (the open's own request for the option) or from a running `agy`. */
