@@ -33,8 +33,8 @@ interface LiveSession {
   roster: AgyRoster;
   /** The first turn in a moved session needs the new folder’s instructions and skills. */
   folderReady?: Promise<void> | undefined;
-  /** Withdraw changes tied to this owner if it is lost. */
-  cancelChanges?(): void;
+  /** This owner is lost: the changes that waited for its work are made, for the `agy` started next. */
+  settleChanges?(): void;
   /** Ask the person again about changes that wait for this owner's work, as `message` joins the wait. */
   remindOfChanges?(message: QueuedUserAction): void;
   /** Chosen for the next process while the current one finishes its work. */

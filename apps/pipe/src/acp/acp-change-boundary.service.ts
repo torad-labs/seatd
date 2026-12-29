@@ -1,6 +1,7 @@
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { type ChangeCard, type ChoiceKind, changeCardOf } from "./acp-change-card.policy.ts";
+import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { textOf } from "./acp-export.policy.ts";
 import { markWaitingEnqueued } from "./acp-inbox-steer.service.ts";
 import { recordField } from "./acp-json.policy.ts";
@@ -50,8 +51,6 @@ interface Batch {
  * a refused pick ("Couldn't switch to <model>: ... Still using <model>."), so this says only whose doing it was.
  */
 const DROPPED_BY_PERSON = "You cancelled the change.";
-/** The same when the `agy` that was to take the change ended first: the pick was lost, and picking again makes it. */
-const DROPPED_WITH_AGY = "The change was cancelled: Gemini ended before it took it. Pick it again.";
 
 /** How often a card that came back with none of its choices is shown again before a message or a change shows it. */
 const ASIDE_LIMIT = 3;
@@ -92,6 +91,29 @@ function cancelChanges(live: LiveSession, why: string): void {
   live.pendingModel = undefined;
   for (const change of batch.changes.toReversed()) {
     change.cancel(why);
+  }
+}
+
+/**
+ * The `agy` whose work the changes waited for is gone before that work ended. Nothing is left to wait for, and `agy`
+ * takes its settings only as it starts: the changes are made, in the order they came, and the one started next
+ * starts with them and is given what was held behind them. Nothing the person picked is lost with an `agy`. A session
+ * that closed answers them as it answers whatever else it still owed.
+ */
+function settleChanges(state: AcpSessionState, live: LiveSession): void {
+  if (state.isClosed) {
+    cancelChanges(live, CLOSED_BEFORE_ANSWER);
+    return;
+  }
+  const batch = pending.get(live);
+  if (batch === undefined) {
+    return;
+  }
+  pending.delete(live);
+  batch.question.abort();
+  for (const change of batch.changes) {
+    change.apply();
+    free(state, change, "next-turn");
   }
 }
 
@@ -249,7 +271,7 @@ function awaitIdle(state: AcpSessionState, live: LiveSession, change: Change): B
     },
   });
   pending.set(live, batch);
-  live.cancelChanges = (): void => cancelChanges(live, DROPPED_WITH_AGY);
+  live.settleChanges = (): void => settleChanges(state, live);
   live.remindOfChanges = (message: QueuedUserAction): void => remindOfChanges(state, live, message);
   ask(state, live, batch);
   return batch;
@@ -271,8 +293,8 @@ function atChangeBoundary(state: AcpSessionState, live: LiveSession, change: Cha
         pending.delete(live);
       }
     }
-    if (state.isClosed || state.live !== live) {
-      change.cancel(DROPPED_WITH_AGY);
+    if (state.isClosed) {
+      change.cancel(CLOSED_BEFORE_ANSWER);
     } else {
       change.apply();
     }

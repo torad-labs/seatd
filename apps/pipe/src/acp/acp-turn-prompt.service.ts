@@ -143,7 +143,9 @@ function sendUserPrompt(
   if (state.dispatching?.entry === entry) {
     state.dispatching.phase = "given";
   }
-  // Before it goes: `agy` may write that it read the prompt at any moment after.
+  // Before it goes: `agy` may write that it read the prompt at any moment after. A change made as the `agy` before
+  // went idle is told first, so the message is given only once the change was answered.
+  live.drawer.handOver();
   const others = joined.map((held) => held.uuid);
   const isPlan = state.permissionMode === "plan";
   startReadsOf(state, live);

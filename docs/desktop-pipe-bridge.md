@@ -189,8 +189,9 @@ peer's or a program's message with the same words waits like any other. A held m
 queued, as one sent during a turn is. When Desktop closes its input while a change still waits for work,
 the session closes at once: the work runs on, no turn is started that nobody is there to see, and the held
 message stays in Desktop's queue as the person's to send. A change the person dropped answers its request
-with "You cancelled the change.". A change whose agy ends while it waits is made, of the agy that starts
-next; one that could not be made says so and to pick it again. Desktop puts its own words around a refused
+with "You cancelled the change.". A change whose agy ends while it waits, in the middle of a turn or
+between two, is made: the agy started next starts with it and is given what was held behind it, so nothing
+the person picked is lost with an agy. Desktop puts its own words around a refused
 pick ("Couldn't switch to <model>: … Still using <model>."). A card that
 comes back with none of its choices was put aside, as Desktop does with the person's words when they write
 a message while it is open: it is shown once more, three times in a row at most, so a client that puts every
@@ -202,8 +203,12 @@ has told Desktop the turn's end. So the drawer keeps the model a turn began with
 Desktop is told of the change (the settings, and the answer to `set_model`) only after it (`afterTurn` in
 `acp-turn.service.ts`): the translator names a reply by the session's model, which must not move before the
 turn's last reply is written. The turn's last reply and its result name the model that wrote them, live and
-in the transcript, and the model picked names what comes after. A model a running agent takes mid-turn is
-told at once and names the rest of that turn too.
+in the transcript, and the model picked names what comes after. A message that waited behind the change goes
+to the agy started with it at once, often while Desktop's turn is still open, and that turn then has no end
+between the two replies. So the hand-over is made as the message is given (`handOver`): the first agy's
+reply is closed under its own model with no end of the turn told, Desktop is told of the change, and only
+then is the message given, so its reply names the model picked and the pick is answered before agy has the
+message. A model a running agent takes mid-turn is told at once and names the rest of that turn too.
 
 Every card the translator asks itself, this one and Stop's among them, is told to the session's
 `PreToolUse` hooks as an `AskUserQuestion` call, as a question of agy's is, so a board that listens there
