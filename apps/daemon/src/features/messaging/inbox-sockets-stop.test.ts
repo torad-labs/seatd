@@ -4,6 +4,7 @@ import { line, ROOT, settle, takingTurns, world } from "./_inbox-sockets-world.t
 import { createInboxTransportMemory } from "./inbox-transport.memory.ts";
 import { NOW_REPLY_MS } from "./pending-actions.service.ts";
 import { CANCEL_LOOK_MS } from "./pipe-queue.service.ts";
+import { MEMORY_QUEUED_AFTER_MS } from "./pipe-session-launcher.memory.ts";
 
 test("stopping with a pipe cancel and terminal entry pending closes both without changing their rows", async () => {
   const { entry, inbox, listener, pipeSession, sockets } = world([
@@ -67,7 +68,7 @@ async function connectedPipe(): Promise<ConnectedPipe> {
 
 test("a native program that queues priority yields once even on three presses", async () => {
   for (const running of [false, true]) {
-    const { pipeSession, send, tick, lines, sockets } = await connectedPipe();
+    const { pipeSession, send, tick, clock, lines, sockets } = await connectedPipe();
     pipeSession.startTurn();
     pipeSession.queuePriority();
     if (running) {
@@ -78,6 +79,9 @@ test("a native program that queues priority yields once even on three presses", 
     await send({ now: "m1" });
     await tick();
     await send({ now: "m1" });
+    expect(pipeSession.written()).not.toContainEqual({ kind: "interrupt" });
+    clock.advance(MEMORY_QUEUED_AFTER_MS);
+    await tick();
     expect(
       lines().filter((answer) => typeof answer === "object" && answer !== null && "now" in answer),
     ).toEqual(Array.from({ length: 3 }, () => ({ now: "m1", receipt: "done" })));
@@ -141,5 +145,22 @@ test("withdrawal ends a waiting promotion, while a begun command satisfies one",
   await tick();
   expect(lines()).toContainEqual({ now: "m2", receipt: "done" });
   expect(pipeSession.written().map((sent) => sent.kind)).toEqual(["message"]);
+  await sockets.stop();
+});
+
+test("priority that takes over during the queue window is not itself interrupted", async () => {
+  const { pipeSession, send, tick, clock, lines, sockets } = await connectedPipe();
+  pipeSession.startTurn();
+  pipeSession.queuePriority();
+  await send({ id: "m1", text: "urgent" });
+  await send({ now: "m1" });
+  await tick();
+  pipeSession.endTurn();
+  clock.advance(MEMORY_QUEUED_AFTER_MS);
+  await tick();
+  expect(lines()).toContainEqual({ now: "m1", receipt: "done" });
+  expect(pipeSession.written()).not.toContainEqual({ kind: "interrupt" });
+  expect(pipeSession.ran()).toEqual(["urgent"]);
+  expect(pipeSession.isWorking()).toBe(true);
   await sockets.stop();
 });

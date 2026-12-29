@@ -189,22 +189,19 @@ function neverShownDetail(message: PipeMessage): typeof NEVER_SHOWN | typeof NEV
   return NEVER_SHOWN;
 }
 
-function observeQueue(state: PipeState, message: PipeMessage, read: PipeRead): void {
-  if (isShownQueued(message, read)) {
-    if (
-      message.phase === "inSession" &&
-      message.isNow &&
-      !message.isRestoredInSession &&
-      message.queuedSince === undefined &&
-      message.target?.cancelScope === undefined &&
-      !hasBegunUnrecorded(state, message)
-    ) {
-      message.shouldInterrupt = true;
-      state.isDirty = true;
-    }
-    message.queuedSince ??= state.clock.now();
-    message.unconfirmedUntil = undefined;
+/** A native priority line can enqueue and then stop the old turn on its own. Never interrupt
+ * on that first enqueue: wait for the profile's queue window and check intake again. */
+function queued(state: PipeState, message: PipeMessage): void {
+  if (
+    message.isNow &&
+    !message.isRestoredInSession &&
+    message.hold === undefined &&
+    message.target?.cancelScope === undefined
+  ) {
+    message.shouldInterrupt = true;
+    state.isDirty = true;
   }
+  hold(state, message, { reason: INBOX_HOLD.queuedMidTurn });
 }
 
 function judge(
@@ -216,7 +213,10 @@ function judge(
     return;
   }
   const { read } = outcome;
-  observeQueue(state, message, read);
+  if (isShownQueued(message, read)) {
+    message.queuedSince ??= state.clock.now();
+    message.unconfirmedUntil = undefined;
+  }
   const hasBegun = hasBegunUnrecorded(state, message);
   if (message.phase === "cancelling") {
     if (hasBegun) {
@@ -237,8 +237,7 @@ function judge(
     return;
   }
   if (isQueued) {
-    // Claude Code holds it in its queue while a turn runs: the bridge shows "Queued while it works".
-    hold(state, message, { reason: INBOX_HOLD.queuedMidTurn });
+    queued(state, message);
     return;
   }
   if (isUnconfirmed) {
