@@ -22,7 +22,7 @@ function reconnectNative(
   mcpWatches.set(name, pending);
   atChangeBoundary(state, live, {
     label: `reconnect ${name}`,
-    cancel: (): void => {
+    cancel: (why: string): void => {
       if (mcpWatches.get(name) === pending) {
         if (previous === undefined) {
           mcpWatches.delete(name);
@@ -30,9 +30,7 @@ function reconnectNative(
           mcpWatches.set(name, previous);
         }
       }
-      state.deps.writeLine(
-        controlError(id, `Reconnect cancelled for ${name}. The current connection was kept.`),
-      );
+      state.deps.writeLine(controlError(id, why));
     },
     apply: (): void => {
       state.deps.writeLine(controlOk(id, { status: "pending", serverName: name }));

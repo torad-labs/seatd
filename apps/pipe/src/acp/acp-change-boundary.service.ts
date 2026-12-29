@@ -2,6 +2,7 @@ import { upstreamModelOf } from "./acp-args.policy.ts";
 import { type ChangeCard, type ChoiceKind, changeCardOf } from "./acp-change-card.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { textOf } from "./acp-export.policy.ts";
+import { markWaitingEnqueued } from "./acp-inbox-steer.service.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { askOwnQuestion } from "./acp-own-question.service.ts";
@@ -29,7 +30,8 @@ interface Change {
   /** The request that asked for it, when it keeps its place in the queue until the change is made or dropped. */
   readonly requestId?: string;
   apply(): void;
-  cancel(): void;
+  /** The change is dropped, for the reason given, which is what its request is answered with. */
+  cancel(why: string): void;
 }
 
 interface Batch {
@@ -42,6 +44,14 @@ interface Batch {
   /** How many times in a row the card came back with none of its choices. */
   putAside?: number;
 }
+
+/**
+ * What a change's request is answered with when the person dropped it on the card. Desktop puts its own words around
+ * a refused pick ("Couldn't switch to <model>: ... Still using <model>."), so this says only whose doing it was.
+ */
+const DROPPED_BY_PERSON = "You cancelled the change.";
+/** The same when the `agy` that was to take the change ended first: the pick was lost, and picking again makes it. */
+const DROPPED_WITH_AGY = "The change was cancelled: Gemini ended before it took it. Pick it again.";
 
 /** How often a card that came back with none of its choices is shown again before a message or a change shows it. */
 const ASIDE_LIMIT = 3;
@@ -71,7 +81,7 @@ function free(state: AcpSessionState, change: Change, onward: "turn" | "next-tur
   }
 }
 
-function cancelChanges(live: LiveSession): void {
+function cancelChanges(live: LiveSession, why: string): void {
   const batch = pending.get(live);
   if (batch === undefined) {
     return;
@@ -81,7 +91,7 @@ function cancelChanges(live: LiveSession): void {
   live.pendingCwd = undefined;
   live.pendingModel = undefined;
   for (const change of batch.changes.toReversed()) {
-    change.cancel();
+    change.cancel(why);
   }
 }
 
@@ -146,7 +156,7 @@ interface Taken {
 function decide(state: AcpSessionState, live: LiveSession, taken: Taken): void {
   const { batch, card, kind, before } = taken;
   if (kind === "keep") {
-    cancelChanges(live);
+    cancelChanges(live, DROPPED_BY_PERSON);
     return;
   }
   if (kind === "now") {
@@ -194,8 +204,8 @@ function ask(state: AcpSessionState, live: LiveSession, batch: Batch): void {
 /**
  * A message joined the wait. One the person typed that names a choice is their answer: it does what the button does
  * and is no message for Gemini, so it is answered as a stopped one is, and shown as their own words
- * (`answerAsTypedChoice`). A peer's or a program's message names no choice. Any other is held behind the changes, and the
- * card says so, unless the one open already does.
+ * (`answerAsTypedChoice`). A peer's or a program's message names no choice. Any other is held behind the changes and
+ * recorded as queued, and the card says so, unless the one open already does.
  */
 function remindOfChanges(state: AcpSessionState, live: LiveSession, message: QueuedUserAction): void {
   const batch = pending.get(live);
@@ -214,7 +224,12 @@ function remindOfChanges(state: AcpSessionState, live: LiveSession, message: Que
     batch.putAside = 0;
     batch.question.abort();
     decide(state, live, { batch, card, kind, before });
-  } else if (batch.asking?.isForMessages !== true && heldMessages(state) > 0) {
+    return;
+  }
+  // Held, it is queued as one sent during a turn is: Desktop keeps it as the person's to send if the session closes
+  // before the change is made, and it leaves that queue when it is shown.
+  markWaitingEnqueued(state, live);
+  if (batch.asking?.isForMessages !== true && heldMessages(state) > 0) {
     batch.putAside = 0;
     ask(state, live, batch);
   }
@@ -230,13 +245,13 @@ function awaitIdle(state: AcpSessionState, live: LiveSession, change: Change): B
   batch.putAside = 0;
   batch.changes.push({
     ...change,
-    cancel: (): void => {
-      change.cancel();
+    cancel: (why: string): void => {
+      change.cancel(why);
       free(state, change, "turn");
     },
   });
   pending.set(live, batch);
-  live.cancelChanges = (): void => cancelChanges(live);
+  live.cancelChanges = (): void => cancelChanges(live, DROPPED_WITH_AGY);
   live.remindOfChanges = (message: QueuedUserAction): void => remindOfChanges(state, live, message);
   ask(state, live, batch);
   return batch;

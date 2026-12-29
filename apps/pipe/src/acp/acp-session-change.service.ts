@@ -123,7 +123,7 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
           live.drawer.afterTurn(tell);
         }
       },
-      cancel: (): void => reply.refused("The pending setting was cancelled. The current setting was kept."),
+      cancel: (why: string): void => reply.refused(why),
     });
     return;
   }
