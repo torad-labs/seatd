@@ -57,6 +57,8 @@ interface Command {
     readonly payload: Fields;
   };
   workspace?: string;
+  /** What to do when a failed cleanup still holds what this needs: stop those tools and take it, or wait. */
+  onHeld?: "take" | "wait";
 }
 
 function initialize(path: string, source: string): unknown {

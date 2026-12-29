@@ -31,13 +31,16 @@ const schema = `
 const admitClient = `
   INSERT INTO batches VALUES(?,?,?,?,?,?,(SELECT max(1,coalesce(max(turn),1))-1 FROM batches WHERE provider IS ?))`;
 
-// Only verified cleanup removes occupancy. Select one FIFO head per eligible client;
+// Only verified cleanup removes occupancy: a finished slot whose tools were never confirmed stopped
+// (the JSON list in ?1) keeps its place. Select one FIFO head per eligible client;
 // each grant moves that client to the back before we consider the next slot.
 const grant = `
   WITH demand AS (
     SELECT client, min(rowid) FILTER (WHERE state='queued') AS head,
       count(*) FILTER (WHERE state<>'queued') AS held
-    FROM batch_items WHERE state NOT IN ('settled','cancelled') GROUP BY client
+    FROM batch_items
+    WHERE state NOT IN ('settled','cancelled') OR run IN (SELECT value FROM json_each(?1))
+    GROUP BY client
   ), clients AS (
     SELECT head,held,capacity,turn,b.rowid AS arrival,provider,slots,b.id,
       json_extract(batch,'$.completion.stopAfterSuccesses') AS target,
@@ -72,4 +75,21 @@ const complete = `
       SELECT 1 FROM batches b WHERE b.id=batch_items.client AND json_type(b.batch,'$.completion')='object'
     ) OR (state='withdrawing' AND withdrawn=1 AND (disposition IS NULL OR (disposition='early-stop' AND ?='early-stop'))))`;
 
-export { admitClient, archive, complete, grant, schema, withdraw };
+// The places that stand between a batch and its next slot: every place of the batch and, with a
+// shared provider, of the batches beside it, that a slot at work or a failed cleanup occupies.
+const places = `
+  SELECT i.client AS batch, i.id AS slot, i.run, i.state FROM batch_items i JOIN batches b ON b.id=i.client
+  WHERE (b.id=?2 OR (b.provider IS NOT NULL AND b.provider=(SELECT provider FROM batches WHERE id=?2)))
+    AND (i.state IN ('active','withdrawing','quarantined') OR i.run IN (SELECT value FROM json_each(?1)))
+  ORDER BY i.rowid`;
+
+const pending = `
+  SELECT id,plan,batch FROM batches WHERE id IN (
+    SELECT client FROM batch_items WHERE state NOT IN ('settled','cancelled')
+  ) ORDER BY rowid`;
+
+const outstanding = `
+  SELECT batch,count(*) AS total FROM batches b JOIN batch_items i ON b.id=i.client
+  WHERE provider=? AND state NOT IN ('settled','cancelled') GROUP BY b.id`;
+
+export { admitClient, archive, complete, grant, outstanding, pending, places, schema, withdraw };

@@ -228,6 +228,8 @@ interface SettleSingleOptions {
   readonly signal: AbortSignal;
   readonly isClean: boolean;
   readonly minCleanupMs?: number;
+  /** A later try to stop the tool of a settled run: its finalizers are not drained again. */
+  readonly isRecovery?: true;
 }
 
 async function settleSingle(
@@ -240,7 +242,7 @@ async function settleSingle(
     return undefined;
   }
   let finalizerError: unknown;
-  if (row.live !== undefined) {
+  if (row.live !== undefined && options.isRecovery !== true) {
     try {
       await drainSingleFinalizers(ctx, row, { live: row.live, signal: options.signal });
     } catch (error) {
@@ -283,4 +285,11 @@ function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boo
   return Date.now() >= deadline;
 }
 
-export { checkerForSingle, driveSingle, guardedJournal, isReadyToRetire, settleSingle };
+export {
+  checkerForSingle,
+  driveSingle,
+  guardedJournal,
+  isExclusiveSharedSingle,
+  isReadyToRetire,
+  settleSingle,
+};

@@ -149,7 +149,13 @@ Some programs keep their own conventions; they are listed in their sections (`se
 
 Both program and literal command runs print their run ID to stderr before submission. If the connection closes or times out, use `seatd inspect ID` and `seatd reconcile ID` before starting another run. A timeout does not cancel work.
 
-After verifying cleanup of a quarantined workspace, the host can run `seatd reset-workspace ABSOLUTE_PATH`. This clears the quarantine, not the files. Active locks cannot be reset.
+A run that closes by itself keeps its result when Seatd then cannot stop its tools. `run` and `reconcile` return the result with a `cleanupFault` field, which gives the reason and each tool that may still be running, and say the same on stderr. The exit status still says that the command completed. `seatd inspect ID` shows the field too.
+
+A later run that needs a workspace such a tool still holds does not fail. If the daemon reports that the tool has ended, the run finishes that cleanup, takes the workspace and says in one line which run left it and why. If the tool is alive, or the daemon cannot say, the run starts nothing, answers `waitingOn` with what holds it, and waits; it goes on by itself as soon as the workspace is free. `seatd take ID` stops those tools and takes the workspace now, as does `--take` on `run` and `batch`. `seatd cancel ID` gives up. A caller of `ProgramClient` sends `onHeld: "take"` or `onHeld: "wait"`, or calls `take`.
+
+A batch slot whose cleanup failed takes the result of its work, and its place stays charged until its tools are stopped. A batch that cannot start its next slot for that reason answers with the slots that hold the places under `waitingOn`; `seatd take BATCH` stops their tools and frees the places. A batch that has reached its target finishes, and lists the slots that still hold a place under `held`.
+
+After verifying cleanup of a quarantined workspace by hand, the host can run `seatd reset-workspace ABSOLUTE_PATH`. This clears the quarantine, not the files. Active locks cannot be reset.
 
 Program commands such as `run`, `show` and `reconcile` print the result directly as JSON, not an envelope. They use the selected root’s program socket, normally `<root>/seatd.sock`. Use `seatd reconcile ID RECEIPT` to supply a program receipt; `seatd answer` answers a seat’s tool question. The `seatd workflow` compatibility commands and `--spec` spelling still work.
 

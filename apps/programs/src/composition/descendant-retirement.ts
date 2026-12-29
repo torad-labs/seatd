@@ -49,8 +49,13 @@ function isFailedRow(row: Lifetime | undefined): boolean {
   if (row === undefined) {
     return false;
   }
+  // A run that kept its result beside a failed cleanup did not fail: its held tools keep the place charged.
   return (
-    row.fault !== undefined || (row.settled === true && row.isRetiring !== true && row.isRetired === false)
+    row.fault !== undefined ||
+    (row.settled === true &&
+      row.isRetiring !== true &&
+      row.isRetired === false &&
+      row.cleanupFault === undefined)
   );
 }
 

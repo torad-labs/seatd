@@ -28,6 +28,7 @@ function buildActionMethods(call: CallFn): Omit<ProgramClient, "socketPath" | "c
     reconcile: send("reconcile"),
     answer: send("answer"),
     recover: send("recover"),
+    take: send("take"),
     show: send("show"),
     list: (options?: ProgramCallOptions): Promise<ProgramJsonValue> => call("list", {}, options),
     // The daemon reads a cancel that names a port as a child's, so a run's own cancel sends its id alone.

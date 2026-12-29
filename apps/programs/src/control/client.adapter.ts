@@ -2,18 +2,18 @@ import { connectPrograms } from "@seatd/client/program-client";
 import type { ProgramClient } from "@seatd/client/program-types";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
-import { type Command, IDENTIFIER } from "../composition/program-router.ts";
+import type { Command } from "../composition/program-router.ts";
 import { programAddress } from "../run/daemon-address.adapter.ts";
 import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
-import { cleanupNotice } from "./cleanup-notice.policy.ts";
-import { fieldsOf, runRemoteCommand } from "./client-remote.adapter.ts";
+import { runRemoteCommand } from "./client-remote.adapter.ts";
 import { programClient, TAP_ARITY } from "./program.adapter.ts";
+import { announceRun, sendProgram } from "./program-send.adapter.ts";
 
 const CLIENT_DEADLINE = 180_000;
 
 const USAGE =
-  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] | awake ID TOKEN PAYLOAD [--awakeable-id ID] [--root DIR] | keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID] [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE [--slot SLOT] / annotate ID RECORD [--slot SLOT] / revoke ID SUBSCRIBER REVISION [--slot SLOT] / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--slot SLOT] [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--slot SLOT] [--role ROLE] / menu ID [--slot SLOT] [--role ROLE] / select ID SELECTION [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT] / decisions ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] [--take] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] [--take] | take ID [--root DIR] | awake ID TOKEN PAYLOAD [--awakeable-id ID] [--root DIR] | keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID] [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE [--slot SLOT] / annotate ID RECORD [--slot SLOT] / revoke ID SUBSCRIBER REVISION [--slot SLOT] / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--slot SLOT] [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--slot SLOT] [--role ROLE] / menu ID [--slot SLOT] [--role ROLE] / select ID SELECTION [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT] / decisions ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 interface Route {
   slotId: string | undefined;
@@ -23,6 +23,8 @@ interface Route {
   spec: string | undefined;
   id: string | undefined;
   output: string | undefined;
+  /** `--take`: stop the tools a failed cleanup left on what this needs, and take it. */
+  onHeld: "take" | undefined;
 }
 
 interface ExtraFlags {
@@ -49,6 +51,14 @@ function flag(args: string[], key: string): string | undefined {
   return value;
 }
 
+function takeFlag(args: string[]): "take" | undefined {
+  const index = args.indexOf("--take");
+  if (index >= 0) {
+    args.splice(index, 1);
+    return "take";
+  }
+}
+
 async function rootOf(path: string | undefined): Promise<string> {
   const root = await resolveRuntimeRoot({ rootFlag: path, env: Bun.env });
   if (!root.ok) {
@@ -60,41 +70,6 @@ async function rootOf(path: string | undefined): Promise<string> {
 async function programsAt(path: string | undefined, role?: string): Promise<ProgramClient> {
   const root = await rootOf(path);
   return connectPrograms(programAddress(root), await credential(root, role), { timeoutMs: CLIENT_DEADLINE });
-}
-
-async function announceRun(id: string, path: string | undefined): Promise<void> {
-  if (!IDENTIFIER.test(id)) {
-    throw new Error("invalid run id");
-  }
-  let root = "";
-  if (path !== undefined) {
-    root = ` --root ${Bun.$.escape(path)}`;
-  }
-  await Bun.stderr.write(
-    `Run ID: ${id}\nStatus: seatd inspect ${id}${root}\nRecovery: seatd reconcile ${id}${root}\n`,
-  );
-}
-
-async function sendProgram(path: string | undefined, command: Command): Promise<unknown> {
-  const programs = await programsAt(path);
-  const { id, action, receipt, ...fields } = command;
-  if (receipt) {
-    const { request, ...result } = receipt;
-    const requestDigest = Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex");
-    const answer = { id, receipt: fieldsOf(result), requestDigest, operation: request.operation };
-    return programs.call(action, answer);
-  }
-  if (action === "run") {
-    await announceRun(id, path);
-  }
-  const reply = await programs.call(action, fieldsOf({ id, ...fields, objective: command.plan?.objective }));
-  if (action === "run" || action === "reconcile") {
-    await Bun.stderr.write(cleanupNotice(id, reply));
-  }
-  if (action === "run" && typeof reply === "object" && reply !== null && !Array.isArray(reply)) {
-    return { ...reply, id };
-  }
-  return reply;
 }
 
 function served(words: string[]): boolean {
@@ -180,9 +155,13 @@ function forbidExtraFlags(extras: ExtraFlags): void {
 }
 
 async function routeProgram(words: string[], options: Route): Promise<unknown> {
-  const { role, path, programRoot: root, spec, id, output, slotId } = options;
+  const { role, path, programRoot: root, spec, id, output, slotId, onHeld } = options;
   if (role !== undefined || (root !== undefined && path !== undefined)) {
     throw new Error("Use one program root without role credentials");
+  }
+  const [action = ""] = words;
+  if (onHeld !== undefined && !["run", "batch", "reconcile", "recover"].includes(action)) {
+    throw new Error("--take goes with run, batch, reconcile or recover; for a run that waits, use take ID");
   }
   if (slotId !== undefined && root !== undefined) {
     throw new Error("Use --root for batch slots");
@@ -193,7 +172,12 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
       spec,
       id,
       output,
-      send: (command: Command) => sendProgram(path, { ...command, ...(slotId !== undefined && { slotId }) }),
+      send: async (command: Command) =>
+        sendProgram(await programsAt(path), path, {
+          ...command,
+          ...(slotId !== undefined && { slotId }),
+          ...(onHeld && { onHeld }),
+        }),
     });
   }
   return await programClient(words, { root, spec, id, output });
@@ -212,6 +196,7 @@ function parseClientFlags(args: string[]): {
     programRoot: flag(args, "--program-root"),
     spec: launchObjective(args),
     slotId: flag(args, "--slot"),
+    onHeld: takeFlag(args),
   };
   const extras: ExtraFlags = {
     servedCheckpoint: flag(args, "--served-checkpoint"),
@@ -245,6 +230,13 @@ async function dispatchParsedClient(
   }
   if (build.modules !== undefined || build.map !== undefined) {
     throw new Error("Authoring modules and maps are build-only");
+  }
+  if (action === "take") {
+    forbidExtraFlags(extras);
+    if (file === undefined || words.length !== 2 || route.role !== undefined || route.slotId !== undefined) {
+      throw new Error(USAGE);
+    }
+    return await sendProgram(await programsAt(route.path), route.path, { action, id: file, onHeld: "take" });
   }
   if (route.slotId !== undefined) {
     selectSlot(words, route.spec);

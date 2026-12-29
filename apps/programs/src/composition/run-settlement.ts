@@ -85,23 +85,29 @@ interface RetireOptions {
   readonly minCleanupMs?: number;
   /** Filled with the capabilities whose retirement failed. */
   readonly unstopped?: string[];
+  /**
+   * A later try to stop the tools of a settled run. Its finalizers are not drained again, and its
+   * leases and locks are left for the caller to give back once every tool is stopped.
+   */
+  readonly isRecovery?: true;
 }
 
 async function retireRun(ctx: SettlementContext, row: Lifetime, options: RetireOptions): Promise<unknown> {
   const { signal } = ctx.host;
-  const isClean = isCleanDisposition(ctx, row);
-  const { deadline, minCleanupMs, unstopped } = options;
+  const { deadline, minCleanupMs, unstopped, isRecovery } = options;
+  const isClean = isRecovery !== true && isCleanDisposition(ctx, row);
   if (!isMultiCap(row)) {
     return settleSingle(ctx, row, {
       deadline,
       signal,
       isClean,
       ...(minCleanupMs !== undefined && { minCleanupMs }),
+      ...(isRecovery && { isRecovery }),
     });
   }
   const clusterCtx = clusterContext(ctx, signal);
   let finalizerError: unknown;
-  if (row.live) {
+  if (row.live && isRecovery !== true) {
     try {
       const journal = guardedJournal(ctx.journal, signal);
       await drainClusterFinalizers(clusterCtx, row, { journal, primary: row.live });

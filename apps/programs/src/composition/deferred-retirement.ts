@@ -2,6 +2,7 @@ import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { isRetryableRetirementError } from "../run/late-cleanup.policy.ts";
 import type { HeldTool } from "../run/lifetime.types.ts";
+import { outcome } from "./causal-inspection.ts";
 import { currentRow, retireRun, type SettlementContext } from "./run-settlement.ts";
 import { cleanupFaultOf, heldTools } from "./settlement-record.ts";
 
@@ -217,5 +218,20 @@ async function awaitDeferredCallerRow(
   return latest;
 }
 
+/** What the caller of a run is answered once its deferred cleanup, if any, has ended. */
+async function awaitFinalCallerOutcome(
+  ctx: SettlementContext,
+  waitDeferred: (id: string, signal: AbortSignal) => Promise<void>,
+  options: { readonly id: string; readonly signal: AbortSignal; readonly isBackground: boolean },
+): Promise<unknown> {
+  return outcome(ctx, await awaitDeferredCallerRow(ctx, waitDeferred, options));
+}
+
 export type { DeferredRetirements };
-export { awaitDeferredCallerRow, createDeferredRetirements, retireDeferredOnce };
+export {
+  abortableSleep,
+  awaitFinalCallerOutcome,
+  createDeferredRetirements,
+  notifyRetiredAncestors,
+  retireDeferredOnce,
+};

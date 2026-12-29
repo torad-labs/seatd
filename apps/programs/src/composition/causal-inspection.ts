@@ -187,10 +187,11 @@ function outcome(ctx: SettlementContext, row: Lifetime): unknown {
   return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
 }
 
-function showEndpoint(ctx: SettlementContext, row: Lifetime): unknown {
+/** `waitingOn`: what a run that has not started stands behind, when failed cleanups hold what it needs. */
+function showEndpoint(ctx: SettlementContext, row: Lifetime, waitingOn: readonly unknown[] = []): unknown {
   const { run: id } = row;
   if (!row.live) {
-    return { endpoint: row };
+    return { endpoint: row, ...(waitingOn.length > 0 && { waitingOn }) };
   }
   const artifacts = ctx.rows.broker.artifacts(id);
   const artifact = artifacts.at(-1) ?? ctx.rows.broker.grants.boundArtifact(id);

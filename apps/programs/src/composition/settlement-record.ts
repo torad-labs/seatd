@@ -2,33 +2,74 @@ import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { CleanupFault, HeldTool } from "../run/lifetime.types.ts";
 import type { Cut } from "../run/reactions.types.ts";
-import { resolveCapWorkspace } from "../run/workspace-target.service.ts";
+import { canonicalWorkspace, resolveCapWorkspace } from "../run/workspace-target.service.ts";
+import { isExclusiveSharedSingle } from "./run-single.ts";
 
 interface RecordContext {
   readonly rows: Endpoints;
   readonly journal: ReactionStore;
 }
 
+interface ExclusiveTarget {
+  readonly tool: string;
+  readonly environmentId: string;
+  readonly workspace: string;
+}
+
+/** Every workspace `row` takes for itself alone, by the tool that takes it. */
+function exclusiveTargets(row: Lifetime): ExclusiveTarget[] {
+  const { endpoint, caps } = row.plan;
+  if (caps === undefined || caps.length === 0) {
+    if (!(endpoint && isExclusiveSharedSingle(row, endpoint))) {
+      return [];
+    }
+    const { environmentId, workspacePath } = canonicalWorkspace(endpoint.template.cwd);
+    return [{ tool: endpoint.template.id, environmentId, workspace: workspacePath }];
+  }
+  return caps.flatMap((cap): ExclusiveTarget[] => {
+    if (cap.kind === "service" || cap.kind === "daemon-stream" || cap.mode !== "exclusive") {
+      return [];
+    }
+    const { environmentId, workspacePath } = resolveCapWorkspace(cap, row.run);
+    return [{ tool: cap.id, environmentId, workspace: workspacePath }];
+  });
+}
+
+function seatOf(row: Lifetime, tool: string): Pick<HeldTool, "seat" | "episode"> {
+  let live: Lifetime["live"] | NonNullable<Lifetime["capLives"]>[string] = row.capLives?.[tool];
+  if (row.plan.caps === undefined || row.plan.caps.length === 0) {
+    ({ live } = row);
+  }
+  if (live && "seat" in live) {
+    return { seat: live.seat, episode: live.episode };
+  }
+  return {};
+}
+
 /** The tools of `row` named in `unstopped`, with what each may still hold. */
 function heldTools(row: Lifetime, unstopped: readonly string[]): HeldTool[] {
   const { endpoint, caps } = row.plan;
+  const targets = exclusiveTargets(row);
+  let tools = unstopped;
   if (caps === undefined || caps.length === 0) {
-    if (!endpoint) {
-      return [];
+    tools = [];
+    if (endpoint) {
+      tools = [endpoint.template.id];
     }
-    return [{ tool: endpoint.template.id, ...(row.live && { seat: row.live.seat }) }];
   }
-  return caps.flatMap((cap): HeldTool[] => {
-    if (!unstopped.includes(cap.id) || cap.kind === "service" || cap.kind === "daemon-stream") {
+  return tools.flatMap((tool): HeldTool[] => {
+    const cap = caps?.find((candidate) => candidate.id === tool);
+    if (cap?.kind === "service" || cap?.kind === "daemon-stream") {
       return [];
     }
-    const live = row.capLives?.[cap.id];
-    const held: HeldTool = { tool: cap.id, ...(live && "seat" in live && { seat: live.seat }) };
-    if (cap.mode !== "exclusive") {
-      return [held];
-    }
-    const { environmentId, workspacePath } = resolveCapWorkspace(cap, row.run);
-    return [{ ...held, environmentId, workspace: workspacePath }];
+    const target = targets.find((candidate) => candidate.tool === tool);
+    return [
+      {
+        tool,
+        ...seatOf(row, tool),
+        ...(target && { environmentId: target.environmentId, workspace: target.workspace }),
+      },
+    ];
   });
 }
 
@@ -98,4 +139,4 @@ function persistLiveSettlement(ctx: RecordContext, finalRow: Lifetime, options: 
 }
 
 export type { SettlementOutcome };
-export { cleanupFaultOf, heldTools, persistLiveSettlement };
+export { cleanupFaultOf, exclusiveTargets, heldTools, persistLiveSettlement };

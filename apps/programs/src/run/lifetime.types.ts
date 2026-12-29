@@ -61,6 +61,8 @@ type CapabilityLive =
 interface HeldTool {
   readonly tool: string;
   readonly seat?: string;
+  /** The one run of the seat that was this tool, so a later occupant of the name is never mistaken for it. */
+  readonly episode?: string;
   /** The exclusive environment the tool's lease and workspace lock are on. */
   readonly environmentId?: string;
   readonly workspace?: string;
@@ -74,6 +76,8 @@ interface CleanupFault {
   readonly reason: string;
   readonly at: number;
   readonly held: readonly HeldTool[];
+  /** When a later cleanup stopped the tools and gave back what they held. */
+  readonly recoveredAt?: number;
 }
 
 interface LeaseFenceRecord {
