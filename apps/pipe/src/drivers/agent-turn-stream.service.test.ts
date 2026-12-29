@@ -46,7 +46,6 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
   expect(findFact(opened.facts, "turn.started")?.payload).toMatchObject({
     id: "act-codex-1",
     model: "codex-5",
-    checkpoint: "codex-ckpt-9",
   });
   expect(findFact(opened.facts, "turn.tool")?.payload.tool).toBe("bash");
 

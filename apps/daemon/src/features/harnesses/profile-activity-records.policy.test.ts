@@ -42,7 +42,7 @@ test("malformed lifecycle configuration is refused by its own name, never read a
       [{ ...usable, timestamp: 123 }, ".timestamp must be"],
       [{ ...usable, rules: "idle" }, ".rules must be a list"],
       [{ ...usable, rules: [{ state: "dead", match: { type: "end" } }] }, ".rules[].state must be"],
-      [{ ...usable, rules: [{ state: "idle", match: {} }] }, ".rules[].match must be"],
+      [{ ...usable, rules: [{ state: "idle", match: {} }] }, ".rules[].match must name"],
       [{ ...usable, rules: [{ state: "idle", match: { type: 1 } }] }, ".rules[].match values must be"],
     ] as const) {
       const status = { transcript: usable, record: usable, [section]: records };
