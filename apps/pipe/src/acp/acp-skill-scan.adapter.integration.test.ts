@@ -126,8 +126,6 @@ describe.skipIf(process.getuid?.() === 0)("a manifest that cannot be read", () =
         homeDir: `${root}/home`,
         pluginDir: plugin,
         logs,
-        // On macOS a path with no read permission does not resolve either, so the read would never be tried.
-        realPathOf: (path: string): Promise<string> => Promise.resolve(path),
       });
       expect((await catalog.load()).skillNames).toEqual(["shown"]);
       expect(logs).toEqual([]);
