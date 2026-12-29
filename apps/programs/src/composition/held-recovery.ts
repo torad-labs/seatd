@@ -10,7 +10,6 @@ import { exclusiveTargets, heldTools } from "./settlement-record.ts";
 
 const RECOVERY_STEP_MS = 12_000;
 const STATE_LOOKUP_MS = 5000;
-const SWEEP_MS = 30_000;
 
 function heldRow(ctx: SettlementContext, run: string): Lifetime | undefined {
   const row = ctx.rows.read(run);
@@ -98,8 +97,8 @@ async function recoverHeldRun(
 
 /**
  * One cleanup of a run at a time: a second request waits for the first to end, then looks again.
- * While the host lives it also looks by itself, so what a tool held comes free once the daemon has
- * seen the tool end, whether or not anyone asks for it.
+ * `sweep` is what the host does by itself while it lives, so what a tool held comes free once the
+ * daemon has seen the tool end, whether or not anyone asks for it.
  */
 function createHeldRecovery(ctx: SettlementContext): HeldRecovery {
   const inFlight = new Map<string, Promise<unknown>>();
@@ -118,16 +117,6 @@ function createHeldRecovery(ctx: SettlementContext): HeldRecovery {
   async function sweep(): Promise<void> {
     await Promise.all(ctx.rows.held().map(async (row) => await recover(row.run, { isStopAllowed: false })));
   }
-  const { signal } = ctx.host;
-  const timer = setInterval(() => {
-    sweep().catch((error: unknown) => {
-      if (!signal.aborted) {
-        ctx.host.failed?.(error);
-      }
-    });
-  }, SWEEP_MS);
-  timer.unref();
-  signal.addEventListener("abort", () => clearInterval(timer));
   return { recover, sweep };
 }
 

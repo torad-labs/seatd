@@ -22,6 +22,8 @@ interface Controller {
   wake(id: string): void;
   /** Finishes the failed cleanup of a settled run. Answers what still holds it, or nothing once it holds nothing. */
   recoverHeld: HeldRecovery["recover"];
+  /** Finishes the cleanup of every settled run whose tools the daemon has since seen end. Stops nothing. */
+  sweepHeld: HeldRecovery["sweep"];
   /** What a run that has not started stands behind: workspaces that earlier runs' failed cleanups hold. */
   standsBehind(run: string): readonly StandsBehind[];
 }
