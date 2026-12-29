@@ -76,6 +76,13 @@ function answerToCard(frame: JsonRecord, choice = "Keep"): JsonRecord | undefine
   return { type: "control_response", response };
 }
 
+/** How many cards Desktop was sent in `frames`. */
+function cardsShown(frames: readonly JsonRecord[]): number {
+  return frames.filter(
+    (frame) => frame.type === "control_request" && recordField(frame, "request")?.subtype === "can_use_tool",
+  ).length;
+}
+
 /** The cards that stay while a change waits, among `frames`, oldest first. */
 function standingCardsIn(frames: readonly JsonRecord[]): JsonRecord[] {
   return frames.filter((frame) => {
@@ -125,4 +132,4 @@ async function putAsideUntilTold(world: Pick<ProductWorld, "frames" | "send" | "
   return shown().length - before;
 }
 
-export { answerToCard, putAsideUntilTold, SHOWN_AGAIN };
+export { answerToCard, cardsShown, putAsideUntilTold, SHOWN_AGAIN };

@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { agyLogIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
-import { putAsideUntilTold, SHOWN_AGAIN } from "./_acp-stop-cards.ts";
+import { cardsShown, putAsideUntilTold, SHOWN_AGAIN } from "./_acp-stop-cards.ts";
 import { accountCarried, falseEnds, runningRowFaults, toldOf, unaskedFaults } from "./_acp-stop-claims.ts";
 import { gone, startJob } from "./_acp-stop-commands.ts";
 import { isSuccess, replyTo, unmadeIn } from "./_acp-stop-frames.ts";
@@ -211,7 +211,12 @@ test("dropping the change sends a message that waited for the model on at once, 
 
     // Picked again, the card comes back. Typed, its choice does what the button does: the change is dropped, and the
     // words are the person's answer, never a message for Gemini.
+    const shown = cardsShown(session.world.frames);
     const again = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    await session.world.until({
+      what: "the card of the change picked again",
+      settled: () => cardsShown(session.world.frames) > shown,
+    });
     const typed = userLine("Keep current settings");
     session.world.send(typed);
     expect(isSuccess(await controlReply(session, modelRequest))).toBe(false);
