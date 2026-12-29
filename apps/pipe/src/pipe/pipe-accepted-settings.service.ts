@@ -15,6 +15,8 @@ interface AcceptedSettings {
   noteAsked(line: string): void;
   /** A program was started on `model` and no answer of its is awaited: the model holds as it is. */
   startedOn(model: string): void;
+  /** The running program relocated its working folder internally (such as `EnterWorktree`). */
+  movedTo(nextFolder: string): void;
   model(): string | undefined;
   effort(): string | undefined;
   /** Where Desktop moved the session, as the program that moved it says; none while it is where it was launched. */
@@ -75,6 +77,9 @@ function createAcceptedSettings(launched: LaunchSettings, edges: SettingsEdges):
     startedOn: (model: string): void => {
       models.ask(model)();
       edges.onHeld?.();
+    },
+    movedTo: (nextFolder: string): void => {
+      folder = nextFolder;
     },
     model: (): string | undefined => models.current(),
     effort: (): string | undefined => efforts.current(),

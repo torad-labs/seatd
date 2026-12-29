@@ -37,7 +37,10 @@ async function agyThat(script: string): Promise<{ readonly root: string; readonl
   return { root, binary };
 }
 
-async function connectedTo(script: string): Promise<AgyConnection> {
+async function connectedWithRoot(script: string): Promise<{
+  readonly connection: AgyConnection;
+  readonly root: string;
+}> {
   const { root, binary } = await agyThat(script);
   const env = runtimeEnvOf(root);
   const log = (): void => undefined;
@@ -60,7 +63,11 @@ async function connectedTo(script: string): Promise<AgyConnection> {
     connection.close();
     witnesses.closeAll();
   });
-  return connection;
+  return { connection, root };
+}
+
+async function connectedTo(script: string): Promise<AgyConnection> {
+  return (await connectedWithRoot(script)).connection;
 }
 
 test("an agy killed in a turn is said to have been killed, whatever it had written", async () => {
@@ -140,4 +147,37 @@ test("an agy that reports a post-step quota error without exiting fails the turn
   expect(
     await connection.prompt({ blocks: [{ type: "text", text: "after reset" }], context: [], isPlan: false }),
   ).toMatchObject({ kind: "result" });
+});
+
+test("an idle warm agy process restarts on the next prompt when agy sign-in changes after quota exhaustion", async () => {
+  const quota = "Individual quota reached. Resets in 55m9s.";
+  const stepDone = `echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool"}}'`;
+  const agyError = `echo 'AGY_ERROR: {"short_error":"quota","retryable":false}' >&2`;
+  const turnError = `echo '{"event":"result","result":{"status":"ERROR","error":"${quota}","finished_reason":"error"}}'`;
+  const { connection, root } = await connectedWithRoot(
+    `echo "$*" >> "$0.runs"
+    case "$*" in
+      *--conversation*) ${READY}; read -r resumed; ${TURN_DONE}; read -r wait_after ;;
+      *) ${READY}; read -r first; ${stepDone}; ${agyError}; ${turnError}; read -r stale; ${turnError} ;;
+    esac`,
+  );
+  const scope = `${root}/.config/antigravity/credential-user-scope`;
+  await Bun.write(scope, "account-a");
+  expect((await connection.open(NEW_CONVERSATION)).kind).toBe("opened");
+  expect(await connection.prompt(PROMPT)).toEqual({
+    kind: "refused",
+    message: quota,
+    canRetry: false,
+  });
+  await Bun.write(scope, "account-b-fresh");
+  expect(
+    await connection.prompt({
+      blocks: [{ type: "text", text: "continue on fresh account" }],
+      context: [],
+      isPlan: false,
+    }),
+  ).toMatchObject({ kind: "result" });
+  const runs = (await Bun.file(`${root}/agy.runs`).text()).trim().split("\n");
+  expect(runs).toHaveLength(2);
+  expect(runs[1]).toContain("--conversation conversation-1");
 });

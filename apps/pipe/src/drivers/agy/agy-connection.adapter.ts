@@ -146,6 +146,7 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
     log,
     start,
     retryPasswordStore: agy.retryPasswordStore,
+    readSignInStamp: agy.readSignInStamp,
     ...commandStopsOf(launches, options),
     watch: (agySessionId: string, onStep: (step: WakeupTranscriptStep) => void) =>
       transcripts.watch({ agySessionId, onStep }),

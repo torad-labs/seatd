@@ -7,7 +7,7 @@ import type { Environment } from "@seatd/protocol/variable-names";
 import { runAcpLaunchStart } from "../acp/acp-launch-start.adapter.ts";
 import { runAcpLaunchHook } from "../acp/acp-launch-witness.adapter.ts";
 import { runAcp } from "../acp/acp-process.adapter.ts";
-import { hasTranscript, sessionIdOfPid } from "../acp/acp-session-lookup.adapter.ts";
+import { hasTranscript, sessionRecordOfPid } from "../acp/acp-session-lookup.adapter.ts";
 import { runSyncAgy } from "../acp/agy-mirror.adapter.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { runCodex } from "../codex/codex-process.adapter.ts";
@@ -47,7 +47,7 @@ const pipeBindings: PipeCommandBindings = {
     appendRecordLine: appendFileTextSync,
     connectToDaemon: connectForPipe,
     hasTranscript,
-    sessionIdOfPid,
+    sessionRecordOfPid,
   },
 };
 

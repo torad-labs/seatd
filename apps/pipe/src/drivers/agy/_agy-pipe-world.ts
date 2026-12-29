@@ -49,6 +49,7 @@ class AgyWorld {
   /** Settled by the test as it ends a command, by the command's call; one with none here cannot be watched. */
   readonly commands = new Map<string, PromiseWithResolvers<boolean>>();
   readonly effortsRefused: string[] = [];
+  signInStamp = "account-a";
   losses = 0;
 
   /** A line logged fails the test, unless the test takes it. */
@@ -62,6 +63,7 @@ class AgyWorld {
           return program;
         },
         retryPasswordStore: (): Promise<boolean> => Promise.resolve(false),
+        readSignInStamp: (): Promise<string> => Promise.resolve(this.signInStamp),
         readTranscript: (): Promise<void> => {
           for (const step of this.unread.splice(0)) {
             this.pipe.step(step);

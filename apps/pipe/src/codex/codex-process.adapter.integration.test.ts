@@ -161,7 +161,9 @@ test.each([
       ["HOME", home],
       ["CLAUDE_CONFIG_DIR", ""],
     ]);
-    expect(await pipeBindings.process.sessionIdOfPid(launcherEnv, bridge.pid)).toBe("fixture");
+    expect((await pipeBindings.process.sessionRecordOfPid(launcherEnv, bridge.pid))?.sessionId).toBe(
+      "fixture",
+    );
     if (end === "EOF") {
       await bridge.stdin.end();
     } else {

@@ -88,7 +88,8 @@ function makeLocalDeps(start: (argv: readonly string[]) => PipeChild): ModelSwit
     start,
     hasTranscript: (): Promise<boolean> => Promise.resolve(true),
     membershipOf: () => "inside",
-    sessionIdOfPid: (): Promise<string> => Promise.resolve("sess-1"),
+    sessionRecordOfPid: (): Promise<{ readonly sessionId: string; readonly cwd: undefined }> =>
+      Promise.resolve({ sessionId: "sess-1", cwd: undefined }),
     realPlaceOf: (): undefined => undefined,
   };
 }

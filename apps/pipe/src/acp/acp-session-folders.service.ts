@@ -9,7 +9,7 @@ import { loadClaudeMemory } from "./acp-session-context.service.ts";
 import { untilNoOpen } from "./acp-session-detach.service.ts";
 import type { Asked } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { addPlace, moveWorkPlace, startSettingsOf } from "./acp-session-places.service.ts";
+import { addPlace, givenFoldersOf, moveWorkPlace, startSettingsOf } from "./acp-session-places.service.ts";
 
 /*
  * The person gives the session one more folder (`add_directory`) or moves it to another (`set_cwd`). `agy` takes its
@@ -106,7 +106,7 @@ async function addDirectory(state: AcpSessionState, asked: Asked): Promise<void>
     return;
   }
   await atFolderBoundary(state, asked, (): undefined => {
-    if (!state.addedFolders.includes(folder)) {
+    if (!givenFoldersOf(state).includes(folder)) {
       addPlace(state, folder);
       state.live?.connection.configure(startSettingsOf(state));
     }
