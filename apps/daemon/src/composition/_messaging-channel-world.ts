@@ -1,6 +1,7 @@
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { unwatchedInput } from "#features/messaging/_unwatched-input.ts";
 import { createChannelPacer } from "#features/messaging/channel-pacing.policy.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
@@ -129,6 +130,7 @@ function messagingOver(seatWorld: SeatWorld, repository: DeliveryRepository): Me
   const { seats, screens, seatInput, clock } = seatWorld;
   const submit = createSeatSubmit({ seats, screens, seatInput, harnessOf, clock, limits: PIPE_LIMITS });
   return createMessagingService({
+    watchInput: unwatchedInput,
     clock,
     seatInput,
     channels: undefined,
@@ -220,6 +222,7 @@ function world(options: ChannelOptions = {}): ChannelWorld {
   const channel = channelFor({ seat, clock, ui, options, channelMessages });
   const repository = options.repository ?? createDeliveryRepositoryMemory();
   const messaging = createMessagingService({
+    watchInput: unwatchedInput,
     clock,
     seatInput,
     channels: channel,

@@ -3,6 +3,7 @@ import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { deliveryFor } from "./_delivery-contract-fixtures.ts";
+import { unwatchedInput } from "./_unwatched-input.ts";
 import { createDeliveryRepositoryMemory } from "./delivery.repository.memory.ts";
 import { pumpConfirmation } from "./messaging-confirmation.service.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
@@ -73,7 +74,7 @@ describe("native receipt confirmation", () => {
       wake: undefined,
       blocked: new Map(),
       observations: new Map(),
-      watchInput: undefined,
+      watchInput: unwatchedInput,
     };
 
     expect(pumpConfirmation(state)).toEqual([]);
