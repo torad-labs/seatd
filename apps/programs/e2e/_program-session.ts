@@ -113,7 +113,7 @@ async function finished(daemon: PlainDaemon, runId: string): Promise<Snapshot> {
 async function isolated(
   resources: AsyncDisposableStack,
   more: Readonly<Record<string, string>> = {},
-): Promise<{ daemon: PlainDaemon; restart(): Promise<PlainDaemon> }> {
+): Promise<{ daemon: PlainDaemon; restart(how?: "kill" | "stop"): Promise<PlainDaemon> }> {
   const settings = { ...SETTINGS, ...more };
   const place = await plainPlace("private");
   resources.defer(() => removePlace(place));
@@ -131,8 +131,13 @@ async function isolated(
   }
   return {
     daemon,
-    async restart(): Promise<PlainDaemon> {
-      await daemon.kill();
+    /** `stop` ends the daemon as its service manager does, with a SIGTERM it may act on. */
+    async restart(how: "kill" | "stop" = "kill"): Promise<PlainDaemon> {
+      if (how === "stop") {
+        await daemon.close();
+      } else {
+        await daemon.kill();
+      }
       daemon = await bootPlainDaemon(place, settings);
       return daemon;
     },

@@ -19,31 +19,47 @@ function status(
   state: ManagedLaunch["status"],
   reason?: string,
 ): Registration {
+  // Whatever a launch comes to next is a new answer. Only `unstarted` below says that nothing was started.
+  const { unstarted: _unstarted, ...receipt } = record.receipt;
   return save(store, {
     ...record,
-    receipt: { ...record.receipt, status: state, ...(reason !== undefined && { reason }) },
+    receipt: { ...receipt, status: state, ...(reason !== undefined && { reason }) },
   });
 }
-/** A launch that failed where the daemon proved that nothing of it was started: the same launch asked again starts it. */
+/**
+ * A launch cut off where the daemon proved that nothing of it was started. One that comes back stays reserved, and
+ * what brings lost sessions back starts it. Any other has failed, and the same launch asked again starts it.
+ */
 function unstarted(store: TaskStore, record: Registration, reason: string): Registration {
+  if (record.receipt.restore !== undefined) {
+    return status(store, record, "reserved");
+  }
   return save(store, {
     ...record,
     receipt: { ...record.receipt, status: "failed", reason, unstarted: true },
   });
 }
 /**
- * An unstarted launch as it was when it was reserved, so that it is started. Undefined when it is not one, or when
- * another launch took its seat or its session meanwhile.
+ * An unstarted launch that is asked for again, reserved as it first was, so that it is started. If another launch
+ * took its seat or its session meanwhile, it has failed for good and says so. Undefined for any other launch.
  */
 function reservedAgain(store: TaskStore, record: Registration): Registration | undefined {
   const { reason: _reason, unstarted: isUnstarted, ...receipt } = record.receipt;
-  const { seat, request } = record;
-  const isTaken = store
-    .openLaunches()
-    .some((row) => row.seat === seat || row.request.session === request.session);
-  // A launch that comes back has its own way to be started again.
-  if (isUnstarted !== true || record.receipt.restore !== undefined || isTaken) {
+  if (isUnstarted !== true) {
     return;
+  }
+  const { seat, request } = record;
+  const taker = store
+    .openLaunches()
+    .find((row) => row.seat === seat || row.request.session === request.session);
+  if (taker !== undefined) {
+    const { launchKey } = taker.request;
+    return status(
+      store,
+      record,
+      "failed",
+      `launch ${launchKey} took seat ${seat} or session ${request.session} before this one was started. Retire ${launchKey}, or launch this under another seat and session`,
+    );
   }
   return save(store, { ...record, receipt: { ...receipt, status: "reserved" } });
 }

@@ -97,7 +97,7 @@ async function usageOf(launcher: string): Promise<string> {
     ]);
     if (code !== 0) {
       const said = `--help ended with ${asked.signalCode ?? code}`;
-      if (STOPS.has(asked.signalCode ?? "")) {
+      if (STOPS.has(String(asked.signalCode))) {
         throw new CutOff(said);
       }
       throw new Error(said);

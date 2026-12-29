@@ -99,8 +99,8 @@ async function restoreOne(base: ManagedDeps, once: Once, key: string): Promise<b
 async function askedFor(deps: LaunchDeps, store: TaskStore, record: Registration): Promise<Registration> {
   const seen = await followed(deps, store, record);
   const again = reservedAgain(store, seen);
-  if (again === undefined) {
-    return seen;
+  if (again?.receipt.status !== "reserved") {
+    return again ?? seen;
   }
   return await started(deps, store, again);
 }
