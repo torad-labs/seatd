@@ -76,7 +76,11 @@ async function initialize(host: SeatdClient, row: Ready, id: string): Promise<Ac
     payload: {},
   } as const;
   const sent = await managed(host, { op: "action", launchKey: SESSION, episode: row.episode, action });
-  return unwrap(sent).receipt;
+  const { receipt } = unwrap(sent);
+  if (receipt === null) {
+    throw new Error(`the setup ${id} was given no receipt`);
+  }
+  return receipt;
 }
 async function outcomeFor(host: SeatdClient, id: string): Promise<ActionReceipt> {
   const until = Date.now() + DEADLINE;
