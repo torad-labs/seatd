@@ -89,13 +89,13 @@ function killPositivePid(pid: number): void {
 async function waitForLiveSeat(
   daemon: PlainDaemon,
   seat: string,
-): Promise<{ readonly pid: number; readonly id: string }> {
+): Promise<{ readonly pid: number; readonly id: string; readonly workDir: string }> {
   const deadline = Date.now() + WAIT_MS;
   while (Date.now() < deadline) {
     const listed = unwrap(await daemon.host.list());
     const found = listed.seats.find((row) => row.seat === seat && !row.hasExited);
-    if (found?.pid !== undefined && found.pid > 0 && found.id !== undefined) {
-      return { pid: found.pid, id: found.id };
+    if (found?.pid !== undefined && found.pid > 0 && found.id !== undefined && found.workDir !== undefined) {
+      return { pid: found.pid, id: found.id, workDir: found.workDir };
     }
     await Bun.sleep(POLL_MS);
   }
