@@ -7,6 +7,11 @@ interface ActiveTurn extends Reply {
   id: string;
   turn: string;
   opener: string | null;
+  /**
+   * The messages of the program's own that this turn answers: a turn nobody's input opened is one a plugin or the
+   * program itself began, and its lines and its result name that message.
+   */
+  own: readonly string[];
   contributors: string[];
   stops: string[];
   /** Nobody can say that the result which ends it is its own. */

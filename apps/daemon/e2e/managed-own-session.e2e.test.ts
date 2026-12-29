@@ -1,12 +1,13 @@
 import { createSeatdClient, managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
-import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
+import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { PipeStreamV2Decoder } from "@seatd/protocol/pipe-stream";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
 import { DEADLINE, type Ready, ready, settle } from "./_managed-pipe.ts";
+import { ANSWER, BETWEEN, OWN_TURNS, REPLIES } from "./_own-turn-program.ts";
 import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
 import { PROGRAM } from "./_setup-program.ts";
 
@@ -64,7 +65,12 @@ async function setupSession(
   unwrap(await managed(daemon.host, asked));
   return { row: await ready(daemon.host, SESSION), notes, go };
 }
-async function initialize(host: SeatdClient, row: Ready, id: string): Promise<ActionReceipt> {
+/** Sends the session one ordinary action: its setup request, or a person's words when there are some. */
+async function act(host: SeatdClient, row: Ready, id: string, text?: string): Promise<ActionReceipt> {
+  let asked: Pick<PipeAction, "kind" | "payload"> = { kind: "initialize", payload: {} };
+  if (text !== undefined) {
+    asked = { kind: "input", payload: { text } };
+  }
   const action = {
     id,
     source: row.source,
@@ -72,15 +78,17 @@ async function initialize(host: SeatdClient, row: Ready, id: string): Promise<Ac
     expectedChild: row.child,
     expectedGeneration: row.generation,
     class: "ordinary",
-    kind: "initialize",
-    payload: {},
+    ...asked,
   } as const;
   const sent = await managed(host, { op: "action", launchKey: SESSION, episode: row.episode, action });
   const { receipt } = unwrap(sent);
   if (receipt === null) {
-    throw new Error(`the setup ${id} was given no receipt`);
+    throw new Error(`the action ${id} was given no receipt`);
   }
   return receipt;
+}
+function initialize(host: SeatdClient, row: Ready, id: string): Promise<ActionReceipt> {
+  return act(host, row, id);
 }
 async function outcomeFor(host: SeatdClient, id: string): Promise<ActionReceipt> {
   const until = Date.now() + DEADLINE;
@@ -93,16 +101,32 @@ async function outcomeFor(host: SeatdClient, id: string): Promise<ActionReceipt>
   } while (Date.now() < until);
   throw new Error(`the setup ${id} was never settled`);
 }
-/** What the journal says the program answered to each setup request. */
-async function setupFacts(row: Ready): Promise<unknown[]> {
+/** What the journal holds of the facts named `fact`, in order. */
+async function factsNamed(row: Ready, fact: string): Promise<unknown[]> {
   const bytes = await Bun.file(`${row.directory}/journal.ndjson`).bytes();
   const { frames } = new PipeStreamV2Decoder().push(bytes);
   return frames.flatMap((frame) => {
-    if (frame.kind === "fact" && frame.fact === "setup") {
+    if (frame.kind === "fact" && frame.fact === fact) {
       return [frame.payload];
     }
     return [];
   });
+}
+/** What the journal says the program answered to each setup request. */
+function setupFacts(row: Ready): Promise<unknown[]> {
+  return factsNamed(row, "setup");
+}
+/** The turns the journal says have ended, once there are `count` of them. */
+async function endedTurns(row: Ready, count: number): Promise<unknown[]> {
+  const until = Date.now() + DEADLINE;
+  do {
+    const ended = await factsNamed(row, "turnEnded");
+    if (ended.length >= count) {
+      return ended;
+    }
+    await Bun.sleep(STEP);
+  } while (Date.now() < until);
+  throw new Error(`fewer than ${count} turns ended: ${JSON.stringify(await factsNamed(row, "turnOpened"))}`);
 }
 
 test(
@@ -190,6 +214,47 @@ test(
       { status: "failed", action: "one", detail: words },
       { status: "failed", action: "two", detail: words },
     ]);
+    await settle(host, row.episode, SESSION);
+  },
+  DEADLINE,
+);
+
+test(
+  "a turn the program begins with a message of its own is opened and ended by its own result, also while a person's waits",
+  async () => {
+    const daemon = await booted();
+    const { host } = daemon;
+    const template = {
+      id: "claude",
+      workspace: "shared",
+      cwd: daemon.place.home,
+      argv: [process.execPath, OWN_TURNS],
+      adapter: "claude-stream",
+    } as const;
+    unwrap(
+      await managed(host, { op: "launch", launchKey: SESSION, session: SESSION, seat: "cli", template }),
+    );
+    const row = await ready(host, SESSION);
+    // Its setup is what a plugin's prompts follow: the program then says two turns that no input opened.
+    await initialize(host, row, "one");
+    const [first, second] = REPLIES;
+    // The first turn's result comes by again while the second runs, and ends nothing a second time.
+    const own = [
+      expect.objectContaining({ opener: null, status: "succeeded", reply: first }),
+      expect.objectContaining({ opener: null, status: "succeeded", reply: second }),
+    ];
+    expect(await endedTurns(row, own.length)).toEqual(own);
+    // A person's words wait while the program runs one more turn of its own, and are then answered in theirs.
+    const input = crypto.randomUUID();
+    await act(host, row, input, "a person writes");
+    const all = [
+      ...own,
+      expect.objectContaining({ opener: null, status: "succeeded", reply: BETWEEN }),
+      expect.objectContaining({ opener: input, status: "succeeded", reply: ANSWER }),
+    ];
+    expect(await endedTurns(row, all.length)).toEqual(all);
+    const openers = [null, null, null, input].map((opener) => expect.objectContaining({ opener }));
+    expect(await factsNamed(row, "turnOpened")).toEqual(openers);
     await settle(host, row.episode, SESSION);
   },
   DEADLINE,

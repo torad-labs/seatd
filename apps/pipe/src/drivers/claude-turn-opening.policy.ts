@@ -9,7 +9,7 @@ interface Before {
 
 /** A turn that begins, with what was said before it was known to: its own, as far as anybody can say. */
 function openedTurn(
-  begun: Pick<ActiveTurn, "turn" | "opener" | "id">,
+  begun: Pick<ActiveTurn, "turn" | "opener" | "id" | "own">,
   { reply, isAmbiguous, isRobbed }: Before,
 ): ActiveTurn {
   const { opener } = begun;

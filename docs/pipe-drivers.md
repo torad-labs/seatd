@@ -149,7 +149,10 @@ as its live target, and is refused once that turn is over; an adapter takes it i
 property, as `claude-stream` does. `agy`, `codex`, `acp` and `terminal` cannot promise that a running turn takes it, so
 they refuse it. An input's action ID identifies it; the
 turn's opener, contributors and unconfirmed inputs distinguish entry from dispatch,
-a steer from a new turn, and a self-started turn from a reply. Only adapter evidence
+a steer from a new turn, and a self-started turn from a reply. A turn the program starts with a message of its own, as
+Claude Code does when a plugin submits a prompt, has opener `null`: `claude-stream` opens it when the program shows that
+message, or at the first line that answers it, and ends it at the result that names the message. It runs and can be
+interrupted like any other, also while an input waits for the turn after it. Only adapter evidence
 refines an uncertain write to `entered`. A matched terminal fact carries the reply
 assembled from protocol output. A successful signal or interrupt acknowledgement
 does not by itself prove a turn stopped.

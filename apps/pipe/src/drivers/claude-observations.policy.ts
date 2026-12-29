@@ -2,6 +2,7 @@ import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts";
+import type { ActiveTurn } from "./claude-turn.types.ts";
 
 function assistantText(previous: string, message: unknown): string {
   if (!(isObject(message) && Array.isArray(message.content))) {
@@ -50,10 +51,26 @@ function answeredBy({ user_message_uuids: all, user_message_uuid: last }: Fields
   return [last].filter(isName);
 }
 
-/** Whether a result is for another message than the one a turn opened with, and does not say it answers that one too. */
-function isAnothersResult(frame: Fields, opener: string | null): boolean {
+/**
+ * Whether a result is for another message than the one a turn opened with, and does not say it answers that one too.
+ * A turn the program began with a message of its own (`own`) is ended by the result that answers that message.
+ */
+function isAnothersResult(frame: Fields, { opener, own }: Pick<ActiveTurn, "opener" | "own">): boolean {
   const owner = resultOwnerOfFrame(frame);
-  return owner !== undefined && owner !== opener && (opener === null || !answeredBy(frame).includes(opener));
+  if (owner === undefined || owner === opener) {
+    return false;
+  }
+  const answered = answeredBy(frame);
+  const isOwn = own.some((message) => message === owner || answered.includes(message));
+  return !isOwn && (opener === null || !answered.includes(opener));
 }
 
-export { answeredBy, assistantText, isAnothersResult, streamText };
+/**
+ * Whether a line shows a message the program takes up that it says came from somewhere of its own, as a plugin's
+ * does (`origin`): it shows such a message as it shows a person's, and a turn begins with it.
+ */
+function isOwnMessage({ type, isReplay, origin, uuid }: Fields): boolean {
+  return type === "user" && isReplay === true && isObject(origin) && isName(uuid);
+}
+
+export { answeredBy, assistantText, isAnothersResult, isOwnMessage, streamText };
