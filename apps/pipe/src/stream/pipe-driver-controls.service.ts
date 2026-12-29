@@ -1,16 +1,13 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import { SETUP_ACTION, SETUP_ACTION_FACT } from "../drivers/claude-catalog.policy.ts";
 
 /** What each request to end something names in its payload. */
 const ENDS: ReadonlyMap<string, string> = new Map([
   ["interrupt", "turn"],
   ["stop_task", "task"],
 ]);
-
-/** The program's own setup request, as an action, and the fact that says what the program answered. */
-const SETUP = "initialize";
-const SETUP_FACT = "setup";
 
 /** What came of a request: it did what it asked, or it will not. */
 interface Settled {
@@ -34,8 +31,8 @@ class DriverControls {
   track(action: PipeAction): boolean {
     const { kind, payload } = action;
     // An adapter whose session answers `initialize` like any other request of a front never gives that word.
-    if (kind === SETUP && this.hasSetup) {
-      this.waiting.set(`${SETUP_FACT}:${action.id}`, [action]);
+    if (kind === SETUP_ACTION && this.hasSetup) {
+      this.waiting.set(`${SETUP_ACTION_FACT}:${action.id}`, [action]);
       return true;
     }
     const named = ENDS.get(kind);
@@ -86,12 +83,12 @@ class DriverControls {
   }
   /** Whether a setup request still waits for the program's answer. */
   get awaitsSetup(): boolean {
-    return [...this.waiting.keys()].some((key) => key.startsWith(`${SETUP_FACT}:`));
+    return [...this.waiting.keys()].some((key) => key.startsWith(`${SETUP_ACTION_FACT}:`));
   }
   /** The program's word on a setup request: its yes, or its no in its own words. */
   setupAnswered({ payload }: AdapterFact): void {
     const { action: id, status, detail } = payload;
-    for (const action of this.#take(`${SETUP_FACT}:${String(id)}`)) {
+    for (const action of this.#take(`${SETUP_ACTION_FACT}:${String(id)}`)) {
       if (status === "ready") {
         this.settle(action, { outcome: "applied" });
       } else {
@@ -106,4 +103,4 @@ class DriverControls {
   }
 }
 
-export { DriverControls, SETUP_FACT };
+export { DriverControls };

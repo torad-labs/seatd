@@ -5,6 +5,7 @@ import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { endedWith, messageFor } from "./_turn-inbox-contract-fixtures.ts";
 import { digestOf } from "./_turn-queue-world.ts";
+import { unwatchedInput } from "./_unwatched-input.ts";
 import { createInboxFolderMemory } from "./inbox-folder.memory.ts";
 import { createInboxListenerMemory } from "./inbox-listener.memory.ts";
 import { createInboxRuntime } from "./inbox-runtime.service.ts";
@@ -38,6 +39,8 @@ function rig(
   const entry = createTurnEntryMemory();
   entry.setBox("a draft");
   const runtime = createInboxRuntime({
+    watchInput: unwatchedInput,
+    changes: () => (): void => undefined,
     seats: {
       list: (): readonly InboxSeat[] => [
         { key: builder, run: 1, names: [builder], canTakeTurns: true, isPipe: false },
@@ -77,7 +80,7 @@ function rig(
   };
 }
 
-test("startup respects readiness, retry a transient folder failure, then stop serving on shutdown", async () => {
+test("startup waits for readiness, retries a transient folder failure, and shutdown stops serving", async () => {
   const { builder, clock, folder, runtime, ready } = rig();
   folder.failNextPrepare();
   runtime.arm();

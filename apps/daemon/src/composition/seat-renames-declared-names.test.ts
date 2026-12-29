@@ -50,6 +50,7 @@ function renamingWorld(declared: readonly SeatName[]): RenamingWorld {
     declarations.put(declarationOf(seat));
   }
   const renames = createSeatRenames({
+    renamed: (): void => undefined,
     seats: world.seats,
     declarations,
     workspaces: createWorkspaceRepositoryMemory(),

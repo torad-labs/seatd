@@ -71,6 +71,7 @@ function createMemoryMessaging(
 ): MessagingService {
   const { seats, screens, submit } = core;
   return createMessagingService({
+    watchInput: () => (): void => undefined,
     repository: doubles.deliveries,
     ids: doubles.ids,
     clock: doubles.clock,
