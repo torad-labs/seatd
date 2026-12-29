@@ -99,8 +99,8 @@ interface ConnectionLaunches {
 interface CarriedRow {
   readonly rowId: string;
   /**
-   * The name the session knows the row's tool use by: its call's id, or for a task's row the task's own name. A row
-   * shown again by a launcher that did not draw it is told Desktop under this name.
+   * The name the session knows the row's tool use by: its call's id, or for a task's row the task's own name, which
+   * Desktop is never told (`ofCall`).
    */
   readonly toolUseId: string;
   readonly taskType: TrackedTaskKind;
@@ -109,6 +109,11 @@ interface CarriedRow {
   readonly generation: string;
   /** The name `agy` gave the command's task; none while it had named none. */
   readonly task?: string | undefined;
+  /**
+   * The drawn call a task's row was left of, which Desktop is told the row under; none for a call's own row and for
+   * a row recorded before this was kept.
+   */
+  readonly ofCall?: string | undefined;
   /** What the row said, when this translator drew it itself; none for a row another translator left. */
   readonly description: string | undefined;
   /** What a Stop of its invocation did on the connection that recorded it (`RowStop`); none when none did. */

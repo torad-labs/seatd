@@ -208,7 +208,6 @@ async function answerBlockedPrompt(
     error: blocked.error,
     durationMs: 0,
     usage: EMPTY_USAGE,
-    model: state.currentModel,
     window,
   });
   moveTurn(state, "ended");

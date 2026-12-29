@@ -11,6 +11,7 @@ import {
   recordedRows,
   reopened,
   rowsShownFor,
+  shownTimes,
   TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
@@ -50,6 +51,8 @@ test(
         // The old row was shown once more, under the id it had and naming its call, and is listed with the new one.
         expect(rowsShownFor(scene, TASK)).toEqual([row, row, later.row]);
         expect(callsLeftOf(scene, row)).toEqual([OPEN_CALL, OPEN_CALL]);
+        // The new `agy` made its call under the same id. Desktop holds the old row under it, so the new one's is another.
+        expect(callsLeftOf(scene, later.row)).not.toContain(OPEN_CALL);
         expect(listedNow(scene)).toContain(row);
         expect(listedNow(scene)).toContain(later.row);
         expect(endsOf(scene, row)).toEqual([]);
@@ -75,6 +78,52 @@ test(
         expect(isProcessRunning(later.shell.pid)).toBe(true);
 
         expect(await scene.stop(later.row)).toMatchObject(cameTo("stopped"));
+        await later.shell.exited;
+        expect(later.shell.signalCode).toBe("SIGTERM");
+      } finally {
+        endEach(started);
+      }
+    });
+  },
+  CARRIED_TEST_MS,
+);
+
+test(
+  "after the session is resumed by another translator, a command still running has its row again under its call, which no call made since is told under",
+  async () => {
+    await inReconnectScene(async (scene) => {
+      const started: End[] = [];
+      try {
+        const { old, shell, row } = await lostWithCommand(scene, started);
+        await lose(scene, old);
+
+        // The translator that takes the session over drew none of its rows: the row's record is all it has of it.
+        const resumed = await scene.resumed();
+        await resumed.begin("go on");
+        await waitUntil(() => shownTimes(resumed, row) > 0, "the row shown by the resumed session");
+        expect([...new Set(callsLeftOf(resumed, row))]).toEqual([OPEN_CALL]);
+        expect(endsOf(resumed, row)).toEqual([]);
+        expect(isProcessRunning(shell.pid)).toBe(true);
+
+        // The resumed `agy` knows nothing of the ids used before it, and runs a command under the same ones. What
+        // Desktop is told a call is stays unique across the resume: the new command's row is under a call of its own.
+        const next = resumed.witnesses.at(-1);
+        if (next === undefined) {
+          throw new Error("the resumed session's connection has no witness");
+        }
+        const later = await leftRunning(resumed, { witness: next, started, rows: 2 });
+        expect(later.row).not.toBe(row);
+        expect(callsLeftOf(resumed, later.row)).not.toContain(OPEN_CALL);
+
+        // So a Stop of the old command is read as its own, and reaches it alone.
+        expect(await resumed.stop(row)).toMatchObject(cameTo("stopped"));
+        await shell.exited;
+        expect(shell.signalCode).toBe("SIGTERM");
+        expect(endsOf(resumed, row).map((line) => line.status)).toEqual(["stopped"]);
+        expect(isProcessRunning(later.shell.pid)).toBe(true);
+        expect(endsOf(resumed, later.row)).toEqual([]);
+
+        expect(await resumed.stop(later.row)).toMatchObject(cameTo("stopped"));
         await later.shell.exited;
         expect(later.shell.signalCode).toBe("SIGTERM");
       } finally {

@@ -34,6 +34,11 @@ interface TurnDrawerDeps {
   readonly generation?: string | undefined;
   /** The rows Desktop is still shown for commands of earlier connections, listed with this connection's own. */
   carriedRows?(): readonly ActiveTaskSummary[];
+  /**
+   * The ids Desktop still holds a row under for commands of earlier connections. A call of this connection is never
+   * told under one (`openCall`), so a Stop of such a command is never read as a call made since.
+   */
+  carriedCalls?(): readonly string[];
   /** What the connection's own launch witness recorded of each command `agy` launched; none when it has no witness. */
   readonly launchBindings?: LaunchBindings | undefined;
   /**
@@ -101,6 +106,8 @@ interface DrawerState {
   /** Desktop was told `agy` is compacting and not yet that it stopped. */
   isCompactingShown: boolean;
   currentModel: string;
+  /** The model a change made while a turn is drawn brings: it names what comes after that turn. */
+  modelAfterTurn: string | undefined;
   messageId: string | undefined;
   /** The id the open message's lines have in the transcript: `messageId`, or its own after a compaction seen late. */
   writtenMessageId: string | undefined;

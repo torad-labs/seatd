@@ -1,4 +1,4 @@
-import { isRowSaid, rowSaidFields, rowSaidIn } from "./acp-carried-row-said.policy.ts";
+import { isRowSaid, rowSaidFields, rowSaidIn, rowStopOf } from "./acp-carried-row-said.policy.ts";
 import { numberField, parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
@@ -123,7 +123,7 @@ interface FolderOwner {
 interface CarriedRowRecord {
   readonly generation: string;
   readonly rowId: string;
-  /** The id Desktop knows the row's tool use by: the call's, or the task `agy` made of it. */
+  /** The name the session knows the row's tool use by: the call's id, or the task `agy` made of it. */
   readonly toolUseId: string;
   /**
    * A name `agy` itself gave the row's invocation, which the folder's witness recorded its launch under: its task's
@@ -155,22 +155,17 @@ interface CarriedRowRecord {
    */
   readonly task?: string | undefined;
   /**
+   * The drawn call a task's row was left of, by the id Desktop knows that call by: the row is shown again as that
+   * call's (`desktop-task-row-call.policy.ts`). Nothing for a call's own row, for a task no command's call was tied
+   * to, and for a row recorded before this was written.
+   */
+  readonly ofCall?: string | undefined;
+  /**
    * What a Stop of the row's invocation did, on the connection that recorded it (`RowStop`): its signal reached the
    * launch, or `agy` then answered the call as failed and that was accepted as the signal's doing. Nothing while no
    * Stop did either, and for a row recorded before this was written.
    */
   readonly stop?: RowStop | undefined;
-}
-
-/** What a row's record says a Stop did: nothing when it says nothing, `unread` for anything a record may not say. */
-function rowStopOf(said: JsonValue | undefined): RowStop | undefined | "unread" {
-  if (said === undefined) {
-    return undefined;
-  }
-  if (said === "signalled" || said === "failed") {
-    return said;
-  }
-  return "unread";
 }
 
 /** A connection's generation: its translator's epoch and which of that translator's connections it is. */
@@ -295,6 +290,7 @@ function rowTextOf(row: CarriedRowRecord): string {
       ["isBackgrounded", row.isBackgrounded],
       ["invocation", row.invocation],
       ["task", row.task],
+      ["ofCall", row.ofCall],
       ["stop", row.stop],
     ]),
   )}\n`;
@@ -310,7 +306,10 @@ function isRowId(rowId: string): boolean {
  * announced under (`launchNameOfTask`) and nothing else, so no text of a command or a prompt reaches the record.
  */
 function isRecordableRow(
-  row: Pick<CarriedRowRecord, "rowId" | "toolUseId" | "launchName" | "launch" | "invocation" | "task">,
+  row: Pick<
+    CarriedRowRecord,
+    "rowId" | "toolUseId" | "launchName" | "launch" | "invocation" | "task" | "ofCall"
+  >,
 ): boolean {
   return (
     ROW_ID.test(row.rowId) &&

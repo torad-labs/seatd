@@ -4,7 +4,7 @@ import { type LaunchClaim, launchOwnershipOf } from "./acp-launch-owner.policy.t
 import { agyTaskOf } from "./acp-launch-witness.policy.ts";
 import { lifecycleOfName, logLifecycle, openCall } from "./acp-task-lifecycle.service.ts";
 import type { NamedLaunch, TaskLifecycle, WitnessedRow } from "./acp-task-lifecycle.types.ts";
-import { invocationOf, stopOf, taskOf } from "./acp-task-row-fields.policy.ts";
+import { invocationOf, recordedCallOf, stopOf, taskOf } from "./acp-task-row-fields.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
 /*
@@ -339,6 +339,7 @@ function witnessedRowOf(
     description: row.description,
     invocation: invocationOf(record),
     task: taskOf(record),
+    ofCall: recordedCallOf(record, row.toolUseId),
     stop: stopOf(record),
   };
 }

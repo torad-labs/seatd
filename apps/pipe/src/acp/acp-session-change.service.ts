@@ -173,7 +173,7 @@ async function changeModel(state: AcpSessionState, reply: ChangeAnswer, model: s
       if (live.pendingModel === model) {
         live.pendingModel = undefined;
       }
-      live.drawer.setModel(model);
+      live.drawer.setModel(model, { isFromNextTurn: live.connection.atIdle !== undefined });
       // An approval the earlier model was given funds no launch the next one asks for.
       state.desktopGrants.drop();
     },
