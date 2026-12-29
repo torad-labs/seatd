@@ -7,11 +7,13 @@ import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { decideBatchSlotFinish } from "./batch-grade.ts";
+import { BatchHolds } from "./batch-held.ts";
+import { inspectBatch } from "./batch-inspect.ts";
+import { parentLookup } from "./held-below.ts";
 import type { Command } from "./program-router.ts";
-import type { runCoordinator } from "./run-coordinator.ts";
+import type { Controller } from "./run-host.types.ts";
 
 type Slot = BatchRecord["slots"][number];
-type Controller = ReturnType<typeof runCoordinator>;
 const MAX_DELAY = 2_147_483_647;
 function running(slot: Slot): boolean {
   return slot.state === "active" || slot.state === "withdrawing";
@@ -28,6 +30,7 @@ class BatchRunner {
   private readonly waiters = new Map<string, PromiseWithResolvers<unknown>>();
   private readonly busy = new Map<string, string>();
   private readonly parked = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly holds: BatchHolds;
   private cancelRun: ((run: string) => Promise<unknown>) | undefined;
 
   constructor(
@@ -43,6 +46,17 @@ class BatchRunner {
     this.journal = new ReactionStore(store);
     this.controller = controller;
     this.signal = signal;
+    const { queue, leases } = this;
+    this.holds = new BatchHolds({
+      queue,
+      leases,
+      signal,
+      recover: controller.recoverHeld,
+      parentOf: parentLookup(store),
+      standsBehind: controller.standsBehind,
+      pump: (): void => this.pump(),
+      failed: (id: string, error: unknown): void => this.fail(id, error),
+    });
     signal.addEventListener("abort", () => {
       for (const wake of this.parked.values()) {
         clearTimeout(wake);
@@ -68,7 +82,7 @@ class BatchRunner {
     if (this.signal.aborted) {
       return;
     }
-    for (const group of this.queue.claim()) {
+    for (const group of this.queue.claim(this.holds.heldRuns())) {
       for (const slot of group.slots) {
         if (running(slot)) {
           this.start(group, slot);
@@ -77,15 +91,32 @@ class BatchRunner {
     }
     for (const [id, waiter] of this.waiters) {
       const group = this.queue.read(id);
-      if (
-        group &&
-        !group.slots.some(running) &&
-        (!group.slots.some((s) => s.state === "queued") || group.slots.some((s) => s.state === "quarantined"))
-      ) {
-        this.waiters.delete(id);
-        waiter.resolve(this.view(group));
+      if (group) {
+        this.settle(group, waiter);
       }
     }
+  }
+
+  /** A waiting caller gets the error once; the next command on the batch starts afresh. */
+  private fail(id: string, error: unknown): void {
+    const waiter = this.waiters.get(id);
+    this.waiters.delete(id);
+    waiter?.reject(error);
+  }
+
+  /** Answers a batch that is finished, or that cannot go on by itself and whose next move is the caller's. */
+  private settle(group: BatchRecord, waiter: PromiseWithResolvers<unknown>): void {
+    if (group.slots.some((s) => s.state === "queued" || running(s))) {
+      const blocked = this.holds.blocked(group.id);
+      if (blocked.length === 0 || this.holds.onBlocked(group.id, blocked) === "wait") {
+        return;
+      }
+    } else {
+      this.holds.forget(group.id);
+    }
+    this.holds.done(group.id);
+    this.waiters.delete(group.id);
+    waiter.resolve(this.view(group));
   }
 
   private start(group: BatchRecord, slot: Slot): void {
@@ -109,8 +140,7 @@ class BatchRunner {
       (error: unknown) => {
         if (!this.signal.aborted) {
           this.busy.delete(run);
-          this.waiters.get(group.id)?.reject(error);
-          this.waiters.delete(group.id);
+          this.fail(group.id, error);
         }
       },
     );
@@ -189,40 +219,8 @@ class BatchRunner {
   private view(group: BatchRecord): unknown {
     const { id, slots, replacements, batch } = group;
     const events = this.queue.events(id);
-    return { id, slots, events, ...(batch.completion && { replacements, ...summary(group) }) };
-  }
-
-  private inspect(group: BatchRecord, command: Command): Promise<unknown> {
-    if (command.slotId === undefined) {
-      if (command.action !== "show" && command.action !== "replay") {
-        throw new Error("Select the batch slot");
-      }
-      return Promise.resolve(this.view(group));
-    }
-    const slot = group.slots.find((s) => s.id === command.slotId);
-    if (!slot) {
-      throw new Error("Missing batch slotId");
-    }
-    const { run } = slot;
-    if (command.observation) {
-      if (slot.state !== "active" && slot.state !== "settled") {
-        throw new Error("Item is not active");
-      }
-      this.controller.observe(run, command.observation);
-      if (slot.state === "active") {
-        this.wakeSlot(run);
-      }
-      return Promise.resolve(this.journal.cursors(run));
-    }
-    if (command.projection) {
-      return Promise.resolve(
-        this.journal.project(run, command.projection.consumer, command.projection.through),
-      );
-    }
-    if (command.action === "cursors") {
-      return Promise.resolve(this.journal.cursors(run));
-    }
-    return Promise.resolve(this.controller.submit({ ...command, id: run }) ?? slot);
+    const held = this.holds.view(group);
+    return { id, slots, events, ...(batch.completion && { replacements, ...summary(group) }), ...held };
   }
 
   private admit({ id, plan, batch }: Command): void {
@@ -241,20 +239,6 @@ class BatchRunner {
       requireExecutables(plan.objective);
     }
     this.queue.admit(id, plan, batch);
-  }
-
-  private abandon(group: BatchRecord, command: Command): Promise<unknown> {
-    const slot = group.slots.find((s) => s.id === command.slotId);
-    if (
-      slot?.state !== "quarantined" ||
-      slot.run !== command.originalRun ||
-      this.leases.read(slot.run)?.isRetired !== true
-    ) {
-      throw new Error("Expected the original quarantined run and verified endpoint retirement");
-    }
-    this.queue.finish(slot.run, { disposition: "uncertain", isQuarantined: false });
-    this.pump();
-    return Promise.resolve(this.queue.events(group.id));
   }
 
   private cancelGroup(id: string, group: BatchRecord, slotId: string | undefined): void {
@@ -277,22 +261,37 @@ class BatchRunner {
       return;
     }
     if (action === "abandon") {
-      return this.abandon(group, command);
+      this.holds.abandon(group, command);
+      this.pump();
+      return Promise.resolve(this.queue.events(group.id));
     }
     if (["show", "replay", "observe", "project", "cursors"].includes(action)) {
-      return this.inspect(group, command);
+      const { controller, journal } = this;
+      const wake = (run: string): void => this.wakeSlot(run);
+      const view = (): unknown => this.view(group);
+      return inspectBatch({ controller, journal, wakeSlot: wake, view }, group, command);
     }
     if (action === "withdraw" && !group.slots.some((s) => s.id === command.slotId)) {
       throw new Error("Unknown slotId");
     }
     if (action === "cancel" || action === "withdraw") {
       this.cancelGroup(id, group, command.slotId);
-    } else if (!["batch", "recover", "reconcile"].includes(action)) {
+    } else if (!["batch", "recover", "reconcile", "take"].includes(action)) {
       throw new Error("Expected a batch command");
     }
+    return this.answer(id, command.onHeld);
+  }
+
+  /** The batch's answer. A `take` frees held places now, also while slots work, and stays for later ones. */
+  private answer(id: string, onHeld: Command["onHeld"]): Promise<unknown> {
     const waiter = this.waiters.get(id) ?? Promise.withResolvers<unknown>();
     this.waiters.set(id, waiter);
-    this.pump();
+    this.holds.choose(id, onHeld);
+    if (onHeld === "take") {
+      this.holds.recover(id, true).catch((error: unknown) => this.fail(id, error));
+    } else {
+      this.pump();
+    }
     return waiter.promise;
   }
 }

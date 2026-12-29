@@ -26,6 +26,13 @@ interface ProgramClientOptions {
   readonly signal?: AbortSignal;
 }
 
+/**
+ * What to do when the failed cleanup of an earlier run still holds what this needs: `take` stops
+ * those tools and takes it, `wait` goes on as soon as it is free. Without one, the answer carries
+ * `waitingOn` and nothing has started.
+ */
+type ProgramOnHeld = "take" | "wait";
+
 type ProgramRunRequest =
   | {
       readonly id: string;
@@ -42,6 +49,7 @@ type ProgramRunRequest =
       readonly plan: ProgramJsonObject;
       readonly objective?: ProgramJsonObject | undefined;
       readonly subject?: string | undefined;
+      readonly onHeld?: ProgramOnHeld;
     };
 
 interface ProgramBatchRequest {
@@ -49,6 +57,7 @@ interface ProgramBatchRequest {
   readonly plan: ProgramJsonObject;
   readonly objective?: ProgramJsonObject | undefined;
   readonly batch: ProgramJsonObject;
+  readonly onHeld?: ProgramOnHeld;
 }
 
 interface ProgramObserveRequest {
@@ -70,8 +79,14 @@ interface ProgramRecoverRequest {
   readonly receipt?: ProgramJsonObject;
   readonly requestDigest?: string;
   readonly operation?: string;
+  readonly onHeld?: ProgramOnHeld;
 }
 type ProgramReconcileRequest = ProgramRecoverRequest;
+
+/** The run or batch that stands behind tools a failed cleanup left. */
+interface ProgramTakeRequest {
+  readonly id: string;
+}
 
 interface ProgramShowRequest {
   readonly id: string;
@@ -217,6 +232,8 @@ interface ProgramClient {
   reconcile(request: ProgramReconcileRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   answer(request: ProgramAnswerRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   recover(request: ProgramRecoverRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
+  /** Stops the tools a failed cleanup left on what `id` needs, takes it, and goes on as `recover` does. */
+  take(request: ProgramTakeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   show(request: ProgramShowRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   list(options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   cancel(request: ProgramCancelRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
@@ -262,6 +279,7 @@ export type {
   ProgramLinkRequest,
   ProgramMenuRequest,
   ProgramObserveRequest,
+  ProgramOnHeld,
   ProgramProjectRequest,
   ProgramReceiptRequest,
   ProgramReconcileRequest,
@@ -274,4 +292,5 @@ export type {
   ProgramShowRequest,
   ProgramSlotRequest,
   ProgramSubscribeRequest,
+  ProgramTakeRequest,
 };

@@ -7,11 +7,12 @@ import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
 import type { SubprogramRuntime } from "../run/subprogram.types.ts";
-import { outcome, showEndpoint } from "./causal-inspection.ts";
+import { showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
-import { awaitDeferredCallerRow, createDeferredRetirements } from "./deferred-retirement.ts";
+import { awaitFinalCallerOutcome, createDeferredRetirements } from "./deferred-retirement.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
+import { createHolds, type Holds, heldChoice } from "./held-environment.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
 import { admit, hasManagedCapabilities } from "./run-admission.ts";
@@ -38,6 +39,7 @@ import { resetWorkspace } from "./workspace-reset.ts";
 interface Context extends SettlementContext {
   active: Map<string, { stop: AbortController; result: Promise<unknown> }>;
   recovering: Set<string>;
+  holds: Holds;
   wake(id: string): void;
   scheduleWake(id: string, when: number): void;
   waitDeferredRetirement(id: string, signal: AbortSignal): Promise<void>;
@@ -47,15 +49,6 @@ interface Context extends SettlementContext {
   store: WorkflowStore;
   renewals: Map<string, ReturnType<typeof setInterval>>;
   host: Host;
-}
-
-async function awaitFinalCallerOutcome(
-  ctx: Context,
-  id: string,
-  options: { readonly signal: AbortSignal; readonly isBackground: boolean },
-): Promise<unknown> {
-  const latest = await awaitDeferredCallerRow(ctx, ctx.waitDeferredRetirement, { id, ...options });
-  return outcome(ctx, latest);
 }
 
 async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Promise<void> {
@@ -148,7 +141,7 @@ async function processLifetime(
   } finally {
     await finishLifetime(ctx, row, deadline);
   }
-  return await awaitFinalCallerOutcome(ctx, id, { signal, isBackground });
+  return await awaitFinalCallerOutcome(ctx, ctx.waitDeferredRetirement, { id, signal, isBackground });
 }
 
 function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unknown> {
@@ -157,7 +150,11 @@ function resume(ctx: Context, row: Lifetime, isBackground = false): Promise<unkn
     return prior.result;
   }
   if (row.settled) {
-    return awaitFinalCallerOutcome(ctx, row.run, { signal: ctx.host.signal, isBackground });
+    return awaitFinalCallerOutcome(ctx, ctx.waitDeferredRetirement, {
+      id: row.run,
+      signal: ctx.host.signal,
+      isBackground,
+    });
   }
   const stop = new AbortController();
   const signal = AbortSignal.any([ctx.host.signal, stop.signal]);
@@ -174,7 +171,8 @@ function wake(ctx: Context, id: string): void {
   }
   const row = ctx.rows.read(id);
   if (row && !row.settled) {
-    void resume(ctx, row, true).catch((error: unknown) => {
+    const begin = (from: Lifetime): Promise<unknown> => resume(ctx, from, true);
+    void ctx.holds.start(row, { choice: "wait", isUnattended: true, begin }).catch((error: unknown) => {
       if (!ctx.host.signal.aborted) {
         const latest = ctx.rows.read(id);
         if (latest !== undefined && !latest.settled) {
@@ -223,7 +221,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     return launchTerminal(ctx, row, { resume: () => resume(ctx, commandRow) });
   }
   if (action === "show") {
-    return Promise.resolve(showEndpoint(ctx, row));
+    return Promise.resolve(showEndpoint(ctx, row, ctx.holds.waitingOn(row)));
   }
   if (action === "replay") {
     return Promise.resolve(replay(ctx.journal.history(id)));
@@ -234,10 +232,11 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   if (command.receipt) {
     acceptCaller(ctx, row, command.receipt);
   }
-  const submitted = row;
-  return resumeInput(ctx, submitted, command, (updated) => resume(ctx, updated)).then((result) =>
-    offerCaller(ctx, submitted, result),
-  );
+  const begin = (from: Lifetime): Promise<unknown> =>
+    resumeInput(ctx, from, command, (updated) => resume(ctx, updated)).then((result) =>
+      offerCaller(ctx, from, result),
+    );
+  return ctx.holds.start(row, { ...heldChoice(command), begin });
 }
 
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
@@ -248,7 +247,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
   let scheduleDeferred: ((id: string) => void) | undefined;
   let waitDeferred: ((id: string, signal: AbortSignal) => Promise<void>) | undefined;
-  const ctx: Context = {
+  const base: Omit<Context, "holds"> = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
@@ -267,6 +266,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     timers: new Map(),
     renewals: new Map(),
   };
+  const ctx: Context = Object.assign(base, { holds: createHolds(base) });
   const deferred = createDeferredRetirements(ctx);
   scheduleDeferred = (id: string): void => deferred.schedule(id);
   waitDeferred = (id: string, signal: AbortSignal): Promise<void> => deferred.wait(id, signal);
@@ -290,6 +290,8 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     submit: (command: Command) =>
       restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
     wake: (id: string) => wake(ctx, id),
+    recoverHeld: ctx.holds.recover,
+    standsBehind: ctx.holds.behind,
   };
 }
 

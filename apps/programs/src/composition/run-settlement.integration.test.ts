@@ -82,37 +82,42 @@ test("a successful inspection stays provisional until retirement succeeds", asyn
   expect(ctx.rows.resetWorkspaceLock(canonicalWorkspace(dir.path).environmentId)).toBe(false);
 });
 
-test("retirement failure survives reopening, late success and repeated settlement", async () => {
+test("a run whose tool cannot be stopped keeps its result, with the failed cleanup beside it", async () => {
   using dir = replayDirectory();
   using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {
     release: () => ({ ok: false, error: "BACKEND_DENIED", reason: "release refused" }),
   });
   const path = `${dir.path}/workflows.sqlite`;
+  const kept = { cleanup: "failed", disposition: "success" };
   {
     using store = new WorkflowStore(path);
     const { ctx, row } = bind(store, dir.path);
     passInspection(ctx);
-    await expect(settleRun(ctx, row, Date.now())).rejects.toThrow("release refused");
+    await settleRun(ctx, row, Date.now());
     await settleRun(ctx, row, Date.now());
     const latest = ctx.rows.read(run);
     if (!latest) {
       throw new Error("Missing endpoint");
     }
-    expect(latest).toMatchObject({ settled: true, fault: expect.stringContaining("release refused") });
-    const cut = { cleanup: "failed", disposition: "failure" };
-    expect(outcome(ctx, latest)).toMatchObject({ cut });
-    expect(showEndpoint(ctx, latest)).toMatchObject({ cut });
+    expect(latest).toMatchObject({ settled: true, isRetired: false });
+    expect(latest.fault).toBeUndefined();
+    expect(latest.cleanupFault?.reason).toContain("release refused");
+    expect(latest.cleanupFault?.held.map(({ tool, seat, episode }) => [tool, seat, episode])).toEqual([
+      ["worker", "worker", "seat_1"],
+    ]);
+    expect(outcome(ctx, latest)).toMatchObject({ cut: kept });
+    expect(outcome(ctx, latest)).toHaveProperty("cleanupFault", latest.cleanupFault);
+    expect(showEndpoint(ctx, latest)).toMatchObject({ cut: kept });
     expect(ctx.rows.resetWorkspaceLock(canonicalWorkspace(dir.path).environmentId)).toBe(true);
   }
   using store = new WorkflowStore(path);
   const journal = new ReactionStore(store);
   const { revision } = journal.read(run);
-  expect(() =>
-    journal.commit(run, revision, { at: Date.now(), input: { kind: "settleCleanup", result: "proven" } }),
-  ).toThrow("No pending");
-  const failed = { cleanup: "failed", disposition: "failure" };
-  expect(replay(journal.history(run))).toMatchObject(failed);
-  expect(causalInspection(store, run)).toMatchObject(failed);
+  const input = { kind: "settleCleanup", result: "proven" } as const;
+  expect(() => journal.commit(run, revision, { at: Date.now(), input })).toThrow("No pending");
+  expect(replay(journal.history(run))).toMatchObject(kept);
+  expect(causalInspection(store, run)).toMatchObject(kept);
+  expect(causalInspection(store, run)).toHaveProperty("cleanupFault.held.0.tool", "worker");
 });
 
 test("a lost cluster member cannot turn an unconfirmed onExit into a successful replay", async () => {
@@ -160,13 +165,20 @@ test("a lost cluster member cannot turn an unconfirmed onExit into a successful 
     ctx.journal,
   );
   passInspection(ctx, "terminal.ok");
-  await expect(settleRun(ctx, row, Date.now())).rejects.toThrow("not open");
+  const said = "its exit step term.waitExit was not confirmed; its cleanup ended with: ";
+  await expect(settleRun(ctx, row, Date.now())).rejects.toThrow(`had closed with success, but ${said}`);
   expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "failed", disposition: "failure" });
+  const exitFault = { result: "success", steps: ["term.waitExit"] };
   expect(causalInspection(store, run)).toMatchObject({
     missingEvidence: ["term.waitExit"],
     cleanup: "failed",
     disposition: "failure",
+    event: "terminal.ok",
+    exitFault,
   });
+  const ended = { ...row, ...ctx.rows.read(run) };
+  expect(ended.exitFault?.reason).toContain("not open");
+  expect(outcome(ctx, ended)).toMatchObject({ cut: { event: "terminal.ok" }, exitFault });
 });
 
 test("a live fault retires even with no draining finalizer and an unbounded deadline", async () => {

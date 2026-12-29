@@ -26,6 +26,35 @@ interface BatchRecord {
   readonly slots: readonly Item[];
 }
 
+/** One occupied place: a slot at work, a quarantined one, or one a failed cleanup still holds. */
+interface Place {
+  batch: string;
+  slot: string;
+  run: string;
+  state: State;
+}
+
+/** One stored slot, as the queue reads it. */
+interface Row {
+  id: string;
+  subject: string;
+  run: string;
+  state: State;
+  disposition: string | null;
+  supersedes: string | null;
+}
+
+function slotOf(client: string, { service }: Batch, row: Row): Item {
+  const { run, disposition, supersedes, ...details } = row;
+  return {
+    ...details,
+    run,
+    ...(supersedes !== null && { supersedes }),
+    ...(disposition !== null && { disposition }),
+    ...(service && { ticket: { id: run, provider: service.id, revision: service.revision, client } }),
+  };
+}
+
 function grade(slot: Item): "success" | "loss" | "invalid" | "unresolved" | "skipped" {
   if (slot.state === "cancelled" && slot.disposition === "early-stop") {
     return "skipped";
@@ -99,4 +128,14 @@ function summary({ batch, slots, replacements }: BatchRecord): BatchSummary {
   };
 }
 
-export { type BatchRecord, grade, type Item, type Replacement, type State, summary };
+export {
+  type BatchRecord,
+  grade,
+  type Item,
+  type Place,
+  type Replacement,
+  type Row,
+  type State,
+  slotOf,
+  summary,
+};
