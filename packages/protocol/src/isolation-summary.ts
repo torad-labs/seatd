@@ -2,7 +2,7 @@ import { isJsonObjectValue } from "./field-readers.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 
-const ISOLATION_RESOURCE_ID = /^res_[a-f0-9]{32}$/u;
+const ISOLATION_RESOURCE_ID: RegExp = /^res_[a-f0-9]{32}$/u;
 function readIsolation(value: JsonValue | undefined): IsolationSummary | undefined {
   if (!isJsonObjectValue(value)) {
     return;

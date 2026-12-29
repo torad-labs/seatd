@@ -1,3 +1,5 @@
+import { run } from "./posix/_socket-files.ts";
+
 /*
  * A launch of a program by its bare name, for the integration tests of both confinement adapters. A process looks names
  * up on the PATH it started with, so the launch is made by another process, whose PATH holds the program's folder.
@@ -20,7 +22,7 @@ async function bareNameOutput(launch: BareNameLaunch): Promise<string> {
   const { adapterPath, create, workspace, deniedPath, programs } = launch;
   const path = `${programs}/${PROGRAM}`;
   await Bun.write(path, '#!/bin/sh\necho "ran $1"\n');
-  Bun.spawnSync(["chmod", "755", path]);
+  await run(["chmod", "755", path]);
   const spec = {
     argv: [PROGRAM, "it"],
     workspace,
@@ -33,7 +35,9 @@ async function bareNameOutput(launch: BareNameLaunch): Promise<string> {
     "await Bun.write(Bun.stdout, await new Response(proc.stdout).text());",
   ].join("\n");
   const env = Object.fromEntries([["PATH", `${programs}:${Bun.env.PATH}`]]);
-  return Bun.spawnSync([process.execPath, "-e", script], { env }).stdout.toString();
+  // Never `spawnSync`: the file's tests run side by side, and it can lose the exit of a child another one waits for.
+  const launcher = Bun.spawn([process.execPath, "-e", script], { env, stdout: "pipe", stderr: "inherit" });
+  return await new Response(launcher.stdout).text();
 }
 
 export { bareNameOutput };

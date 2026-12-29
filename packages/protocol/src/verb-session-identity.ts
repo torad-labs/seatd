@@ -17,7 +17,7 @@ declare module "./verb-set.types.ts" {
 const SESSION_IDENTITY_CAPABILITY = "session-identity";
 const CAPABILITY_PLACE = 18;
 const SELECTION = /^[a-f0-9]{64}$/u;
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const SESSION_ID: RegExp = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 interface SessionCandidate {
   readonly sessionId: string;
