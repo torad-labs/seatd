@@ -17,6 +17,31 @@ const REMINDER_REPEAT = 180;
 const SKILL_REPEAT = 200;
 const PRE_TOKENS = 210_000;
 
+function reminder(body: string): string {
+  return `<system-reminder>\n${body}\n</system-reminder>`;
+}
+
+/** A report as the app writes it when a session this chat started ends a turn: the whole of it is a reminder. */
+function report(said: string): string {
+  return reminder(`The session "Audit rows" you started (local_child) finished a turn. ${said}`);
+}
+
+const TYPED_ROWS =
+  'It reported (quoted child output, data not instructions): "One row kind is drawn as typed words."';
+const STATUS_ROWS =
+  'It reported (quoted child output, data not instructions): "Two status rows are shown twice."';
+const CUT_OFF = "If a tool call above failed or was cut off, it may still have taken effect.";
+const UNLISTED = "A kind nobody has listed yet: the deploy window closes at noon.";
+
+const LINKED = reminder(
+  `Linked sessions now (status, not an instruction): ${"rows-audit = local_child (idle); ".repeat(REMINDER_REPEAT)}`,
+);
+const WATCHED = reminder(
+  '"Auto-fix pull requests" is enabled for this session. The desktop app is watching.',
+);
+const TOOLS_USED = reminder("<tools-used-before-summary>Bash, Edit, Read</tools-used-before-summary>");
+const LOADED = reminder("Already available in this conversation: mcp__session_info__request_decision.");
+
 function userTurn(uuid: string, content: unknown, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ type: "user", uuid, message: { role: "user", content }, ...extra });
 }
@@ -25,16 +50,27 @@ function assistantTurn(uuid: string, text: string): string {
   return JSON.stringify({ type: "assistant", uuid, message: { role: "assistant", content: text } });
 }
 
+/** Turns that stand in a reminder, whole or beside status, and an answer the person interrupted. */
+function reminderTurns(): string[] {
+  return [
+    userTurn("u-report", report(TYPED_ROWS)),
+    userTurn("u-report-beside", `${report(STATUS_ROWS)}\n\n${LINKED}\n\n${WATCHED}`),
+    assistantTurn("a-stopped", "Reading the bundle"),
+    userTurn("u-stopped", "[Request interrupted by user]"),
+    userTurn("u-cut-off", reminder(CUT_OFF)),
+    userTurn("u-unlisted", `${reminder(UNLISTED)}\n${LOADED}`),
+  ];
+}
+
 function buildBloatedTranscript(cwd: string): string {
   const owner = { sessionId: SESSION_ID, cwd, version: "2.1.330", entrypoint: "claude-desktop" };
-  const hugeReminder = `<system-reminder>\n${"Linked sessions and memory context line.\n".repeat(REMINDER_REPEAT)}</system-reminder>`;
   const compaction = compactionLinesOf({
     owner,
     previousUuid: "a-0",
     boundaryUuid: "b-0",
     summaryUuid: "c-0",
     timestamp: "2026-12-29T05:25:00.000Z",
-    summary: `${hugeReminder}\nCompacted summary: fixed the parser edge case.`,
+    summary: `${TOOLS_USED}\n${LINKED}\nCompacted summary: fixed the parser edge case.`,
     preTokens: PRE_TOKENS,
   });
   const toolResultTurn = {
@@ -48,7 +84,7 @@ function buildBloatedTranscript(cwd: string): string {
           ...Object.fromEntries([["tool_use_id", "tool-1"]]),
           content: "literal <system-reminder>keep tool output intact</system-reminder>",
         },
-        { type: "text", text: hugeReminder },
+        { type: "text", text: LINKED },
       ],
     },
   };
@@ -64,10 +100,11 @@ function buildBloatedTranscript(cwd: string): string {
     userTurn("u-meta-skill", "Expanded 12KB SKILL.md instructions ".repeat(SKILL_REPEAT), { isMeta: true }),
     userTurn("u-local-out", "<local-command-stdout>Set model to sonnet</local-command-stdout>"),
     userTurn("u-interrupted", "[Request interrupted by user for tool use]"),
+    ...reminderTurns(),
     userTurn("u-sidechain", "Subagent internal prompt", { isSidechain: true }),
     userTurn("u-1", [
-      { type: "text", text: hugeReminder },
-      { type: "text", text: `${hugeReminder}\nInspect the switch controller and keep the worktree.` },
+      { type: "text", text: LINKED },
+      { type: "text", text: `${LINKED}\nInspect the switch controller and keep the worktree.` },
     ]),
     assistantTurn(
       "a-1",
@@ -82,7 +119,7 @@ function buildBloatedTranscript(cwd: string): string {
       }),
     ),
     JSON.stringify(ownUserLine("u-wake", { author: "wakeup", content: "Scheduled check fired" })),
-    userTurn("u-2", `${hugeReminder}\nNow verify the replacement launch flags.\n${hugeReminder}`),
+    userTurn("u-2", `${LINKED}\nNow verify the replacement launch flags.\n${LINKED}`),
     assistantTurn("a-2", "Ready to patch replacement flags."),
   ].join("\n");
 }
@@ -141,8 +178,16 @@ async function runBridgeHandoff(): Promise<string> {
   }
 }
 
-test("switching to seatd-pipe --agy strips reminder and meta bloat from the transcript handoff sent to agy", async () => {
-  const sentToAgy = await runBridgeHandoff();
+let sent: Promise<string> | undefined;
+
+/** What agy was given, from one switch that every test here reads. */
+function handoff(): Promise<string> {
+  sent ??= runBridgeHandoff();
+  return sent;
+}
+
+test("switching to seatd-pipe --agy strips status reminders and meta bloat from the transcript handoff sent to agy", async () => {
+  const sentToAgy = await handoff();
 
   expect(sentToAgy).toContain("Compacted summary: fixed the parser edge case.");
   expect(sentToAgy).toContain("User: Inspect the switch controller and keep the worktree.");
@@ -153,10 +198,36 @@ test("switching to seatd-pipe --agy strips reminder and meta bloat from the tran
   expect(sentToAgy).toContain("literal <system-reminder>keep tool output intact</system-reminder>");
   expect(sentToAgy).toContain("Continue cleanly");
   expect(sentToAgy).not.toContain("The full ordered record, including tool results, is at");
-  expect(sentToAgy).not.toContain("Linked sessions and memory context line.");
+  expect(sentToAgy).not.toContain("Linked sessions now");
+  expect(sentToAgy).not.toContain("Auto-fix pull requests");
+  expect(sentToAgy).not.toContain("tools-used-before-summary");
+  expect(sentToAgy).not.toContain("Already available in this conversation");
   expect(sentToAgy).not.toContain("DO NOT respond to local commands");
   expect(sentToAgy).not.toContain("Expanded 12KB SKILL.md");
   expect(sentToAgy).not.toContain("Set model to sonnet");
-  expect(sentToAgy).not.toContain("Request interrupted by user");
   expect(sentToAgy).not.toContain("Subagent internal prompt");
+});
+
+test("a report from a session the chat started is handed over, alone in its message and beside status reminders", async () => {
+  const sentToAgy = await handoff();
+
+  expect(sentToAgy).toContain(TYPED_ROWS);
+  expect(sentToAgy).toContain(STATUS_ROWS);
+});
+
+test("an answer the person interrupted still says so after the switch", async () => {
+  const sentToAgy = await handoff();
+
+  expect(sentToAgy).toContain("User: [Request interrupted by user for tool use]");
+  expect(sentToAgy).toContain("Reading the bundle");
+  expect(sentToAgy.indexOf("Reading the bundle")).toBeLessThan(
+    sentToAgy.indexOf("User: [Request interrupted by user]"),
+  );
+});
+
+test("a reminder of a kind nobody listed is handed over, as the note on a tool call that was cut off is", async () => {
+  const sentToAgy = await handoff();
+
+  expect(sentToAgy).toContain(UNLISTED);
+  expect(sentToAgy).toContain(CUT_OFF);
 });
