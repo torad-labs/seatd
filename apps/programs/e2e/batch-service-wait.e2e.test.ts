@@ -105,7 +105,9 @@ async function asked(host: Host, service: Provider): Promise<{ wide: View; late:
   requests.push(Promise.allSettled([submit(host, service, "wide", ["w1", "w2", "w3", "w4"])]));
   await Promise.all([service.arrival("w1"), service.arrival("w2")]);
   requests.push(Promise.allSettled([submit(host, service, "late", ["l1", "l2"])]));
-  return { wide: await waiting(host, "wide", 2), late: await waiting(host, "late", 2) };
+  // The later batch is looked at first: until it is stored, the earlier one has nobody ahead of it.
+  const late = await waiting(host, "late", 2);
+  return { wide: await waiting(host, "wide", 2), late };
 }
 
 test(
