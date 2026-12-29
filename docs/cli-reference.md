@@ -2086,8 +2086,8 @@ seatd managed [--wait-ready | --wait-settled] < request.json
 
 Sends one [managed-session](managed-pipes.md) request and prints the daemon's reply as one JSON line, so a program
 that drives managed sessions needs no wire client of its own. The request is one JSON object on standard input,
-exactly as `managed(client, request)` takes it: `launch`, `inspect`, `action`, `lookup`, `retire` and every other
-`op` of [managed pipes](managed-pipes.md). Nothing of it is read from the command line, and no credential is
+exactly as `managed(client, request)` takes it: `launch`, `inspect`, `send`, `action`, `lookup`, `retire` and every
+other `op` of [managed pipes](managed-pipes.md). Nothing of it is read from the command line, and no credential is
 passed: the token comes from the root, as for every command, and the daemon checks the request as it checks any
 client's.
 
@@ -2095,12 +2095,24 @@ client's.
 echo '{"op":"inspect","launchKey":"claude:ID"}' | seatd managed
 seatd managed --wait-ready < launch.json
 seatd managed --wait-settled < retire.json
+echo '{"op":"send","session":"claude:ID","id":"m1","text":"hello"}' | seatd managed
 ```
+
+A message for a session goes to whichever launch [holds it](managed-pipes.md#one-owner-for-a-programs-own-session)
+with `send`, which needs neither the holder's key nor its episode. The reply is `{receipt, launchKey, episode}`: the
+input's receipt and the launch it went to. A holder that is still starting is waited for inside the call, so `send`
+straight after `launch` goes through. An input the holder's launcher refused is a refusal (exit 4) in the launcher's
+words. A `launch` on a held session is refused with the holder's key and status. The same `launch` with
+`"takeOver": "KEY"` ends that holder and starts in its place, and its reply says what it ended in `tookOver`. If it
+ended the holder and is refused all the same, the refusal's reason ends with what it ended.
 
 | Option | Goes with | Meaning |
 |---|---|---|
-| `--wait-ready` | `launch`, `inspect` | After the first answer, ask `inspect` for that launch key again, ten times a second, until the receipt is `ready` with its `episode`, `child` and `generation`, or the launch is `failed`, `exited` or `settled`. Only the last receipt is printed. |
+| `--wait-ready` | `launch`, `inspect` | After the first answer, ask `inspect` for that launch key again, ten times a second, until the receipt is `ready` with its `episode`, `child` and `generation`, or the launch is `failed`, `exited` or `settled`. Only the last receipt is printed. After a `launch` with `takeOver` it keeps the `tookOver` of the first answer. If a later asking fails, that first answer is still printed on standard output (as `result` under `--json`) beside the failure. |
 | `--wait-settled` | `retire` | Repeat the same `retire`, ten times a second, until its receipt is `settled`. Only that receipt is printed. |
+
+Neither wait goes with `send`: its reply is the input's receipt, and `lookup` with the `launchKey` it names says what
+became of the input.
 
 Neither wait has a deadline of its own: end the command to give up. A refusal while waiting ends it at once
 with that refusal. With `--json`, the reply is the `result` of the usual envelope.

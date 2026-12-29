@@ -1,4 +1,5 @@
 import {
+  MANAGED_HELD_CAPABILITIES,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
@@ -31,6 +32,10 @@ interface AttemptLimits {
 type OwnExtensions = Record<"signals" | "management" | "managed" | "current", VerbExtensionFactory> & {
   readonly canScope: boolean;
 };
+
+// `managed` answers `send` and reads `takeOver`. Both came after every capability above, so they are the last that the
+// compiled extensions add to the hello. A daemon that hosts programs lists `program-control-v1` after them.
+const heldSessions = (): VerbExtension => ({ capabilities: MANAGED_HELD_CAPABILITIES, verbs: new Map() });
 
 function compiledExtensions(
   base: RootBase,
@@ -90,6 +95,7 @@ function compiledExtensions(
       current,
       withdrawal,
       ...scopedLaunches,
+      heldSessions,
     ],
   };
 }

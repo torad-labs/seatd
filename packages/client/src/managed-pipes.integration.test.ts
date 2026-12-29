@@ -4,6 +4,7 @@ import {
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
+  MANAGED_LAUNCH_TAKEOVER_CAPABILITY,
 } from "@seatd/protocol/managed-pipes";
 import { SEAT_GROUPS_CAPABILITY } from "@seatd/protocol/seat-placement";
 import { connectTo, HELLO, helloWith, startRecordingDaemon } from "./_fake-daemon.ts";
@@ -15,6 +16,11 @@ test("an unadvertised managed verb never falls back to starting a seat", async (
   try {
     expect((await managed(client, { op: "inspect", launchKey: "launch" })).ok).toBe(false);
     expect((await managed(client, { op: "peerAuthority", pid: 1, start: "1" })).ok).toBe(false);
+    // Words for whoever holds a session are not sent to a daemon that would not know what to do with them.
+    expect(await managed(client, { op: "send", session: "run", id: "one", text: "hello" })).toMatchObject({
+      ok: false,
+      error: { reason: `daemon does not advertise ${MANAGED_CAPABILITY.send}` },
+    });
     expect(seen).toEqual([]);
   } finally {
     client.close();
@@ -75,6 +81,7 @@ test("a launch that names a group is sent only to a daemon that reads one there"
 test.each([
   [{ restore: true }, MANAGED_LAUNCH_RESTORE_CAPABILITY],
   [{ scoped: true }, MANAGED_LAUNCH_SCOPED_CAPABILITY],
+  [{ takeOver: "holder" }, MANAGED_LAUNCH_TAKEOVER_CAPABILITY],
 ] as const)(
   "a launch asking for %j is not sent to a daemon that does not list %s",
   async (asked, capability) => {

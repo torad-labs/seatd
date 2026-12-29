@@ -7,11 +7,11 @@ import {
   type ManagedRequest,
   parseManagedRequest,
 } from "@seatd/protocol/managed-pipes";
-import type { Result } from "@seatd/protocol/protocol-result";
+import { ok, type Result } from "@seatd/protocol/protocol-result";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { commandInput } from "../cli/command-input.policy.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
-import { type CliFailure, EXIT_CODE, usageFailure } from "../cli/exit-codes.policy.ts";
+import { type CliFailure, EXIT_CODE, failureOf, usageFailure } from "../cli/exit-codes.policy.ts";
 import { printOut, reportFailure, reportOutcome, type View, viewOf } from "../cli/report.service.ts";
 
 /** How long a wait leaves between two askings. */
@@ -22,7 +22,8 @@ const ENDED: ReadonlySet<string> = new Set(["failed", "exited", "settled"]);
 /** The requests whose answer is a launch's receipt, which `--wait-ready` goes with. */
 type ReceiptRequest = Extract<ManagedRequest, { readonly op: "launch" | "inspect" }>;
 type RetireRequest = Extract<ManagedRequest, { readonly op: "retire" }>;
-type Receipt = Result<ManagedLaunch, ClientFailure>;
+/** A launch's receipt. The answer to the launch itself may also say what it ended to take its session. */
+type Receipt = Result<ManagedReply<"launch">, ClientFailure>;
 
 /** The reply as the one line it is printed as, and as the value `--json` wraps. */
 function replyView(reply: ManagedReply): View {
@@ -66,23 +67,42 @@ function endedFailure(receipt: ManagedLaunch): CliFailure {
   return { exitCode: EXIT_CODE.refused, error: "LAUNCH_ENDED", reason };
 }
 
-/** `--wait-ready`: the last receipt alone is printed, with exit 0 only when it is ready. */
-async function reportReady(context: CommandContext, request: ReceiptRequest): Promise<number> {
-  const outcome = await awaited({
-    ask: () => managed(context.client, { op: "inspect", launchKey: request.launchKey }),
-    isOver: (receipt: ManagedLaunch) => isReady(receipt) || ENDED.has(receipt.status),
-    outcome: await managed(context.client, request),
-  });
-  if (!outcome.ok || isReady(outcome.value)) {
-    return reportOutcome(context.report, { outcome, view: replyView });
+/** The last receipt, with what the launch's own answer said it ended: no later inspect says that again. */
+function carried(first: Receipt, last: Receipt): Receipt {
+  if (!(first.ok && last.ok) || first.value.tookOver === undefined) {
+    return last;
   }
-  const view = replyView(outcome.value);
+  return ok({ ...last.value, tookOver: first.value.tookOver });
+}
+
+/** A failure beside a receipt that still has something to say: the receipt is printed too, as the `--json` result. */
+function reportBeside(context: CommandContext, receipt: ManagedReply<"launch">, failure: CliFailure): number {
+  const view = replyView(receipt);
   if (!context.report.isJson) {
     for (const line of view.out) {
       printOut(context.report.output, line);
     }
   }
-  return reportFailure(context.report, { failure: endedFailure(outcome.value), result: view.wire });
+  return reportFailure(context.report, { failure, result: view.wire });
+}
+
+/** `--wait-ready`: the last receipt alone is printed, with exit 0 only when it is ready. */
+async function reportReady(context: CommandContext, request: ReceiptRequest): Promise<number> {
+  const first: Receipt = await managed(context.client, request);
+  const last = await awaited({
+    ask: () => managed(context.client, { op: "inspect", launchKey: request.launchKey }),
+    isOver: (receipt: ManagedLaunch) => isReady(receipt) || ENDED.has(receipt.status),
+    outcome: first,
+  });
+  if (first.ok && !last.ok && first.value.tookOver !== undefined) {
+    // The launch ended a holder, and no later asking says so again: its answer is printed beside the failure.
+    return reportBeside(context, first.value, failureOf(last.error));
+  }
+  const outcome = carried(first, last);
+  if (!outcome.ok || isReady(outcome.value)) {
+    return reportOutcome(context.report, { outcome, view: replyView });
+  }
+  return reportBeside(context, outcome.value, endedFailure(outcome.value));
 }
 
 /** `--wait-settled`: the same retire is asked until its receipt is settled, and that one alone is printed. */

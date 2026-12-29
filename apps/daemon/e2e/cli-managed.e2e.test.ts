@@ -93,6 +93,50 @@ test(
 );
 
 test(
+  "words for a held session are passed to its holder, and a launch that names the holder prints what it ended",
+  async () => {
+    const daemon = await booted();
+    const { episode } = printed(await sent(daemon, launchOf(daemon), ["--wait-ready"]));
+    // `send` names the session alone, and its reply names the launch the words went to.
+    const words = { op: "send", session: KEY, id: "m1", text: "hello" } as const;
+    const passed = await sent(daemon, words);
+    expect(passed.exitCode).toBe(0);
+    expect(printed(passed)).toMatchObject({ launchKey: KEY, episode, receipt: { id: "m1" } });
+    // Neither wait goes with it, and nothing is sent.
+    const waited = await sent(daemon, { ...words, id: "m2" }, ["--wait-ready"]);
+    expect(waited.exitCode).toBe(EXIT_BAD_INVOCATION);
+    expect(waited.stderr).toContain("--wait-ready goes with a launch or an inspect request, not send");
+    // A launch under another key is refused with the field that takes the session over, written as it is sent.
+    const other = { ...launchOf(daemon), launchKey: "claude:two", seat: "cli-two" } as const;
+    const refused = await sent(daemon, other, ["--json"]);
+    expect(refused.exitCode).toBe(EXIT_FAILED);
+    expect(jsonOf(refused)).toMatchObject({
+      ok: false,
+      error: "BACKEND_DENIED",
+      reason: expect.stringContaining(`launch with "takeOver": "${KEY}" to end it and start this one`),
+    });
+    // The same launch with that field waits like any other, and the receipt printed last still says what it ended.
+    const taken = await sent(daemon, { ...other, takeOver: KEY }, ["--wait-ready"]);
+    expect(taken.exitCode).toBe(0);
+    const receipt = printed(taken);
+    const next = receipt.episode;
+    expect(receipt).toMatchObject({
+      launchKey: "claude:two",
+      status: "ready",
+      tookOver: { launchKey: KEY, episode, turn: "unknown" },
+    });
+    const first = printed(await sent(daemon, { op: "inspect", launchKey: KEY }));
+    expect(first).toMatchObject({ status: "settled" });
+    if (typeof next !== "string") {
+      throw new Error("the ready receipt names no episode");
+    }
+    const retire = { op: "retire", launchKey: "claude:two", episode: next } as const;
+    expect((await sent(daemon, retire, ["--wait-settled"])).exitCode).toBe(0);
+  },
+  DEADLINE,
+);
+
+test(
   "a launch the daemon does not have is refused in the daemon's code and words, also while waiting",
   async () => {
     const daemon = await booted();

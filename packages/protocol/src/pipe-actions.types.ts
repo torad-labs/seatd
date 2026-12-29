@@ -32,7 +32,13 @@ type ConfigFailure =
   | { readonly kind: "refused" | "launchFailed"; readonly words: string }
   | { readonly kind: "closedBeforeAnswer" };
 type ActionOutcome = "accepted" | "entered" | "applied" | "refused" | "uncertain";
-type DrainReport = Readonly<Record<"transport" | "settlement" | "handover", boolean>>;
+type DrainReport = Readonly<Record<"transport" | "settlement" | "handover", boolean>> & {
+  /**
+   * Whether a turn is open. Absent when the pipe cannot tell: its adapter follows no turns, or something it was given
+   * has not settled, so a turn may be about to open. A pipe from before this field never says.
+   */
+  readonly isTurnOpen?: boolean;
+};
 interface ActionReceipt extends ActionKey {
   readonly generation: number;
   readonly seq: number;
