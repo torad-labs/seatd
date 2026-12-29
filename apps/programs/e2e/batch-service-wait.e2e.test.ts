@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ProgramJsonObject } from "@seatd/client/program-types";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
+import { askedTimes, heldLauncher } from "./_held-launcher.ts";
 import { isolated, LIMIT_MS, waitUntil } from "./_program-session.ts";
 import { applications, setup } from "./_settlement.ts";
 
@@ -79,14 +81,15 @@ test(
   "batches that ask a service for more than its queue are stored whole, wait in turn across a restart, and start each tool once",
   async () => {
     await using resources = new AsyncDisposableStack();
-    const session = await isolated(resources);
+    // The first slot takes the only place and its launch is held before anything of it starts.
+    const launcher = await heldLauncher(resources);
+    const session = await isolated(resources, { [SEATD_VARIABLE.managedLauncher.current]: launcher.path });
     const { home } = session.daemon.place;
-    // Every tool stops at its first action until the test lets it go on, so the first slot keeps the only place.
-    const plan = JSON.parse(JSON.stringify(setup(home, "measure")));
+    const plan = JSON.parse(JSON.stringify(setup(home, "none")));
     const { programs } = session.daemon.host;
     // The restart below ends both requests, which is no fault of the batches.
     const asked = [Promise.allSettled([programs.batch({ id: "wide", plan, batch: work("a", "b", "c") })])];
-    await waitUntil("the first tool to start", async () => (await applications(home, "measure")).at(0));
+    await askedTimes(launcher, 1);
     asked.push(Promise.allSettled([programs.batch({ id: "late", plan, batch: work("x", "y") })]));
 
     // The batch that came later has had no place yet, so its turn is first.
@@ -101,8 +104,9 @@ test(
     await Promise.all(asked);
     expect(aheadOf(await waiting(daemon, "wide", 2))).toEqual(aheadOf(wide));
     expect(aheadOf(await waiting(daemon, "late", 2))).toEqual(aheadOf(late));
+    expect(await launcher.started()).toBe(0);
 
-    await Bun.write(`${home}/resume`, "go");
+    launcher.release();
     for (const id of ["wide", "late"]) {
       const { slots, waitsFor } = await ended(daemon, id);
       expect(slots.map(({ state, disposition }) => `${state} ${disposition}`)).toEqual(
@@ -111,7 +115,9 @@ test(
       expect(waitsFor).toBeUndefined();
     }
     // Five slots, five tools: none was lost and none started twice.
-    expect(await applications(home, "measure")).toHaveLength(wide.slots.length + late.slots.length);
+    const all = wide.slots.length + late.slots.length;
+    expect(await launcher.started()).toBe(all);
+    expect(await applications(home, "measure")).toHaveLength(all);
   },
   LIMIT_MS,
 );
