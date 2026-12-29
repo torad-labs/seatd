@@ -74,6 +74,8 @@ interface WorldOptions extends LaunchOptions {
   readonly root?: string;
   /** What `agy` does by itself in a new tree; a turn stays open until the test ends it when left out. */
   readonly plan?: FakeAgyPlan;
+  /** Files of the person's in a new tree's home, by their path there: their settings, and what those name. */
+  readonly home?: Readonly<Record<string, string>>;
 }
 
 /** A `claude` that must never run: the launcher stands in for it, and a run of it is a failure the test can see. */
@@ -81,7 +83,7 @@ function standInScript(root: string): string {
   return ["#!/bin/sh", `echo run >> '${root}/claude-was-run'`, "exit 97", ""].join("\n");
 }
 
-async function layTree(root: string, plan: FakeAgyPlan): Promise<void> {
+async function layTree(root: string, { plan = {}, home = {} }: WorldOptions): Promise<void> {
   const folders = ["home", "run", "config", "state", "tmp", "bin", "project", "jobs"];
   const made = Bun.spawnSync([
     "/bin/mkdir",
@@ -94,6 +96,9 @@ async function layTree(root: string, plan: FakeAgyPlan): Promise<void> {
     throw new Error(`could not lay the world under ${root}`);
   }
   await layFakeAgy(root, plan);
+  for (const [path, text] of Object.entries(home)) {
+    await Bun.write(`${root}/home/${path}`, text);
+  }
   await Bun.write(`${root}/bin/claude`, standInScript(root));
   await Bun.write(`${root}/lease`, "");
   Bun.spawnSync(["/bin/chmod", "700", `${root}/bin/claude`]);
@@ -166,7 +171,7 @@ async function openWorld(ends: End[], options: WorldOptions = {}): Promise<Produ
   const root = options.root ?? `/tmp/seatd-ap-${crypto.randomUUID().slice(0, NAME_LENGTH)}`;
   if (options.root === undefined) {
     ends.push(ownFolder(root));
-    await layTree(root, options.plan ?? {});
+    await layTree(root, options);
   }
   const { argv, eventsDir } = await launchOf(pipe, root, options);
   const child = startLauncher(ends, argv, root);

@@ -37,18 +37,19 @@ const TRAILING_SLASHES = /\/+$/u;
 type HookChild = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
 
 /**
- * Kills the hook's process group through any process still in it: its shell, or, once the shell has exited and been
- * reaped, the children it left in the group; a group already gone is fine.
+ * Signals the hook's process group through any process still in it: its shell, or, once the shell has exited and been
+ * reaped, the children it left in the group; a group already gone is fine. `SIGKILL` ends it; `SIGTERM` tells it to
+ * stop, as Claude Code tells a hook and all it started, since the shell a hook runs under hands no signal on.
  */
-function killGroup(child: HookChild): void {
+function signalHookGroup(child: HookChild, signal: "SIGKILL" | "SIGTERM"): void {
   const isReaped = child.exitCode !== null || child.signalCode !== null;
   const delivery = hostSignals().signalGroup(
     { pgid: child.pid, leader: { kind: "child", isReaped } },
-    "SIGKILL",
+    signal,
   );
   if (delivery === "refused" || delivery === "unknown") {
     process.stderr.write(
-      `seatd-pipe: could not kill hook process group ${child.pid}: the system answered ${delivery}\n`,
+      `seatd-pipe: could not send ${signal} to hook process group ${child.pid}: the system answered ${delivery}\n`,
     );
   }
 }
@@ -63,16 +64,20 @@ function runEndOf(
     readonly pipes: readonly PipeCapture[];
     readonly timeoutMs: number;
     readonly signal: AbortSignal | undefined;
+    readonly until: AbortSignal | undefined;
   },
 ): { readonly ending: Promise<"ended" | "timeout">; cancel(): void } {
   const deadline = Promise.withResolvers<"timeout">();
   const timer = setTimeout(() => deadline.resolve("timeout"), options.timeoutMs);
   // The session ended or its end ran out of time: the hook's group is killed now, before the process may exit.
   const onSessionEnd = (): void => {
-    killGroup(child);
+    signalHookGroup(child, "SIGKILL");
     deadline.resolve("timeout");
   };
   options.signal?.addEventListener("abort", onSessionEnd, { once: true });
+  // What it was told of is over: the hook is told to stop, and ends by itself or at its timeout.
+  const onOver = (): void => signalHookGroup(child, "SIGTERM");
+  options.until?.addEventListener("abort", onOver, { once: true });
   const done = Promise.all([child.exited, ...options.pipes.map((pipe) => pipe.ended)]).then(
     () => "ended" as const,
   );
@@ -86,6 +91,7 @@ function runEndOf(
       clearTimeout(timer);
       // A finished hook's group is never signalled later, nor kept for the session's life.
       options.signal?.removeEventListener("abort", onSessionEnd);
+      options.until?.removeEventListener("abort", onOver);
     },
   };
 }
@@ -127,16 +133,17 @@ async function runHookCommand(
       process.stderr.write(`seatd-pipe: hook child exit watch failed: ${describeError(error)}\n`);
     });
   if (input.signal?.aborted === true) {
-    killGroup(child);
+    signalHookGroup(child, "SIGKILL");
   }
   const stdout = captureOf(child.stdout);
   const stderr = captureOf(child.stderr);
-  const end = runEndOf(child, { pipes: [stdout, stderr], timeoutMs: input.timeoutMs, signal: input.signal });
+  const { timeoutMs, signal, until } = input;
+  const end = runEndOf(child, { pipes: [stdout, stderr], timeoutMs, signal, until });
   const how = await end.ending;
   end.cancel();
   const isTimedOut = how === "timeout" && exitCode === undefined;
   if (isTimedOut) {
-    killGroup(child);
+    signalHookGroup(child, "SIGKILL");
   }
   // Whatever still holds a pipe (a child that left the hook's group) never holds the run.
   stdout.stop();
@@ -187,7 +194,7 @@ function openPrivateEnvFile(
 /** Kills every hook group still running and removes every env file still there, at once, before a forced exit. */
 function stopLiveHooksSync(live: LiveHookParts): void {
   for (const child of live.groups) {
-    killGroup(child);
+    signalHookGroup(child, "SIGKILL");
   }
   live.groups.clear();
   for (const path of live.envFiles) {
