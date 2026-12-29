@@ -6,6 +6,7 @@ import { type Command, IDENTIFIER } from "../composition/program-router.ts";
 import { programAddress } from "../run/daemon-address.adapter.ts";
 import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
+import { cleanupNotice } from "./cleanup-notice.policy.ts";
 import { fieldsOf, runRemoteCommand } from "./client-remote.adapter.ts";
 import { programClient, TAP_ARITY } from "./program.adapter.ts";
 
@@ -87,6 +88,9 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
     await announceRun(id, path);
   }
   const reply = await programs.call(action, fieldsOf({ id, ...fields, objective: command.plan?.objective }));
+  if (action === "run" || action === "reconcile") {
+    await Bun.stderr.write(cleanupNotice(id, reply));
+  }
   if (action === "run" && typeof reply === "object" && reply !== null && !Array.isArray(reply)) {
     return { ...reply, id };
   }

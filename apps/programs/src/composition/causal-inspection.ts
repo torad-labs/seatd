@@ -114,6 +114,19 @@ function recentEdges(
   return edges;
 }
 
+/** Why stopping the run's tools failed and what they still hold, for as long as that is recorded. */
+function cleanupFaultIn(store: WorkflowStore, id: string): { cleanupFault?: unknown } {
+  const found = store.db
+    .query<{ fault: string | null }, [string]>(
+      "SELECT json_extract(record, '$.cleanupFault') AS fault FROM endpoints WHERE run = ?",
+    )
+    .get(id);
+  if (!found?.fault) {
+    return {};
+  }
+  return { cleanupFault: JSON.parse(found.fault) };
+}
+
 // Inspection uses durable addresses only. Neither request payloads nor awakeable tokens are public.
 function causalInspection(store: WorkflowStore, id: string): unknown {
   return store.db.transaction(() => {
@@ -144,6 +157,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
       ...(cut.ruleFailure && { ruleFailure: cut.ruleFailure }),
       ...(cut.disposition !== undefined && { disposition: cut.disposition }),
       ...(cut.cleanup && { cleanup: cut.cleanup }),
+      ...cleanupFaultIn(store, id),
       event: cut.event,
       deadline: cut.deadline,
       owner: cut.owner ?? admission.principal,
@@ -164,7 +178,11 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
 function outcome(ctx: SettlementContext, row: Lifetime): unknown {
   if (row.live) {
     const { cut } = ctx.journal.read(row.run);
-    return { cut, ...(cut.mode && programStatus(cut)) };
+    return {
+      cut,
+      ...(row.cleanupFault && { cleanupFault: row.cleanupFault }),
+      ...(cut.mode && programStatus(cut)),
+    };
   }
   return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
 }

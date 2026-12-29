@@ -74,7 +74,7 @@ function assertDisplacedCleanup(links: Links, rows: Endpoints, batches: Batches,
     isDeferredSlotRetirement(links, rows, { run: child, lifetime: row, batches }) ||
     hasDescendantCleanupFailure(links, rows, batches, child);
   if (isUnretired) {
-    throw new Error(row?.fault ?? "Displaced attachment cleanup failed");
+    throw new Error(row?.fault ?? row?.cleanupFault?.reason ?? "Displaced attachment cleanup failed");
   }
 }
 

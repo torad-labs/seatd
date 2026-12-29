@@ -57,6 +57,25 @@ type CapabilityLive =
   | IsolateLive
   | SubprogramLive;
 
+/** One tool whose stop was not confirmed, and what it may still hold. */
+interface HeldTool {
+  readonly tool: string;
+  readonly seat?: string;
+  /** The exclusive environment the tool's lease and workspace lock are on. */
+  readonly environmentId?: string;
+  readonly workspace?: string;
+}
+
+/**
+ * Stopping a run's tools failed after the run had closed. The run keeps its result; this says why
+ * the stop failed and which tools may still hold a process, a lease or a workspace.
+ */
+interface CleanupFault {
+  readonly reason: string;
+  readonly at: number;
+  readonly held: readonly HeldTool[];
+}
+
 interface LeaseFenceRecord {
   readonly environmentId: string;
   readonly leaseId: string;
@@ -80,11 +99,15 @@ interface Lifetime {
   settled?: true;
   isRetired?: boolean;
   isRetiring?: true;
+  /** The run itself broke. A failed stop of its tools after it closed is `cleanupFault`. */
   fault?: string;
+  cleanupFault?: CleanupFault;
 }
 
 export type {
   CapabilityLive,
+  CleanupFault,
+  HeldTool,
   IsolateLive,
   LeaseFenceRecord,
   Lifetime,

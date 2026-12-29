@@ -10,6 +10,7 @@ import { pollClusterStreams } from "../run/cluster-streams.service.ts";
 import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.service.ts";
 import { canDeferRetirement } from "../run/late-cleanup.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
+import type { HeldTool } from "../run/lifetime.types.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
 import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
@@ -17,6 +18,7 @@ import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { clusterContext, reconcileDisplaced } from "./displaced-requests.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
 import { scheduleDeadline } from "./run-timers.ts";
+import { heldTools, persistLiveSettlement, type SettlementOutcome } from "./settlement-record.ts";
 
 interface SettlementContext {
   readonly store: WorkflowStore;
@@ -78,14 +80,17 @@ async function recoverDrainingLeases(
   }
 }
 
-async function retireRun(
-  ctx: SettlementContext,
-  row: Lifetime,
-  options: { readonly deadline: number; readonly minCleanupMs?: number },
-): Promise<unknown> {
+interface RetireOptions {
+  readonly deadline: number;
+  readonly minCleanupMs?: number;
+  /** Filled with the capabilities whose retirement failed. */
+  readonly unstopped?: string[];
+}
+
+async function retireRun(ctx: SettlementContext, row: Lifetime, options: RetireOptions): Promise<unknown> {
   const { signal } = ctx.host;
   const isClean = isCleanDisposition(ctx, row);
-  const { deadline, minCleanupMs } = options;
+  const { deadline, minCleanupMs, unstopped } = options;
   if (!isMultiCap(row)) {
     return settleSingle(ctx, row, {
       deadline,
@@ -112,24 +117,34 @@ async function retireRun(
   await retireClusterCapabilities({ ...clusterCtx, exited }, row, {
     isClean: isClean && finalizerError === undefined,
     ...(minCleanupMs !== undefined && { minCleanupMs }),
+    ...(unstopped !== undefined && { unstopped }),
   });
   await ctx.subprograms?.closeChildrenOf(row.run, { signal });
   return finalizerError;
+}
+
+interface Retirement {
+  readonly isRetired: boolean;
+  readonly isDeferred?: true;
+  readonly cleanupError: unknown;
+  /** With a failed retirement: the tools whose stop was not confirmed. */
+  readonly held?: readonly HeldTool[];
 }
 
 async function attemptRunRetirement(
   ctx: SettlementContext,
   run: string,
   options: { readonly latest: Lifetime; readonly deadline: number },
-): Promise<{ readonly isRetired: boolean; readonly isDeferred?: true; readonly cleanupError: unknown }> {
+): Promise<Retirement> {
   const beforeRetire = currentRow(ctx, run);
+  const unstopped: string[] = [];
   const isClosedBeforeRetire =
     beforeRetire.fault === undefined &&
     beforeRetire.cancelled !== true &&
     beforeRetire.live !== undefined &&
     ctx.journal.read(run).cut.phase === "closed";
   try {
-    const cleanupError = await retireRun(ctx, beforeRetire, { deadline: options.deadline });
+    const cleanupError = await retireRun(ctx, beforeRetire, { deadline: options.deadline, unstopped });
     return { isRetired: true, cleanupError };
   } catch (error) {
     // Before admission there is no journal or application to quarantine.
@@ -145,7 +160,7 @@ async function attemptRunRetirement(
     if (canDeferRetirement(afterRetire, afterCut, { isClosedBeforeRetire, error })) {
       return { isRetired: false, isDeferred: true, cleanupError: undefined };
     }
-    return { isRetired: false, cleanupError: error };
+    return { isRetired: false, cleanupError: error, held: heldTools(afterRetire, unstopped) };
   }
 }
 
@@ -171,8 +186,16 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     const current = currentRow(ctx, run);
     ctx.rows.save({ ...current, fault: current.fault ?? String(error) });
   }
-  const { cleanupError, isDeferred, isRetired } = await attemptRunRetirement(ctx, run, { latest, deadline });
-  persistSettlement(ctx, run, { isRetired, cleanupError, ...(isDeferred && { isDeferred }) });
+  const { cleanupError, isDeferred, isRetired, held } = await attemptRunRetirement(ctx, run, {
+    latest,
+    deadline,
+  });
+  const isResultKept = persistSettlement(ctx, run, {
+    isRetired,
+    cleanupError,
+    ...(isDeferred && { isDeferred }),
+    ...(held && { held }),
+  });
   releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);
@@ -186,8 +209,9 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     ctx.onDeferredRetirement?.(run);
     return;
   }
-  // An attachment reports its durable failed cleanup to its own continuation.
-  if (cleanupError !== undefined && !run.startsWith("child:") && !run.startsWith("batch:")) {
+  // An attachment reports its durable failed cleanup to its own continuation, and a run that
+  // keeps its result reports the failed cleanup beside it.
+  if (cleanupError !== undefined && !isResultKept && !run.startsWith("child:") && !run.startsWith("batch:")) {
     throw cleanupError;
   }
 }
@@ -212,33 +236,21 @@ async function waitClusterFrontier(
   return false;
 }
 
-function persistSettlement(
-  ctx: SettlementContext,
-  run: string,
-  options: { readonly isRetired: boolean; readonly cleanupError?: unknown; readonly isDeferred?: true },
-): void {
-  ctx.store.db
+/** Records how the run's cleanup ended. True when a failed cleanup left the run its result. */
+function persistSettlement(ctx: SettlementContext, run: string, options: SettlementOutcome): boolean {
+  return ctx.store.db
     .transaction(() => {
       const finalRow = currentRow(ctx, run);
       if (options.isDeferred === true) {
         ctx.rows.save({ ...finalRow, isRetired: false, isRetiring: true, settled: true });
-        return;
+        return false;
+      }
+      if (finalRow.live) {
+        return persistLiveSettlement(ctx, finalRow, options);
       }
       let { fault } = finalRow;
       if (options.cleanupError !== undefined) {
         fault = String(options.cleanupError);
-      }
-      if (finalRow.live) {
-        let result: "proven" | "failed" = "proven";
-        if (fault !== undefined) {
-          result = "failed";
-        }
-        const { revision } = ctx.journal.read(run);
-        if (
-          !ctx.journal.commit(run, revision, { input: { kind: "settleCleanup", result }, at: Date.now() })
-        ) {
-          throw new Error("Endpoint changed during cleanup");
-        }
       }
       ctx.rows.save({
         ...finalRow,
@@ -246,6 +258,7 @@ function persistSettlement(
         isRetired: options.isRetired,
         settled: true,
       });
+      return false;
     })
     .immediate();
 }

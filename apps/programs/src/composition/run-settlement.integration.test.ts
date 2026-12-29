@@ -82,37 +82,52 @@ test("a successful inspection stays provisional until retirement succeeds", asyn
   expect(ctx.rows.resetWorkspaceLock(canonicalWorkspace(dir.path).environmentId)).toBe(false);
 });
 
-test("retirement failure survives reopening, late success and repeated settlement", async () => {
+test("a run whose tool cannot be stopped keeps its result, with the failed cleanup beside it", async () => {
   using dir = replayDirectory();
   using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {
     release: () => ({ ok: false, error: "BACKEND_DENIED", reason: "release refused" }),
   });
   const path = `${dir.path}/workflows.sqlite`;
+  const kept = { cleanup: "failed", disposition: "success" };
+  const cleanupFault = {
+    reason: expect.stringContaining("release refused"),
+    held: [{ tool: "worker", seat: "worker" }],
+  };
   {
     using store = new WorkflowStore(path);
     const { ctx, row } = bind(store, dir.path);
     passInspection(ctx);
-    await expect(settleRun(ctx, row, Date.now())).rejects.toThrow("release refused");
+    await settleRun(ctx, row, Date.now());
     await settleRun(ctx, row, Date.now());
     const latest = ctx.rows.read(run);
     if (!latest) {
       throw new Error("Missing endpoint");
     }
-    expect(latest).toMatchObject({ settled: true, fault: expect.stringContaining("release refused") });
-    const cut = { cleanup: "failed", disposition: "failure" };
-    expect(outcome(ctx, latest)).toMatchObject({ cut });
-    expect(showEndpoint(ctx, latest)).toMatchObject({ cut });
+    expect(latest).toMatchObject({ settled: true, isRetired: false, cleanupFault });
+    expect(latest.fault).toBeUndefined();
+    expect(outcome(ctx, latest)).toMatchObject({ cut: kept, cleanupFault });
+    expect(showEndpoint(ctx, latest)).toMatchObject({ cut: kept });
     expect(ctx.rows.resetWorkspaceLock(canonicalWorkspace(dir.path).environmentId)).toBe(true);
   }
   using store = new WorkflowStore(path);
   const journal = new ReactionStore(store);
   const { revision } = journal.read(run);
-  expect(() =>
-    journal.commit(run, revision, { at: Date.now(), input: { kind: "settleCleanup", result: "proven" } }),
-  ).toThrow("No pending");
-  const failed = { cleanup: "failed", disposition: "failure" };
-  expect(replay(journal.history(run))).toMatchObject(failed);
-  expect(causalInspection(store, run)).toMatchObject(failed);
+  const input = { kind: "settleCleanup", result: "proven" } as const;
+  expect(() => journal.commit(run, revision, { at: Date.now(), input })).toThrow("No pending");
+  expect(replay(journal.history(run))).toMatchObject(kept);
+  expect(causalInspection(store, run)).toMatchObject({ ...kept, cleanupFault });
+});
+
+test("a failed cleanup written before results were kept still replays as the failure it was", () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(":memory:");
+  const { ctx } = bind(store, dir.path);
+  passInspection(ctx);
+  const input = { kind: "settleCleanup", result: "failed" } as const;
+  ctx.journal.commit(run, ctx.journal.read(run).revision, { at: Date.now(), input });
+  const written = { cleanup: "failed", disposition: "failure" };
+  expect(ctx.journal.read(run).cut).toMatchObject(written);
+  expect(replay(ctx.journal.history(run))).toMatchObject(written);
 });
 
 test("a lost cluster member cannot turn an unconfirmed onExit into a successful replay", async () => {

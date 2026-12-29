@@ -1,7 +1,9 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { isRetryableRetirementError } from "../run/late-cleanup.policy.ts";
+import type { HeldTool } from "../run/lifetime.types.ts";
 import { currentRow, retireRun, type SettlementContext } from "./run-settlement.ts";
+import { cleanupFaultOf, heldTools } from "./settlement-record.ts";
 
 const RETIRE_STEP_MIN_MS = 12_000;
 const RETIRE_RETRY_BACKOFF_MS = 50;
@@ -16,12 +18,16 @@ function notifyRetiredAncestors(ctx: SettlementContext, run: string): void {
   }
 }
 
-/** Settles a deferred retirement, unless another path finished it first. */
-function finishDeferredRetirement(ctx: SettlementContext, run: string, cleanupError?: unknown): boolean {
-  let result: "proven" | "failed" = "proven";
-  if (cleanupError !== undefined) {
-    result = "failed";
-  }
+interface DeferredFailure {
+  readonly error: unknown;
+  readonly held: readonly HeldTool[];
+}
+
+/**
+ * Settles a deferred retirement, unless another path finished it first. A deferred run had closed
+ * and drained its finalizers, so a failure here leaves it its result and is recorded beside it.
+ */
+function finishDeferredRetirement(ctx: SettlementContext, run: string, failure?: DeferredFailure): boolean {
   return ctx.store.db
     .transaction(() => {
       const latest = ctx.rows.read(run);
@@ -31,14 +37,21 @@ function finishDeferredRetirement(ctx: SettlementContext, run: string, cleanupEr
       if (latest.live !== undefined) {
         const { cut, revision } = ctx.journal.read(run);
         if (cut.cleanup === "pending") {
-          ctx.journal.commit(run, revision, { input: { kind: "settleCleanup", result }, at: Date.now() });
+          let input: { kind: "settleCleanup"; result: "proven" | "failed"; isResultKept?: true } = {
+            kind: "settleCleanup",
+            result: "proven",
+          };
+          if (failure !== undefined) {
+            input = { kind: "settleCleanup", result: "failed", isResultKept: true };
+          }
+          ctx.journal.commit(run, revision, { input, at: Date.now() });
         }
       }
       const { isRetiring: _pending, ...cleared } = latest;
       ctx.rows.save({
         ...cleared,
-        ...(cleanupError !== undefined && { fault: latest.fault ?? String(cleanupError) }),
-        isRetired: cleanupError === undefined,
+        ...(failure !== undefined && { cleanupFault: cleanupFaultOf(failure.error, failure.held) }),
+        isRetired: failure === undefined,
         settled: true,
       });
       return true;
@@ -55,13 +68,15 @@ async function retireDeferredOnce(
   if (!latest || latest.isRetired === true || latest.isRetiring !== true) {
     return "retired";
   }
+  const unstopped: string[] = [];
   try {
     const cleanupError = await retireRun(ctx, latest, {
       deadline: Date.now() + RETIRE_STEP_MIN_MS,
       minCleanupMs: RETIRE_STEP_MIN_MS,
+      unstopped,
     });
     if (cleanupError !== undefined) {
-      finishDeferredRetirement(ctx, run, cleanupError);
+      finishDeferredRetirement(ctx, run, { error: cleanupError, held: [] });
       notifyRetiredAncestors(ctx, run);
       return "failed";
     }
@@ -74,7 +89,7 @@ async function retireDeferredOnce(
     if (isRetryableRetirementError(error)) {
       return "pending";
     }
-    finishDeferredRetirement(ctx, run, error);
+    finishDeferredRetirement(ctx, run, { error, held: heldTools(latest, unstopped) });
     notifyRetiredAncestors(ctx, run);
     return "failed";
   }
