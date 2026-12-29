@@ -151,6 +151,32 @@ async function lastStartedWith(session: Session): Promise<string> {
   return JSON.stringify(started?.args ?? []);
 }
 
+/** The times a card that was put aside is shown once more by itself. */
+const SHOWN_AGAIN = 3;
+
+/**
+ * The person puts the card that stays aside until it is no longer shown by itself, as Desktop does for them with
+ * their words when they write on: each time before, it came back, so the ways past the wait stayed within reach, and
+ * then a line says what waits and how to go on. How many times it came back.
+ */
+async function putAsideUntilTold(session: Session): Promise<number> {
+  const shown = (): JsonRecord[] => standingCardsIn(session.world.frames);
+  await session.world.until({ what: "the card for the held message", settled: () => shown().length > 1 });
+  const before = shown().length;
+  for (const again of Array.from({ length: SHOWN_AGAIN }, (_, at) => at + 1)) {
+    session.world.send(asideAnswerTo(shown().at(-1) ?? {}));
+    await session.world.until({
+      what: `the card shown again (${again})`,
+      settled: () => shown().length === before + again,
+    });
+  }
+  session.world.send(asideAnswerTo(shown().at(-1) ?? {}));
+  const isToldTheWay = (): boolean =>
+    session.world.frames.some((frame) => JSON.stringify(frame).includes('To go on, send \\"switch now\\"'));
+  await session.world.until({ what: "the line that says how to go on", settled: isToldTheWay });
+  return shown().length - before;
+}
+
 test("Wait preserves work, and a message sent after a model and effort change waits until agy takes them at idle", async () => {
   await inSession(async (session) => {
     const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
@@ -173,16 +199,8 @@ test("Wait preserves work, and a message sent after a model and effort change wa
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(runningRowFaults(session, left)).toEqual([]);
 
-    // Desktop answers the card that stays with the person's words when they write on: it is shown once more, so
-    // the ways past the wait stay within reach.
-    const shown = (): JsonRecord[] => standingCardsIn(session.world.frames);
-    await session.world.until({ what: "the card for the held message", settled: () => shown().length > 1 });
-    const cards = shown();
-    session.world.send(asideAnswerTo(cards.at(-1) ?? {}));
-    await session.world.until({
-      what: "the card shown once more",
-      settled: () => shown().length > cards.length,
-    });
+    // Put aside, the card that stays comes back, and past the limit a line says what waits and how to go on.
+    expect(await putAsideUntilTold(session)).toBe(SHOWN_AGAIN);
     expect(await givenTexts(session)).not.toContain(QUESTION);
 
     // The person ends the work themself. agy is idle, takes both changes, and the message starts the next agy on them.
@@ -216,12 +234,14 @@ test("dropping the change sends a message that waited for the model on at once, 
     expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
     expect(await givenTexts(session)).not.toContain(QUESTION);
 
-    // Picked again, the card comes back, and this time the person drops the change.
-    session.changePick = "Keep";
+    // Picked again, the card comes back. Typed, its choice does what the button does: the change is dropped, and the
+    // words are the person's answer, never a message for Gemini.
     const again = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    session.world.send(userLine("Keep current settings"));
     expect(isSuccess(await controlReply(session, modelRequest))).toBe(false);
     expect(isSuccess(await controlReply(session, again))).toBe(false);
     await held(session, QUESTION);
+    expect(await givenTexts(session)).not.toContain("Keep current settings");
     expect(await pendingOf(session)).toBeUndefined();
     expect(session.world.agyCount()).toBe(agys);
     expect(await lastStartedWith(session)).not.toContain("argon");

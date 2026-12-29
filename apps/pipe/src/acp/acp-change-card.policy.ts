@@ -26,13 +26,18 @@ interface Choice {
   readonly description: string;
 }
 
+/** What a choice does: the changes wait, are made now, or are dropped. */
+type ChoiceKind = "wait" | "now" | "keep";
+
 interface ChangeCard {
   readonly question: string;
   readonly choices: readonly Choice[];
-  /** The label of the choice that drops the changes. */
-  readonly keep: string;
   /** Whether it was written for messages that are held. */
   readonly isForMessages: boolean;
+  /** What is said in its place once it is no longer shown by itself: what waits, and how to go on. */
+  readonly aside: string;
+  /** The choice `words` name, whatever their case: typed, a choice does what its button does. */
+  kindOf(words: string | undefined): ChoiceKind | undefined;
 }
 
 function heldWords(held: number): string {
@@ -59,21 +64,27 @@ function changeCardOf(input: CardInput): ChangeCard {
     waits = `${heldWords(input.held)}: ${changes} is applied once Gemini has finished ${work}.`;
   }
   const now: Choice = { label: NOW, description: `Ends ${work}. The conversation is kept.` };
+  const named = new Map<string, ChoiceKind>([
+    [WAIT.toLowerCase(), "wait"],
+    [NOW.toLowerCase(), "now"],
+    [KEEP.toLowerCase(), "keep"],
+    [`send with ${input.model}`.toLowerCase(), "keep"],
+  ]);
+  const rest = {
+    isForMessages,
+    aside: `${waits} To go on, send "${NOW.toLowerCase()}" or "${keep.label.toLowerCase()}", or pick the setting once more for the choices.`,
+    kindOf: (words: string | undefined): ChoiceKind | undefined =>
+      named.get(words?.trim().toLowerCase() ?? ""),
+  };
   if (input.isWaiting) {
-    const question = `Waiting. ${waits} What should happen instead?`;
-    return { question, choices: [now, keep], keep: keep.label, isForMessages };
+    return { question: `Waiting. ${waits} What should happen instead?`, choices: [now, keep], ...rest };
   }
   const wait: Choice = {
     label: WAIT,
     description: `Applies it once ${work} has ended. This card stays, with the other two choices.`,
   };
-  return {
-    question: `${waits} What should happen?`,
-    choices: [wait, now, keep],
-    keep: keep.label,
-    isForMessages,
-  };
+  return { question: `${waits} What should happen?`, choices: [wait, now, keep], ...rest };
 }
 
-export type { ChangeCard };
-export { changeCardOf, NOW };
+export type { ChangeCard, ChoiceKind };
+export { changeCardOf };

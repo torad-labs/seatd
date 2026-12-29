@@ -1,6 +1,8 @@
 import { upstreamModelOf } from "./acp-args.policy.ts";
-import { type ChangeCard, changeCardOf, NOW } from "./acp-change-card.policy.ts";
+import { type ChangeCard, type ChoiceKind, changeCardOf } from "./acp-change-card.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { textOf } from "./acp-export.policy.ts";
+import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { askOwnQuestion } from "./acp-own-question.service.ts";
 import { warnPerson } from "./acp-person-notice.service.ts";
@@ -8,6 +10,7 @@ import { isHeldInPlace } from "./acp-scheduler.service.ts";
 import { holdUntilMade, releaseServedChange } from "./acp-served-change.service.ts";
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import type { AgyWork } from "./agy-connection.types.ts";
 
 /*
@@ -96,7 +99,9 @@ function heldMessages(state: AcpSessionState): number {
   if (at < 0) {
     return 0;
   }
-  return state.queuedActions.slice(at).filter((action) => action.kind === "user").length;
+  const isHeld = (action: (typeof state.queuedActions)[number]): boolean =>
+    action.kind === "user" && state.stoppedMessages?.has(action.uuid) !== true;
+  return state.queuedActions.slice(at).filter(isHeld).length;
 }
 
 function cardOf(state: AcpSessionState, live: LiveSession, work: AgyWork | undefined): ChangeCard {
@@ -124,17 +129,40 @@ function switchNow(state: AcpSessionState, live: LiveSession, before: AgyWork | 
   }
 }
 
+/** What the person chose about the changes that wait, with the card they chose from and the work it named. */
+interface Taken {
+  readonly batch: Batch;
+  readonly card: ChangeCard;
+  readonly kind: ChoiceKind | undefined;
+  readonly before: AgyWork | undefined;
+}
+
 /**
- * Whether the card is shown once more after `choice`, which neither made nor dropped the changes. One of its own
- * choices is a wait. Anything else put it aside, and a client that puts every card aside is not asked without end.
+ * Does what was chosen. Anything but a choice put the card aside, as Desktop does for the person when they write a
+ * message: it is shown once more, so the ways past the wait stay within reach. A client that puts every card aside is
+ * not asked without end: past the limit a line says what waits and how to go on.
  */
-function staysOpen(batch: Batch, card: ChangeCard, choice: string | undefined): boolean {
-  if (card.choices.some(({ label }) => label === choice)) {
-    batch.putAside = 0;
-    return true;
+function decide(state: AcpSessionState, live: LiveSession, taken: Taken): void {
+  const { batch, card, kind, before } = taken;
+  if (kind === "keep") {
+    cancelChanges(live);
+    return;
   }
-  batch.putAside = (batch.putAside ?? 0) + 1;
-  return batch.putAside <= ASIDE_LIMIT;
+  if (kind === "now") {
+    switchNow(state, live, before);
+    return;
+  }
+  if (kind === "wait" && batch.isWaitChosen !== true) {
+    batch.putAside = 0;
+  } else {
+    batch.putAside = (batch.putAside ?? 0) + 1;
+  }
+  if (batch.putAside > ASIDE_LIMIT) {
+    warnPerson(state, card.aside);
+    return;
+  }
+  batch.isWaitChosen = true;
+  ask(state, live, batch);
 }
 
 async function offerChange(state: AcpSessionState, live: LiveSession, batch: Batch): Promise<void> {
@@ -149,16 +177,7 @@ async function offerChange(state: AcpSessionState, live: LiveSession, batch: Bat
     return;
   }
   batch.asking = undefined;
-  if (choice === card.keep) {
-    cancelChanges(live);
-  } else if (choice === NOW) {
-    switchNow(state, live, before);
-  } else if (staysOpen(batch, card, choice)) {
-    // They wait, or put the card aside, as Desktop does for them when they write a message: it stays, with the two
-    // ways past the wait.
-    batch.isWaitChosen = true;
-    ask(state, live, batch);
-  }
+  decide(state, live, { batch, card, kind: card.kindOf(choice), before });
 }
 
 /** Shows the card for the changes that wait, in place of the one open now. */
@@ -171,10 +190,27 @@ function ask(state: AcpSessionState, live: LiveSession, batch: Batch): void {
   });
 }
 
-/** A message now is held behind the changes: the card says so, unless the one open already does. */
-function remindOfChanges(state: AcpSessionState, live: LiveSession): void {
+/**
+ * A message joined the wait. One that names a choice is the person's answer, typed: it does what the button does and
+ * is no message for Gemini, so it is answered as a stopped one is. Any other is held behind the changes, and the card
+ * says so, unless the one open already does.
+ */
+function remindOfChanges(state: AcpSessionState, live: LiveSession, message: QueuedUserAction): void {
   const batch = pending.get(live);
-  if (batch !== undefined && batch.asking?.isForMessages !== true && heldMessages(state) > 0) {
+  if (batch === undefined) {
+    return;
+  }
+  const before = live.connection.workAtRisk?.();
+  const card = cardOf(state, live, before);
+  const kind = card.kindOf(textOf(recordField(message.line, "message")?.content));
+  if (kind !== undefined) {
+    state.stoppedMessages ??= new Set();
+    state.stoppedMessages.add(message.uuid);
+    state.kickActions();
+    batch.putAside = 0;
+    batch.question.abort();
+    decide(state, live, { batch, card, kind, before });
+  } else if (batch.asking?.isForMessages !== true && heldMessages(state) > 0) {
     batch.putAside = 0;
     ask(state, live, batch);
   }
@@ -197,7 +233,7 @@ function awaitIdle(state: AcpSessionState, live: LiveSession, change: Change): B
   });
   pending.set(live, batch);
   live.cancelChanges = (): void => cancelChanges(live);
-  live.remindOfChanges = (): void => remindOfChanges(state, live);
+  live.remindOfChanges = (message: QueuedUserAction): void => remindOfChanges(state, live, message);
   ask(state, live, batch);
   return batch;
 }

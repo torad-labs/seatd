@@ -175,6 +175,13 @@ message sent after it is held and is answered under the setting the person picke
 still runs the old one. A message sent before the change, and a permission mode change, are not held. The
 card is written anew when a message joins the wait, and says how many are held. A Stop while no turn runs
 reaches a held message as it reaches any message agy was not given: it is answered as stopped and never sent.
+The card names a model by the name the picker shows. Its choices also work typed, in any case, as the card's
+free answer or as a message (`switch now`, `keep current settings`, `send with <model>`, `wait`): such a
+message is the person's answer, so it is answered as a stopped one is and never sent to agy. A card that
+comes back with none of its choices was put aside, as Desktop does with the person's words when they write
+a message while it is open: it is shown once more, three times in a row at most, so a client that puts every
+card aside is not asked without end. After that one line says what is held, what it waits for and which
+words go on; the next message, or picking the setting once more, shows the card as before.
 The get_settings response lists pending changes separately from the effective model and effort.
 Native connector reconnects reopen the conversation at this same boundary. The shared catalog
 provides tool descriptions. A direct server stays unverified until a call in this chat succeeds
