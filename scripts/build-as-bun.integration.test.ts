@@ -92,10 +92,10 @@ test("under any other name it is the program it was built as, and runs no script
   expect(ran.exit).not.toBe(0);
 });
 
-test("it passes on the signal a supervisor sends it, and ends as the script it ran ends", async () => {
+test("it is the script's own process: a signal sent to it reaches the script, and it ends as the script ends", async () => {
   const script = [
     `process.on("SIGTERM", () => { console.log("told to end"); process.exit(${ENDED_AS_TOLD}); });`,
-    'console.log("ready");',
+    'console.log("ready " + process.pid);',
     "setInterval(() => undefined, 1000);",
   ].join("\n");
   const child = Bun.spawn([`${links}/node`, "-e", script], {
@@ -104,6 +104,13 @@ test("it passes on the signal a supervisor sends it, and ends as the script it r
     stdout: "pipe",
     stderr: "pipe",
   });
+  // Whatever happens below, nothing of it outlives the test.
+  await using _ended = {
+    [Symbol.asyncDispose]: async (): Promise<void> => {
+      child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
   const said = child.stdout.getReader();
   const decoder = new TextDecoder();
   let heard = "";
@@ -115,7 +122,7 @@ test("it passes on the signal a supervisor sends it, and ends as the script it r
   };
   // Until the script has its handler, the signal would end it as a signal ends any program.
   let isSaying = true;
-  while (isSaying && !heard.includes("ready")) {
+  while (isSaying && !heard.includes("\n")) {
     isSaying = await hear();
   }
   child.kill("SIGTERM");
@@ -123,6 +130,6 @@ test("it passes on the signal a supervisor sends it, and ends as the script it r
     isSaying = await hear();
   }
 
-  expect(heard).toBe("ready\ntold to end\n");
+  expect(heard).toBe(`ready ${child.pid}\ntold to end\n`);
   expect(await child.exited).toBe(ENDED_AS_TOLD);
 });
