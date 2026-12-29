@@ -11,6 +11,8 @@ interface InboxSocket {
   send(request: Answer): void;
   /** Every answer line read so far, in order. */
   heard(): readonly Answer[];
+  /** A socket round trip without advancing a pending dispatch timer. */
+  nextAnswer(): Promise<void>;
   /** What the answers for one message said, in order, by receipt. */
   receiptsOf(id: string): string[];
   hasEnded(): boolean;
@@ -32,6 +34,7 @@ function parsed(line: string): Answer {
 async function connectInbox(path: string): Promise<InboxSocket> {
   const answers: Answer[] = [];
   let pending = "";
+  let next = Promise.withResolvers<void>();
   let hasEnded = false;
   const socket = await Bun.connect({
     unix: path,
@@ -42,6 +45,8 @@ async function connectInbox(path: string): Promise<InboxSocket> {
         pending = lines.pop() ?? "";
         for (const line of lines) {
           answers.push(parsed(line));
+          next.resolve();
+          next = Promise.withResolvers<void>();
         }
       },
       close: (): void => {
@@ -57,6 +62,7 @@ async function connectInbox(path: string): Promise<InboxSocket> {
       socket.write(encoder.encode(`${JSON.stringify({ v: 1, ...request })}\n`));
     },
     heard: (): readonly Answer[] => answers,
+    nextAnswer: (): Promise<void> => next.promise,
     receiptsOf: (id: string): string[] =>
       answers.flatMap((answer) => {
         if (answer.id === id && typeof answer.receipt === "string") {

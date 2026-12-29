@@ -1,16 +1,25 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { awaitAlive, awaitDelivery, awaitSeatGone } from "./_awaits.ts";
+import { awaitAlive, awaitDelivery, awaitHold, awaitSeatGone } from "./_awaits.ts";
 import {
   ACTUATED_OR_TERMINAL,
   appendTo,
   createFleetWorld,
+  DELIVERY_SCRIPT,
   type FleetDaemon,
   SLOW_TEST_TIMEOUT_MS,
   TERMINAL_STATES,
   userTurn,
 } from "./_fleet.ts";
-import { drive, refusalOf, unwrap } from "./_harness.ts";
-import { deliverWork, resultOf, SEAT, seatClientOf, startConfirmingSeat, stopSeat } from "./_seat-done.ts";
+import { drive, refusalOf, scriptOf, unwrap } from "./_harness.ts";
+import {
+  declareAndStart,
+  deliverWork,
+  resultOf,
+  SEAT,
+  seatClientOf,
+  startConfirmingSeat,
+  stopSeat,
+} from "./_seat-done.ts";
 
 /**
  * The messages around a Done: a retry of an accepted message is answered while the seat closes, a work id stays with
@@ -73,10 +82,21 @@ test(
 test(
   "a message with a work id reaches only the run it was asked of: after a restart it fails, and the new run is not bound to it",
   async () => {
-    const { daemon } = await startConfirmingSeat(world);
+    // Keep the first run ineligible until replacement. A clear input could take the work before restart.
+    const scene = await world.newScene();
+    const draft = scriptOf(["draft"]);
+    const clear = scriptOf(DELIVERY_SCRIPT);
+    let script = draft;
+    const daemon = await world.boot(scene.home, {
+      scriptFor: (spec: Parameters<typeof script>[0]) => script(spec),
+      storage: "sqlite-file",
+    });
+    await declareAndStart(daemon, { seat: SEAT, workDir: scene.workDir });
     const sent = unwrap(
       await daemon.host.sendMessage({ seat: SEAT, text: "hello builder", workId: "task-1" }),
     );
+    await awaitHold(daemon, sent.messageId, { waitsFor: "screen-holds-text" });
+    script = clear;
     const token = await restartSeat(daemon);
 
     const settled = await awaitDelivery(daemon, sent.messageId, { states: ACTUATED_OR_TERMINAL });

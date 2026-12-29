@@ -23,6 +23,7 @@ describe("a message whose entry a dialog interrupted", () => {
     world.setReady(true);
     world.entry.setActivity("working");
     world.queue.ready();
+    world.clock.advance(0);
     await world.settle();
     expect(world.entry.interrupts()).toBe(0);
     expect(world.entry.entered().map(({ text }) => text)).toEqual(["a long message", "the next one"]);

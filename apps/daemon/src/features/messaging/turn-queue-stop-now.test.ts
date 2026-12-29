@@ -100,6 +100,7 @@ describe("now while held or over", () => {
     expect(world.entry.entered()).toEqual([]);
     world.entry.setBox("");
     world.queue.ready();
+    world.clock.advance(0);
     await world.settle();
 
     expect(second.actionAnswer("now")).toEqual({ now: "m1", receipt: "done" });

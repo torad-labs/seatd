@@ -69,7 +69,7 @@ interface QueuedBuilder {
   readonly queuedId: string;
 }
 
-/** A declared and started builder with one message queued, while the manual clock is short of the pump's first look. */
+/** A declared and started builder with one message queued, before the manual clock runs the dispatch turn. */
 async function startBuilderWithQueuedMessage(options: QueuedBuilderOptions): Promise<QueuedBuilder> {
   const scene = await world.newScene();
   const daemon = await world.boot(scene.home, {
@@ -136,7 +136,8 @@ describe("a pump that waits for the daemon to be ready", () => {
         storage: "memory",
       });
 
-      expect(unwrap(await drive(daemon.root, daemon.host.quiesce())).isQuiesced).toBe(true);
+      // A drive would run the already queued dispatch timer before the quiesce request reached the server.
+      expect(unwrap(await daemon.host.quiesce()).isQuiesced).toBe(true);
       await advanceSlices(daemon, QUIESCED_SLICES);
 
       expect(daemon.recording.typedInto("builder-a")).toEqual([WAKE_TURN]);

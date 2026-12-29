@@ -86,8 +86,10 @@ describe("a draft in the box", () => {
     world.entry.showQuestion(false);
     world.queue.ready();
     world.queue.ready();
+    world.clock.advance(0);
     await world.settle();
     world.queue.ready();
+    world.clock.advance(0);
     await world.settle();
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "held", "held", "entering", "entered"]);
     expect(world.entry.entered().map(({ text }) => text)).toEqual(["from the phone"]);

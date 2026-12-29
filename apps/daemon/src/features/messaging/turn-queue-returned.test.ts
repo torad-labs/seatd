@@ -139,6 +139,7 @@ describe("a dialog that opens on Enter", () => {
     world.entry.showQuestion(false);
     world.entry.setActivity("working");
     world.queue.ready();
+    world.clock.advance(0);
     await world.settle();
 
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "held", "entered"]);

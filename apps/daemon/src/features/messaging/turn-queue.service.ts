@@ -1,4 +1,5 @@
 import { INBOX_ACTION_REFUSAL, type InboxRequest } from "@seatd/protocol/inbox";
+import type { TimerId } from "#kernel/clock.port.ts";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
 import { driveQueue } from "./queue-driver.service.ts";
 import type { StoredTurnMessage, TerminalFacts } from "./turn-inbox.types.ts";
@@ -186,6 +187,38 @@ function seedWaiting(state: QueueState, rows: readonly StoredTurnMessage[]): voi
   }
 }
 
+/** Coalesce a redraw burst outside the renderer. Socket actions already arriving in this turn
+ * can take back a partial paste before its newly clear box causes entry to resume. */
+function inputReady(state: QueueState): () => void {
+  let timer: TimerId | undefined;
+  state.lifetime.signal.addEventListener(
+    "abort",
+    () => {
+      if (timer !== undefined) {
+        state.clock.clearTimer(timer);
+      }
+    },
+    { once: true },
+  );
+  return (): void => {
+    if (
+      state.isEnded ||
+      timer !== undefined ||
+      !state.messages.some(
+        (m) => m.status === "waiting" || m.status === "entering" || m.status === "afterEnter",
+      )
+    ) {
+      return;
+    }
+    timer = state.clock.setTimer(0, (): void => {
+      timer = undefined;
+      if (state.isReady()) {
+        kick(state);
+      }
+    });
+  };
+}
+
 /** One seat's in-memory queue of messages, entered one at a time through the TurnEntry port. */
 function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
   const { waiting, ...live } = deps;
@@ -215,17 +248,7 @@ function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
         message.followers.delete(follower);
       }
     },
-    ready: (): void => {
-      if (
-        !state.isEnded &&
-        state.isReady() &&
-        state.messages.some(
-          (m) => m.status === "waiting" || m.status === "entering" || m.status === "afterEnter",
-        )
-      ) {
-        kick(state);
-      }
-    },
+    ready: inputReady(state),
     tick: (): void => {
       if (state.isReady()) {
         kick(state);

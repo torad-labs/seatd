@@ -195,6 +195,15 @@ describe("a message for agy", () => {
   });
 });
 
+async function cancelBeforeDispatch(inbox: InboxSocket, id: string): Promise<void> {
+  // Put cancel on the socket before the clear-frame dispatch. Pending supplies a round trip even
+  // when erasure itself needs the clock to advance.
+  const heard = inbox.nextAnswer();
+  inbox.send({ cancel: id });
+  inbox.send({ pending: true });
+  await heard;
+}
+
 describe("a message for agy that a question meets", () => {
   test("as it is typed is not typed again: it goes once the question closes, or is erased", async () => {
     const { daemon, program, inbox } = await agyScene();
@@ -210,7 +219,7 @@ describe("a message for agy that a question meets", () => {
       await untilReceipt(daemon, inbox, { id, receipt: "held" });
       program.rest(idle);
       if (cancelled) {
-        inbox.send({ cancel: id });
+        await cancelBeforeDispatch(inbox, id);
       }
       await untilReceipt(daemon, inbox, {
         id,
