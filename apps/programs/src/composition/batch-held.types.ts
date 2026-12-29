@@ -1,7 +1,7 @@
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { HeldTool } from "../run/lifetime.types.ts";
-import type { ParentOf } from "./held-below.ts";
 import type { HeldRecovery, StandsBehind } from "./held-recovery.types.ts";
 
 /**
@@ -25,7 +25,8 @@ interface BatchHoldsContext {
   readonly leases: Endpoints;
   readonly signal: AbortSignal;
   readonly recover: HeldRecovery["recover"];
-  readonly parentOf: ParentOf;
+  /** Where a batch's `take` is kept, and where what started each run is read. */
+  readonly store: WorkflowStore;
   /** What a slot run that has not started stands behind. */
   standsBehind(run: string): readonly StandsBehind[];
   pump(): void;

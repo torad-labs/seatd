@@ -10,7 +10,6 @@ import { decideBatchSlotFinish } from "./batch-grade.ts";
 import { BatchHolds } from "./batch-held.ts";
 import { inspectBatch } from "./batch-inspect.ts";
 import { waitingView } from "./batch-waiting.ts";
-import { parentLookup } from "./held-below.ts";
 import type { Command } from "./program-router.ts";
 import type { Controller } from "./run-host.types.ts";
 
@@ -53,7 +52,7 @@ class BatchRunner {
       leases,
       signal,
       recover: controller.recoverHeld,
-      parentOf: parentLookup(store),
+      store,
       standsBehind: controller.standsBehind,
       pump: (): void => this.pump(),
       failed: (id: string, error: unknown): void => this.fail(id, error),
@@ -90,6 +89,7 @@ class BatchRunner {
         }
       }
     }
+    this.holds.unattended(this.waiters);
     for (const [id, waiter] of this.waiters) {
       const group = this.queue.read(id);
       if (group) {

@@ -4,6 +4,7 @@ import { type CheckObjective, on, program, spec } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
+import { BatchTakes } from "../adapters/sqlite/batch-takes.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
@@ -127,6 +128,47 @@ test("a take chosen once is applied again to each slot that ends uncertain later
   expect(slotState(db, 1)).toMatchObject({ state: "settled", disposition: "uncertain" });
   expect(slotState(db, 2)).not.toHaveProperty("state", "queued");
   expect(answer).not.toHaveProperty("waitingOn");
+  stop.abort();
+});
+
+test("a take that could not stop the tools is applied again by the next program service, unasked", async () => {
+  using dir = replayDirectory();
+  using tools = heldDaemon(dir.path, alive);
+  using db = new WorkflowStore(":memory:");
+  const first = firstSlotHeld(db, pages(2));
+  const before = runnerIn(db, dir.path);
+  expect(await before.groups.submit({ action: "take", id, onHeld: "take" })).toMatchObject({
+    waitingOn: [{ slot: "0", run: first }],
+  });
+  before.stop.abort();
+  tools.free();
+  // The store is all the next program service has of what was asked.
+  const { groups, stop } = runnerIn(db, dir.path);
+  // An answer waits for a take that is under way, so this one comes once the take is through.
+  const answer = await groups.submit({ action: "recover", id, onHeld: "ask" });
+  expect(new Endpoints(db).read(first)).toMatchObject(recovered);
+  expect(slotState(db, 1)).toMatchObject({ state: "settled", disposition: "uncertain" });
+  expect(answer).not.toHaveProperty("waitingOn");
+  // The batch has no slot left, so nothing is kept of the take.
+  expect(new BatchTakes(db).all()).toEqual([]);
+  stop.abort();
+});
+
+test("a batch whose caller only asked is left as it is by the next program service", async () => {
+  using dir = replayDirectory();
+  using tools = heldDaemon(dir.path, alive);
+  using db = new WorkflowStore(":memory:");
+  const first = firstSlotHeld(db, pages(2));
+  const before = runnerIn(db, dir.path);
+  const held = { waitingOn: [{ slot: "0", run: first }] };
+  expect(await before.groups.submit({ action: "recover", id, onHeld: "ask" })).toMatchObject(held);
+  before.stop.abort();
+  tools.free();
+  const { groups, stop } = runnerIn(db, dir.path);
+  // A take under way would hold this answer back and leave nothing to wait on.
+  expect(await groups.submit({ action: "recover", id, onHeld: "ask" })).toMatchObject(held);
+  expect(new Endpoints(db).read(first)?.isRetired).toBe(false);
+  expect(slotState(db, 1)).toHaveProperty("state", "queued");
   stop.abort();
 });
 

@@ -1,7 +1,8 @@
 import type { Place } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { BatchTakes } from "../adapters/sqlite/batch-takes.sqlite.ts";
 import type { BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
 import type { BatchHoldsContext, Chosen, HeldPlace } from "./batch-held.types.ts";
-import type { ParentOf } from "./held-below.ts";
+import { type ParentOf, parentLookup } from "./held-below.ts";
 import type { StillHeld } from "./held-recovery.types.ts";
 
 const HELD_POLL_MS = 1000;
@@ -34,8 +35,9 @@ function keyOf(blocked: readonly HeldPlace[]): string {
 class BatchHolds {
   private readonly ctx: BatchHoldsContext;
   private readonly patient = new Set<string>();
-  /** Batches whose caller chose `take`: it is applied whenever the batch cannot go on. */
-  private readonly taking = new Set<string>();
+  private readonly parentOf: ParentOf;
+  /** Batches whose caller chose `take`: it is applied whenever the batch cannot go on, also after a restart. */
+  private readonly taking: BatchTakes;
   private readonly takingNow = new Set<string>();
   /** What stood in a batch's way when a `take` last ended, so the same is not tried twice. */
   private readonly tried = new Map<string, string>();
@@ -45,6 +47,8 @@ class BatchHolds {
 
   constructor(ctx: BatchHoldsContext) {
     this.ctx = ctx;
+    this.parentOf = parentLookup(ctx.store);
+    this.taking = new BatchTakes(ctx.store);
     ctx.signal.addEventListener("abort", () => {
       for (const poll of this.polls.values()) {
         clearTimeout(poll);
@@ -56,7 +60,7 @@ class BatchHolds {
   private holders(): Map<string, string[]> {
     const bySlot = new Map<string, string[]>();
     for (const row of this.ctx.leases.held()) {
-      const slot = slotOf(this.ctx.parentOf, row.run);
+      const slot = slotOf(this.parentOf, row.run);
       if (slot !== undefined) {
         bySlot.set(slot, [...(bySlot.get(slot) ?? []), row.run]);
       }
@@ -169,6 +173,22 @@ class BatchHolds {
       return "wait";
     }
     return "answer";
+  }
+
+  /**
+   * Applies each kept `take` whose batch nobody waits on, as after a restart: `attended` are the batches a
+   * caller waits on, which are looked at with their callers. A batch with no slot left needs it no more.
+   */
+  unattended(attended: ReadonlyMap<string, unknown>): void {
+    for (const id of this.taking.all().filter((taker) => !attended.has(taker))) {
+      const slots = this.ctx.queue.read(id)?.slots ?? [];
+      const blocked = this.blocked(id);
+      if (!slots.some((slot) => slot.state === "queued" || isAtWork(slot))) {
+        this.forget(id);
+      } else if (blocked.length > 0) {
+        this.onBlocked(id, blocked);
+      }
+    }
   }
 
   /** The runs whose cleanup stands between batch `id` and its next slot, whether or not a slot is at work. */
