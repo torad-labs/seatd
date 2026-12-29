@@ -299,6 +299,19 @@ export async function driveLane(state: MessagingState, rows: readonly StoredDeli
       outcome = await state.seatInput.exclusive(row.recipient, () => takeTurn(state, row, failures));
     }
     if (outcome === "waiting") {
+      // Includes a launcher or terminal that became unavailable *after* preflight.
+      if (
+        state.wake &&
+        state.watchInput &&
+        !state.blocked.has(row.messageId) &&
+        state.waits.has(row.messageId)
+      ) {
+        const { recipient } = row;
+        state.blocked.set(
+          row.messageId,
+          state.watchInput(recipient, () => state.wake?.(recipient)),
+        );
+      }
       break;
     }
   }

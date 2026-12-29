@@ -150,7 +150,7 @@ interface PipeInputsDeps {
   readonly generation: string;
   /** Aborted at the quiesce. */
   readonly quiesced: AbortSignal;
-  readonly clock: Pick<Clock, "monotonicMs" | "setTimer" | "clearTimer">;
+  readonly clock: Pick<Clock, "defer" | "monotonicMs" | "setTimer" | "clearTimer">;
   /** The seat's running pipe process. */
   runningOf(seat: SeatName): PipeRunning | undefined;
 }
@@ -174,6 +174,7 @@ interface PipeAsk extends PipeTarget {
 }
 
 interface PipeInputs {
+  watchAsk(seat: SeatName, ready: () => void): () => void;
   /** A line sent to another session of the seat, or while none ran, or out of scope, never reaches its program. */
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
   /** Why a line sent to the seat cannot go in now, as `offer` would answer; undefined when it can be offered. */

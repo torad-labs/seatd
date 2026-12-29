@@ -1,7 +1,6 @@
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
 import type { ProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
-import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
-import type { DaemonLifecycle } from "#features/daemon/daemon-lifecycle-blocks.service.ts";
+import type { DaemonService } from "#features/daemon/daemon.service.ts";
 import type { ShutdownSignals } from "#features/daemon/shutdown-signals.port.ts";
 import type { InboxFolder } from "#features/messaging/inbox-folder.port.ts";
 import type { InboxListener } from "#features/messaging/inbox-listener.port.ts";
@@ -43,14 +42,6 @@ import { type RootExitCode, refusedExitOf } from "./root-lease.ts";
 
 type LauncherFactory = () => SeatLauncher;
 type HolderFactory = () => TerminalHolder;
-
-function runOf(daemon: DaemonService, lifecycle: DaemonLifecycle): () => Promise<DaemonExitCode> {
-  return (): Promise<DaemonExitCode> => {
-    const exited = daemon.run();
-    lifecycle.armAll();
-    return exited;
-  };
-}
 
 function withLiveHarnesses(config: DaemonConfig, harnesses: LiveHarnesses): DaemonConfig {
   return { ...config, harnesses: harnesses.catalog, trustSettings: harnesses.trustSettings };
@@ -175,6 +166,7 @@ async function buildRoot(
     base,
     seatsGraph,
     parts: serverParts,
+    onReady: (): void => lifecycle.armAll(),
     blocksSettled: (): Promise<void> => lifecycle.settledAll(),
     stopInbox: (): Promise<void> => inbox.stop(),
     signals,
@@ -183,12 +175,12 @@ async function buildRoot(
     bootId: parts.bootId,
   });
   daemon.service = service;
-  return rootOf(service, lifecycle, stack);
+  return rootOf(service, stack);
 }
 
-function rootOf(service: DaemonService, lifecycle: DaemonLifecycle, stack: AsyncDisposableStack): DaemonRoot {
+function rootOf(service: DaemonService, stack: AsyncDisposableStack): DaemonRoot {
   return {
-    run: runOf(service, lifecycle),
+    run: service.run,
     deadline: service.deadline,
     unfinished: (): UnfinishedSteps => unfinishedSteps(stack),
     // The deadline outlives the run, to bound the disposal. Once that is over, nothing is left for it to end.

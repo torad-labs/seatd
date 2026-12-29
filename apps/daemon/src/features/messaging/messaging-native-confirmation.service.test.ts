@@ -65,6 +65,9 @@ describe("native receipt confirmation", () => {
       claims: createClaimStore(repository, 10),
       baselinePaths: new Map(),
       waits: new Map(),
+      wake: undefined,
+      blocked: new Map(),
+      watchInput: undefined,
     };
 
     expect(pumpConfirmation(state)).toEqual([]);

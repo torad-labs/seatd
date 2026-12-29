@@ -116,6 +116,7 @@ interface DeliveryStatements {
   readonly selectByEpisode: Statement<DeliveryRow, [string, number, string]>;
   readonly selectManaged: Statement<DeliveryRow, [number, string]>;
   readonly selectLegacy: Statement<{ messageId: string }, [string, string]>;
+  readonly selectForSeatState: Statement<DeliveryRow, [string, string]>;
   readonly selectByState: Statement<DeliveryRow, [string]>;
   readonly selectForRecipient: Statement<DeliveryRow, [string]>;
   readonly selectClaims: Statement<{ readonly ordinal: number }, [string, string]>;
@@ -146,6 +147,9 @@ function prepareStatements(database: Database): DeliveryStatements {
     ),
     // rowid breaks wall-millisecond ties in enqueue order. Updating a row keeps its rowid, so a later
     // attempt never moves the delivery behind messages that were enqueued after it.
+    selectForSeatState: database.query<DeliveryRow, [string, string]>(
+      `SELECT ${SELECT_LIST} FROM message_outbox WHERE state = ? AND recipient = ? ORDER BY enqueued_at ASC, rowid ASC`,
+    ),
     selectByState: database.query<DeliveryRow, [string]>(
       `SELECT ${SELECT_LIST} FROM message_outbox WHERE state = ? ORDER BY enqueued_at ASC, rowid ASC`,
     ),
@@ -271,8 +275,12 @@ export function createDeliveryRepositorySqlite(options: { readonly database: Dat
     legacyMessageId: (recipient: SeatName, key: string): string | undefined =>
       sql.selectLegacy.get(recipient, key)?.messageId,
 
-    listByState: (state: DeliveryStateKind): readonly StoredDelivery[] =>
-      sql.selectByState.all(state).map(toDelivery),
+    listByState: (state: DeliveryStateKind, recipient?: SeatName): readonly StoredDelivery[] => {
+      if (recipient === undefined) {
+        return sql.selectByState.all(state).map(toDelivery);
+      }
+      return sql.selectForSeatState.all(state, recipient).map(toDelivery);
+    },
 
     listForRecipient: (recipient: SeatName): readonly StoredDelivery[] =>
       sql.selectForRecipient.all(recipient).map(toDelivery),

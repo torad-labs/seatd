@@ -1,3 +1,4 @@
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 import { driveLane } from "./messaging-actuation.service.ts";
 import { settleInterrupted } from "./messaging-outbox.service.ts";
@@ -8,7 +9,9 @@ function laneKey(row: StoredDelivery): string {
   return JSON.stringify([row.recipient, row.delivery ?? "terminal"]);
 }
 
-function joinLane(lanes: Map<string, StoredDelivery[]>, row: StoredDelivery): void {
+type Lane = [StoredDelivery, ...StoredDelivery[]];
+
+function joinLane(lanes: Map<string, Lane>, row: StoredDelivery): void {
   const key = laneKey(row);
   const lane = lanes.get(key);
   if (lane === undefined) {
@@ -20,6 +23,7 @@ function joinLane(lanes: Map<string, StoredDelivery[]>, row: StoredDelivery): vo
 
 /** What a look at the lanes is given: where a failure goes, and whether a lane is being driven already. */
 interface LaneLook {
+  readonly recipient?: SeatName | undefined;
   readonly failures: unknown[];
   isBusy(key: string): boolean;
 }
@@ -27,7 +31,7 @@ interface LaneLook {
 /** A held row joins its lane; any other row `actuating` is settled where it is, and a failure to settle joins `failures`. */
 function joinOrSettle(
   state: MessagingState,
-  into: { readonly lanes: Map<string, StoredDelivery[]>; readonly failures: unknown[] },
+  into: { readonly lanes: Map<string, Lane>; readonly failures: unknown[] },
   row: StoredDelivery,
 ): void {
   if (row.heldAt !== undefined) {
@@ -49,15 +53,15 @@ function joinOrSettle(
  * submitted; settling it types nothing, so it is settled here rather than in its seat's lane, and a failure to
  * settle it joins `failures`.
  */
-function collectLanes(state: MessagingState, options: LaneLook): Map<string, StoredDelivery[]> {
+function collectLanes(state: MessagingState, options: LaneLook): Map<string, Lane> {
   const { failures, isBusy } = options;
-  const lanes = new Map<string, StoredDelivery[]>();
-  for (const row of state.repository.listByState("actuating")) {
+  const lanes = new Map<string, Lane>();
+  for (const row of state.repository.listByState("actuating", options.recipient)) {
     if (!isBusy(laneKey(row))) {
       joinOrSettle(state, { lanes, failures }, row);
     }
   }
-  for (const row of state.repository.listByState("queued")) {
+  for (const row of state.repository.listByState("queued", options.recipient)) {
     if (!isBusy(laneKey(row))) {
       joinLane(lanes, row);
     }
@@ -91,6 +95,7 @@ function claimBusy(running: RunningLanes, key: string): boolean {
 interface StartedLane {
   readonly key: string;
   readonly entry: RunningLane;
+  readonly recipient: SeatName;
   readonly rows: readonly StoredDelivery[];
 }
 
@@ -130,7 +135,11 @@ async function drivePass(
   }
   lane.entry.isDirty = false;
   // Only this lane is looked at again: marking a sibling would make two held lanes send each other round forever.
-  const again = collectLanes(state, { failures, isBusy: (other: string): boolean => other !== lane.key });
+  const again = collectLanes(state, {
+    failures,
+    recipient: lane.recipient,
+    isBusy: (other: string): boolean => other !== lane.key,
+  });
   const next = await drivePass(state, running, { lane, rows: again.get(lane.key) ?? [] });
   return [...failures, ...next];
 }
@@ -142,13 +151,21 @@ async function drivePass(
  * keeps its rows and looks again when its pass ends. The look settles once the lanes it started have, so the
  * daemon's quiesce, which waits on every look in flight, waits on every paste begun.
  */
-export async function pumpActuation(state: MessagingState, running: RunningLanes): Promise<unknown[]> {
+export async function pumpActuation(
+  state: MessagingState,
+  { running, recipient }: { readonly running: RunningLanes; readonly recipient: SeatName | undefined },
+): Promise<unknown[]> {
   const failures: unknown[] = [];
-  const lanes = collectLanes(state, { failures, isBusy: (key: string): boolean => claimBusy(running, key) });
+  const lanes = collectLanes(state, {
+    failures,
+    recipient,
+    isBusy: (key: string): boolean => claimBusy(running, key),
+  });
   const started = [...lanes].map(([key, rows]) => {
     const entry: RunningLane = { isDirty: false };
     running.set(key, entry);
-    return runLane(state, running, { key, entry, rows });
+    const [head] = rows;
+    return runLane(state, running, { key, entry, rows, recipient: head.recipient });
   });
   const laneFailures = await Promise.all(started);
   return [...failures, ...laneFailures.flat()];

@@ -159,6 +159,7 @@ export interface TurnQueue {
   drop(follower: InboxFollower): void;
   /** Once a second: the head tries again, and the box is looked at for messages that came back. */
   tick(): void;
+  ready(): void;
   /**
    * The seat ended or lost its input box: every message not yet final is refused with `reason`, and so is every action
    * not yet answered. All of it is written before this returns, so the connections can be ended right after.

@@ -111,6 +111,7 @@ function executeStartAndNotify(context: EffectContext, effect: StartAndNotifyEff
       writeHostToken(context);
       return;
     case "notifyReady":
+      deps.onReady?.();
       heartbeat.notifyReady();
       return;
     case "resumeDrainedSeats":
@@ -238,6 +239,7 @@ async function stoppingTold(deps: {
 }
 
 export interface DaemonEffectsDeps extends DaemonHeartbeatDeps, DaemonLeaseDeps, DaemonRunsDeps {
+  onReady?(): void;
   readonly foreignScopes: ForeignScopes;
   readonly emergency: EmergencyStop;
   readonly hostToken: HostTokenWriter;

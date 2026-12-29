@@ -1,3 +1,4 @@
+import type { SeatName } from "#kernel/seat-name.ts";
 import { transitionDelivery } from "./delivery.machine.ts";
 import type { DeliveryCheck, StoredDelivery } from "./delivery.types.ts";
 import { advance } from "./messaging-outbox.service.ts";
@@ -172,9 +173,9 @@ export function currentView(state: MessagingState, stored: StoredDelivery): Stor
 }
 
 /** Gives every actuated row its look; a row that throws joins the failures and does not stop the others. */
-export function pumpConfirmation(state: MessagingState): unknown[] {
+export function pumpConfirmation(state: MessagingState, recipient?: SeatName): unknown[] {
   const failures: unknown[] = [];
-  for (const delivery of state.repository.listByState("actuated")) {
+  for (const delivery of state.repository.listByState("actuated", recipient)) {
     try {
       confirm(state, delivery, failures);
     } catch (error) {

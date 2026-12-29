@@ -2,7 +2,7 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { DeliveryRepository } from "./delivery.repository.ts";
 import type { StoredDelivery, WaitReason } from "./delivery.types.ts";
 import type { MessageChannel } from "./message-channel.port.ts";
@@ -99,6 +99,9 @@ export interface ClaimStore {
  * piece of memory it keeps. The parts are functions of this state, so each can be read and tested alone.
  */
 export interface MessagingState {
+  wake: ((seat: SeatName) => void) | undefined;
+  readonly blocked: Map<string, () => void>;
+  readonly watchInput: ((seat: SeatName, ready: () => void) => () => void) | undefined;
   readonly pasteConfirmWindowMs: number;
   readonly modalHoldWindowMs: number;
   readonly inputWaitWindowMs: number;

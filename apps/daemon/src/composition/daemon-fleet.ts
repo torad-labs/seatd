@@ -26,7 +26,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import { activityRecorderOf } from "./daemon-activity-history.ts";
 import { type DaemonSlot, isDaemonReady, type RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
-import type { SeatsGraph } from "./daemon-seats.ts";
+import { inputWatcher, type SeatsGraph } from "./daemon-seats.ts";
 import {
   createDeclarationReader,
   createSeatProcessReader,
@@ -165,6 +165,7 @@ function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingS
   const { config, base, seatsGraph } = deps;
   const { seats, screens, submit } = seatsGraph;
   return createMessagingService({
+    watchInput: inputWatcher(seatsGraph),
     channels: messageChannelsOf(deps, transcripts),
     repository: base.storage.deliveries,
     ids: base.ids,

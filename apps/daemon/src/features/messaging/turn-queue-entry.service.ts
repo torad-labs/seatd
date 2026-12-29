@@ -13,8 +13,11 @@ const QUESTION_OPEN = "question-open";
 /** The messages waiting to go, in the order they go: those he sent ahead (the latest ask first), then the rest as they came. */
 function waitingOrder(state: QueueState): QueuedMessage[] {
   const waiting = state.messages.filter((message) => message.status === "waiting");
-  const ahead = waiting.filter((message) => message.nowOrder > 0).sort((a, b) => b.nowOrder - a.nowOrder);
-  return [...ahead, ...waiting.filter((message) => message.nowOrder === 0)];
+  // A partially entered message owns the box until its pieces have been submitted or taken back.
+  const partial = waiting.filter((message) => message.typedPieces > 0);
+  const untouched = waiting.filter((message) => message.typedPieces === 0);
+  const ahead = untouched.filter((message) => message.nowOrder > 0).sort((a, b) => b.nowOrder - a.nowOrder);
+  return [...partial, ...ahead, ...untouched.filter((message) => message.nowOrder === 0)];
 }
 
 /** Whether the box holds the words of a message that came back: then what waits is not a draft of his. */
@@ -89,6 +92,27 @@ function settleRefused(
   return "next";
 }
 
+function parkHead(
+  state: QueueState,
+  head: QueuedMessage,
+  {
+    answer,
+    hasMark,
+  }: {
+    readonly answer: Extract<TurnEntryAnswer, { kind: "held" }>;
+    readonly hasMark: boolean;
+  },
+): void {
+  head.status = "waiting";
+  const pieces = answer.typedPieces ?? 0;
+  // A redraw of the same draft changes no durable fact. A cleared typing mark still must be saved.
+  if (hasMark || pieces !== head.typedPieces) {
+    head.typedPieces = pieces;
+    keepOrLog(state, head);
+  }
+  holdAll(state, { reason: holdReasonOf(state, answer), detail: answer.detail });
+}
+
 /** The answer of an entry that ended: entered, held, held after Enter, refused or the seat gone. */
 function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAnswer): HeadOutcome {
   if (answer.kind === "seatGone") {
@@ -96,6 +120,7 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
     return "stop";
   }
   // Enter went to the program on this attempt when its mark was stored, whatever the entry then answered.
+  const hasMark = head.typingAt !== undefined || head.enterAt !== undefined;
   const hasPressedEnter = head.enterAt !== undefined;
   // The attempt is over. A future attempt writes a new mark.
   head.typingAt = undefined;
@@ -112,11 +137,7 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
     return "next";
   }
   if (answer.kind === "held") {
-    head.status = "waiting";
-    head.typedPieces = answer.typedPieces ?? 0;
-    // Back to waiting with the pieces it left in the box, stored even when its hold is the one it already had.
-    keepOrLog(state, head);
-    holdAll(state, { reason: holdReasonOf(state, answer), detail: answer.detail });
+    parkHead(state, head, { answer, hasMark });
     return "stop";
   }
   if (answer.kind === "heldAfterEnter") {
@@ -159,7 +180,7 @@ function recoverEntering(state: QueueState, head: QueuedMessage, error: unknown)
 }
 
 async function takeHead(state: QueueState, head: QueuedMessage): Promise<HeadOutcome> {
-  if (head.nowOrder > 0 && !head.isInterrupted) {
+  if (head.nowOrder > 0 && !head.isInterrupted && head.hold === undefined) {
     try {
       await interruptFor(state, head);
     } catch (error) {

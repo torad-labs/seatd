@@ -44,6 +44,8 @@ function readScreenHasStyles(state: MessagingState, delivery: StoredDelivery): b
 /** Writes a row, and forgets its baseline file and what it waited for once it can no longer be confirmed. */
 export function commit(state: MessagingState, next: StoredDelivery): void {
   state.repository.update(next);
+  state.blocked.get(next.messageId)?.();
+  state.blocked.delete(next.messageId);
   if (next.state === "confirmed" || next.state === "unverifiable" || next.state === "failed") {
     state.baselinePaths.delete(next.messageId);
     state.waits.delete(next.messageId);

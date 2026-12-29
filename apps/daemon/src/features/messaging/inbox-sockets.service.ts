@@ -23,6 +23,7 @@ const SEAT_GONE = "seat-gone";
 const NO_INPUT_BOX = "no-input-box";
 
 interface LiveSocket {
+  readonly unwatch: (() => void) | undefined;
   readonly run: number;
   readonly queue: TurnQueue;
   readonly listener: RunningInboxListener;
@@ -31,6 +32,7 @@ interface LiveSocket {
 }
 
 interface InboxSocketsDeps {
+  readonly watchInput?: ((seat: SeatName, ready: () => void) => () => void) | undefined;
   readonly seats: InboxSeats;
   readonly listener: InboxListener;
   readonly folder: InboxFolder;
@@ -116,7 +118,8 @@ async function open(
     deps.folder.remove(seat.key);
     return undefined;
   }
-  return { ...socket, run: seat.run, listener: bound.value, aliases: new Set() };
+  const unwatch = deps.watchInput?.(seat.key, socket.queue.ready);
+  return { ...socket, unwatch, run: seat.run, listener: bound.value, aliases: new Set() };
 }
 
 function close(
@@ -124,6 +127,7 @@ function close(
   closing: { readonly seat: SeatName; readonly socket: LiveSocket; readonly reason?: string | undefined },
 ): Promise<void> {
   const { seat, socket, reason } = closing;
+  socket.unwatch?.();
   deps.folder.remove(seat);
   for (const alias of socket.aliases) {
     deps.folder.remove(alias);

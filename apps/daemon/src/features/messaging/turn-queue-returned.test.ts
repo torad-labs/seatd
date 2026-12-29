@@ -138,11 +138,10 @@ describe("a dialog that opens on Enter", () => {
     expect(world.entry.entered()).toEqual([]);
     world.entry.showQuestion(false);
     world.entry.setActivity("working");
-    await world.tick();
+    world.queue.ready();
+    await world.settle();
 
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "held", "entered"]);
-    // The watch resolves the dialog first; the next delivery pass can then take the follower.
-    await world.tick();
     expect(caller.receiptsOf("m2")).toEqual(["accepted", "held", "entering", "entered"]);
   });
 

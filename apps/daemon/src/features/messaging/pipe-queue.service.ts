@@ -7,6 +7,7 @@ import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
 import { refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeQueueDeps, PipeState } from "./pipe-queue-state.service.ts";
 import { holdWaiting, newMessageTargetOf, sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
+import { driveQueue } from "./queue-driver.service.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
 import { deliver, endOpenMessage } from "./turn-queue-answers.service.ts";
@@ -55,30 +56,11 @@ async function pass(state: PipeState): Promise<void> {
   }
 }
 
-async function runUntilQuiet(state: PipeState): Promise<void> {
-  state.isDirty = false;
-  await pass(state);
-  if (state.isDirty) {
-    await runUntilQuiet(state);
-  }
-}
-
-/** How often the transcript is read while a cancel is judged: the program acts on one within milliseconds. */
+/** How often the transcript is read while a cancel is judged. */
 const CANCEL_LOOK_MS = 50;
 
-/** Starts a pass unless one runs, which then runs again when it ends. Nothing here rejects. */
 function kick(state: PipeState): void {
-  if (state.busy !== undefined) {
-    state.isDirty = true;
-    return;
-  }
-  state.busy = runUntilQuiet(state)
-    .catch((error: unknown): void => {
-      state.logger.error("the pipe inbox could not take a message in", { seat: state.seat, error });
-    })
-    .finally((): void => {
-      state.busy = undefined;
-    });
+  driveQueue(state, pass);
 }
 
 /** After the settle window the regular tick keeps watching for a scoped verdict. */
@@ -236,6 +218,15 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
       state.seatFollowers.delete(follower);
       for (const message of state.messages) {
         message.followers.delete(follower);
+      }
+    },
+    ready: (): void => {
+      if (
+        !state.isEnded &&
+        state.isReady() &&
+        state.messages.some((m) => m.phase === "waiting" || m.phase === "sending")
+      ) {
+        kick(state);
       }
     },
     tick: (): void => {

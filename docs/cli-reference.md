@@ -1670,7 +1670,7 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
   stdin to EOF. Blank text is exit 2. `--program` says a program wrote the message, not a person: a pipe seat's program
   is told so where its profile says how, and a PTY seat is typed the same words either way. The entire LF-delimited JSON request, including metadata, must fit in 65,536 UTF-8 bytes excluding the LF. Normally returns on `accepted`;
   `--wait` returns on `entered` or an earlier final receipt (not on the agent's reply). `--now` requests promotion
-  ahead of the running turn after acceptance; it can be refused while leaving the item queued. `accepted` means seatd
+  after acceptance. A held terminal message takes priority once the box clears; it never displaces a draft, interrupts a later turn or overtakes a partially typed message. `accepted` means seatd
   took the message, not that the seat's program read it: the line under it names the `inbox status` command that shows
   how the message ended, and `--json` carries that command as `result.status`.
 - **status**: how one message stands or ended. It reads the daemon's store over `seatd.sock`, so it answers after the

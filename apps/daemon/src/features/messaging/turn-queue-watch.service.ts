@@ -208,7 +208,11 @@ async function watchBox(state: QueueState): Promise<void> {
   }
   const now = state.clock.now();
   for (const message of state.messages) {
+    const wasBlocking = message.status === "afterEnter";
     judgeAfterEnter(state, message, seen);
+    if (wasBlocking && message.status !== "afterEnter") {
+      state.isDirty = true;
+    }
   }
   if (seen.box.kind !== "unknown") {
     for (const message of state.messages) {

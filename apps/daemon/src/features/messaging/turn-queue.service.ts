@@ -1,5 +1,6 @@
 import { INBOX_ACTION_REFUSAL, type InboxRequest } from "@seatd/protocol/inbox";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
+import { driveQueue } from "./queue-driver.service.ts";
 import type { StoredTurnMessage, TerminalFacts } from "./turn-inbox.types.ts";
 import { aheadOf, cancel, pending, sendNow, status, stop } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
@@ -18,33 +19,13 @@ import type {
 import { squeezed } from "./turn-queue-text.policy.ts";
 import { watchBox } from "./turn-queue-watch.service.ts";
 
-/** One pass over the queue and one look at the box, again while something asked for another meanwhile. */
-async function runUntilQuiet(state: QueueState): Promise<void> {
-  state.isDirty = false;
+async function pass(state: QueueState): Promise<void> {
   await drivePass(state);
   await watchBox(state);
-  if (state.isDirty) {
-    await runUntilQuiet(state);
-  }
 }
 
-/**
- * Starts a pass unless one is running, in which case the running pass looks again when it ends. Nothing here
- * rejects: an entry that throws is logged and the message waits for the next look.
- */
 function kick(state: QueueState): void {
-  if (state.busy !== undefined) {
-    state.isDirty = true;
-    return;
-  }
-  const run = runUntilQuiet(state)
-    .catch((error: unknown): void => {
-      state.logger.error("the turn queue could not take a message in", { seat: state.seat, error });
-    })
-    .finally((): void => {
-      state.busy = undefined;
-    });
-  state.busy = run;
+  driveQueue(state, pass);
 }
 
 /** A time the queue keeps as 0 while it has none, as its row keeps it: absent. */
@@ -140,7 +121,12 @@ function receive(queue: TurnQueueParts, request: QueueRequest, follower: InboxFo
       pending(state, follower);
       return;
     case "cancel":
-      actions.answerLater({ follower, asked: { cancel: request.id }, answer: cancel(state, request.id) });
+      actions.answerLater({
+        follower,
+        asked: { cancel: request.id },
+        answer: cancel(state, request.id),
+        afterwards: (): void => kick(state),
+      });
       return;
     case "now":
       // The pass starts once the message is at the head, never before.
@@ -227,6 +213,17 @@ function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
       state.seatFollowers.delete(follower);
       for (const message of state.messages) {
         message.followers.delete(follower);
+      }
+    },
+    ready: (): void => {
+      if (
+        !state.isEnded &&
+        state.isReady() &&
+        state.messages.some(
+          (m) => m.status === "waiting" || m.status === "entering" || m.status === "afterEnter",
+        )
+      ) {
+        kick(state);
       }
     },
     tick: (): void => {

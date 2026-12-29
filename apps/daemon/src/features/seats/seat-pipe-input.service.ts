@@ -40,6 +40,7 @@ interface Lanes {
   readonly waiters: AskWaiters;
   readonly controls: PipeControlQueue;
   readonly nextAsk: NextAsk;
+  readonly readers: Map<SeatName, Set<() => void>>;
   readonly recipients: RecipientLanes;
   readonly generation: string;
   lastId: number;
@@ -137,6 +138,9 @@ function takeInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): Promise<Result<P
     return Promise.resolve(ok(EMPTY_INPUT));
   }
   lanes.nextAsk.settle(seat, true);
+  for (const ready of lanes.readers.get(seat) ?? []) {
+    lanes.deps.clock.defer(ready);
+  }
   const isAnsweredAtOnce = handleAck(lanes, seat, ask) || ask.connectionLost?.aborted === true;
   if (isAnsweredAtOnce || lanes.deps.quiesced.aborted) {
     return Promise.resolve(ok(EMPTY_INPUT));
@@ -186,6 +190,7 @@ function createLanes(deps: PipeInputsDeps): Lanes {
     waiters,
     recipients: { runningOf: deps.runningOf, waiters, hasLine, goneAfterMs: PIPE_GONE_AFTER_MS },
     controls: createPipeControlQueue(deps.clock, deps.generation),
+    readers: new Map(),
     nextAsk: createNextAsk(deps.quiesced),
     generation: deps.generation,
     lastId: 0,
@@ -213,6 +218,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
   const nudged = withChildNudges(
     { waiters: lanes.waiters, runningOf: deps.runningOf, controls: lanes.controls },
     {
+      watchAsk: watchAsks(lanes),
       offer: (seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> =>
         offer(lanes, seat, line, sent),
       refusalOf: (seat: SeatName, sent: SentLineOptions): PipeNotTaken | undefined => {
@@ -263,6 +269,20 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
     },
   );
   return withBegunMessages(deps.runningOf, nudged);
+}
+
+function watchAsks(lanes: Lanes): PipeInputs["watchAsk"] {
+  return (seat: SeatName, ready: () => void): (() => void) => {
+    const readers = lanes.readers.get(seat) ?? new Set<() => void>();
+    lanes.readers.set(seat, readers);
+    readers.add(ready);
+    return (): void => {
+      readers.delete(ready);
+      if (readers.size === 0) {
+        lanes.readers.delete(seat);
+      }
+    };
+  };
 }
 
 export type { PipeInputs } from "./seat-pipe-input.types.ts";
