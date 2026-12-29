@@ -100,7 +100,7 @@ async function startBridge(options: {
 /** Ends every bridge, then removes each folder once the stand-in `agy`s in it have ended. */
 async function endBridges(): Promise<void> {
   endOwned();
-  await Promise.all(roots.map(removeAgyFolder));
+  await Promise.all(roots.splice(0).map(removeAgyFolder));
 }
 
 /** The session record as it stands: everything a peer, or seatd's own daemon, can learn about this session. */

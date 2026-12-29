@@ -13,7 +13,8 @@ import type { CommandTokens } from "./command-tokens.policy.ts";
  */
 
 function isFilterKind(word: string): word is ScopedFilterKind {
-  return SCOPED_FILTER_KINDS.some((kind: ScopedFilterKind): boolean => kind === word);
+  const kinds: readonly string[] = SCOPED_FILTER_KINDS;
+  return kinds.includes(word);
 }
 
 function parseEvents(raw: string | undefined): Result<readonly ScopedFilterKind[] | undefined, string> {

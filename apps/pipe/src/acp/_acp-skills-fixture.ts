@@ -42,6 +42,7 @@ function catalogIn(options: {
   readonly configDir?: string | undefined;
   readonly pluginDir?: string | undefined;
   readonly logs?: string[] | undefined;
+  realPathOf?(path: string): Promise<string | undefined>;
 }): SkillCatalog {
   return createSkillCatalog({
     cwd: options.cwd,
@@ -51,6 +52,7 @@ function catalogIn(options: {
     log: (line: string): void => {
       options.logs?.push(line);
     },
+    ...(options.realPathOf !== undefined && { realPathOf: options.realPathOf }),
   });
 }
 

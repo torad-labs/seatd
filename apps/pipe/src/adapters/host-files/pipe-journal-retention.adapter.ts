@@ -63,7 +63,7 @@ function isManagedName(directory: string): boolean {
 /** Whether the daemon had a launch recorded at this very place. A copy says so of another. */
 function isDaemonKept(directory: string): boolean {
   const launch = launchJournal(directory).load()?.value;
-  return launch?.request.isDaemonKept === true && launch.registration?.scope === directory;
+  return launch?.request.isDaemonKept === true && launch.registration.scope === directory;
 }
 
 /** The bytes in a folder, and when any of it last changed. */
