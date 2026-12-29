@@ -1,4 +1,5 @@
-import { linkSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { accessSync, constants, linkSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SwapJournal, SwapName, SwapPhase } from "../../upgrade/swap-journal.policy.ts";
 import { type DiskFlush, flushPath } from "./durable-files.adapter.ts";
 import { entryAt } from "./folder-entry.adapter.ts";
@@ -38,6 +39,43 @@ function duplicateEntry(from: string, to: string): void {
   } else {
     linkSync(from, to);
   }
+}
+
+/** A shared library's name, as cargo and the release name them: `libseatd_screen.so`, `.dylib`, or a versioned `.so.1`. */
+const SHARED_LIBRARY = /\.(?:so(?:\.[0-9.]+)?|dylib)$/u;
+
+/** The file must be readable for a library, executable for an applet. */
+function requireUsable(name: string, path: string): void {
+  if (!statSync(path).isFile()) {
+    throw new Error(`${path} is not a regular file`);
+  }
+  if (SHARED_LIBRARY.test(name)) {
+    accessSync(path, constants.R_OK);
+  } else {
+    accessSync(path, constants.X_OK);
+  }
+}
+
+/** An undo restores even broken original links. Report them without trapping the install in recovery. */
+function linkNotice(swap: Swap): string {
+  const issues: string[] = [];
+  for (const { name } of swap.journal.names) {
+    const path = `${swap.folder}/${name}`;
+    let label = name;
+    try {
+      const entry = entryAt(path);
+      if (entry.kind === "link") {
+        label = `${name} -> ${entry.target}`;
+        requireUsable(name, path);
+      }
+    } catch (error: unknown) {
+      issues.push(`${label}: ${messageOf(error)}`);
+    }
+  }
+  if (issues.length === 0) {
+    return "";
+  }
+  return `; unusable links: ${issues.join("; ")}`;
 }
 
 /** Puts the journal of `phase`, written when the swap was prepared, beside the build: one rename, no new room. */
@@ -134,8 +172,16 @@ function placeRemaining(swap: Swap): void {
   flushPath(swap.folder, swap.disk);
 }
 
+function checkPlacedLinks(swap: Swap): void {
+  const notice = linkNotice(swap);
+  if (notice !== "") {
+    throw new Error(`the placed build has broken links${notice}`);
+  }
+}
+
 function finishSwap(swap: Swap, phase: SwapPhase): void {
   placeRemaining(swap);
+  checkPlacedLinks(swap);
   if (phase === "placing") {
     moveJournal(swap, "keeping");
   }
@@ -145,16 +191,20 @@ function finishSwap(swap: Swap, phase: SwapPhase): void {
 
 export type { Swap };
 export {
+  checkPlacedLinks,
   draftOf,
   duplicateEntry,
   endSwap,
   finishSwap,
   JOURNAL_FILE,
   keepReplaced,
+  linkNotice,
   moveJournal,
   placeName,
   placeRemaining,
+  requireUsable,
   restoreBuild,
   restoreName,
+  SHARED_LIBRARY,
   stagingOf,
 };

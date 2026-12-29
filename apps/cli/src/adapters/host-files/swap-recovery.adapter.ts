@@ -16,6 +16,7 @@ import {
   endSwap,
   finishSwap,
   JOURNAL_FILE,
+  linkNotice,
   placeRemaining,
   restoreBuild,
   type Swap,
@@ -30,6 +31,7 @@ import {
 
 /** What a run found and settled of a swap an earlier run left: undone, or finished. */
 interface Recovered {
+  readonly warning?: string;
   readonly kind: "undone" | "finished";
   readonly from: string;
   readonly to: string;
@@ -125,8 +127,9 @@ async function recoverSwap(
         return err(stayRefusal(swap, after.reason));
       }
       if (after.kind === "undo") {
+        const warning = linkNotice(swap);
         endSwap(swap);
-        return ok({ kind: "undone", from: rest.from, to: rest.to });
+        return ok({ kind: "undone", from: rest.from, to: rest.to, ...(warning && { warning }) });
       }
     }
     finishSwap(swap, phase);

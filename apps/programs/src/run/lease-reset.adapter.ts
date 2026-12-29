@@ -82,7 +82,9 @@ async function resetQuarantinedLease(
         read: readAttemptLeaseReply,
       });
       if (!resetReply.ok) {
-        throw new Error(`Daemon refused attempt-lease reset for ${environmentId}: ${resetReply.error.kind}`);
+        throw new Error(
+          `Daemon refused attempt-lease reset for ${environmentId}: ${resetReply.error.reason}`,
+        );
       }
       return true;
     },

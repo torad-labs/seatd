@@ -20,11 +20,13 @@ import { entryAt } from "./folder-entry.adapter.ts";
 import { type InstallRefusal, SCHEMA_RECORD } from "./install-folder.adapter.ts";
 import type { ReadyBuild } from "./release-unpack.adapter.ts";
 import {
+  checkPlacedLinks,
   draftOf,
   duplicateEntry,
   endSwap,
   JOURNAL_FILE,
   keepReplaced,
+  linkNotice,
   moveJournal,
   placeName,
   placeRemaining,
@@ -176,25 +178,27 @@ async function putBack(
         return { code: "INSTALL_INTERRUPTED", reason: `${whyNotBack(after)}; ${nextRunText(journal)}` };
       }
     }
+    const notice = linkNotice(swap);
     endSwap(swap);
+    return {
+      code: "INSTALL_FAILED",
+      reason: `replacing the build failed (${input.cause}); the build that was there is back${notice}`,
+    };
   } catch (undoError: unknown) {
     return {
       code: "INSTALL_INTERRUPTED",
       reason: `replacing the build failed (${input.cause}), and so did putting the old one back (${messageOf(undoError)}); the old build is kept whole in ${stagingOf(swap)}/kept, and ${nextRunText(swap.journal)}`,
     };
   }
-  return {
-    code: "INSTALL_FAILED",
-    reason: `replacing the build failed (${input.cause}); the build that was there is back`,
-  };
 }
 
 /** A downgrade refused after placement leaves the earlier rollback slot as well as the original build intact. */
 function restoreAfterRefusal(swap: Swap, refused: DatabaseRefusal): InstallRefusal | DatabaseRefusal {
   try {
     restoreBuild(swap);
+    const notice = linkNotice(swap);
     endSwap(swap);
-    return { ...refused, reason: `${refused.reason}; the original build was restored` };
+    return { ...refused, reason: `${refused.reason}; the original build was restored${notice}` };
   } catch (error: unknown) {
     return {
       code: "INSTALL_INTERRUPTED",
@@ -240,6 +244,8 @@ async function completeSwap(
         return err(restoreAfterRefusal(swap, refusal));
       }
     }
+    // A trial hard link can outlive the installed sibling while the trial or database read runs.
+    checkPlacedLinks(swap);
     // The rename alone: once it is done the journal says "keeping", and nothing after it may put the old build back.
     renameSync(draftOf(swap, "keeping"), `${swap.folder}/${JOURNAL_FILE}`);
   } catch (error: unknown) {

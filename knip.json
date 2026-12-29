@@ -5,6 +5,7 @@
       "entry": [
         "scripts/{agent-checks,check-changed,check,build,build-native,parity,bench-screen,bench-fleet,bench-idle-daemon,upgrade-rollback-check,freeze-corpus,bump-version,product-check,agy-reply-law,desktop-requests,worth-check,sweep-acp-model}.ts",
         "scripts/seatd-multicall.ts",
+        "scripts/compiled-as-bun.ts",
         "examples/programs/*.ts",
         "examples/workflows/**/*.ts",
         "integrations/campaign/workflow/plan.ts",

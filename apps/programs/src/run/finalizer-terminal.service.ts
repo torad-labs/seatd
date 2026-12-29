@@ -34,7 +34,7 @@ async function lookupExit(row: Lifetime, request: Request, ctx: Context): Promis
   const { seat, episode } = live;
   const result = await withDaemon(ctx.root, (client) => client.result({ seat, episode }), ctx);
   if (!result.ok) {
-    throw new Error(`Terminal exit lookup failed for ${seat}: ${result.error.kind}`);
+    throw new Error(`Terminal exit lookup failed for ${seat}: ${result.error.reason}`);
   }
   if (result.value.state !== "exited" || result.value.episode !== episode || result.value.seat !== seat) {
     return;

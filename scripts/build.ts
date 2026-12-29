@@ -13,6 +13,7 @@ import webManifest from "../apps/web/package.json" with { type: "json" };
 import { SEATD_BUILD_DEFINE } from "../packages/protocol/src/seatd-variables.ts";
 import { DEFAULT_LIBRARY_PATH, LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { buildArchive } from "./build-archive.ts";
+import { compile } from "./build-compile.ts";
 import { buildIdentityDefines } from "./build-identity.ts";
 import { INTEL_MAC_ARCH, INTEL_MAC_LIBRARY_PATH } from "./build-native-target.ts";
 import { type BuildRequest, buildRequestOf, type Executable, INTEL_MAC_BUN_TARGET } from "./build-request.ts";
@@ -52,17 +53,6 @@ const SERVICE_FILES = serviceFilesOf(process.platform);
 
 // Everything the Rust crate is built from. Cargo's own output in target/ is not among them.
 const NATIVE_SOURCES = ["src/**/*", "vendor/**/*", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
-
-// A compiled executable reads a `.env` and a `bunfig.toml` from its working directory unless told not to. The
-// daemon's working directory is the folder its seats start in, and the CLIs run wherever their user is, so a file
-// there must never become configuration: the environment the unit or the shell gives is all they read.
-// The sourcemap is embedded, so a crash names the source file and line instead of the minified bundle.
-const COMPILE_FLAGS = [
-  "--compile",
-  "--sourcemap=inline",
-  "--no-compile-autoload-dotenv",
-  "--no-compile-autoload-bunfig",
-];
 
 const USAGE =
   "usage: bun scripts/build.ts [--out <absolute folder>] [--archive <name> [--pipe-archive <name>]] [--target=bun-darwin-x64] [<program>...]";
@@ -116,31 +106,6 @@ const buildLibraryIfStale = async (path: string, target: BuildRequest["target"])
   }
   const native = Bun.spawn(command, { cwd: ROOT, stdout: "inherit", stderr: "inherit" });
   return (await native.exited) === 0;
-};
-
-/** Compiles one executable. A failure prints what the compiler said, which is nothing on success. */
-const compile = async (
-  executable: Executable,
-  { stage, target, defines }: { stage: string; target: BuildRequest["target"]; defines: readonly string[] },
-): Promise<boolean> => {
-  const outfile = `${stage}/${executable.name}`;
-  const command = [RUNNING_BUN, "build", ...COMPILE_FLAGS, ...defines, executable.entry];
-  command.push("--outfile", outfile);
-  if (target !== undefined) {
-    command.push(`--target=${target}`);
-  }
-  const compiler = Bun.spawn(command, { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
-  const [report, complaint, exitCode] = await Promise.all([
-    new Response(compiler.stdout).text(),
-    new Response(compiler.stderr).text(),
-    compiler.exited,
-  ]);
-  if (exitCode !== 0) {
-    console.error(`compiling ${executable.name} from ${executable.entry} failed with exit code ${exitCode}`);
-    console.error(`${report}${complaint}`.trim());
-    return false;
-  }
-  return true;
 };
 
 /**

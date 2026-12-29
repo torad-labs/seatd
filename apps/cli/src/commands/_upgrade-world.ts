@@ -57,6 +57,7 @@ const BROKEN_BUILD = "#!/bin/sh\necho 'version GLIBC_2.99 not found' >&2\nexit 1
 interface ReleaseShape {
   readonly says?: BuildSays | undefined;
   readonly isBroken?: boolean | undefined;
+  readonly linkTarget?: string | undefined;
   readonly extraApplets?: readonly string[] | undefined;
 }
 
@@ -74,7 +75,8 @@ async function releaseArchive(home: string, version: string, shape: ReleaseShape
   await Bun.write(`${tree}/${name}/LICENSE`, "MIT\n");
   await run(["chmod", "755", `${tree}/${name}/seatd`]);
   const applets = [...APPLETS, ...(shape.extraApplets ?? [])];
-  await Promise.all(applets.map((applet) => run(["ln", "-s", "seatd", `${tree}/${name}/${applet}`])));
+  const target = shape.linkTarget ?? "seatd";
+  await Promise.all(applets.map((applet) => run(["ln", "-s", target, `${tree}/${name}/${applet}`])));
   await run(["tar", "-czf", `${tree}/${name}.tar.gz`, name], tree);
   return await Bun.file(`${tree}/${name}.tar.gz`).bytes();
 }

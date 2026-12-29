@@ -107,7 +107,7 @@ async function openTerminalEndpoint(
         labels: { workflowRun: spec.run, capability: spec.capId },
       });
       if (!spawned.ok) {
-        throw new Error(`Terminal spawn failed for ${spec.capId}: ${spawned.error.kind}`);
+        throw new Error(`Terminal spawn failed for ${spec.capId}: ${spawned.error.reason}`);
       }
       const { episode } = spawned.value;
       if (episode === undefined) {
@@ -185,14 +185,14 @@ async function awaitTerminalRelease(client: SeatdClient, live: TerminalLive, lim
   checkTime(limit);
   const alive = await client.alive(live.seat);
   if (!alive.ok) {
-    throw new Error(`Terminal liveness check failed for ${live.seat}: ${alive.error.kind}`);
+    throw new Error(`Terminal liveness check failed for ${live.seat}: ${alive.error.reason}`);
   }
   if (!alive.value.isAlive) {
     return;
   }
   const current = await client.result({ seat: live.seat });
   if (!current.ok) {
-    throw new Error(`Terminal lookup failed for ${live.seat}: ${current.error.kind}`);
+    throw new Error(`Terminal lookup failed for ${live.seat}: ${current.error.reason}`);
   }
   if (current.value.episode !== live.episode) {
     return;
