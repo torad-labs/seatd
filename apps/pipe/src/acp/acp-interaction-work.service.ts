@@ -63,7 +63,7 @@ function startTool(state: TraceState, held: BoundGeneration, started: Told<"tool
 function endTool(
   state: TraceState,
   call: string,
-  end: Pick<ToolEndedFact, "outcome" | "app"> & { readonly output?: string | undefined },
+  end: Pick<ToolEndedFact, "outcome" | "app" | "resultUuid"> & { readonly output?: string | undefined },
 ): void {
   const open = state.calls.get(call);
   if (open === undefined) {
@@ -82,6 +82,7 @@ function endTool(
       turn: open.turn,
       outcome,
       output,
+      ...(end.resultUuid !== undefined && { resultUuid: end.resultUuid }),
       ...(app !== undefined && { app }),
       ...(open.isCompacted && { isCompacted: true }),
     }),
@@ -178,7 +179,7 @@ function noteToolResult(state: TraceState, held: BoundGeneration, result: Told<"
   }
   const call = toldCallOf(held.generation, result.call);
   if (result.isUnpaired !== true || state.calls.has(call)) {
-    endTool(state, call, { outcome, output: result.text, app: result.app });
+    endTool(state, call, { outcome, output: result.text, app: result.app, resultUuid: result.resultUuid });
     return;
   }
   emit(
@@ -187,6 +188,7 @@ function noteToolResult(state: TraceState, held: BoundGeneration, result: Told<"
     (head: FactHead): WorkFact => ({
       ...head,
       kind: "toolReport",
+      ...(result.resultUuid !== undefined && { resultUuid: result.resultUuid }),
       status: "shown",
       call: result.call,
       text: result.text,

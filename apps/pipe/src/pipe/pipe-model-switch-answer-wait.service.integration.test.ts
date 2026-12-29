@@ -47,7 +47,11 @@ async function desktopSwitches({ host, seen }: AnswerScene): Promise<void> {
   const call = (): string | undefined => seen().find((line) => line.includes("set_session_model"));
   await until(() => call() !== undefined, "Desktop was asked to switch");
   const { requestId, rpcId } = parseSentMcp(call() ?? "");
-  const reply = { jsonrpc: "2.0", id: rpcId, result: { content: [{ type: "text", text: "Model updated" }] } };
+  const reply = {
+    jsonrpc: "2.0",
+    id: rpcId,
+    result: { content: [{ type: "text", text: "This session already uses Gemini." }] },
+  };
   host.send(`${mcpReplyLine(requestId, reply)}\n${TO_GEMINI}\n`);
 }
 
@@ -150,7 +154,12 @@ test("a daemon set-model while the switch waits for its answer waits too, then s
       expect(answersTo(seen(), "to-argon")).toHaveLength(1);
       expect(modelOf(host.started[2])).not.toBe(GEMINI);
       expect(modelOf(host.started[3])).toBe(GEMINI);
-      expect(report?.args.controlResult).toMatchObject({ id: "c-1", ok: true, via: "desktop" });
+      expect(report?.args.controlResult).toMatchObject({
+        id: "c-1",
+        ok: true,
+        via: "desktop",
+        note: "Model switch pending while the new program has yet to confirm the switch.",
+      });
       expect(answersTo(seen(), "to-gemini")).toEqual(["success"]);
       await translators.at(-1)?.stop();
       host.started[3]?.end({ code: 0, signal: undefined });

@@ -133,7 +133,15 @@ function brokenLinesOf(line: string): readonly AgyLine[] {
 function readLine(line: string): readonly AgyLine[] {
   if (line.startsWith(GAVE_UP)) {
     const error: unknown = JSON.parse(line.slice(GAVE_UP.length));
-    return [{ kind: "gave_up", canRetry: isJsonRecord(error) && error.retryable === true }];
+    let record: JsonRecord | undefined;
+    if (isJsonRecord(error)) {
+      record = error;
+    }
+    const message =
+      stringField(record, "short_error") ??
+      stringField(record, "message") ??
+      "Gemini ended this turn without a result.";
+    return [{ kind: "gave_up", canRetry: record?.retryable === true, message }];
   }
   const record: unknown = JSON.parse(line);
   if (!isJsonRecord(record)) {

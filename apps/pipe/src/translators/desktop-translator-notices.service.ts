@@ -193,7 +193,7 @@ function notificationOf(host: DesktopHost, payload: JsonRecord): string[] {
   if (payload.status === "toolResult") {
     const { call, text, isError } = payload;
     if (isName(call) && typeof text === "string" && typeof isError === "boolean") {
-      return [toolResultFrame(host.sessionId, { call, text, isError }, { uuid: host.nextUuid() })];
+      return [toolResultFrame(host, { call, text, isError }, { resultUuid: payload.resultUuid })];
     }
     return [];
   }

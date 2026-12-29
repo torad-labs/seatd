@@ -259,8 +259,24 @@ function controllerOf(state: SwitchState): ModelSwitchController {
       state.current.signal(signal);
     },
     allowSwaps: (): void => state.swapsAllowed.resolve(),
-    heldChange: (): string | undefined => heldChangeWords(state),
+    heldChange: (): string | undefined => pendingChange(state),
   };
+}
+
+/** Desktop can persist the picker while the previous program still owns the conversation. */
+function pendingChange(state: SwitchState): string | undefined {
+  const work = heldChangeWords(state);
+  if (work !== undefined) {
+    return work;
+  }
+  const line = state.unanswered?.line ?? state.waitingSwap?.line;
+  if (line === undefined || modelOfControlLine(line) === undefined) {
+    return undefined;
+  }
+  if (state.isSwitching || state.unanswered !== undefined) {
+    return "the new program has yet to confirm the switch";
+  }
+  return "the previous program is finishing its accepted messages";
 }
 
 export { createModelSwitchController };

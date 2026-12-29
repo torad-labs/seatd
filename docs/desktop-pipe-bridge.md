@@ -165,6 +165,17 @@ for steering even when the task list is empty or late. Stopping a turn cancels i
 Send Now and withdrawal follow the message UUID through the adapter until the hook or pipe takes it.
 A failed attachment produces a Desktop warning and leaves the rest of the message intact.
 
+After a Stop or a background wakeup, the next message can still be waiting for a hook when the previous
+turn has no caller left. If that input or a change after Stop is still pending after 15 seconds,
+seatd reconciles the transcript. A pending permission, tool call, command or subagent keeps its owner. Otherwise
+seatd retires the stalled process, waits for exit and gives the unclaimed input to the same conversation.
+The deadline never measures how long an answer may take. A withdrawal or hook delivery removes the input.
+
+The two native streams describe one terminal event. A lone `AGY_ERROR` is sufficient even on EOF.
+Only a fully paired failure permits reuse of that process. An unmatched record holds the old process
+apart from new input until any remaining work ends. A model saved in the Desktop picker can still be
+waiting for a handoff. In that interval `seatd set-model` reports the pending change.
+
 Settings that need a new process take effect when agy reports idle; with nothing running they are made at
 once and no card is shown. While work runs, Desktop and script clients receive the same AskUserQuestion
 control (`acp-change-card.policy.ts`), with three choices named by what they do:

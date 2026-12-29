@@ -67,6 +67,7 @@ class AgyOutput {
   /** The call is over with `text`, whatever is recorded of it later. */
   settle(call: string, step: number | undefined, text: string): void {
     if (step !== undefined) {
+      this.owners.delete(step);
       this.answered.add(step);
     }
     this.tell({ kind: "result", id: call, status: "completed", text });

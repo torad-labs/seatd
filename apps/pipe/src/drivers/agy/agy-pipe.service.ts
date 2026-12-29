@@ -1,6 +1,7 @@
 import { messageOf } from "@seatd/protocol/thrown-error";
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import type { AgySettings } from "../../acp/agy-connection.types.ts";
+import { type PipeTimer, SYSTEM_TIMER } from "../../pipe/pipe-timer.service.ts";
 import { AgyHandOver } from "./agy-hand-over.service.ts";
 import { STOPPED, stoppedAnswerOf } from "./agy-hook-answers.policy.ts";
 import type {
@@ -19,17 +20,7 @@ import { AgyOutput } from "./agy-pipe-output.service.ts";
 import { AgyRunner } from "./agy-pipe-runner.service.ts";
 import { AgyTurn } from "./agy-pipe-turn.service.ts";
 
-/*
- * One `agy` conversation, driven over `agy`'s own pipe and the hooks it runs (agy 1.6.2).
- *
- * The pipe takes a message only when the conversation is wholly idle, with nothing left running in the background. At
- * any other time a message goes in through a hook: before the next model call while `agy` works, and at once while it
- * only waits on background work, since its `Stop` hook is then left unanswered until there is something to go on with.
- *
- * Stop interrupts calls and the generation at its next hook. Configuration is applied at an idle boundary.
- * A replacement waits for its predecessor to exit, even if no task has yet reported its first hook.
- */
-
+/** Single owner of the native process. All hooks, results, transcript releases and exits share its queue. */
 class AgyPipe {
   readonly deps: AgyPipeDeps;
   readonly runner: AgyRunner;
@@ -42,21 +33,28 @@ class AgyPipe {
   /** What `agy` said and asked is taken in the order it came. */
   chain: Promise<void> = Promise.resolve();
 
-  constructor(deps: AgyPipeDeps, settings: AgySettings) {
+  constructor(deps: AgyPipeDeps, settings: AgySettings, timer: PipeTimer = SYSTEM_TIMER) {
     this.deps = deps;
     this.runner = new AgyRunner(
       {
         ...deps,
         onLine: (program: AgyProgram, line: AgyLine): void => this.said(program, line),
-        onExit: (program: AgyProgram): void => this.take(() => this.exited(program)),
+        onExit: (program: AgyProgram): void => this.take(() => this.turn.exited(program)),
       },
       settings,
     );
     const canReplace = (): boolean => !this.background.isAnythingLeft();
-    this.turn = new AgyTurn(this.intake, this.runner, { ...deps, lost: deps.onLost, canReplace });
+    this.turn = new AgyTurn(this.intake, this.runner, {
+      ...deps,
+      lost: deps.onLost,
+      canReplace,
+      processOver: (): void => this.processOver(),
+      timer,
+      blocked: (program: AgyProgram): void => this.take(() => this.reconcile(program)),
+    });
     this.asks = new AgyAsks(deps.tell);
     this.output = new AgyOutput((event) => {
-      if (!this.hooks.isStopping || event.kind === "result") {
+      if (!this.turn.isStopping || event.kind === "result") {
         deps.tell(event);
       }
     });
@@ -79,7 +77,6 @@ class AgyPipe {
     });
   }
 
-  /** What the newest process left running. */
   get background(): AgyHandOver["current"] {
     return this.handOver.current;
   }
@@ -90,12 +87,10 @@ class AgyPipe {
     await this.runner.start();
   }
 
-  /** Startup settings take effect on the next idle launch. Steering remains available throughout. */
   configure(settings: AgySettings): void {
     this.runner.settings = { ...this.runner.settings, ...settings };
   }
 
-  /** Gives `agy` a message; settled with the end of the turn it goes in. */
   async send(message: AgyMessage): Promise<AgyMessageAnswer> {
     for (const context of message.context ?? []) {
       if (!context.isForMessage) {
@@ -107,7 +102,29 @@ class AgyPipe {
     }
     const answer = this.turn.endOf(message);
     this.handOver.give(message);
+    const { program } = this.runner;
+    if (message.isNow === true && this.turn.isStopping && program !== undefined) {
+      this.take(() => this.reconcile(program));
+    }
+    this.turn.watch();
     return await answer;
+  }
+
+  /** Re-read steps before releasing an owner that never reached its next hook. */
+  private async reconcile(program: AgyProgram): Promise<void> {
+    if (this.turn.needsBoundary(program)) {
+      await this.readOn();
+    }
+    if (!this.turn.needsBoundary(program)) {
+      return;
+    }
+    if (this.background.isAnythingLeft() || this.asks.waiting.size > 0 || this.output.owners.size > 0) {
+      this.turn.watch();
+      return;
+    }
+    this.turn.follow(this.runner.end());
+    this.processOver();
+    this.turn.follow(this.turn.sayNext());
   }
 
   decide(call: string, decision: AgyDecision): void {
@@ -123,11 +140,12 @@ class AgyPipe {
       return;
     }
     if (phase === "busy") {
-      this.hooks.isStopping = true;
+      this.turn.isStopping = true;
       this.asks.denyAll(STOPPED);
       this.deps.stopCommands(this.output.openCalls(this.runner.program?.id));
     }
     this.turn.finish({ kind: "stopped" });
+    this.turn.watch();
   }
 
   /** Ends the process, with the turn and all else it runs. A message sent from here on waits for the next one. */
@@ -142,21 +160,19 @@ class AgyPipe {
 
   /** Nothing is under way any more, and nothing the process ran or asked is left. */
   processOver(): void {
-    this.turn.phase = "idle";
-    this.hooks.isStopping = false;
+    this.turn.isStopping = false;
     this.asks.lost();
     this.background.lost();
+    this.output.owners.clear();
     this.output.isGapped = false;
+    this.turn.phase = "idle";
   }
 
   close(): void {
     this.runner.close();
   }
 
-  /**
-   * Takes in what the transcript holds by now; false when the process it was read for ended meanwhile. `agy` is
-   * between two replies then, so what a lost line said of one is told.
-   */
+  /** Recheck the owner after reading the transcript. */
   async readOn(): Promise<boolean> {
     const { program } = this.runner;
     await this.deps.readTranscript();
@@ -165,16 +181,27 @@ class AgyPipe {
   }
 
   take(next: () => Promise<void> | void): void {
-    this.chain = this.chain.then(next).catch((error: unknown): void => {
-      this.deps.log(`seatd-pipe: could not follow agy: ${messageOf(error)}`);
-    });
+    this.chain = this.chain
+      .then(next)
+      .then((): void => this.turn.releaseFailed())
+      .catch((error: unknown): void => {
+        this.deps.log(`seatd-pipe: could not follow agy: ${messageOf(error)}`);
+      });
   }
 
   /** A line of a process that ended before its turn came says nothing of the next one. */
   said(program: AgyProgram, line: AgyLine): void {
-    if (line.kind === "gave_up") {
-      if (program === this.runner.program) {
-        this.runner.gaveUp(line.canRetry);
+    if (program !== this.runner.program) {
+      return;
+    }
+    if (
+      line.kind === "gave_up" ||
+      (line.kind === "result" && !line.isInterrupted && line.error !== undefined)
+    ) {
+      if (this.runner.failed(line)) {
+        this.take(() => this.gaveUp(program));
+      } else if (this.runner.terminal?.settled) {
+        this.take(() => this.turn.releaseFailed());
       }
       return;
     }
@@ -194,7 +221,7 @@ class AgyPipe {
         this.background.hook(run);
         return;
       }
-      if (isOver) {
+      if (isOver || this.runner.terminal?.settled) {
         run.answer(stoppedAnswerOf(run.event));
       } else {
         await this.hooks.run(run);
@@ -208,6 +235,9 @@ class AgyPipe {
     }
     this.output.step(step);
     this.background.step(step);
+    if (this.runner.terminal?.settled) {
+      this.take(() => this.turn.releaseFailed());
+    }
   }
 
   async line(line: Exclude<AgyLine, { readonly kind: "gave_up" }>): Promise<void> {
@@ -225,46 +255,35 @@ class AgyPipe {
     }
   }
 
-  /**
-   * `agy` 1.6.4 stays open on `stream-json` once a turn has written a step, and exits when it has written none.
-   * Either way the failed turn ends here unless the process is already ending, when `exited` settles it.
-   */
-  async gaveUp(refusal: string): Promise<void> {
-    const { program } = this.runner;
-    if (program === undefined) {
+  private async gaveUp(program: AgyProgram): Promise<void> {
+    const { runner } = this;
+    await runner.waitGiveUp(program);
+    if (program !== runner.program || program.isOver()) {
       return;
     }
-    await this.runner.waitGiveUp(program);
-    if (!(await this.readOn()) || program.isOver()) {
+    if (runner.starting !== undefined) {
+      program.interrupt();
       return;
     }
-    const { canRetry, conversation } = this.runner;
-    const { isStopping } = this.hooks;
-    this.hooks.isStopping = false;
-    if (conversation !== undefined) {
-      this.asks.refuseOf(conversation, refusal);
+    if (!(await this.readOn()) || program.isOver() || runner.refusal === undefined || !runner.terminal) {
+      return;
     }
-    this.output.owners.clear();
-    this.turn.gaveUp(refusal, { canRetry, isStopping });
+    if (runner.conversation !== undefined) {
+      this.asks.refuseOf(runner.conversation, runner.refusal);
+    }
+    runner.terminal.settled = true;
+    this.turn.failed(runner.refusal, runner.canRetry);
+    this.turn.isStopping = false;
   }
 
   async ended(result: Extract<AgyLine, { readonly kind: "result" }>): Promise<void> {
-    if (result.isInterrupted && !this.hooks.isStopping) {
-      return;
-    }
-    if (!result.isInterrupted) {
-      this.runner.refusal = result.error;
-    }
-    if (this.runner.refusal !== undefined) {
-      if (this.runner.starting === undefined) {
-        await this.gaveUp(this.runner.refusal);
-      }
+    if (this.runner.terminal || (result.isInterrupted && !this.turn.isStopping)) {
       return;
     }
     if (!(await this.readOn())) {
       return;
     }
-    this.hooks.isStopping = false;
+    this.turn.isStopping = false;
     if (this.intake.messages.length > 0) {
       // Given after the last hook of the turn that just ended, so no hook took it; the next one takes any after it.
       this.turn.follow(this.turn.sayNext());
@@ -272,38 +291,6 @@ class AgyPipe {
     }
     this.turn.phase = "idle";
     this.turn.finish({ kind: "done", usage: this.output.takeSpent() });
-  }
-
-  /** Losing background work or a turn only the process knew of is still a loss. */
-  async exited(program: AgyProgram): Promise<void> {
-    const { refusal, canRetry } = this.runner;
-    const hasIdleExit = this.runner.hasGaveUpTurn && !this.background.isAnythingLeft();
-    const hasEndedTurn = refusal !== undefined && this.turn.current !== undefined;
-    if (!this.runner.exited(program)) {
-      return;
-    }
-    // An idle exit can race the next send, including during the transcript read.
-    // That message belongs to the successor, never to the already settled turn.
-    if (hasIdleExit && this.turn.phase === "idle") {
-      this.processOver();
-    }
-    const isOver = hasEndedTurn && !this.background.isAnythingLeft();
-    await this.deps.readTranscript();
-    if (hasIdleExit) {
-      return;
-    }
-    this.processOver();
-    if (refusal === undefined) {
-      this.turn.finish({ kind: "lost" });
-    } else if (this.turn.current === undefined) {
-      // It gave up what it began itself: nobody waits for an answer that says why.
-      this.deps.tell({ kind: "text", text: refusal });
-    } else {
-      this.turn.finish({ kind: "failed", message: refusal, canRetry });
-    }
-    if (!isOver) {
-      this.deps.onLost();
-    }
   }
 }
 
