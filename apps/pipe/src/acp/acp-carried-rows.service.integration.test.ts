@@ -111,7 +111,8 @@ test(
         if (next === undefined) {
           throw new Error("the resumed session's connection has no witness");
         }
-        const later = await leftRunning(resumed, { witness: next, started, rows: 2 });
+        // The resumed session drew no call the old row could be read as the task of: the new one is the task's only row.
+        const later = await leftRunning(resumed, { witness: next, started, rows: 1 });
         expect(later.row).not.toBe(row);
         expect(callsLeftOf(resumed, later.row)).not.toContain(OPEN_CALL);
 

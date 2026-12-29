@@ -79,7 +79,7 @@ test("a reply that ends its turn as a model picked meanwhile is made names the m
     expect(began).not.toBe(OTHER_MODEL);
     const results = resultsIn(session);
 
-    await say(session, "A first question.");
+    // The session's first turn is open: the model is picked while it runs.
     session.changePick = "Wait";
     const { request, pending } = await pickOtherModel(session);
     expect(pending).toEqual([`model ${OTHER_SHOWN}`]);
@@ -106,7 +106,6 @@ test("a reply cut short by Switch now names the model that wrote it, and the nex
     const began = modelAtStart(session);
     const results = resultsIn(session);
 
-    await say(session, "A first question.");
     await (await session.world.agy()).cue({ cue: "say", text: CUT_REPLY });
     session.changePick = "Switch now";
     const request = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });

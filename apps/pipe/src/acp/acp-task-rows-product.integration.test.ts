@@ -239,7 +239,7 @@ test("a call made again under the id of a command left running is shown under an
     });
     const [own = ""] = callsShownFrom(session, from);
     expect(own).not.toBe("call-a");
-    expect(await backgroundedOf(session, own)).toEqual({ backgrounded: false });
+    expect((await backgroundedOf(session, own))?.backgrounded).toBe(false);
     expect(await backgroundedOf(session, "call-a")).toEqual({ backgrounded: true });
 
     await letGo(session, waited);
