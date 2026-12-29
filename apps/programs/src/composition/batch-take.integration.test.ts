@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
+import { cap } from "@seatd/program/capabilities";
+import { type CheckObjective, on, program, spec } from "@seatd/program/program";
+import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
+import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
@@ -12,6 +16,7 @@ import { startProgramCoordinators } from "./program-coordinators.ts";
 import { settleRun } from "./run-settlement.ts";
 
 const THREE = 3;
+const SHORT_MS = 1000;
 const alive = (): { state: "running"; episode: string } => ({ state: "running", episode: "seat_1" });
 const recovered = { isRetired: true, cleanupFault: { recoveredAt: expect.any(Number) } };
 
@@ -21,6 +26,45 @@ function slotState(db: WorkflowStore, slot: number): object {
     throw new Error(`Missing slot ${slot}`);
   }
   return found;
+}
+
+/**
+ * A program whose one tool takes the shared workspace `root` for itself. A batch slot takes a
+ * workspace for itself only this way: a slot with one plain endpoint shares it.
+ */
+function aloneIn(root: string): ProgramPlan {
+  const world = cap.endpoint("world", {
+    kind: "pipe-tool",
+    mode: "exclusive",
+    endpoint: {
+      template: { id: "world", cwd: root, workspace: "shared", argv: ["/bin/true"], adapter: "a" },
+      catalog: { adapter: "a", revision: "1" },
+      actions: ["step"],
+      cleanupMs: SHORT_MS,
+    },
+  });
+  const objective: CheckObjective = {
+    action: "world.step",
+    timeoutMs: SHORT_MS,
+    caps: [world],
+    contract: spec({
+      scope: "alone",
+      limit: 2,
+      proof: "world.done",
+      effects: { "world.step": { input: {}, outcomes: { "world.done": {} } } },
+    }),
+  };
+  const source = program({
+    name: "alone",
+    caps: [world],
+    initial: {},
+    reducers: [],
+    rules: [
+      on({ id: "open", when: "program.started" }, ({ request }) => request("world.step", {})),
+      on({ id: "done", when: "world.done" }, ({ stop }) => stop("success")),
+    ],
+  });
+  return verifiedPlan(compileProgram(source, objective));
 }
 
 test("a batch asked from inside waits, and goes on by itself once the tool is proven gone", async () => {
@@ -106,7 +150,7 @@ test("a slot that stands behind an outside run's failed cleanup shows it, and ta
   using db = new WorkflowStore(":memory:");
   const ctx = settlementContext(db, dir.path);
   await settleRun(ctx, closedWorker(ctx, dir.path), Date.now());
-  new Batches(db).admit(id, workerIn(dir.path), pages(1));
+  new Batches(db).admit(id, aloneIn(dir.path), pages(1));
   const { groups, stop } = runnerIn(db, dir.path);
   const behind = {
     batch: id,
