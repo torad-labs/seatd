@@ -76,9 +76,10 @@ test(
     // Every tool stops at its first action until the test lets it go on, so the first slot keeps the only place.
     const plan = JSON.parse(JSON.stringify(setup(home, "measure")));
     const { programs } = session.daemon.host;
-    const asked = [programs.batch({ id: "wide", plan, batch: work("a", "b", "c") })];
+    // The restart below ends both requests, which is no fault of the batches.
+    const asked = [Promise.allSettled([programs.batch({ id: "wide", plan, batch: work("a", "b", "c") })])];
     await waitUntil("the first tool to start", async () => (await applications(home, "measure")).at(0));
-    asked.push(programs.batch({ id: "late", plan, batch: work("x", "y") }));
+    asked.push(Promise.allSettled([programs.batch({ id: "late", plan, batch: work("x", "y") })]));
 
     // The batch that came later has had no place yet, so its turn is first.
     const wide = await waiting(session.daemon, "wide", 2);
@@ -89,7 +90,7 @@ test(
     expect(aheadOf(late)).toEqual(["x: 0", "y: 2"]);
 
     const daemon = await session.restart();
-    await Promise.allSettled(asked);
+    await Promise.all(asked);
     expect(aheadOf(await waiting(daemon, "wide", 2))).toEqual(aheadOf(wide));
     expect(aheadOf(await waiting(daemon, "late", 2))).toEqual(aheadOf(late));
 
