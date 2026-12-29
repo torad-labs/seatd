@@ -63,6 +63,7 @@ interface AcpBridgeConfig extends Partial<LauncherSaid> {
    */
   readonly peerSocket: PeerSocketMode | undefined;
   /** An adapter runs the session and reads the record it keeps, in place of Desktop and its frames. */
+  readonly isDirect?: boolean;
   readonly isRecorded?: boolean | undefined;
   /** Claude Code settings files whose hooks run beside the standard sources' (`--extra-settings`, repeatable). */
   readonly extraSettingsPaths: readonly string[];
@@ -168,8 +169,8 @@ function peerSocketModeOf(values: ReadonlyMap<string, string[]>): PeerSocketMode
 
 function isRecordedBy(values: ReadonlyMap<string, readonly string[]>): boolean {
   const wires = values.get(WIRE) ?? [];
-  if (wires.some((wire) => wire !== "record" && wire !== "desktop")) {
-    throw new Error("--agy-wire must be desktop or record");
+  if (wires.some((wire) => wire !== "record" && wire !== "desktop" && wire !== "direct")) {
+    throw new Error("--agy-wire must be desktop or record or direct");
   }
   return wires.at(-1) === "record";
 }
@@ -204,6 +205,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
     compactAt: compactAtOf(values),
     ownMcpConfigPath: pathGivenTo("--agy-own-mcp-config", values, homeDir),
     peerSocket: peerSocketModeOf(values),
+    ...(values.get(WIRE)?.at(-1) === "direct" && { isDirect: true }),
     ...(isRecordedBy(values) && { isRecorded: true }),
     extraSettingsPaths: (values.get(EXTRA_SETTINGS) ?? [])
       .filter((path) => path.trim().length > 0)

@@ -1,0 +1,2089 @@
+{
+  "steering": [
+    {
+      "title": "Button scope",
+      "action": "The operator observes one click sending all pending messages together. The renderer confirms a grouped path. It can also offer an individual action under different gates. The protocol UUID is a handle used during group delivery.",
+      "limit": "Visible group membership and button mode are conditional. The active feature configuration was not observed.",
+      "sites": [
+        "ion-dist.asar / assets/v1/c4324c043-j_r3aHsd.js @ 458",
+        "ion-dist.asar / assets/v1/ca8b34310-CB0m1DNV.js @ 84732",
+        "ion-dist.asar / assets/v1/c39f31ec0-BvhpSZom.js @ 88273",
+        "ion-dist.asar / assets/v1/cf74bc599-YqufP2_w.js @ 312548"
+      ]
+    },
+    {
+      "title": "Choose the eligible group",
+      "action": "EK orders steer entries ahead of other lanes. r9 takes the prefix before a peer, filters to steer or queued, excludes locked, seeded and slash inputs and checks earlier barriers. VA attaches the ordered sentTogether IDs. The eligible group excludes parked items.",
+      "limit": "Renderer order governs the group. It can differ from wall-clock order. An earlier accepted prefix is skipped. Grouping is not guaranteed across every lane.",
+      "sites": [
+        "ion-dist.asar / assets/v1/c4324c043-j_r3aHsd.js @ 458",
+        "ion-dist.asar / assets/v1/c4324c043-j_r3aHsd.js @ 616",
+        "ion-dist.asar / assets/v1/c4324c043-j_r3aHsd.js @ 932",
+        "ion-dist.asar / assets/v1/ca8b34310-CB0m1DNV.js @ 84847",
+        "ion-dist.asar / assets/v1/c39f31ec0-BvhpSZom.js @ 88353"
+      ]
+    },
+    {
+      "title": "Click and snapshot",
+      "action": "nb places the grouped action on the last member. is finds the last accepted index. The button takes the remaining suffix and invokes sendTogether. The composition path passes those IDs to sendWaitingTogether and the mutation.",
+      "limit": "This array is a snapshot. C appearing after the click is outside that renderer array. The eventual backend batch may have a different boundary.",
+      "sites": [
+        "ion-dist.asar / assets/v1/c39f31ec0-BvhpSZom.js @ 88273",
+        "ion-dist.asar / assets/v1/c39f31ec0-BvhpSZom.js @ 178086",
+        "ion-dist.asar / assets/v1/c39f31ec0-BvhpSZom.js @ 179278",
+        "ion-dist.asar / assets/v1/c39f31ec0-BvhpSZom.js @ 180196",
+        "ion-dist.asar / assets/v1/cf74bc599-YqufP2_w.js @ 313059",
+        "ion-dist.asar / assets/v1/cce09bf6c-jF0S10lT.js @ 1580275",
+        "ion-dist.asar / assets/v1/cce09bf6c-jF0S10lT.js @ 1533249",
+        "ion-dist.asar / assets/v1/cce09bf6c-jF0S10lT.js @ 1400512"
+      ]
+    },
+    {
+      "title": "Join later entries and promote",
+      "action": "LV calls r1. For selected queuedDeferred IDs, try updateQueued with priority next and before_message_uuid null. Join eligible waiting entries and rescan. For remaining candidates try priority now via YF, forward with sendSteeredNow and reversed otherwise. Stop after the first delivering outcome. The success path marks the remaining eligible group.",
+      "limit": "Several per-ID calls can serve one button press. No guarantee of one now request per visible input, atomic success, or actual backend execution. Handle unsupported, too_late, no longer waiting and timeout separately.",
+      "sites": [
+        "ion-dist.asar / assets/v1/c73198ea4-DUNQm5lf.js @ 7656",
+        "ion-dist.asar / assets/v1/c73198ea4-DUNQm5lf.js @ 11948",
+        "ion-dist.asar / assets/v1/c73198ea4-DUNQm5lf.js @ 12463",
+        "ion-dist.asar / assets/v1/c73198ea4-DUNQm5lf.js @ 14096",
+        "ion-dist.asar / assets/v1/c73198ea4-DUNQm5lf.js @ 14439",
+        "ion-dist.asar / assets/v1/c77dd620d-CZz9QfIc.js @ 69059",
+        "ion-dist.asar / assets/v1/c77dd620d-CZz9QfIc.js @ 69471"
+      ]
+    },
+    {
+      "title": "Local bridge and group release",
+      "action": "The local updateQueued bridge maps now to sendSteeredNow and other priority updates to promoteQueuedMessage. The bridge translates a boolean to applied or too_late. A deferred item can move behind previously promoted entries while parked or be emitted as user.priority=next. A separate renderer transport can send update_queued_message directly.",
+      "limit": "The local now path checks held membership, pending echo or an eligible queued cycle. A flush can transfer held items to deferred storage, re-hold ineligible entries or enqueue each eligible one. The subsequent read-now request can report read_together locally. A renderer result can therefore describe a local change. It does not prove the agent executed the entire group.",
+      "sites": [
+        "ion-dist.asar / assets/v1/cef1e6037-DBJ8hUZ3.js @ 30895",
+        "ion-dist.asar / assets/v1/cef1e6037-DBJ8hUZ3.js @ 39501",
+        "app.asar / .vite/build/mainView.js @ 192645",
+        "app.asar / .vite/build/mainView.js @ 192861",
+        "app.asar / .vite/build/index.chunk-eph8iao9.js @ 104072",
+        "app.asar / .vite/build/index.chunk-eph8iao9.js @ 104464",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1632372",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1633651",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1634215",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1636859",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1637543",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1295767",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1637802",
+        "ion-dist.asar / assets/v1/c77dd620d-CZz9QfIc.js @ 69122"
+      ]
+    },
+    {
+      "title": "Held by Desktop",
+      "action": "For a holdable steer without escalation, Fme chooses nextStep or atOnce. A held nextStep can return delivered after holdSteer and set_message_waiting. A preview may contain uuid, text and image_count. No user frame is enqueued on that branch yet.",
+      "limit": "Use a held copy only while Desktop still controls it. A preview, a displayed bubble or a local delivered boolean cannot establish AGY receipt. Machine-sent, deferred, held and written states differ.",
+      "sites": [
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1558998",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1560691",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1606518",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1607432",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1607506"
+      ]
+    },
+    {
+      "title": "Immediate arrival and ordinary input",
+      "action": "A fresh user frame can carry send_now=true at atOnce. quick_reply is conditional. The same object reaches enqueueCliInput, inputStream and the usual SDK prompt iterator. The writer serializes it or a spread copy before transport.write. priority later, next or now is separate scheduling metadata.",
+      "limit": "This supports propagation on the ordinary SDK route. Holds, abort, alternate launchers and remote delivery remain conditional. It is not an update of an already submitted UUID.",
+      "sites": [
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1603902",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1607635",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1608781",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 3390723",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 2158463",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 2159224",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 808044",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 307922",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 250476",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 309071"
+      ]
+    },
+    {
+      "title": "Existing UUID, withdrawal and fallback",
+      "action": "The session manager checks queue ownership, echo and stop claims and update_queued_message_v1. An eligible update uses message_uuid and priority now. It can retry after queued. For fallback take back a local copy or confirm cancel_async_message.cancelled before assigning a fresh UUID and migrating references. interrupt.send_now is a distinct control.",
+      "limit": "Never use an ambiguous write as authority to resend. An interrupt can stop work. A fresh send can duplicate work. Neither proves that the original batch advanced.",
+      "sites": [
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1621429",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1636390",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1637707",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1639150",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1639840",
+        "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1640532",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 290342",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293095",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293230"
+      ]
+    },
+    {
+      "title": "AGY · fresh steering",
+      "action": "Interactive queuedMessages defaults to queue. send-immediately reverses that default. Alt+M, prompt.submit_alternate, chooses the opposite behavior. Normal and alternate user entry reach handleUserInput. During eligible busy work the loop compares the configured setting and AlternateQueueMode, checks batch and readiness gates, adds the new item, then invokes its immediate sender.",
+      "limit": "Native steering exists. This is terminal behavior. A new immediate input can drain earlier pending material. Agent View has a targeted conversation input path. Neither is a documented control on an existing print stream.",
+      "sites": [
+        "AGY @ 165318138",
+        "AGY @ 165348449",
+        "AGY @ 153720512",
+        "AGY @ 187811488",
+        "AGY @ 187811584",
+        "AGY @ 257331091",
+        "AGY @ 257332419",
+        "AGY @ 307998960",
+        "AGY @ 257348645",
+        "AGY @ 257348704",
+        "AGY @ 257348899",
+        "AGY @ 257349006",
+        "AGY @ 257349046",
+        "AGY @ 256644962"
+      ]
+    },
+    {
+      "title": "AGY · drain the pending batch",
+      "action": "SendPendingInputsNow and the terminal action use a nonblocking empty signal. The loop checks pending length and eligibility, and calls the same closure as immediate submit. It snapshots and clears pendingBatch, creates a sending record and starts the asynchronous sender. sendImmediateMidTurn claims it, joins nonblank text with a newline and sends to the backend.",
+      "limit": "The current batch is the unit. pendingBatch.takeThrough is a separate prefix split in other branches. No takeThrough call was found inside this immediate closure. Entries included before the transfer can join it. New arrivals processed after the clear belong to subsequent work. Exact scheduling and failure requeue order require observation.",
+      "sites": [
+        "AGY @ 257335616",
+        "AGY @ 263758688",
+        "AGY @ 257362922",
+        "AGY @ 257363074",
+        "AGY @ 257340122",
+        "AGY @ 306222096",
+        "AGY @ 258148032",
+        "AGY @ 258148649",
+        "AGY @ 258148937",
+        "AGY @ 258149153",
+        "AGY @ 258149454",
+        "AGY @ 257748186",
+        "AGY @ 257748256",
+        "AGY @ 257386080",
+        "AGY @ 257748778",
+        "AGY @ 257502912",
+        "AGY @ 258145188"
+      ]
+    },
+    {
+      "title": "AGY · observe, recall and reconcile",
+      "action": "Internal SendingMessage groups inputs and tracks ID, TargetUserInputCount, Dispatched, Dequeued, AgentMessageID and SessionMessageID. Dispatched can precede backend send. Pending updates can bind IDs in order. Recall may use DeletePendingAgentMessage. Count and session projection help reconciliation.",
+      "limit": "A queue signal can be ignored. A recall attempt can be too late. These records do not imply one applied result per UUID. No public print ClientMessageId, receipt, recall reply or batch operation was identified.",
+      "sites": [
+        "AGY @ 307084688",
+        "AGY @ 257749894",
+        "AGY @ 257752105",
+        "AGY @ 257756288",
+        "AGY @ 257759471",
+        "AGY @ 257759648",
+        "AGY @ 257752704",
+        "AGY @ 235396832",
+        "AGY @ 257760224",
+        "AGY @ 257760548",
+        "AGY @ 309072192",
+        "AGY @ 307132216"
+      ]
+    },
+    {
+      "title": "What the wrapper can do",
+      "action": "Use one ordered handoff for A and B only when Desktop still owns both, authorization is current and a suitable root PreInvocation is open. Return injectSteps with two userMessage entries once. A held Stop may request continue with a reason. It cannot itself inject the batch. Print user input otherwise runs serially.",
+      "limit": "This is a conditional composition. The existing driver collects its own queue. A thinner wrapper would need Desktop to supply a complete group at that boundary. A preview or UUID alone is insufficient. No confirmed hook acceptance by input UUID. If AGY may already own either item, do not inject again.",
+      "sites": [
+        "AGY @ 264323328",
+        "AGY @ 264324396",
+        "AGY @ 158072234",
+        "seatd · apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L31-39",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L47-82",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts#L31-81"
+      ]
+    },
+    {
+      "title": "Acceptance case · not run",
+      "action": "Queue A and B with distinct UUIDs and identical text. Click once. Verify both eligible entries steer exactly once in renderer order, with no unintended turn stop. Repeat with distinguishable text to check order. Deliver C before and after the drain boundary. Keep it pending if outside the selected group.",
+      "limit": "Check partial join, late response, loss after write and no further hook. Count identity and content independently. Native newline joining can collapse visible step cardinality. If the evidence cannot distinguish duplicates, report uncertainty rather than success.",
+      "sites": [
+        "ion-dist.asar / assets/v1/c39f31ec0-BvhpSZom.js @ 180196",
+        "ion-dist.asar / assets/v1/c73198ea4-DUNQm5lf.js @ 14096",
+        "AGY @ 258148649",
+        "AGY @ 257386080",
+        "seatd · apps/pipe/src/drivers/agy/agy-delivery.service.integration.test.ts#L145-183"
+      ]
+    }
+  ],
+  "desktop_version": "20.3155.2",
+  "agy_version": "1.6.5",
+  "agy_sha256": "effda63696d55f797d5035dcbb36337b02d74ac627c1d01ea2919feef2007056",
+  "desktop_archives": {
+    "app.asar": {
+      "sha256": "8ea4efa264c15b0ef35dcc16a95bc3f77c5f29e5a2a4d0cb7e174967baa4b63a",
+      "scripts": 1175
+    },
+    "ion-dist.asar": {
+      "sha256": "a8a0e1d8cf8704c778ba59615a41fe8c000df180530e9f3e19828da3d78594ff",
+      "scripts": 6074
+    }
+  },
+  "seatd_revision": "d638d6b4ec5cf416c4ff7a3d72e7610c2c824cd7",
+  "seatd_files": {
+    "apps/pipe/src/drivers/agy/agy-process.adapter.ts": "b294f8e5bfa769cb4ab0372910900919f2d4f45325c2287c99de75bad2645524",
+    "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts": "b825ce16ee56a298194f9c9da730300bef06c3e49757f840f6faeab9002b6827",
+    "apps/pipe/src/drivers/agy/agy-connection.adapter.ts": "b42305067da125858374a725e67a4ef54e139b889f3ff1c30461099d40b0d42d",
+    "apps/pipe/src/translators/desktop-translator-controls.service.ts": "5875078a2c4d10c2a81dc91ba4dbecafa4dbc62b0a491289933b7ffb99b56936",
+    "apps/pipe/src/drivers/agy/agy-connection.service.ts": "9902b729a6e82951779457e8d0c4f36c364a498395733f200176ae7b03c4319b",
+    "apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts": "9840a9bf37b76b91b12951f4b82d9d1fb20cace461330a160994ce416700215c",
+    "apps/pipe/src/drivers/agy/agy-pipe-restart.service.test.ts": "39e77b4cdd8b185109fc5dcc9b8428bc2aa25ca74491aef98855d114d7534341",
+    "apps/pipe/src/drivers/agy/agy-pipe-turn.service.ts": "575f5eeeffdd96a766dea179018700abb6acd0554191eb9092cfad30a46cb3d3",
+    "apps/pipe/src/translators/desktop-translator-turns.service.ts": "2433ecf7a064ed145a57d6a8ff6105fcfcafd1ce1030ecc6d0d858e3b85c2a2d",
+    "apps/pipe/src/drivers/agy/agy-hand-over.service.ts": "f072c11bce294a333bc67c0053c1a15464865a6481f18c5aa339241c4eb5fab8",
+    "apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts": "3da5720b36d21230c5c7ac27c17c6d3ac75694a45b93bc442d898207cb890e25",
+    "apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts": "7d779b5490120fa7991282aad3534d68dfba56b10dc5660c04fc44b95892dcc3",
+    "apps/pipe/src/drivers/agy/agy-pipe.service.ts": "7248f91fe3e1cf28b522ae0ccb247e3b9b59a9a9342fc147915f173d9fa87d15",
+    "apps/pipe/src/drivers/agy/agy-delivery.service.integration.test.ts": "d394cb14b831bbb0126837943639be8fbc639ff03f86040e5fdeaf0f0803b9ed",
+    "apps/pipe/src/drivers/agy/agy-hook-answers.policy.ts": "c4ba018bb0b3e99b894aea720b35f1d6ff82950efdf2bae2904ae512984fadf2",
+    "apps/pipe/src/drivers/agy/agy-background.service.ts": "9474ff6c81b05098c7a62f8e90511b2ac1a905ccd157023f8d76e44139b48c63",
+    "apps/pipe/src/drivers/agy/agy-subagents.service.ts": "05b8c55473c28ea57022746a380f3d838860783c9545224683a174954f970fa5",
+    "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts": "bd268bd377564db2cf9fe272489e53fee5b3a31fd942e8b083d5fc32cddd0e38",
+    "apps/pipe/src/translators/desktop-translator-task-facts.service.ts": "ab622fcd7e7a1b61de83a28003bdce240619787caa6d7d5e1572333aebd88f65",
+    "apps/pipe/src/drivers/agy/agy-subagent-stop.service.test.ts": "7c2b5b5333f89cb292e9aede8faafd4cdb39d3532d57a6518bf58751eb7d2372",
+    "apps/pipe/src/adapters/agy-state/agy-paths.policy.ts": "be8395c723f7b97fa37a1ef2cd51a15b40cc6bbd0d33fdca513b4e1df7a2b0c6",
+    "apps/pipe/src/drivers/agy/agy-process.adapter.integration.test.ts": "a821794354c3b7b9f7a6653d92c7cb0b27c93c2e962faebad7f2817fdb55ccca",
+    "apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts": "498ddc00fd03d41cf0584333099f256fbc4b446d19f683752531d2dff62ca3db",
+    "apps/pipe/src/drivers/agy/agy-pipe-asks.service.ts": "bd8b123a9bc14a4f6d216b9dddd6b079de1f880905fea2c4d7ec9f8e0e1fd383",
+    "apps/pipe/src/adapters/agy-state/agy-state.adapter.ts": "d2f47a77789eb965cd060d095a64a289babb1b97874fe00f8b786ee8a9fe8b60",
+    "apps/pipe/src/drivers/agy/agy-requests.service.ts": "dde04fe7a3eddedc1136de817c2bbc14004ce9332d955cb69f19b8f5202196a4",
+    "apps/pipe/src/drivers/agy/agy-session-protocol.service.ts": "571f921d4efb8879846b1d563e71905c90d43e76f21e8616defc36457bc61deb"
+  },
+  "scope": "Native print stream, command hooks and supervised process only. Static evidence. No runtime tests.",
+  "areas": [
+    {
+      "id": "session",
+      "title": "Session and process",
+      "question": "Which component owns the work?",
+      "topics": [
+        {
+          "title": "Launch and identify the owner",
+          "classification": "Native",
+          "desktop": [
+            {
+              "name": "launch",
+              "href": "desktop.html#launch",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 233980"
+            },
+            {
+              "name": "initialize",
+              "href": "desktop.html#initialize",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 285322"
+            },
+            {
+              "name": "system/init",
+              "href": "desktop.html#system/init",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 270052"
+            }
+          ],
+          "native": [
+            {
+              "name": "init",
+              "href": "agy.html#init",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135"
+            },
+            {
+              "name": "--server",
+              "href": "agy.html#--server",
+              "site": "agy --help · line 32"
+            },
+            {
+              "name": "--no-server",
+              "href": "agy.html#--no-server",
+              "site": "agy --help · line 19"
+            },
+            {
+              "name": "--hub",
+              "href": "agy.html#--hub",
+              "site": "agy --help · line 10"
+            }
+          ],
+          "implementation": [
+            "entrypoints/entrypoints.launchCLI @ 264332096–264349791",
+            "printmode/printmode.runStreamInput @ 264322560–264322847",
+            "init call before decoding @ 264322630",
+            "input decoder call @ 264322670",
+            "main.main headless selection @ 264870647",
+            "shouldAttachSharedServer headless guard @ 264932606",
+            "resolveSharedServerAttachment check @ 264933504",
+            "shared server diagnostic @ 155085547",
+            "main.startDetachedServer @ 264908352",
+            "printmode/printmode.run @ 264276576–264284511"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L16-17",
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L55-78",
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L11-44",
+            "apps/pipe/src/drivers/agy/agy-connection.adapter.ts#L106-153",
+            "apps/pipe/src/translators/desktop-translator-controls.service.ts#L33-60"
+          ],
+          "observable": "Use --print= --input-format stream-json --output-format stream-json. The CLI constructs a backend and enters print mode. The --server diagnostic restricts shared attachment to interactive local sessions. The web UI and detached server are separate paths.",
+          "current": "seatd starts a CLI child with three pipes, cwd, extra folders and a generated process UUID. It builds a Desktop initialize response and system/init from negotiated wrapper actions and cached state.",
+          "action_and_confirmation": "Bind the Desktop session_id to the init event’s outer conversation_id on this process generation. Inspect init.model, cwd, agent, tools, permission_mode, json_schema and expanded_commands. Track OS PID only for child ownership.",
+          "failure_or_gap": "No per-setting Desktop delivery confirmation follows from init. Report unsupported launch requirements explicitly. Exact descendant process count and model location are unknown. Do not infer a shared queue from a backend name."
+        },
+        {
+          "title": "Resume, fork and close",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "--resume",
+              "href": "desktop.html#--resume",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 235186"
+            },
+            {
+              "name": "fork_conversation",
+              "href": "desktop.html#fork_conversation",
+              "site": "ion-dist.asar / assets/v1/c272023bf-GxqQdULr.js @ 98446"
+            },
+            {
+              "name": "rewind_conversation",
+              "href": "desktop.html#rewind_conversation",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 477597"
+            },
+            {
+              "name": "end_session",
+              "href": "desktop.html#end_session",
+              "site": "app.asar / .vite/build/index.chunk-d57tulqh.js @ 70641"
+            }
+          ],
+          "native": [
+            {
+              "name": "--conversation",
+              "href": "agy.html#--conversation",
+              "site": "agy --help · line 6"
+            },
+            {
+              "name": "--continue",
+              "href": "agy.html#--continue",
+              "site": "agy --help · line 5"
+            },
+            {
+              "name": "EOF",
+              "href": "agy.html#EOF",
+              "site": "AGY · printmode/printmode.runStreamMessages @ 264322848–264324095"
+            },
+            {
+              "name": "result",
+              "href": "agy.html#result",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Store).ResumeConversationID @ 257810080–257810207",
+            "store/store.(*Manager).ForkConversation @ 257229568–257233247",
+            "store/store.(*Manager).RewindConversation @ 257219040–257219199"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-connection.service.ts#L57-86",
+            "apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts#L154-185",
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L97-117",
+            "apps/pipe/src/drivers/agy/agy-pipe-restart.service.test.ts#L46-78"
+          ],
+          "observable": "Resume by chosen ID with --conversation. --continue selects the latest. ForkConversation and RewindConversation are internal operations. No targeted fork or rewind event was found in print input.",
+          "current": "On unknown-conversation startup the connection can open a fresh one. The watcher starts at the transcript end. The runner may replace a process when its configuration changes.",
+          "action_and_confirmation": "Compare requested and returned conversation_id. Mark a different ID as a separate conversation. Close input, drain streams and account for pending results and exit separately.",
+          "failure_or_gap": "EOF cannot prove that active work completed. A new ID cannot silently satisfy a resume or fork request. No replay cursor or exact target_message_uuid contract was established."
+        }
+      ]
+    },
+    {
+      "id": "delivery",
+      "title": "Message delivery and Send Now",
+      "question": "Does one click send all eligible pending inputs exactly once and in order?",
+      "topics": [
+        {
+          "title": "Write, dispatch and receipt",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "user",
+              "href": "desktop.html#user",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1603906"
+            },
+            {
+              "name": "command_lifecycle",
+              "href": "desktop.html#command_lifecycle",
+              "site": "app.asar / .vite/build/index.chunk-k87yg9b9.js @ 11739"
+            },
+            {
+              "name": "correlation",
+              "href": "desktop.html#correlation",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 267385"
+            }
+          ],
+          "native": [
+            {
+              "name": "user",
+              "href": "agy.html#user",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            },
+            {
+              "name": "result",
+              "href": "agy.html#result",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247"
+            }
+          ],
+          "implementation": [
+            "printmode/printmode.DecodeStreamInput @ 264322304–264322559",
+            "printmode/printmode.runStreamMessages @ 264322848–264324095",
+            "printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+            "printmode/printmode.(*session).runStreamTurn @ 264325696–264325951",
+            "printmode/printmode.(*session).runTurn @ 264313728–264321215",
+            "store/store.(*Manager).sendUserMessageForFenceWithCTA @ 257155648–257160223",
+            "synchronous handleStreamMessage call @ 264323328",
+            "sendUserMessageForFenceWithCTA call @ 264315593",
+            "pollResponse call @ 264317738",
+            "printmode/printmode.DecodeStreamInput.func1 @ 264327648–264328319"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L97-111",
+            "apps/pipe/src/drivers/agy/agy-pipe-turn.service.ts#L176-206",
+            "apps/pipe/src/translators/desktop-translator-turns.service.ts#L64-120"
+          ],
+          "observable": "The decoder accepts event=user with message.content. The stream loop calls the turn handler synchronously. Bytes for another line can already be buffered. The internal send occurs inside runTurn. No submission UUID is carried by this input.",
+          "current": "The process writer returns true before asynchronous flush settles. The driver then sets busy and records given. The translator creates queued from accepted, records dispatched and can echo entered or absorbed. Those are wrapper facts.",
+          "action_and_confirmation": "Keep the Desktop uuid associated with one outstanding write attempt and its process generation. Look for step_type=user_input and subsequent agent_response or tool work when emitted. Bind step_index within conversation_id only.",
+          "failure_or_gap": "No public dispatch, receipt or started acknowledgement by UUID. Order is only conditional evidence with one unambiguous outstanding input. A flush failure or disconnect may leave delivery unknown. Never match by text or retry blindly."
+        },
+        {
+          "title": "New busy input and alternate submission",
+          "classification": "Native",
+          "desktop": [
+            {
+              "name": "user",
+              "href": "desktop.html#user",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1603906"
+            },
+            {
+              "name": "Send Now",
+              "href": "desktop.html#Send-Now",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1621429"
+            },
+            {
+              "name": "set_message_waiting",
+              "href": "desktop.html#set_message_waiting",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1559042"
+            }
+          ],
+          "native": [
+            {
+              "name": "user",
+              "href": "agy.html#user",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "PreInvocation",
+              "href": "agy.html#PreInvocation",
+              "site": "AGY · hooks.proto / PreInvocationHookArgs @ 158075397"
+            },
+            {
+              "name": "Stop",
+              "href": "agy.html#Stop",
+              "site": "AGY · hooks.proto / StopHookArgs @ 158075582"
+            }
+          ],
+          "implementation": [
+            "release notes · alternate submit @ 165318138",
+            "release notes · queuedMessages @ 165348449",
+            "prompt.submit_alternate @ 153720512",
+            "store/store.(*Manager).HandleUserInput @ 257331008–257331199",
+            "store/store.(*Manager).HandleUserInputAlternateQueueMode @ 257332288–257332543",
+            "store/store.(*Manager).handleUserInput @ 257333280–257335103",
+            "store.userInputMsg @ 307998960",
+            "store/store.(*Manager).userInputLoop @ 257338848–257374687",
+            "compare send-immediately @ 257348645",
+            "compare AlternateQueueMode @ 257348704",
+            "invoke batch sender from fresh submit @ 257349046",
+            "bind shared closure @ 257340122",
+            "store.pendingBatch @ 306222096",
+            "store/store.(*Manager).userInputLoop.func14 @ 258148032–258149215",
+            "clear transferred batch @ 258148649",
+            "store/store.(*Manager).userInputLoop.func14.1 @ 258149216–258149855",
+            "store/store.(*Manager).sendImmediateMidTurn @ 257748128–257749407"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L31-39",
+            "apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L47-82",
+            "apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts#L31-81",
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L46-58"
+          ],
+          "observable": "Interactive AGY supports mid-turn steering. Alt+M (prompt.submit_alternate) reverses the configured queue choice for one submission. The busy path compares send-immediately with AlternateQueueMode. If eligible, it adds the input to pendingBatch and invokes the batch sender. It may include earlier waiting input.",
+          "current": "The supervised print path does not invoke the interactive key handler. Busy submissions wait in local intake for PreInvocation.injectSteps or a later turn. The waiting preview alone contains no authorization to submit.",
+          "action_and_confirmation": "When Desktop alone still holds A and B, hand off the ordered group once at a suitable boundary. A live root PreInvocation can carry two userMessage steps. Check for late C and require subsequent evidence of work.",
+          "failure_or_gap": "A fresh steer is a semantic match. An exact immediate deadline, guaranteed hook, arbitrary key input on a print pipe or safe duplication of already transferred input is unverified. Batch membership can change before the internal drain."
+        },
+        {
+          "title": "Native queue and priority",
+          "classification": "Internal only",
+          "desktop": [
+            {
+              "name": "Send Now",
+              "href": "desktop.html#Send-Now",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1621429"
+            },
+            {
+              "name": "update_queued_message",
+              "href": "desktop.html#update_queued_message",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293239"
+            },
+            {
+              "name": "update_queued_message_v1",
+              "href": "desktop.html#update_queued_message_v1",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1621428"
+            },
+            {
+              "name": "interrupt",
+              "href": "desktop.html#interrupt",
+              "site": "app.asar / .vite/build/index.chunk-c8ac6vtb.js @ 59123"
+            }
+          ],
+          "native": [
+            {
+              "name": "user",
+              "href": "agy.html#user",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "control_request",
+              "href": "agy.html#control_request",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            }
+          ],
+          "implementation": [
+            "types.Conversation @ 309945024",
+            "types.SendingMessage @ 307084688",
+            "store/store.(*Manager).SendPendingInputsNow @ 257335616–257335679",
+            "store/store.(*Manager).addSendingMessageWithMedia @ 257749408–257750879",
+            "store/store.(*Manager).sendImmediateMidTurn @ 257748128–257749407",
+            "store/store.reconcileSendingMessages @ 257759936–257761567",
+            "store/store.countUserInputSteps @ 257763072–257763455",
+            "types/types.QueuedMessagesMode.Valid @ 187811488–187811583",
+            "types/types.QueuedMessagesMode.Effective @ 187811584–187811615",
+            "model/model.PromptModel.handleSendPendingNow @ 262968416–262968639",
+            "model/model.PromptModel.handleSendPendingNow.func1 @ 263758656–263758719",
+            "store.Manager @ 310109216",
+            "sendPendingNowCh nonblocking signal @ 263758688",
+            "store/store.(*Manager).userInputLoop @ 257338848–257374687",
+            "store/store.(*Manager).userInputLoop.func14 @ 258148032–258149215",
+            "store/store.(*Manager).userInputLoop.func14.1 @ 258149216–258149855",
+            "store/store.(*Manager).claimSendingMessage @ 257751520–257752703",
+            "Dispatched assigned @ 257752105",
+            "TargetUserInputCount read @ 257760465",
+            "types.CliSetting @ 309986960",
+            "invoke same sender for pending input @ 257363074",
+            "bind shared closure @ 257340122",
+            "store.pendingBatch @ 306222096",
+            "clear transferred batch @ 258148649"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L31-39",
+            "apps/pipe/src/drivers/agy/agy-pipe.service.ts#L92-125",
+            "apps/pipe/src/translators/desktop-translator-turns.service.ts#L77-120"
+          ],
+          "observable": "The terminal store has PendingInputs, SendingMessages and CanSendPendingNow. SendingMessage has ID, Inputs, Media, Dispatched, Dequeued, AgentMessageID, SessionMessageID and TargetUserInputCount. The terminal setting queuedMessages accepts queue or send-immediately. The Send Now path signals sendPendingNowCh with an empty signal, without a selected ID. It can combine inputs. Dispatched is set before backend submission. Reconciliation checks counts and projected messages.",
+          "current": "Busy input is pushed into seatd intake. isNow can request reconciliation while stopping. The print writer sends text without priority. AGY’s internal queue is a different path.",
+          "action_and_confirmation": "Let Desktop keep unsent edits. Treat update_queued_message(message_uuid, priority=now) as unavailable unless ownership, identity and a specific outcome can be proven. Do not advertise update_queued_message_v1 on this evidence.",
+          "failure_or_gap": "No public link between message_uuid and the internal sending ID. No confirmed applied or too_late result. A second write, stopping a turn and resending, or calling a hook cannot establish promotion."
+        },
+        {
+          "title": "Local UI targeting",
+          "classification": "Internal only",
+          "desktop": [
+            {
+              "name": "user",
+              "href": "desktop.html#user",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1603906"
+            },
+            {
+              "name": "send_task_message",
+              "href": "desktop.html#send_task_message",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 256919"
+            },
+            {
+              "name": "interrupt",
+              "href": "desktop.html#interrupt",
+              "site": "app.asar / .vite/build/index.chunk-c8ac6vtb.js @ 59123"
+            }
+          ],
+          "native": [
+            {
+              "name": "user",
+              "href": "agy.html#user",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "control_request",
+              "href": "agy.html#control_request",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).SendAgentViewMessage @ 256644320–256644479",
+            "store/store.(*Manager).sendAgentViewText @ 256644480–256645791",
+            "store/store.(*Manager).handleTargetedUserInput @ 257332736–257333279",
+            "store/store.(*Manager).handleUserInput @ 257333280–257335103",
+            "store.userInputMsg @ 307998960",
+            "store/store.(*Manager).sendMessageOrSteerForConv @ 257381504–257383647",
+            "store/store.(*Manager).HandleSubagentUserInput @ 257892928–257894207"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L46-58",
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L55-78"
+          ],
+          "observable": "Agent View can route active conversation text into handleTargetedUserInput. userInputMsg includes TargetConvID and TargetAccepted. An alternate non-active path exists. sendMessageOrSteerForConv checks a conversation fence. Child input has a separate internal handler.",
+          "current": "The supervised writer sends event and message. Its exposed user content has no conversation-target or alternate-mode slot. No UI dispatch acknowledgement is exported to the wrapper.",
+          "action_and_confirmation": "Use the process-bound conversation. Distinguish selecting a conversation from selecting one of its pending messages. The UI target path is evidence for native behavior.",
+          "failure_or_gap": "No supported external control channel into this live print process was established from these methods. Avoid writing terminal keystrokes to the JSON decoder."
+        },
+        {
+          "title": "Internal delivery and recall IDs",
+          "classification": "Internal only",
+          "desktop": [
+            {
+              "name": "command_lifecycle",
+              "href": "desktop.html#command_lifecycle",
+              "site": "app.asar / .vite/build/index.chunk-k87yg9b9.js @ 11739"
+            },
+            {
+              "name": "cancel_async_message",
+              "href": "desktop.html#cancel_async_message",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293104"
+            },
+            {
+              "name": "update_queued_message",
+              "href": "desktop.html#update_queued_message",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293239"
+            }
+          ],
+          "native": [
+            {
+              "name": "user",
+              "href": "agy.html#user",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            }
+          ],
+          "implementation": [
+            "backend/backend.(*ServerBackend).SendUserMessageWithTags @ 235394080–235396575",
+            "backend/backend.(*ServerBackend).SendUserMessageWithTags.func1 @ 235753792–235754399",
+            "ClientMessageId field assignment @ 235754307",
+            "language_server_go_proto.SendUserCascadeMessageRequest @ 309536040",
+            "cortex_go_proto.CortexStepUserInput @ 309072192",
+            "jetski_cortex_go_proto.PendingAgentMessagesUpdate @ 304344936",
+            "cortex_go_proto.AgentMessage @ 307670088",
+            "store/store.(*Manager).startStreamingWithCache.func18 @ 258108768–258108863",
+            "store/store.(*Manager).applyPendingAgentMessages @ 257756288–257759935",
+            "pending message association scan @ 257759471",
+            "dequeue scan @ 257759648",
+            "store/store.(*Manager).recallSendingMessages @ 257752704–257756287",
+            "backend/backend.(*ServerBackend).DeletePendingAgentMessage @ 235396832–235397215",
+            "language_server_go_proto.DeleteAgentMessageRequest @ 302562176"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L46-58",
+            "apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L47-82",
+            "apps/pipe/src/translators/desktop-translator-turns.service.ts#L77-120"
+          ],
+          "observable": "The backend send path can supply client_message_id. CortexStepUserInput declares client_message_id and is_queued_message. PendingAgentMessagesUpdate carries pending_agent_messages with id, priority and delivery_strategy. An eligible pending ID can be associated by order with an unmatched dispatched entry. A later absence can mark it Dequeued. Internal deletion takes message_id and recipient.",
+          "current": "The current print writer carries none of these IDs. The wrapper holds its own message UUID for recall while the message is still in intake.",
+          "action_and_confirmation": "Keep ClientMessageId, AgentMessageID, SessionMessageID and Desktop uuid separate. Treat dequeue as a change in pending membership. No equality or public export is established.",
+          "failure_or_gap": "Neither public input nor StepUpdatePayload exposes client_message_id. Internal recall cannot be assumed to work through print. Counting input steps or observing removal cannot prove receipt or execution of a particular duplicate."
+        },
+        {
+          "title": "Steer, edit or withdraw",
+          "classification": "Unsupported on stdin",
+          "desktop": [
+            {
+              "name": "cancel_async_message",
+              "href": "desktop.html#cancel_async_message",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293104"
+            },
+            {
+              "name": "update_queued_message",
+              "href": "desktop.html#update_queued_message",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293239"
+            },
+            {
+              "name": "Stop",
+              "href": "desktop.html#Stop",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 597959"
+            }
+          ],
+          "native": [
+            {
+              "name": "control_request",
+              "href": "agy.html#control_request",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "control_response",
+              "href": "agy.html#control_response",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "PreInvocation",
+              "href": "agy.html#PreInvocation",
+              "site": "AGY · hooks.proto / PreInvocationHookArgs @ 158075397"
+            },
+            {
+              "name": "Stop",
+              "href": "agy.html#Stop",
+              "site": "AGY · hooks.proto / StopHookArgs @ 158075582"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).recallSendingMessages @ 257752704–257756287",
+            "store/store.(*Manager).PopPendingInputsWithMedia @ 257335424–257335615",
+            "printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+            "unsupported control failure @ 264325248",
+            "printmode/printmode.(*session).fail @ 264313536–264313727"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L47-80",
+            "apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts#L31-46",
+            "apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts#L61-81",
+            "apps/pipe/src/drivers/agy/agy-delivery.service.integration.test.ts#L145-183"
+          ],
+          "observable": "Print rejects control_request and control_response on an error path that can unwind the stream. Later buffered input may never run. PreInvocation may return injectSteps[].userMessage. Stop may return decision=continue and reason. These are replies to callbacks. Terminal recall exists internally.",
+          "current": "seatd can remove a UUID before intake consumes it. take() batches messages, marks them given and clears the list when constructing a hook answer. A held Stop can be released. Late arrivals can move to the next turn.",
+          "action_and_confirmation": "Only confirm withdrawal while an unsent owner can atomically remove it. Treat a hook reply as an injection attempt. Require subsequent matching work evidence before reporting an effect.",
+          "failure_or_gap": "No accepted mutation of a delivered item, no injection receipt by UUID and no guarantee another invocation occurs. Delay or decline edits past handoff. Keep uncertainty visible if cancellation races entry."
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "title": "Turn control, subagents and background tasks",
+      "question": "Can one child stop while its sibling and the parent keep working?",
+      "topics": [
+        {
+          "title": "Interrupt the root turn",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "Stop",
+              "href": "desktop.html#Stop",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 597959"
+            },
+            {
+              "name": "interrupt",
+              "href": "desktop.html#interrupt",
+              "site": "app.asar / .vite/build/index.chunk-c8ac6vtb.js @ 59123"
+            },
+            {
+              "name": "control_cancel_request",
+              "href": "desktop.html#control_cancel_request",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 299211"
+            }
+          ],
+          "native": [
+            {
+              "name": "Stop",
+              "href": "agy.html#Stop",
+              "site": "AGY · hooks.proto / StopHookArgs @ 158075582"
+            },
+            {
+              "name": "PreInvocation",
+              "href": "agy.html#PreInvocation",
+              "site": "AGY · hooks.proto / PreInvocationHookArgs @ 158075397"
+            },
+            {
+              "name": "result",
+              "href": "agy.html#result",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247"
+            },
+            {
+              "name": "SIGINT · SIGTERM · SIGKILL",
+              "href": "agy.html#SIGINT-·-SIGTERM-·-SIGKILL",
+              "site": "seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L48"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).CancelConversation @ 257211840–257211999",
+            "printmode/printmode.forceStopCloudTurn @ 264270528–264271519",
+            "printmode/printmode.pollResponse @ 264266048–264270111",
+            "printmode/printmode.run @ 264276576–264284511",
+            "signal.NotifyContext call @ 264276754",
+            "signal 2 @ 313815944",
+            "signal 15 @ 166553496"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe.service.ts#L135-157",
+            "apps/pipe/src/drivers/agy/agy-hook-answers.policy.ts#L8-23",
+            "apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts#L31-81",
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L48-54"
+          ],
+          "observable": "A future PreInvocation may accept terminationBehavior=terminate. Stop is an AGY callback with fullyIdle, terminationReason, error and continuationActive. Print installs a signal context for SIGINT and SIGTERM. SIGKILL cannot be handled. All three concern the process. stdin has no turn-interrupt control.",
+          "current": "The driver can deny open asks, request command stops, finish locally and wait for another boundary. A non-idle Stop may be held after the wrapper already reports done. Process close has a separate escalation path.",
+          "action_and_confirmation": "For a cooperative stop, correlate the active root and generation. Wait for a terminal result, inspect finished_reason and reconcile remaining work. Treat a process termination as loss of that owner.",
+          "failure_or_gap": "No still_queued, cancelled or cancelled_loop_wakeups UUID lists. A held callback may never be reached. Closing the entire process can affect unrelated tasks."
+        },
+        {
+          "title": "Identify and follow each subagent",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "system/task_started",
+              "href": "desktop.html#system/task_started",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 253799"
+            },
+            {
+              "name": "system/task_progress",
+              "href": "desktop.html#system/task_progress",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 2691941"
+            },
+            {
+              "name": "get_task_output",
+              "href": "desktop.html#get_task_output",
+              "site": "app.asar / .vite/build/index.chunk-eph8iao9.js @ 102911"
+            },
+            {
+              "name": "send_task_message",
+              "href": "desktop.html#send_task_message",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 256919"
+            },
+            {
+              "name": "set_task_model",
+              "href": "desktop.html#set_task_model",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 257991"
+            }
+          ],
+          "native": [
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            },
+            {
+              "name": "HookArgsCommon",
+              "href": "agy.html#HookArgsCommon",
+              "site": "AGY · hooks.proto @ 158072234 / HookArgsCommon"
+            },
+            {
+              "name": "PreToolUse",
+              "href": "agy.html#PreToolUse",
+              "site": "AGY · hooks.proto / PreToolHookArgs @ 158075232"
+            },
+            {
+              "name": "Stop",
+              "href": "agy.html#Stop",
+              "site": "AGY · hooks.proto / StopHookArgs @ 158075582"
+            }
+          ],
+          "implementation": [
+            "steps/steps.ExtractSubagentInfo @ 224786176–224787423",
+            "store/store.(*Manager).StreamSubagentUpdates @ 257187232–257187871",
+            "store/store.(*Manager).ListenToSubagentStream @ 257187872–257189087",
+            "store/store.(*Manager).PollPrintmode @ 257713696–257719455",
+            "ExtractSubagentInfo call @ 257715640",
+            "types.SubagentState @ 309447904",
+            "store/store.(*Manager).HandleSubagentUserInput @ 257892928–257894207",
+            "handlers.(*InvokeSubagentHandler).launchSubagent @ 249524768–249527871",
+            "cortex_go_proto.SubagentMetadata @ 306426360"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-background.service.ts#L82-108",
+            "apps/pipe/src/drivers/agy/agy-subagents.service.ts#L83-121",
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L146-160",
+            "apps/pipe/src/translators/desktop-translator-task-facts.service.ts#L60-118"
+          ],
+          "observable": "Read step_update.subagent_info.subagents[] for conversation_id, type_name, role, workspace_uris and optional log_uri. Hooks can carry conversationId, parentConversationId and rootConversationId. Internal subagent metadata includes spawn_step_index, conversation_id and state. The internal store tracks ConvID, Status, Active, CancelPending, Steps and timing, and has HandleSubagentUserInput.",
+          "current": "The transcript watcher links subagentConversationId to a spawn step. The driver maps step to toolCall.id, tracks seen and running children and can infer a report from a send_message tool request. The translator tracks Desktop task rows.",
+          "action_and_confirmation": "Bind task_id to a unique child conversation in this root. Record the spawn step separately. Attribute progress or output only to that child when present. A parent spawn step ending does not mean the child finished.",
+          "failure_or_gap": "No child PID follows from conversation_id. Per-child live output, incremental get_task_output(offset), arbitrary follow-up and model replacement lack established print controls. A report attempt does not confirm delivery."
+        },
+        {
+          "title": "Stop one child and establish its outcome",
+          "classification": "Internal only",
+          "desktop": [
+            {
+              "name": "stop_task",
+              "href": "desktop.html#stop_task",
+              "site": "app.asar / .vite/build/index.chunk-eph8iao9.js @ 102533"
+            },
+            {
+              "name": "system/task_notification",
+              "href": "desktop.html#system/task_notification",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 262887"
+            },
+            {
+              "name": "system/task_updated",
+              "href": "desktop.html#system/task_updated",
+              "site": "app.asar / .vite/build/index.chunk-n6h1j8pz.js @ 598256"
+            }
+          ],
+          "native": [
+            {
+              "name": "PreToolUse",
+              "href": "agy.html#PreToolUse",
+              "site": "AGY · hooks.proto / PreToolHookArgs @ 158075232"
+            },
+            {
+              "name": "PreInvocation",
+              "href": "agy.html#PreInvocation",
+              "site": "AGY · hooks.proto / PreInvocationHookArgs @ 158075397"
+            },
+            {
+              "name": "Stop",
+              "href": "agy.html#Stop",
+              "site": "AGY · hooks.proto / StopHookArgs @ 158075582"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).CancelSubagent @ 257873536–257876127",
+            "backend/backend.(*ServerBackend).CancelSubagent @ 235418272–235418431",
+            "optimistic child status change @ 257874345",
+            "CancelPending assigned @ 257874368",
+            "store/store.(*Manager).CancelSubagent.func1 @ 258192512–258192607",
+            "types.SubagentState @ 309447904",
+            "handlers.(*ManageSubagentsSubHandler).handleKill @ 249553344–249557055",
+            "handlers.(*ManageSubagentsSubHandler).handleKillAll @ 249557056–249558399"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-subagents.service.ts#L29-46",
+            "apps/pipe/src/drivers/agy/agy-subagents.service.ts#L57-121",
+            "apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L46-90",
+            "apps/pipe/src/drivers/agy/agy-subagent-stop.service.test.ts#L51-91",
+            "apps/pipe/src/translators/desktop-translator-controls.service.ts#L121-155"
+          ],
+          "observable": "Internal CancelSubagent can set Status=killed, Active=false and CancelPending=true before asynchronous backend cancellation. Even that internal status can be optimistic. The internal tool has distinct kill and kill-all handlers. Descendant scope and sibling isolation require testing. A child callback may offer a cooperative stop point. Stop supplies fullyIdle, error and terminationReason where available.",
+          "current": "seatd marks one child stopping, refuses its outstanding asks, denies its later tools and asks for termination at PreInvocation. A fully idle child Stop can clear it. A separate whole-process path affects siblings and commands.",
+          "action_and_confirmation": "Require an unambiguous live child and root. Keep stop requested distinct from stopped. Wait for child terminal evidence, check errors and watch parent and sibling progress separately.",
+          "failure_or_gap": "No public stop_task(task_id) or guaranteed next hook. A missing hook, late spawn or vanished owner leaves outcome unknown. Never escalate a single-child request to process termination."
+        },
+        {
+          "title": "Background commands and completion",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "background_tasks",
+              "href": "desktop.html#background_tasks",
+              "site": "app.asar / .vite/build/index.chunk-eph8iao9.js @ 103004"
+            },
+            {
+              "name": "start_shell_task",
+              "href": "desktop.html#start_shell_task",
+              "site": "app.asar / .vite/build/index.chunk-jwcxvj75.js @ 4190"
+            },
+            {
+              "name": "system/background_tasks_changed",
+              "href": "desktop.html#system/background_tasks_changed",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 550409"
+            },
+            {
+              "name": "get_task_output",
+              "href": "desktop.html#get_task_output",
+              "site": "app.asar / .vite/build/index.chunk-eph8iao9.js @ 102911"
+            },
+            {
+              "name": "stop_task",
+              "href": "desktop.html#stop_task",
+              "site": "app.asar / .vite/build/index.chunk-eph8iao9.js @ 102533"
+            }
+          ],
+          "native": [
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            },
+            {
+              "name": "Stop",
+              "href": "agy.html#Stop",
+              "site": "AGY · hooks.proto / StopHookArgs @ 158075582"
+            },
+            {
+              "name": "AGY_ERROR: ",
+              "href": "agy.html#AGY_ERROR:",
+              "site": "AGY · printmode/printmode.WriteErrorMarker @ 264190656–264190975"
+            }
+          ],
+          "implementation": [
+            "store/store.(*TaskManager).KillBackgroundTask @ 257900864–257900991",
+            "store/store.(*TaskManager).GetBackgroundTasks @ 257906176–257907071",
+            "printmode/printmode.cleanupBackgroundTasks @ 264271520–264272991",
+            "printmode/printmode.pollResponse @ 264266048–264270111",
+            "store.taskKey @ 296454904",
+            "cleanup cancellation call @ 264272672"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-background.service.ts#L97-128",
+            "apps/pipe/src/drivers/agy/agy-connection.adapter.ts#L50-90",
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L96-113",
+            "apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L62-91",
+            "apps/pipe/src/adapters/agy-state/agy-paths.policy.ts#L59-77",
+            "apps/pipe/src/drivers/agy/agy-process.adapter.integration.test.ts#L83-104"
+          ],
+          "observable": "Native polling checks for root idle with tasks, waits or cleans up on certain exits. Internal KillBackgroundTask exists. The internal taskKey pairs conversationID with index. The driver also recognizes per-task log paths where available. Error details can list tasks with id, description, elapsed_seconds and log_uri. Tool updates carry step_index and state.",
+          "current": "seatd reads normalized tool_result status RUNNING and backgroundTaskId from the transcript, watches wakeups and can infer the earliest outstanding step. A separate command witness binds call, launch token and process group.",
+          "action_and_confirmation": "Keep backgroundTaskId, child conversation, step, tool call and OS group distinct. Only use an independently verified owned launch for OS-level control. Confirm the specific group ended and reconcile its logical task.",
+          "failure_or_gap": "An agent becoming idle, an unnamed end step or a disappearing PID cannot establish which task succeeded. No general print task-list, output-offset or selective kill request was found."
+        }
+      ]
+    },
+    {
+      "id": "asks",
+      "title": "Permissions and questions",
+      "question": "Which callback is still waiting for an answer?",
+      "topics": [
+        {
+          "title": "Tool permission and cancellation",
+          "classification": "Native",
+          "desktop": [
+            {
+              "name": "can_use_tool",
+              "href": "desktop.html#can_use_tool",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 273262"
+            },
+            {
+              "name": "control_cancel_request",
+              "href": "desktop.html#control_cancel_request",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 299211"
+            },
+            {
+              "name": "hook_callback",
+              "href": "desktop.html#hook_callback",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 276319"
+            }
+          ],
+          "native": [
+            {
+              "name": "PreToolUse",
+              "href": "agy.html#PreToolUse",
+              "site": "AGY · hooks.proto / PreToolHookArgs @ 158075232"
+            },
+            {
+              "name": "PostToolUse",
+              "href": "agy.html#PostToolUse",
+              "site": "AGY · hooks.proto / PostToolHookArgs @ 158075311"
+            },
+            {
+              "name": "HookArgsCommon",
+              "href": "agy.html#HookArgsCommon",
+              "site": "AGY · hooks.proto @ 158072234 / HookArgsCommon"
+            }
+          ],
+          "implementation": [
+            "printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts#L24-35",
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L176-186",
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L197-217",
+            "apps/pipe/src/drivers/agy/agy-pipe-asks.service.ts#L13-54",
+            "apps/pipe/src/drivers/agy/agy-pipe.service.ts#L216-230"
+          ],
+          "observable": "PreToolUse supplies toolCall.id, name, args and optional stepIdx. Reply on that hook’s stdout with decision=allow or deny and an optional reason. A PostToolUse hook may return overwriteResult. No permission response is accepted on print stdin.",
+          "current": "The driver registers PreToolUse, PreInvocation and Stop, starts with the skip-permissions flag, adds a process marker and holds asks by call ID. Withdrawal checks the actual waiting run. It has a separate denial wrapper.",
+          "action_and_confirmation": "Map Desktop request_id and tool_use_id to one waiting hook, root, child and generation. Reply once while active. On cancellation invalidate that exact association. Check ensuing tool occurrence or denial separately.",
+          "failure_or_gap": "Native hook failure can fail open depending on scope. Never infer approval from silence or reuse a decision after withdrawal. Desktop updatedPermissions and persistent rules have no established one-to-one translation."
+        },
+        {
+          "title": "Questions, elicitation and replies",
+          "classification": "Internal only",
+          "desktop": [
+            {
+              "name": "request_user_dialog",
+              "href": "desktop.html#request_user_dialog",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 277274"
+            },
+            {
+              "name": "elicitation",
+              "href": "desktop.html#elicitation",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 276881"
+            },
+            {
+              "name": "can_use_tool",
+              "href": "desktop.html#can_use_tool",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 273262"
+            }
+          ],
+          "native": [
+            {
+              "name": "PreToolUse",
+              "href": "agy.html#PreToolUse",
+              "site": "AGY · hooks.proto / PreToolHookArgs @ 158075232"
+            },
+            {
+              "name": "Stop",
+              "href": "agy.html#Stop",
+              "site": "AGY · hooks.proto / StopHookArgs @ 158075582"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).RespondToAskQuestion @ 256672160–256672575",
+            "store/store.(*Manager).RespondToSubagentQuestion @ 256675424–256675743",
+            "store/store.(*Manager).SkipSubagentQuestion @ 256675744–256676191",
+            "backend/backend.(*ServerBackend).RespondToAskQuestion @ 235432736–235434367"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-asks.service.ts#L13-46",
+            "apps/pipe/src/drivers/agy/agy-pipe.service.ts#L128-134",
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L68-82"
+          ],
+          "observable": "AGY has internal RespondToAskQuestion and child response or skip methods. A tool request may expose a question through its arguments. No native question-answer input event was established.",
+          "current": "The driver can encode an answer as a denial reason and settle the call locally. This is a convention specific to that tool path.",
+          "action_and_confirmation": "Keep dialog_kind, payload or requested_schema and the waiting identity. Only answer a recognized callback according to its actual contract. On withdrawal, retire the UI request.",
+          "failure_or_gap": "A tool denial does not prove acceptance of a form answer. Do not silently turn text into a permission grant or inject an answer into a different turn."
+        }
+      ]
+    },
+    {
+      "id": "replies",
+      "title": "Streaming and recovery",
+      "question": "What proves completion after a broken pipe?",
+      "topics": [
+        {
+          "title": "Deltas, results and exits",
+          "classification": "Native",
+          "desktop": [
+            {
+              "name": "stream_event",
+              "href": "desktop.html#stream_event",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 270322"
+            },
+            {
+              "name": "assistant",
+              "href": "desktop.html#assistant",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 270300"
+            },
+            {
+              "name": "result",
+              "href": "desktop.html#result",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 268390"
+            },
+            {
+              "name": "turn boundary",
+              "href": "desktop.html#turn-boundary",
+              "site": "app.asar / .vite/build/index.chunk-k87yg9b9.js @ 11739"
+            }
+          ],
+          "native": [
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            },
+            {
+              "name": "result",
+              "href": "agy.html#result",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247"
+            },
+            {
+              "name": "AGY_ERROR: ",
+              "href": "agy.html#AGY_ERROR:",
+              "site": "AGY · printmode/printmode.WriteErrorMarker @ 264190656–264190975"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).PollPrintmode @ 257713696–257719455",
+            "printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847",
+            "printmode/printmode.pollResponse @ 264266048–264270111",
+            "final emission after successful return @ 264325864",
+            "printmode/printmode.(*session).fail @ 264313536–264313727",
+            "printmode/printmode.ExitCode @ 264276320–264276575"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L60-100",
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L84-117",
+            "apps/pipe/src/drivers/agy/agy-pipe.service.ts#L194-214",
+            "apps/pipe/src/drivers/agy/agy-pipe.service.ts#L280-295",
+            "apps/pipe/src/translators/desktop-translator-turns.service.ts#L180-202"
+          ],
+          "observable": "Append agent_response.text_delta in arrival order. step_update.state can be ACTIVE, DONE or ERROR. result includes status, finished_reason, response, usage, error and optional structured_output. An AGY_ERROR marker may arrive separately on stderr. The print exit mapper returns 0 for no error, 2 for two command error cases, 3 for AgentError and 1 otherwise. Signals and startup paths can differ.",
+          "current": "The parser trims a terminal newline and treats a non-ACTIVE step as ended. Transcript output may suppress repeated deltas. The translator may echo an owed opener on success without observing its read.",
+          "action_and_confirmation": "Use generation, conversation_id and step_index. Hold one terminal outcome per unambiguous turn. Check status and finished_reason together. Keep interrupted, timed out, failed and successful separate. Avoid emitting final response text twice.",
+          "failure_or_gap": "A step ending cannot close the turn. Process exit alone proves no logical outcome. Partial output, conflicting terminal signals or an ambiguous owner require an incomplete result."
+        },
+        {
+          "title": "Disconnect, replay and late records",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "command_lifecycle",
+              "href": "desktop.html#command_lifecycle",
+              "site": "app.asar / .vite/build/index.chunk-k87yg9b9.js @ 11739"
+            },
+            {
+              "name": "result",
+              "href": "desktop.html#result",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 268390"
+            },
+            {
+              "name": "--replay-user-messages",
+              "href": "desktop.html#--replay-user-messages",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1028711"
+            }
+          ],
+          "native": [
+            {
+              "name": "init",
+              "href": "agy.html#init",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135"
+            },
+            {
+              "name": "--conversation",
+              "href": "agy.html#--conversation",
+              "site": "agy --help · line 6"
+            },
+            {
+              "name": "HookArgsCommon",
+              "href": "agy.html#HookArgsCommon",
+              "site": "AGY · hooks.proto @ 158072234 / HookArgsCommon"
+            },
+            {
+              "name": "EOF",
+              "href": "agy.html#EOF",
+              "site": "AGY · printmode/printmode.runStreamMessages @ 264322848–264324095"
+            }
+          ],
+          "implementation": [
+            "printmode/printmode.runStreamMessages @ 264322848–264324095",
+            "printmode/printmode.pollResponse @ 264266048–264270111"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-connection.service.ts#L74-106",
+            "apps/pipe/src/drivers/agy/agy-connection.adapter.ts#L137-153",
+            "apps/pipe/src/drivers/agy/agy-pipe-turn.service.ts#L217-266",
+            "apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts#L109-171",
+            "apps/pipe/src/drivers/agy/agy-delivery.service.integration.test.ts#L184-210",
+            "apps/pipe/src/drivers/agy/agy-pipe-restart.service.test.ts#L91-113"
+          ],
+          "observable": "Hook metadata includes transcriptPath. A resumed CLI names its conversation. No print input field specifies last-seen sequence, idempotency key or delivery receipt.",
+          "current": "seatd watches normalized transcript steps, polls to reconcile missed lines and separates late terminal records. A replacement process supersedes the old one. A resumed watcher can start at the end.",
+          "action_and_confirmation": "Fence records by process generation. Reconcile only known conversation and step evidence. Report delivery unknown when a write may have escaped. Ask for a deliberate retry only after surfacing that risk.",
+          "failure_or_gap": "A reconnect cannot establish whether an identical message ran. Step index is no cross-rewind guarantee. Do not replay old text, old decisions or old results into the next live turn."
+        },
+        {
+          "title": "What a transcript can corroborate",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "command_lifecycle",
+              "href": "desktop.html#command_lifecycle",
+              "site": "app.asar / .vite/build/index.chunk-k87yg9b9.js @ 11739"
+            },
+            {
+              "name": "user",
+              "href": "desktop.html#user",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1603906"
+            },
+            {
+              "name": "result",
+              "href": "desktop.html#result",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 268390"
+            }
+          ],
+          "native": [
+            {
+              "name": "HookArgsCommon",
+              "href": "agy.html#HookArgsCommon",
+              "site": "AGY · hooks.proto @ 158072234 / HookArgsCommon"
+            },
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            }
+          ],
+          "implementation": [
+            "artifacts.TranscriptRelPaths @ 189588672–189589023",
+            "trajectorylog.(*ArtifactConverter).writeStepRange @ 198774464–198776063",
+            "trajectorylog.(*ArtifactConverter).writeTranscriptFile @ 198776064–198777503",
+            "chatconverters.stepSummary @ 308576736",
+            "chatconverters.toolCallSummary @ 296757736"
+          ],
+          "seatd": [
+            "apps/pipe/src/adapters/agy-state/agy-paths.policy.ts#L9-10",
+            "apps/pipe/src/adapters/agy-state/agy-paths.policy.ts#L59-77",
+            "apps/pipe/src/adapters/agy-state/agy-state.adapter.ts#L149-185",
+            "apps/pipe/src/drivers/agy/agy-connection.adapter.ts#L137-153",
+            "apps/pipe/src/drivers/agy/agy-connection.service.ts#L74-106",
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L105-159"
+          ],
+          "observable": "The artifact writer has transcript.jsonl and transcript_full.jsonl paths under .system_generated/logs. Step summaries can contain step_index, source, type, status, exit_code, error_code, model, response_id, token counts, tool_calls and truncated_fields. The writer can append or rewrite.",
+          "current": "The connection watches the full transcript and normalizes planner, tool result and wakeup records. A poll may fill in delayed step or call information. These derived records differ from the public stream.",
+          "action_and_confirmation": "Use only authorized conversation-scoped evidence. Check for replacement, truncation, changed steps and conflicting generations before treating a cursor as current. Corroborate a known step without copying payloads.",
+          "failure_or_gap": "The summary declaration has no client_message_id. Its tool call summary declares name and args only. No stable one-to-one identity, guaranteed freshness or immutable offset follows. No transcript contents were read for this analysis."
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "title": "Prompt contents and workspace",
+      "question": "What actually reaches the model?",
+      "topics": [
+        {
+          "title": "Text, files, images and attachments",
+          "classification": "Native",
+          "desktop": [
+            {
+              "name": "user",
+              "href": "desktop.html#user",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 1603906"
+            },
+            {
+              "name": "prefetch_attachments",
+              "href": "desktop.html#prefetch_attachments",
+              "site": "ion-dist.asar / assets/v1/cb1e253a0-BWECEBP9.js @ 68610"
+            },
+            {
+              "name": "read_file",
+              "href": "desktop.html#read_file",
+              "site": "app.asar / .vite/build/index.chunk-jwcxvj75.js @ 1178"
+            },
+            {
+              "name": "add_directory",
+              "href": "desktop.html#add_directory",
+              "site": "ion-dist.asar / assets/v1/shared-8-CUly25FG.js @ 491879"
+            },
+            {
+              "name": "set_cwd",
+              "href": "desktop.html#set_cwd",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293470"
+            }
+          ],
+          "native": [
+            {
+              "name": "user",
+              "href": "agy.html#user",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "--add-dir",
+              "href": "agy.html#--add-dir",
+              "site": "agy --help · line 2"
+            },
+            {
+              "name": "--project",
+              "href": "agy.html#--project",
+              "site": "agy --help · line 24"
+            },
+            {
+              "name": "init",
+              "href": "agy.html#init",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135"
+            }
+          ],
+          "implementation": [
+            "printmode/printmode.buildMessageItems @ 264301536–264302943",
+            "store/store.(*Manager).BuildPrintModeMessageItems @ 257712672–257713119"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-connection.service.ts#L88-94",
+            "apps/pipe/src/drivers/agy/agy-connection.adapter.ts#L142-154",
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L32-58",
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L62-78"
+          ],
+          "observable": "The live user decoder accepts a string or text blocks. Cwd and repeated --add-dir select workspace access at launch. init.cwd reports the starting directory. Listing a path in text cannot confirm file access.",
+          "current": "The prompt path concatenates text from blocks. A separate attached-file adapter can persist material. Launch passes folders and cwd to AGY.",
+          "action_and_confirmation": "Preserve text order. Validate workspace identity. Distinguish an authorized, staged file reference from actual native media. Only report access after an attributable read or tool outcome.",
+          "failure_or_gap": "Raw image, document, base64 and Desktop attachment objects are unverified on this input. No in-session mount, cwd or remote file request was identified. Do not silently drop media."
+        },
+        {
+          "title": "Context, instructions and media",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "initialize",
+              "href": "desktop.html#initialize",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 285322"
+            },
+            {
+              "name": "system/compact_boundary",
+              "href": "desktop.html#system/compact_boundary",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 270117"
+            },
+            {
+              "name": "seed_read_state",
+              "href": "desktop.html#seed_read_state",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 293355"
+            }
+          ],
+          "native": [
+            {
+              "name": "PreInvocation",
+              "href": "agy.html#PreInvocation",
+              "site": "AGY · hooks.proto / PreInvocationHookArgs @ 158075397"
+            },
+            {
+              "name": "SessionStart",
+              "href": "agy.html#SessionStart",
+              "site": "AGY · hooks.proto / SessionStartHookArgs @ 158075659"
+            },
+            {
+              "name": "HookInjectedStep",
+              "href": "agy.html#HookInjectedStep",
+              "site": "AGY · hooks.proto @ 158072234 / HookInjectedStep"
+            },
+            {
+              "name": "HookUserMessage",
+              "href": "agy.html#HookUserMessage",
+              "site": "AGY · hooks.proto @ 158072234 / HookUserMessage"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).BuildPrintModeMessageItems @ 257712672–257713119"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L23-82",
+            "apps/pipe/src/drivers/agy/agy-connection.adapter.ts#L44-48",
+            "apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts#L24-35"
+          ],
+          "observable": "HookInjectedStep declares systemMessage, ephemeralMessage, userMessage, hookUserMessage and checkpoint among other fields. HookUserMessage has content and media. These are hook declarations.",
+          "current": "The driver injects marked instructions and context, remembers held marks and can restore marks through transcript inspection. SessionStart is outside its three registered events.",
+          "action_and_confirmation": "Scope context to the intended conversation and hook. Report what was supplied separately from acceptance. Check later transcript evidence where available.",
+          "failure_or_gap": "Media in a hook declaration does not establish usable file transport or model consumption. No native confirmation matches all Desktop initialize fields, context persistence or file-read cache semantics."
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "Tools, output, diffs and MCP",
+      "question": "Which effects are attributable to a call?",
+      "topics": [
+        {
+          "title": "Observe a tool lifecycle",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "tool_progress",
+              "href": "desktop.html#tool_progress",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 471026"
+            },
+            {
+              "name": "tool_use_summary",
+              "href": "desktop.html#tool_use_summary",
+              "site": "app.asar / .vite/build/index.chunk-n6h1j8pz.js @ 521305"
+            },
+            {
+              "name": "can_use_tool",
+              "href": "desktop.html#can_use_tool",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 273262"
+            },
+            {
+              "name": "get_workspace_diff",
+              "href": "desktop.html#get_workspace_diff",
+              "site": "ion-dist.asar / assets/v1/c272023bf-GxqQdULr.js @ 206970"
+            }
+          ],
+          "native": [
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            },
+            {
+              "name": "PreToolUse",
+              "href": "agy.html#PreToolUse",
+              "site": "AGY · hooks.proto / PreToolHookArgs @ 158075232"
+            },
+            {
+              "name": "PostToolUse",
+              "href": "agy.html#PostToolUse",
+              "site": "AGY · hooks.proto / PostToolHookArgs @ 158075311"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).PollPrintmode @ 257713696–257719455",
+            "printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847",
+            "ExtractToolInfo call @ 257715441"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L96-115",
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L146-160",
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L176-214",
+            "apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts#L24-35"
+          ],
+          "observable": "step_update can expose tool_name, tool_info.name, parameters, output, error, state and duration_seconds. Hooks expose toolCall.id, args and stepIdx. PostToolUse can provide result and error.",
+          "current": "seatd associates step with call ID and owner, deduplicates answered steps and can use a normalized transcript tool_result. It does not register PostToolUse on this path.",
+          "action_and_confirmation": "Join only matching root or child conversation, process and step. Keep parameters separate from output. Require a specific result for completion and concrete change evidence for a file diff.",
+          "failure_or_gap": "ToolInfo has no declared call ID. A missing hook or reused index can break correlation. A tool invocation alone cannot prove a write, patch, permission or working-tree state."
+        },
+        {
+          "title": "MCP and host interactions",
+          "classification": "Unverified",
+          "desktop": [
+            {
+              "name": "MCP exchange",
+              "href": "desktop.html#MCP-exchange",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 256984"
+            },
+            {
+              "name": "mcp_set_servers",
+              "href": "desktop.html#mcp_set_servers",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 306852"
+            },
+            {
+              "name": "mcp_message",
+              "href": "desktop.html#mcp_message",
+              "site": "app.asar / .vite/build/index.chunk-m8dgyb1n.js @ 10004"
+            },
+            {
+              "name": "mcp_call",
+              "href": "desktop.html#mcp_call",
+              "site": "app.asar / .vite/build/index.chunk-n6h1j8pz.js @ 533827"
+            },
+            {
+              "name": "mcp_status",
+              "href": "desktop.html#mcp_status",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 302964"
+            },
+            {
+              "name": "hook_callback",
+              "href": "desktop.html#hook_callback",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 276319"
+            }
+          ],
+          "native": [
+            {
+              "name": "init",
+              "href": "agy.html#init",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135"
+            },
+            {
+              "name": "control_request",
+              "href": "agy.html#control_request",
+              "site": "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+            },
+            {
+              "name": "PreToolUse",
+              "href": "agy.html#PreToolUse",
+              "site": "AGY · hooks.proto / PreToolHookArgs @ 158075232"
+            }
+          ],
+          "implementation": [
+            "printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-requests.service.ts#L55-82",
+            "apps/pipe/src/drivers/agy/agy-session-protocol.service.ts#L42-68"
+          ],
+          "observable": "init.tools advertises tool names. Configured tools can surface through ordinary progress and hook decisions. The CLI has independent MCP management subcommands.",
+          "current": "The wrapper tracks outstanding SDK requests for reply_mcp and reply_hook and uses internal action records. These are distinct from the AGY child pipe.",
+          "action_and_confirmation": "Only expose the tool names actually advertised. For a host exchange preserve request_id, server_name and inner message.id independently. Fail unsupported routes explicitly.",
+          "failure_or_gap": "No evidence for a live host JSON-RPC relay or dynamic mcp_set_servers over native print. A tool name or a local management action cannot establish this contract."
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "Settings, status and errors",
+      "question": "Which changes apply now, and which wait for another process?",
+      "topics": [
+        {
+          "title": "Model, effort and permission policy",
+          "classification": "Native",
+          "desktop": [
+            {
+              "name": "set_model",
+              "href": "desktop.html#set_model",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 292087"
+            },
+            {
+              "name": "set_max_thinking_tokens",
+              "href": "desktop.html#set_max_thinking_tokens",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 292169"
+            },
+            {
+              "name": "set_permission_mode",
+              "href": "desktop.html#set_permission_mode",
+              "site": "app.asar / .vite/build/index.chunk-kf0eofgk.js @ 23061"
+            },
+            {
+              "name": "update_settings",
+              "href": "desktop.html#update_settings",
+              "site": "app.asar / .vite/build/index.chunk-eph8iao9.js @ 31558"
+            },
+            {
+              "name": "get_settings",
+              "href": "desktop.html#get_settings",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 292432"
+            }
+          ],
+          "native": [
+            {
+              "name": "--model",
+              "href": "agy.html#--model",
+              "site": "agy --help · line 17"
+            },
+            {
+              "name": "--effort",
+              "href": "agy.html#--effort",
+              "site": "agy --help · line 9"
+            },
+            {
+              "name": "--mode",
+              "href": "agy.html#--mode",
+              "site": "agy --help · line 16"
+            },
+            {
+              "name": "--settings",
+              "href": "agy.html#--settings",
+              "site": "agy --help · line 33"
+            },
+            {
+              "name": "--dangerously-skip-permissions",
+              "href": "agy.html#--dangerously-skip-permissions",
+              "site": "agy --help · line 7"
+            },
+            {
+              "name": "init",
+              "href": "agy.html#init",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135"
+            }
+          ],
+          "implementation": [
+            "store/store.(*Manager).SetModel @ 256931584–256932031",
+            "printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L32-53",
+            "apps/pipe/src/drivers/agy/agy-process.adapter.ts#L62-78",
+            "apps/pipe/src/drivers/agy/agy-pipe.service.ts#L88-92",
+            "apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts#L172-205",
+            "apps/pipe/src/translators/desktop-translator-controls.service.ts#L85-119"
+          ],
+          "observable": "At launch select --model, --effort, --mode and --settings. Help lists accept-edits, auto and plan. init identifies model and permission_mode. Runtime SetModel exists inside the store.",
+          "current": "The driver supplies model and effort at launch, can defer changes to a replacement process and prefixes plan text. A skip-permissions launch flag changes reliance on hooks.",
+          "action_and_confirmation": "Separate requested, pending and observed configuration. Check init after an intentional restart or resume. Treat effort refusal as a rejected choice. Confirm policy before offering sensitive tools.",
+          "failure_or_gap": "No typed live model, effort or mode setters were found on print stdin. Effort has no dedicated init acknowledgement. Plan text cannot confirm mode. Do not equate a thinking-token budget with a specific effort level."
+        },
+        {
+          "title": "Usage, compaction, throttling and errors",
+          "classification": "Needs correlation",
+          "desktop": [
+            {
+              "name": "get_usage",
+              "href": "desktop.html#get_usage",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 303236"
+            },
+            {
+              "name": "get_context_usage",
+              "href": "desktop.html#get_context_usage",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 303097"
+            },
+            {
+              "name": "get_status",
+              "href": "desktop.html#get_status",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 304038"
+            },
+            {
+              "name": "rate_limit_event",
+              "href": "desktop.html#rate_limit_event",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 270145"
+            },
+            {
+              "name": "system/compact_boundary",
+              "href": "desktop.html#system/compact_boundary",
+              "site": "app.asar / .vite/build/index.chunk-ojsprf27.js @ 270117"
+            },
+            {
+              "name": "system/api_retry",
+              "href": "desktop.html#system/api_retry",
+              "site": "app.asar / .vite/build/index.chunk-m27u34zt.js @ 470990"
+            }
+          ],
+          "native": [
+            {
+              "name": "step_update",
+              "href": "agy.html#step_update",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847"
+            },
+            {
+              "name": "result",
+              "href": "agy.html#result",
+              "site": "AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247"
+            },
+            {
+              "name": "AGY_ERROR: ",
+              "href": "agy.html#AGY_ERROR:",
+              "site": "AGY · printmode/printmode.WriteErrorMarker @ 264190656–264190975"
+            },
+            {
+              "name": "HookCheckpoint",
+              "href": "agy.html#HookCheckpoint",
+              "site": "AGY · hooks.proto @ 158072234 / HookCheckpoint"
+            }
+          ],
+          "implementation": [
+            "steps/steps.DeriveStepType @ 224774112–224774431",
+            "printmode/printmode.pollResponse @ 264266048–264270111",
+            "printmode/printmode.(*session).Snapshot @ 264308608–264308735",
+            "printmode/printmode.buildResultOutput @ 264198368–264199743",
+            "steps/steps.BuildJSONOutput @ 224747904–224749791"
+          ],
+          "seatd": [
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L45-53",
+            "apps/pipe/src/drivers/agy/agy-pipe-output.service.ts#L135-145",
+            "apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts#L109-154",
+            "apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L23-35",
+            "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L187-195"
+          ],
+          "observable": "Step and result usage may include input_tokens, output_tokens, thinking_tokens, cache_read_tokens and total_tokens. The result builder counts user inputs and aggregates usage over the available step snapshot. total_tokens sums input and output there. A checkpoint step exists. Error metadata includes status, error_code, code_kind, retryable, error_id and reason.",
+          "current": "The driver accumulates usage and recognizes certain effort or unknown-conversation failures. Compaction can clear held context marks. The wrapper’s displayed state and usage can include cached or derived values.",
+          "action_and_confirmation": "Report usage with its actual scope. Prefer an attributable final total and avoid adding step and result totals twice. Never sum overlapping snapshots across turns. Preserve the native error category. Treat retryable as advice, independent of delivery certainty.",
+          "failure_or_gap": "No complete live rate-limit stream, dollar cost, remaining context, compact-boundary token counts or Desktop retry schedule was proven. A checkpoint alone cannot confirm each of these."
+        }
+      ]
+    }
+  ],
+  "delivery": [
+    [
+      "1 · Local attempt",
+      "Desktop uuid and process generation",
+      "Pipe write accepted locally. Flush can still fail."
+    ],
+    [
+      "2 · Dispatch",
+      "Internal send path",
+      "Stream handler enters runTurn and later sends to backend. No public per-input dispatch notification."
+    ],
+    [
+      "3 · Receipt",
+      "Conditional user_input step",
+      "Conversation and step are visible if emitted. No UUID acknowledgement."
+    ],
+    [
+      "4 · Work",
+      "agent_response or tool activity",
+      "Evidence of work in that conversation. Unique attribution requires a known turn."
+    ],
+    [
+      "5 · Outcome",
+      "result.status and finished_reason",
+      "Step DONE, hook Stop, wrapper finish and OS exit are separate boundaries."
+    ]
+  ],
+  "future_checks": [
+    [
+      "Two pending messages, one click",
+      "A and B have distinct UUIDs and identical text. Verify both once and in order, without interruption. Repeat with distinguishable text. Race C against the drain and check it is neither lost nor incorrectly included."
+    ],
+    [
+      "Late Send Now",
+      "Race the request before handoff, while buffered, after observed work and after result. Expect no duplicate submission and no fabricated applied or too_late."
+    ],
+    [
+      "Ambiguous write and reconnect",
+      "Break after write before flush or evidence. Resume by ID. Delay the old result. Require visible uncertainty, no automatic replay and no completion of a newer turn."
+    ],
+    [
+      "Two children and one stop",
+      "Keep parent, A and B active. Target A before its first hook and again while waiting on a tool. Require A-specific terminal evidence and continued B and parent activity. Repeat without another hook."
+    ],
+    [
+      "Process exit versus success",
+      "Cover clean exit without result, ERROR with text, result before exit, non-idle Stop, interrupted and late stderr. Require at most one attributed terminal outcome."
+    ]
+  ],
+  "direct_calls": [
+    {
+      "offset": 264933504,
+      "caller": "main.resolveSharedServerAttachment",
+      "callee": "main.shouldAttachSharedServer"
+    },
+    {
+      "offset": 264334786,
+      "caller": "entrypoints.launchCLI",
+      "callee": "backend.NewServerBackend"
+    },
+    {
+      "offset": 264338080,
+      "caller": "entrypoints.launchCLI",
+      "callee": "printmode.run"
+    },
+    {
+      "offset": 264338112,
+      "caller": "entrypoints.launchCLI",
+      "callee": "backend.(*ServerBackend).Close"
+    },
+    {
+      "offset": 264338339,
+      "caller": "entrypoints.launchCLI",
+      "callee": "printmode.ExitCode"
+    },
+    {
+      "offset": 264322630,
+      "caller": "printmode.runStreamInput",
+      "callee": "printmode.(*session).emitInit"
+    },
+    {
+      "offset": 264322670,
+      "caller": "printmode.runStreamInput",
+      "callee": "printmode.DecodeStreamInput"
+    },
+    {
+      "offset": 264322351,
+      "caller": "printmode.DecodeStreamInput",
+      "callee": "runtime.makechan"
+    },
+    {
+      "offset": 264322480,
+      "caller": "printmode.DecodeStreamInput",
+      "callee": "runtime.newproc"
+    },
+    {
+      "offset": 264327823,
+      "caller": "printmode.DecodeStreamInput.func1",
+      "callee": "json.(*Decoder).Decode"
+    },
+    {
+      "offset": 264323156,
+      "caller": "printmode.runStreamMessages",
+      "callee": "runtime.selectgo"
+    },
+    {
+      "offset": 264323328,
+      "caller": "printmode.runStreamMessages",
+      "callee": "printmode.(*session).handleStreamMessage"
+    },
+    {
+      "offset": 264324396,
+      "caller": "printmode.(*session).handleStreamMessage",
+      "callee": "printmode.(*session).runStreamTurn"
+    },
+    {
+      "offset": 264325784,
+      "caller": "printmode.(*session).runStreamTurn",
+      "callee": "printmode.(*session).runTurn"
+    },
+    {
+      "offset": 264315593,
+      "caller": "printmode.(*session).runTurn",
+      "callee": "store.(*Manager).sendUserMessageForFenceWithCTA"
+    },
+    {
+      "offset": 257159429,
+      "caller": "store.(*Manager).sendUserMessageForFenceWithCTA",
+      "callee": "store.(*Manager).sendBackendUserMessage"
+    },
+    {
+      "offset": 264317738,
+      "caller": "printmode.(*session).runTurn",
+      "callee": "printmode.pollResponse"
+    },
+    {
+      "offset": 264325248,
+      "caller": "printmode.(*session).handleStreamMessage",
+      "callee": "printmode.(*session).fail"
+    },
+    {
+      "offset": 263758688,
+      "caller": "model.PromptModel.handleSendPendingNow.func1",
+      "callee": "runtime.selectnbsend"
+    },
+    {
+      "offset": 258149454,
+      "caller": "store.(*Manager).userInputLoop.func14.1",
+      "callee": "store.(*Manager).sendImmediateMidTurn"
+    },
+    {
+      "offset": 257748186,
+      "caller": "store.(*Manager).sendImmediateMidTurn",
+      "callee": "store.(*Manager).claimSendingMessage"
+    },
+    {
+      "offset": 257748256,
+      "caller": "store.(*Manager).sendImmediateMidTurn",
+      "callee": "store.joinNonBlankInputs"
+    },
+    {
+      "offset": 257748778,
+      "caller": "store.(*Manager).sendImmediateMidTurn",
+      "callee": "store.(*Manager).sendBackendUserMessage"
+    },
+    {
+      "offset": 257760224,
+      "caller": "store.reconcileSendingMessages",
+      "callee": "store.countUserInputSteps"
+    },
+    {
+      "offset": 257760548,
+      "caller": "store.reconcileSendingMessages",
+      "callee": "store.convHasProjectedSessionMessage"
+    },
+    {
+      "offset": 258108803,
+      "caller": "store.(*Manager).startStreamingWithCache.func18",
+      "callee": "store.(*Manager).applyPendingAgentMessages"
+    },
+    {
+      "offset": 257714545,
+      "caller": "store.(*Manager).PollPrintmode",
+      "callee": "steps.DeriveStepState"
+    },
+    {
+      "offset": 257714586,
+      "caller": "store.(*Manager).PollPrintmode",
+      "callee": "steps.DeriveStepType"
+    },
+    {
+      "offset": 257715441,
+      "caller": "store.(*Manager).PollPrintmode",
+      "callee": "steps.ExtractToolInfo"
+    },
+    {
+      "offset": 257715640,
+      "caller": "store.(*Manager).PollPrintmode",
+      "callee": "steps.ExtractSubagentInfo"
+    },
+    {
+      "offset": 264194798,
+      "caller": "printmode.(*streamJSONEmitter).EmitStepUpdate",
+      "callee": "printmode.(*streamJSONEmitter).emit"
+    },
+    {
+      "offset": 235418357,
+      "caller": "backend.(*ServerBackend).CancelSubagent",
+      "callee": "backend.(*ServerBackend).cancelConversation"
+    },
+    {
+      "offset": 264272672,
+      "caller": "printmode.cleanupBackgroundTasks",
+      "callee": "store.(*Manager).CancelSteps"
+    },
+    {
+      "offset": 264276754,
+      "caller": "printmode.run",
+      "callee": "signal.NotifyContext"
+    },
+    {
+      "offset": 198775424,
+      "caller": "trajectorylog.(*ArtifactConverter).writeStepRange",
+      "callee": "artifacts.GetTranscriptPath"
+    },
+    {
+      "offset": 198775520,
+      "caller": "trajectorylog.(*ArtifactConverter).writeStepRange",
+      "callee": "artifacts.GetFullTranscriptPath"
+    },
+    {
+      "offset": 198776593,
+      "caller": "trajectorylog.(*ArtifactConverter).writeTranscriptFile",
+      "callee": "chatconverters.StepToSummaryJSON"
+    },
+    {
+      "offset": 198777026,
+      "caller": "trajectorylog.(*ArtifactConverter).writeTranscriptFile",
+      "callee": "artifacts.(*TranscriptAppender).Append"
+    },
+    {
+      "offset": 198777227,
+      "caller": "trajectorylog.(*ArtifactConverter).writeTranscriptFile",
+      "callee": "artifacts.(*TranscriptAppender).Rewrite"
+    },
+    {
+      "offset": 249525292,
+      "caller": "handlers.(*InvokeSubagentHandler).launchSubagent",
+      "callee": "handlers.(*InvokeSubagentHandler).resolveWorkspaceURIs"
+    },
+    {
+      "offset": 249525530,
+      "caller": "handlers.(*InvokeSubagentHandler).launchSubagent",
+      "callee": "uuid.NewString"
+    },
+    {
+      "offset": 249526002,
+      "caller": "handlers.(*InvokeSubagentHandler).launchSubagent",
+      "callee": "artifacts.GetTranscriptPath"
+    },
+    {
+      "offset": 249553996,
+      "caller": "handlers.(*ManageSubagentsSubHandler).handleKill",
+      "callee": "utils.GetDirectSubagents"
+    },
+    {
+      "offset": 264196920,
+      "caller": "printmode.(*streamJSONEmitter).emitResult",
+      "callee": "printmode.buildResultOutput"
+    },
+    {
+      "offset": 264198508,
+      "caller": "printmode.buildResultOutput",
+      "callee": "steps.BuildJSONOutput"
+    },
+    {
+      "offset": 257331091,
+      "caller": "store.(*Manager).HandleUserInput",
+      "callee": "store.(*Manager).handleUserInput"
+    },
+    {
+      "offset": 257332419,
+      "caller": "store.(*Manager).HandleUserInputAlternateQueueMode",
+      "callee": "store.(*Manager).handleUserInput"
+    },
+    {
+      "offset": 256644962,
+      "caller": "store.(*Manager).sendAgentViewText",
+      "callee": "store.(*Manager).handleTargetedUserInput"
+    },
+    {
+      "offset": 257332986,
+      "caller": "store.(*Manager).handleTargetedUserInput",
+      "callee": "store.(*Manager).handleUserInput"
+    },
+    {
+      "offset": 257334835,
+      "caller": "store.(*Manager).handleUserInput",
+      "callee": "runtime.selectgo"
+    },
+    {
+      "offset": 257348899,
+      "caller": "store.(*Manager).userInputLoop",
+      "callee": "store.recordAlternateSubmit"
+    },
+    {
+      "offset": 257349006,
+      "caller": "store.(*Manager).userInputLoop",
+      "callee": "store.(*pendingBatch).add"
+    },
+    {
+      "offset": 257349802,
+      "caller": "store.(*Manager).userInputLoop",
+      "callee": "store.appendQueuedInput"
+    },
+    {
+      "offset": 257361223,
+      "caller": "store.(*Manager).userInputLoop",
+      "callee": "store.(*Manager).recallSendingMessages"
+    },
+    {
+      "offset": 257363028,
+      "caller": "store.(*Manager).userInputLoop",
+      "callee": "analytics.RecordAlternateSubmit"
+    },
+    {
+      "offset": 258148937,
+      "caller": "store.(*Manager).userInputLoop.func14",
+      "callee": "store.(*Manager).addSendingMessageWithMedia"
+    },
+    {
+      "offset": 258149153,
+      "caller": "store.(*Manager).userInputLoop.func14",
+      "callee": "runtime.newproc"
+    },
+    {
+      "offset": 257748963,
+      "caller": "store.(*Manager).sendImmediateMidTurn",
+      "callee": "store.(*Manager).removeSendingMessage"
+    },
+    {
+      "offset": 257382416,
+      "caller": "store.(*Manager).sendMessageOrSteerForConv",
+      "callee": "store.(*Manager).sendUserMessageForFenceWithCTA"
+    }
+  ]
+}

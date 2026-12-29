@@ -173,4 +173,34 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
   };
 }
 
-export { createAgyConnection };
+/** A supervised raw process for a direct binding. No bridge turns, reconnect, intake or handover. */
+function startNativeAgy(options: {
+  readonly binary: string;
+  readonly witness: LaunchWitness;
+  readonly children: AgyChildren;
+  readonly started: Parameters<AgyPipeDeps["start"]>[0];
+  readonly hook: AgyLink["hook"];
+  onWords(line: string): void;
+}): { readonly program: AgyProcess; readonly hooks: ReturnType<typeof hearHooks> } {
+  const { witness, binary, children, started, onWords } = options;
+  const hooks = hearHooks(witness.dir, { hook: options.hook });
+  try {
+    const program = startAgyProcess(
+      {
+        binary,
+        children,
+        onWords,
+        hasNativeApproval: true,
+        folders: [witness.dir],
+        env: { ...Bun.env, [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}` },
+      },
+      started,
+    );
+    return { program, hooks };
+  } catch (error: unknown) {
+    hooks.close();
+    throw error;
+  }
+}
+
+export { createAgyConnection, startNativeAgy };

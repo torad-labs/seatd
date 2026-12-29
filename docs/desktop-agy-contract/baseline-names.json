@@ -1,0 +1,527 @@
+{
+  "initialize_request_fields": [
+    "hooks",
+    "sdkMcpServers",
+    "sdkMcpServerConfigs",
+    "sdkMcpServerManifests",
+    "mcpServers",
+    "plugins",
+    "managedSettings",
+    "settings",
+    "disallowedTools",
+    "systemPrompt",
+    "appendSystemPrompt",
+    "appendSubagentSystemPrompt",
+    "planModeInstructions",
+    "systemPromptSnapshot",
+    "agents",
+    "skills",
+    "title",
+    "jsonSchema",
+    "toolAliases",
+    "codeRunningMcpTools",
+    "excludeDynamicSections",
+    "supportedDialogKinds",
+    "promptSuggestions",
+    "agentProgressSummaries",
+    "forwardSubagentText",
+    "forwardNestedSubagentToolCalls",
+    "perTaskStopAffordance",
+    "rapidFollowupPreempt",
+    "workspaceTrust",
+    "offersBypassSwitchBack",
+    "keepsBypassHeld",
+    "webSearchIsolationExemptMcpServers"
+  ],
+  "mcp_servers": {
+    "ccd_session": [
+      "start_session",
+      "hand_off_to_session",
+      "spawn_task",
+      "dismiss_task",
+      "mark_chapter",
+      "list_start_targets",
+      "read_widget_context",
+      "move_to_cloud"
+    ],
+    "ccd_session_mgmt": [
+      "list_sessions",
+      "get_session",
+      "get_usage",
+      "set_session_title",
+      "send_message",
+      "detach_session",
+      "search_session_transcripts",
+      "list_events",
+      "export_transcript",
+      "archive_session",
+      "unarchive_session",
+      "clear_session",
+      "stop_session",
+      "set_session_model",
+      "set_session_effort",
+      "set_session_fast_mode",
+      "set_session_output_style",
+      "set_session_permission_mode",
+      "set_remote_control",
+      "delete_session",
+      "read_cloud_session"
+    ],
+    "ccd_settings": [
+      "get_settings",
+      "set_setting"
+    ],
+    "ccd_sidebar": [
+      "list_groups",
+      "create_group",
+      "rename_group",
+      "delete_group",
+      "move_sessions",
+      "set_pinned",
+      "set_unread",
+      "mark_completed",
+      "set_view",
+      "list_sections",
+      "create_section",
+      "rename_section",
+      "delete_section"
+    ],
+    "ccd_view": [
+      "show_pane",
+      "close_pane",
+      "get_layout",
+      "set_transcript_view"
+    ],
+    "ccd_window": [
+      "open_session_in",
+      "close_split",
+      "set_sidebar_collapsed",
+      "get_window_layout"
+    ],
+    "ccd_pr": [
+      "get_status",
+      "set_monitor",
+      "set_auto_merge",
+      "bind_pr",
+      "unbind_pr"
+    ],
+    "ccd_host": [
+      "get_storage_usage",
+      "clean_up_worktrees",
+      "discard_kept_worktree",
+      "open_in_editor",
+      "reveal_path",
+      "request_keep_awake"
+    ],
+    "ccd_directory": [
+      "request_directory",
+      "change_directory",
+      "propose_branch"
+    ],
+    "ccd_turn": [
+      "update_plan",
+      "wrap_up"
+    ],
+    "terminal": [
+      "list_terminal_tabs",
+      "open_terminal_tab",
+      "run_in_terminal",
+      "stop_terminal_tab"
+    ],
+    "scheduled-tasks": [
+      "create_scheduled_task",
+      "delete_scheduled_task",
+      "list_scheduled_tasks",
+      "list_task_runs",
+      "run_scheduled_task",
+      "update_scheduled_task"
+    ],
+    "computer-use": [
+      "host-defined"
+    ]
+  },
+  "app_to_cli_requests": [
+    {
+      "subtype": "initialize"
+    },
+    {
+      "subtype": "interrupt"
+    },
+    {
+      "subtype": "end_session"
+    },
+    {
+      "subtype": "stop_task"
+    },
+    {
+      "subtype": "background_tasks"
+    },
+    {
+      "subtype": "cancel_async_message"
+    },
+    {
+      "subtype": "claim_session"
+    },
+    {
+      "subtype": "set_cwd"
+    },
+    {
+      "subtype": "seed_read_state"
+    },
+    {
+      "subtype": "rewind_conversation"
+    },
+    {
+      "subtype": "rewind_files"
+    },
+    {
+      "subtype": "rename_session"
+    },
+    {
+      "subtype": "generate_session_title"
+    },
+    {
+      "subtype": "export_conversation"
+    },
+    {
+      "subtype": "get_status"
+    },
+    {
+      "subtype": "get_plan"
+    },
+    {
+      "subtype": "side_question"
+    },
+    {
+      "subtype": "ultrareview_launch"
+    },
+    {
+      "subtype": "get_binary_version"
+    },
+    {
+      "subtype": "remote_control"
+    },
+    {
+      "subtype": "channel_enable"
+    },
+    {
+      "subtype": "prompt_draft_activity"
+    },
+    {
+      "subtype": "set_message_waiting"
+    },
+    {
+      "subtype": "set_model"
+    },
+    {
+      "subtype": "set_max_thinking_tokens"
+    },
+    {
+      "subtype": "set_permission_mode"
+    },
+    {
+      "subtype": "set_mcp_permission_mode_override"
+    },
+    {
+      "subtype": "apply_flag_settings"
+    },
+    {
+      "subtype": "get_settings"
+    },
+    {
+      "subtype": "update_settings"
+    },
+    {
+      "subtype": "get_hooks_listing"
+    },
+    {
+      "subtype": "list_permission_rules"
+    },
+    {
+      "subtype": "set_prompt_suggestions_paused"
+    },
+    {
+      "subtype": "mcp_status"
+    },
+    {
+      "subtype": "mcp_authenticate"
+    },
+    {
+      "subtype": "mcp_oauth_callback_url"
+    },
+    {
+      "subtype": "mcp_reconnect"
+    },
+    {
+      "subtype": "mcp_set_servers"
+    },
+    {
+      "subtype": "mcp_toggle"
+    },
+    {
+      "subtype": "mcp_read_resource"
+    },
+    {
+      "subtype": "mcp_clear_auth"
+    },
+    {
+      "subtype": "mcp_message"
+    },
+    {
+      "subtype": "get_context_usage"
+    },
+    {
+      "subtype": "get_usage"
+    },
+    {
+      "subtype": "get_task_output"
+    },
+    {
+      "subtype": "get_memory_dialog"
+    },
+    {
+      "subtype": "get_skills_dialog"
+    },
+    {
+      "subtype": "get_sandbox_dialog"
+    },
+    {
+      "subtype": "read_file"
+    },
+    {
+      "subtype": "get_chrome_dialog"
+    },
+    {
+      "subtype": "get_chrome_browsers"
+    },
+    {
+      "subtype": "select_chrome_browser"
+    },
+    {
+      "subtype": "set_chrome_browser_hints"
+    },
+    {
+      "subtype": "submit_feedback"
+    },
+    {
+      "subtype": "submit_survey_feedback"
+    },
+    {
+      "subtype": "message_rated"
+    },
+    {
+      "subtype": "claude_authenticate"
+    },
+    {
+      "subtype": "claude_oauth_callback"
+    },
+    {
+      "subtype": "claude_oauth_wait_for_completion"
+    },
+    {
+      "subtype": "reload_plugins"
+    },
+    {
+      "subtype": "reload_skills"
+    },
+    {
+      "subtype": "reload_output_styles"
+    }
+  ],
+  "cli_to_app_control_requests": [
+    {
+      "subtype": "can_use_tool"
+    },
+    {
+      "subtype": "hook_callback"
+    },
+    {
+      "subtype": "mcp_message"
+    },
+    {
+      "subtype": "elicitation"
+    },
+    {
+      "subtype": "request_user_dialog"
+    },
+    {
+      "subtype": "oauth_token_refresh"
+    },
+    {
+      "subtype": "host_auth_token_refresh"
+    },
+    {
+      "subtype": "remote_control_work_secret"
+    },
+    {
+      "subtype": "ui_copy"
+    },
+    {
+      "subtype": "ui_prompt_read"
+    },
+    {
+      "subtype": "ui_prompt_fill"
+    },
+    {
+      "subtype": "ui_prompt_paint"
+    },
+    {
+      "subtype": "ui_prompt_suggest"
+    },
+    {
+      "subtype": "ui_read_selection"
+    }
+  ],
+  "cli_to_app_frames": [
+    {
+      "type_subtype": "system/init"
+    },
+    {
+      "type_subtype": "system/status"
+    },
+    {
+      "type_subtype": "system/compact_boundary"
+    },
+    {
+      "type_subtype": "system/informational"
+    },
+    {
+      "type_subtype": "system/api_retry"
+    },
+    {
+      "type_subtype": "system/api_error"
+    },
+    {
+      "type_subtype": "system/commands_changed"
+    },
+    {
+      "type_subtype": "system/session_state_changed"
+    },
+    {
+      "type_subtype": "system/session_title_changed"
+    },
+    {
+      "type_subtype": "system/session_metadata"
+    },
+    {
+      "type_subtype": "system/post_turn_summary"
+    },
+    {
+      "type_subtype": "system/task_summary"
+    },
+    {
+      "type_subtype": "system/session_writes_lost"
+    },
+    {
+      "type_subtype": "system/plugin_install"
+    },
+    {
+      "type_subtype": "system/model_fallback"
+    },
+    {
+      "type_subtype": "system/model_refusal_fallback"
+    },
+    {
+      "type_subtype": "system/model_refusal_no_fallback"
+    },
+    {
+      "type_subtype": "system/model_consent_fallback"
+    },
+    {
+      "type_subtype": "system/hook_started"
+    },
+    {
+      "type_subtype": "system/hook_progress"
+    },
+    {
+      "type_subtype": "system/hook_response"
+    },
+    {
+      "type_subtype": "system/stop_hook_summary"
+    },
+    {
+      "type_subtype": "system/task_started"
+    },
+    {
+      "type_subtype": "system/task_progress"
+    },
+    {
+      "type_subtype": "system/task_notification"
+    },
+    {
+      "type_subtype": "system/task_updated"
+    },
+    {
+      "type_subtype": "system/memory_recall"
+    },
+    {
+      "type_subtype": "system/memory_saved"
+    },
+    {
+      "type_subtype": "system/file_snapshot"
+    },
+    {
+      "type_subtype": "system/checkpoint_done"
+    },
+    {
+      "type_subtype": "system/rewind_stand_in"
+    },
+    {
+      "type_subtype": "user"
+    },
+    {
+      "type_subtype": "assistant"
+    },
+    {
+      "type_subtype": "stream_event"
+    },
+    {
+      "type_subtype": "result"
+    },
+    {
+      "type_subtype": "tool_progress"
+    },
+    {
+      "type_subtype": "tool_use_summary"
+    },
+    {
+      "type_subtype": "auth_status"
+    },
+    {
+      "type_subtype": "prompt_suggestion"
+    },
+    {
+      "type_subtype": "rate_limit_event"
+    },
+    {
+      "type_subtype": "keep_alive"
+    },
+    {
+      "type_subtype": "transcript_mirror"
+    },
+    {
+      "type_subtype": "active_goal"
+    },
+    {
+      "type_subtype": "autocompact_state"
+    },
+    {
+      "type_subtype": "control_request"
+    },
+    {
+      "type_subtype": "control_response"
+    },
+    {
+      "type_subtype": "control_cancel_request"
+    },
+    {
+      "type_subtype": "system/ui_invalidate"
+    },
+    {
+      "type_subtype": "system/thinking_tokens"
+    },
+    {
+      "type_subtype": "command_lifecycle"
+    }
+  ]
+}

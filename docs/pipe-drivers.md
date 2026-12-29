@@ -403,3 +403,32 @@ newline-terminated program lines, and `outcome` of `accepted`, `entered`, `appli
 `refused`. Refusal requires a reason and empty input. Read-only observation accepts facts alone.
 The host rejects malformed replies and reaps the process. A fact the catalog does not declare is
 dropped with an `unreadable` gap. See [the test executable](../apps/pipe/src/drivers/_stdio-peer.adapter.ts).
+
+### Direct operation binding
+
+The explicit `seatd-pipe --agy --agy-wire=direct --agy-bin=/absolute/path/to/agy` route
+binds one Desktop translator to one native process. Existing desktop and record launches
+keep their current behavior. The direct route is experimental. Start it in the desired
+working directory, with a new `--session-id`, and send a bare `initialize` control.
+A successful initialize requires the native init record. For `--resume`, supply the
+native conversation ID from that record. A resumed process must report the same ID.
+
+The binding creates a fresh private directory in the runtime area and reports its SQLite
+journal path on stderr. Rows are ordered by sequence with millisecond timestamps,
+direction, typed operation, per-binding opaque correlation, phase and an allowlisted
+summary. Raw text, tool arguments, arbitrary names, IDs and errors are excluded. The journal
+is diagnostic only. It has no role in routing or recovery.
+
+Only one unnumbered native reply can be correlated at a time. Keep drafts and waiting
+messages with the caller. On the root PreInvocation hook the direct route reports
+`system.hook_started` and holds the response address for 250 ms. A cooperating caller can
+supply a single `user.send_now` frame during this window. The hook receives one
+userMessage for that UUID, joining its text blocks without separators. This requires caller cooperation
+and provides no receipt. It does not promote previously written messages. Once the hook
+closes, late inputs get an explicit error. The direct route never interrupts to steer.
+
+Only an unchanged, explicit approval can allow a matching live tool request. Native checks
+stay enabled. Settings report the observed model. Unsupported controls, queue mutations,
+task stops without an isolated target, other launch modes and missing routes have no
+automatic fallback. A disconnected owner leaves delivery uncertain. Never resend from
+the journal or infer completion from process exit.

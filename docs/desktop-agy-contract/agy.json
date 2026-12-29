@@ -1,0 +1,4638 @@
+{
+  "version": "1.6.5",
+  "source": "~/.local/bin/agy",
+  "sha256": "effda63696d55f797d5035dcbb36337b02d74ac627c1d01ea2919feef2007056",
+  "evidence": "Offline static inspection and isolated metadata only. No session traces.",
+  "stream": [
+    {
+      "name": "user",
+      "direction": "client → AGY",
+      "description": "Write one JSON object per line to stdin. event must be user. message.content accepts a string or a list of text blocks. Each message supplies a turn. No queue handle, priority or edit key appears in the decoder. A role is present in the seatd writer but absent from this input declaration.",
+      "sites": [
+        "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+        "AGY · printmode/printmode.(*StreamInputUserMessage).PromptText @ 264321216–264322303",
+        "AGY · validation @ 155449544, 155191894, 154671457",
+        "AGY · Go struct @ 296658088",
+        "AGY · Go struct @ 294411048",
+        "AGY · Go struct @ 296658376",
+        "seatd · agy-pipe-lines.policy.ts / messageLineOf"
+      ],
+      "shape": {
+        "printmode.StreamInputMessage": {
+          "event": "string",
+          "message": "*printmode.StreamInputUserMessage · omitempty"
+        },
+        "printmode.StreamInputUserMessage": {
+          "content": "JSON · omitempty"
+        },
+        "printmode.streamInputContentBlock": {
+          "type": "string",
+          "text": "string"
+        }
+      },
+      "example": {
+        "event": "user",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "<text>"
+            }
+          ]
+        }
+      },
+      "reply": "Read step_update and result. Retain conversation_id. No per-input acknowledgement ID is declared."
+    },
+    {
+      "name": "control_request",
+      "direction": "client → AGY",
+      "description": "Recognized but unsupported. The dispatcher routes this event to the unsupported-message error. No Claude control is carried here. Errors can unwind the stream before later buffered input runs.",
+      "sites": [
+        "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+        "AGY · comparison @ 264324879 → diagnostic @ 154922115"
+      ],
+      "evidence": "unsupported"
+    },
+    {
+      "name": "control_response",
+      "direction": "client → AGY",
+      "description": "Same unsupported branch. Write permission decisions to the hook process or use the separate ACP session.",
+      "sites": [
+        "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+        "AGY · comparison @ 264324957 → diagnostic @ 154922115"
+      ],
+      "evidence": "unsupported"
+    },
+    {
+      "name": "unknown / missing event",
+      "direction": "client → AGY",
+      "description": "A missing event or user message is an input error. The default branch warns and ignores unknown event names. A malformed line can fail decoding.",
+      "sites": [
+        "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+        "AGY · printmode/printmode.DecodeStreamInput @ 264322304–264322559",
+        "AGY · diagnostics @ 154893855, 155122107, 155122165, 155170017, 154308211"
+      ]
+    },
+    {
+      "name": "EOF",
+      "direction": "client → AGY",
+      "description": "End the input stream. A later process can use --conversation. No in-band cancel is established by EOF.",
+      "sites": [
+        "AGY · printmode/printmode.runStreamMessages @ 264322848–264324095",
+        "AGY · close diagnostic @ 154863306"
+      ]
+    },
+    {
+      "name": "init",
+      "direction": "AGY → client",
+      "description": "Session metadata. Retain conversation_id and inspect advertised tools and permission_mode. No client initialize handshake in this transport.",
+      "sites": [
+        "AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135",
+        "AGY · Go struct @ 304211496",
+        "AGY · Go struct @ 305402920",
+        "AGY · Go struct @ 296456632"
+      ],
+      "shape": {
+        "steps.StreamEvent": {
+          "event": "string",
+          "conversation_id": "string · omitempty",
+          "init": "*steps.InitPayload · omitempty",
+          "step_update": "*steps.StepUpdatePayload · omitempty",
+          "result": "*steps.JSONOutput · omitempty",
+          "command": "*steps.JSONCommand · omitempty"
+        },
+        "steps.InitPayload": {
+          "model": "string · omitempty",
+          "cwd": "string · omitempty",
+          "agent": "string · omitempty",
+          "tools": "[]string · omitempty",
+          "permission_mode": "string · omitempty",
+          "json_schema": "JSON · omitempty",
+          "expanded_commands": "[]steps.ExpandedCommand · omitempty"
+        },
+        "steps.ExpandedCommand": {
+          "name": "string",
+          "type": "string"
+        }
+      },
+      "reply": "No protocol response."
+    },
+    {
+      "name": "step_update",
+      "direction": "AGY → client",
+      "description": "Apply text_delta in order by conversation and step_index. ACTIVE is ongoing. DONE and ERROR are step states. A finished step is distinct from a finished turn. Tool and subagent objects report activity. They do not request an answer on stdin.",
+      "sites": [
+        "AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847",
+        "AGY · Go struct @ 304211496",
+        "AGY · Go struct @ 307132216",
+        "AGY · Go struct @ 301013952",
+        "AGY · Go struct @ 296457064",
+        "AGY · Go struct @ 294227568",
+        "AGY · Go struct @ 304211736",
+        "AGY · Go struct @ 302522216",
+        "AGY · steps/steps.DeriveStepState @ 224773984–224774111",
+        "AGY · steps/steps.DeriveStepType @ 224774112–224774431"
+      ],
+      "shape": {
+        "steps.StreamEvent": {
+          "event": "string",
+          "conversation_id": "string · omitempty",
+          "init": "*steps.InitPayload · omitempty",
+          "step_update": "*steps.StepUpdatePayload · omitempty",
+          "result": "*steps.JSONOutput · omitempty",
+          "command": "*steps.JSONCommand · omitempty"
+        },
+        "steps.StepUpdatePayload": {
+          "conversation_id": "string",
+          "step_index": "int",
+          "state": "string",
+          "step_type": "string · omitempty",
+          "tool_name": "string · omitempty",
+          "text_delta": "string · omitempty",
+          "duration_seconds": "*float64 · omitempty",
+          "usage": "*steps.JSONUsage · omitempty",
+          "tool_info": "*steps.ToolInfo · omitempty",
+          "subagent_info": "*steps.SubagentInfo · omitempty"
+        },
+        "steps.ToolInfo": {
+          "name": "string · omitempty",
+          "parameters": "map[string]any · omitempty",
+          "output": "string · omitempty",
+          "error": "*steps.ToolError · omitempty"
+        },
+        "steps.ToolError": {
+          "type": "string",
+          "message": "string"
+        },
+        "steps.SubagentInfo": {
+          "subagents": "[]steps.SubagentSpecInfo"
+        },
+        "steps.SubagentSpecInfo": {
+          "type_name": "string · omitempty",
+          "role": "string · omitempty",
+          "initial_prompt": "string · omitempty",
+          "conversation_id": "string · omitempty",
+          "log_uri": "string · omitempty",
+          "workspace_uris": "[]string · omitempty"
+        },
+        "steps.JSONUsage": {
+          "input_tokens": "int",
+          "output_tokens": "int",
+          "thinking_tokens": "int",
+          "cache_read_tokens": "int",
+          "total_tokens": "int"
+        }
+      },
+      "reply": "No protocol response.",
+      "values": {
+        "state": [
+          "ERROR",
+          "ACTIVE",
+          "DONE"
+        ],
+        "step_type": [
+          "agent_response",
+          "user_input",
+          "finish",
+          "tool",
+          "unknown",
+          "subagent",
+          "system_message",
+          "checkpoint",
+          "error_message"
+        ]
+      }
+    },
+    {
+      "name": "result",
+      "direction": "AGY → client",
+      "description": "Per-turn result with SUCCESS or ERROR. finished_reason can mark print_timeout, interrupted or error. A partial response can accompany failure. Avoid replaying accumulated text as another delta. Usage and num_turns reflect a step snapshot. Do not sum overlapping result snapshots. json mode returns a final JSONOutput without the stream envelope.",
+      "sites": [
+        "AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247",
+        "AGY · Go struct @ 304211496",
+        "AGY · Go struct @ 307524128",
+        "AGY · Go struct @ 302522216",
+        "AGY · Go struct @ 296456920",
+        "AGY · Go struct @ 296456776",
+        "AGY · steps/steps.BuildJSONOutput @ 224747904–224749791",
+        "AGY · printmode/printmode.buildResultOutput @ 264198368–264199743",
+        "AGY · printmode/printmode.(*streamJSONEmitter).EmitError @ 264195200–264195871",
+        "AGY · printmode/printmode.(*streamJSONEmitter).EmitFinal @ 264195872–264196447",
+        "AGY · release notes @ 165286524"
+      ],
+      "shape": {
+        "steps.StreamEvent": {
+          "event": "string",
+          "conversation_id": "string · omitempty",
+          "init": "*steps.InitPayload · omitempty",
+          "step_update": "*steps.StepUpdatePayload · omitempty",
+          "result": "*steps.JSONOutput · omitempty",
+          "command": "*steps.JSONCommand · omitempty"
+        },
+        "steps.JSONOutput": {
+          "conversation_id": "string",
+          "status": "string",
+          "response": "string",
+          "error": "string · omitempty",
+          "duration_seconds": "float64",
+          "num_turns": "int",
+          "structured_output": "JSON · omitempty",
+          "json_schema": "JSON · omitempty",
+          "usage": "steps.JSONUsage",
+          "command": "*steps.JSONCommand · omitempty",
+          "denied_actions": "[]steps.JSONDeniedAction · omitempty",
+          "finished_reason": "string · omitempty"
+        },
+        "steps.JSONUsage": {
+          "input_tokens": "int",
+          "output_tokens": "int",
+          "thinking_tokens": "int",
+          "cache_read_tokens": "int",
+          "total_tokens": "int"
+        },
+        "steps.JSONDeniedAction": {
+          "action": "string · omitempty",
+          "display_name": "string"
+        },
+        "steps.JSONCommand": {
+          "name": "string",
+          "data": "JSON · omitempty"
+        }
+      },
+      "reply": "No protocol response."
+    },
+    {
+      "name": "command",
+      "direction": "AGY → client",
+      "description": "The stream envelope and final result declare a command object with name and optional data. Separate event emission is unverified. Treat command data as command-specific.",
+      "sites": [
+        "AGY · Go struct @ 304211496",
+        "AGY · Go struct @ 296456776",
+        "AGY · Go struct @ 307524128"
+      ],
+      "evidence": "declaration",
+      "shape": {
+        "steps.JSONCommand": {
+          "name": "string",
+          "data": "JSON · omitempty"
+        }
+      }
+    },
+    {
+      "name": "AGY_ERROR: ",
+      "direction": "AGY → stderr",
+      "description": "A structured error marker can accompany a failed result. Correlate with process exit and preserve retryable. The embedded release notes describe exit 3 for agent or model API failure.",
+      "sites": [
+        "AGY · printmode/printmode.WriteErrorMarker @ 264190656–264190975",
+        "AGY · @ 152584872, 165364494",
+        "AGY · Go struct @ 306494616",
+        "AGY · Go struct @ 301305600"
+      ],
+      "shape": {
+        "printmode.agentErrorPayload": {
+          "short_error": "string",
+          "status": "string · omitempty",
+          "error_code": "uint32 · omitempty",
+          "code_kind": "string · omitempty",
+          "retryable": "bool",
+          "error_id": "string · omitempty",
+          "reason": "string · omitempty",
+          "tasks": "[]printmode.abandonedTask · omitempty"
+        },
+        "printmode.abandonedTask": {
+          "id": "string · omitempty",
+          "description": "string · omitempty",
+          "elapsed_seconds": "int64 · omitempty",
+          "log_uri": "string · omitempty"
+        }
+      }
+    }
+  ],
+  "hooks": [
+    {
+      "name": "SessionStart",
+      "direction": "AGY → hook → AGY",
+      "description": "May supply injectSteps.",
+      "sites": [
+        "AGY · hooks.proto / SessionStartHookArgs @ 158075659",
+        "AGY · SessionStartHookResult @ 158077509"
+      ],
+      "request": {
+        "common": {
+          "conversationId": "string",
+          "workspacePaths": "[]string",
+          "transcriptPath": "string",
+          "artifactDirectoryPath": "string",
+          "executionId": "string",
+          "modelName": "string",
+          "isBattleMode": "bool",
+          "lastUserInput": "string",
+          "agentName": "string",
+          "parentConversationId": "string",
+          "callerContext": "string",
+          "rootConversationId": "string",
+          "hookEventName": "string",
+          "cwd": "string",
+          "trajectorySource": "string",
+          "lastResponseModel": "string"
+        },
+        "eventFields": {}
+      },
+      "response": {
+        "injectSteps": "[]HookInjectedStep"
+      },
+      "evidence": "protobuf JSON names",
+      "seatd": "Outside the three registered pipe events."
+    },
+    {
+      "name": "PreToolUse",
+      "direction": "AGY → hook → AGY",
+      "description": "Return a decision and optional reason. allow and deny are used by seatd. ask, force_ask, deny_unless_prior_grant and auto_approve also occur in release notes. An omitted decision may allow. For a denial, exit successfully with explicit deny. Execution failures can fail open for user and workspace hooks.",
+      "sites": [
+        "AGY · hooks.proto / PreToolHookArgs @ 158075232",
+        "AGY · PreToolHookResult @ 158075880",
+        "AGY · release notes @ 165125864, 165155080, 165167202, 165256562",
+        "seatd · agy-pipe-asks.service.ts / decide"
+      ],
+      "request": {
+        "common": {
+          "conversationId": "string",
+          "workspacePaths": "[]string",
+          "transcriptPath": "string",
+          "artifactDirectoryPath": "string",
+          "executionId": "string",
+          "modelName": "string",
+          "isBattleMode": "bool",
+          "lastUserInput": "string",
+          "agentName": "string",
+          "parentConversationId": "string",
+          "callerContext": "string",
+          "rootConversationId": "string",
+          "hookEventName": "string",
+          "cwd": "string",
+          "trajectorySource": "string",
+          "lastResponseModel": "string"
+        },
+        "eventFields": {
+          "toolCall": "HookToolCall",
+          "stepIdx": "int32",
+          "invokedBy": "string"
+        }
+      },
+      "response": {
+        "decision": "string",
+        "reason": "string",
+        "overwrite": "Struct",
+        "permissionOverrides": "[]string",
+        "allowTool": "bool",
+        "denyReason": "string"
+      },
+      "evidence": "protobuf JSON names",
+      "seatd": "Configured by the pipe driver.",
+      "example": {
+        "decision": "deny",
+        "reason": "<reason>"
+      }
+    },
+    {
+      "name": "PostToolUse",
+      "direction": "AGY → hook → AGY",
+      "description": "May supply overwriteResult. Match the original toolCall.id.",
+      "sites": [
+        "AGY · hooks.proto / PostToolHookArgs @ 158075311",
+        "AGY · PostToolHookResult @ 158076421"
+      ],
+      "request": {
+        "common": {
+          "conversationId": "string",
+          "workspacePaths": "[]string",
+          "transcriptPath": "string",
+          "artifactDirectoryPath": "string",
+          "executionId": "string",
+          "modelName": "string",
+          "isBattleMode": "bool",
+          "lastUserInput": "string",
+          "agentName": "string",
+          "parentConversationId": "string",
+          "callerContext": "string",
+          "rootConversationId": "string",
+          "hookEventName": "string",
+          "cwd": "string",
+          "trajectorySource": "string",
+          "lastResponseModel": "string"
+        },
+        "eventFields": {
+          "stepIdx": "int32",
+          "toolCall": "HookToolCall",
+          "error": "string",
+          "result": "string",
+          "invokedBy": "string"
+        }
+      },
+      "response": {
+        "overwriteResult": "string"
+      },
+      "evidence": "protobuf JSON names",
+      "seatd": "Outside the three registered pipe events."
+    },
+    {
+      "name": "PreInvocation",
+      "direction": "AGY → hook → AGY",
+      "description": "May inject steps. terminationBehavior set to terminate ends the turn before another invocation.",
+      "sites": [
+        "AGY · hooks.proto / PreInvocationHookArgs @ 158075397",
+        "AGY · PreInvocationHookResult @ 158076630",
+        "AGY · release notes @ 165286104"
+      ],
+      "request": {
+        "common": {
+          "conversationId": "string",
+          "workspacePaths": "[]string",
+          "transcriptPath": "string",
+          "artifactDirectoryPath": "string",
+          "executionId": "string",
+          "modelName": "string",
+          "isBattleMode": "bool",
+          "lastUserInput": "string",
+          "agentName": "string",
+          "parentConversationId": "string",
+          "callerContext": "string",
+          "rootConversationId": "string",
+          "hookEventName": "string",
+          "cwd": "string",
+          "trajectorySource": "string",
+          "lastResponseModel": "string"
+        },
+        "eventFields": {
+          "invocationNum": "int32",
+          "initialNumSteps": "int32"
+        }
+      },
+      "response": {
+        "injectSteps": "[]HookInjectedStep",
+        "terminationBehavior": "string"
+      },
+      "evidence": "protobuf JSON names",
+      "seatd": "Configured by the pipe driver.",
+      "example": {
+        "injectSteps": [
+          {
+            "userMessage": "<text>"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PostInvocation",
+      "direction": "AGY → hook → AGY",
+      "description": "The result declares injected steps and a termination policy. Exact accepted policy values remain conditional.",
+      "sites": [
+        "AGY · hooks.proto / PostInvocationHookArgs @ 158075494",
+        "AGY · PostInvocationHookResult @ 158076985"
+      ],
+      "request": {
+        "common": {
+          "conversationId": "string",
+          "workspacePaths": "[]string",
+          "transcriptPath": "string",
+          "artifactDirectoryPath": "string",
+          "executionId": "string",
+          "modelName": "string",
+          "isBattleMode": "bool",
+          "lastUserInput": "string",
+          "agentName": "string",
+          "parentConversationId": "string",
+          "callerContext": "string",
+          "rootConversationId": "string",
+          "hookEventName": "string",
+          "cwd": "string",
+          "trajectorySource": "string",
+          "lastResponseModel": "string"
+        },
+        "eventFields": {
+          "invocationNum": "int32",
+          "initialNumSteps": "int32",
+          "modelOutput": "string",
+          "modelThinking": "string"
+        }
+      },
+      "response": {
+        "injectSteps": "[]HookInjectedStep",
+        "terminationBehavior": "string"
+      },
+      "evidence": "protobuf JSON names",
+      "seatd": "Outside the three registered pipe events."
+    },
+    {
+      "name": "Stop",
+      "direction": "AGY → hook → AGY",
+      "description": "This is a callback at a stopping point. seatd replies with decision continue plus a reason to continue or an empty decision to let the turn end. fullyIdle matters when work remains.",
+      "sites": [
+        "AGY · hooks.proto / StopHookArgs @ 158075582",
+        "AGY · StopHookResult @ 158077397",
+        "seatd · agy-hook-answers.policy.ts / GOES_ON, LETS_END"
+      ],
+      "request": {
+        "common": {
+          "conversationId": "string",
+          "workspacePaths": "[]string",
+          "transcriptPath": "string",
+          "artifactDirectoryPath": "string",
+          "executionId": "string",
+          "modelName": "string",
+          "isBattleMode": "bool",
+          "lastUserInput": "string",
+          "agentName": "string",
+          "parentConversationId": "string",
+          "callerContext": "string",
+          "rootConversationId": "string",
+          "hookEventName": "string",
+          "cwd": "string",
+          "trajectorySource": "string",
+          "lastResponseModel": "string"
+        },
+        "eventFields": {
+          "executionNum": "int32",
+          "terminationReason": "string",
+          "error": "string",
+          "fullyIdle": "bool",
+          "finalModelOutput": "string",
+          "continuationActive": "bool"
+        }
+      },
+      "response": {
+        "decision": "string",
+        "reason": "string"
+      },
+      "evidence": "protobuf JSON names",
+      "seatd": "Configured by the pipe driver.",
+      "example": {
+        "decision": "continue",
+        "reason": "<reason>"
+      }
+    }
+  ],
+  "acp": [
+    {
+      "name": "initialize",
+      "direction": "client → AGY",
+      "description": "Negotiate protocolVersion, client and agent capabilities before opening sessions. Inspect authMethods and sessionCapabilities.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleInitialize @ 258456256–258457759",
+        "AGY · Go struct @ 305406088",
+        "AGY · Go struct @ 301021824",
+        "AGY · ACP dispatcher call @ 258561383"
+      ],
+      "request": {
+        "schema.InitializeParams": {
+          "protocolVersion": "int",
+          "clientInfo": "JSON · omitempty",
+          "client_info": "JSON · omitempty",
+          "clientCapabilities": "*schema.ClientCapabilities · omitempty",
+          "client_capabilities": "*schema.ClientCapabilities · omitempty"
+        }
+      },
+      "response": {
+        "schema.InitializeResult": {
+          "protocolVersion": "int",
+          "agentCapabilities": "schema.AgentCapabilities",
+          "agentInfo": "schema.Implementation",
+          "authMethods": "[]schema.AuthMethod"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "authenticate",
+      "direction": "client → AGY",
+      "description": "Choose an advertised methodId. Authentication is separate from prompting.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleAuthenticate @ 258458848–258462079",
+        "AGY · Go struct @ 296467720",
+        "AGY · Go struct @ 294233328",
+        "AGY · ACP dispatcher call @ 258561516"
+      ],
+      "request": {
+        "schema.AuthenticateParams": {
+          "methodId": "string",
+          "_meta": "map[string]any · omitempty"
+        }
+      },
+      "response": {
+        "schema.AuthenticateResult": {
+          "_meta": "map[string]any · omitempty"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "logout",
+      "direction": "client → AGY",
+      "description": "Session authentication lifecycle. Check advertised logout support.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleLogout @ 258462080–258463519",
+        "AGY · ACP dispatcher call @ 258561321"
+      ],
+      "request": {},
+      "response": {},
+      "reply": "An empty result object is constructed on success. Handle errors by id."
+    },
+    {
+      "name": "session/new",
+      "direction": "client → AGY",
+      "description": "Open with cwd and optional MCP and directory configuration. Retain the returned sessionId, modes, models and configOptions.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionNew @ 258566272–258568223",
+        "AGY · Go struct @ 306382008",
+        "AGY · Go struct @ 302526536",
+        "AGY · ACP dispatcher call @ 258561457"
+      ],
+      "request": {
+        "schema.NewSessionParams": {
+          "cwd": "string",
+          "mcp_servers": "[]schema.MCPServerConfig · omitempty",
+          "mcpServers": "[]schema.MCPServerConfig · omitempty",
+          "additional_directories": "[]string · omitempty",
+          "additionalDirectories": "[]string · omitempty",
+          "_meta": "*schema.SessionMeta · omitempty"
+        }
+      },
+      "response": {
+        "schema.NewSessionResult": {
+          "sessionId": "string",
+          "models": "*schema.SessionModelState · omitempty",
+          "modes": "*schema.SessionModeState · omitempty",
+          "configOptions": "[]schema.ConfigOption · omitempty",
+          "_meta": "map[string]any · omitempty"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "session/list",
+      "direction": "client → AGY",
+      "description": "List discoverable sessions. Unresumed headless runs started from 1.6.4 onward can be absent even with an exact ID.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionList @ 258605888–258607551",
+        "AGY · Go struct @ 294233928",
+        "AGY · Go struct @ 296468440",
+        "AGY · ACP dispatcher call @ 258561637",
+        "AGY · release notes @ 165036887, 165084794, 165280836"
+      ],
+      "request": {
+        "schema.ListSessionsParams": {
+          "cwd": "string · omitempty"
+        }
+      },
+      "response": {
+        "schema.ListSessionsResult": {
+          "sessions": "[]schema.SessionInfo",
+          "nextCursor": "string · omitempty"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "session/load",
+      "direction": "client → AGY",
+      "description": "Reattach by sessionId with workspace options. Load and resume share a handler. Handle replayed updates. Shared setup constructs the session result. Exact per-route omissions remain open.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionLoad @ 258588832–258593567",
+        "AGY · Go struct @ 306382008",
+        "AGY · anonymous struct @ 287690776",
+        "AGY · ACP dispatcher call @ 258561696",
+        "AGY · acp/server/server.(*Server).completeSessionSetup @ 258575552–258577343",
+        "AGY · Go struct @ 302526536",
+        "AGY · release notes @ 165036887, 165084794, 165280836"
+      ],
+      "request": {
+        "schema.NewSessionParams": {
+          "cwd": "string",
+          "mcp_servers": "[]schema.MCPServerConfig · omitempty",
+          "mcpServers": "[]schema.MCPServerConfig · omitempty",
+          "additional_directories": "[]string · omitempty",
+          "additionalDirectories": "[]string · omitempty",
+          "_meta": "*schema.SessionMeta · omitempty"
+        },
+        "params.287690776": {
+          "sessionId": "string",
+          "session_id": "string"
+        }
+      },
+      "response": {
+        "schema.NewSessionResult": {
+          "sessionId": "string",
+          "models": "*schema.SessionModelState · omitempty",
+          "modes": "*schema.SessionModeState · omitempty",
+          "configOptions": "[]schema.ConfigOption · omitempty",
+          "_meta": "map[string]any · omitempty"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "session/resume",
+      "direction": "client → AGY",
+      "description": "Resume the named session. Check support during initialization. Embedded release notes specify restoration without history replay. Shared setup constructs the session result. Exact per-route omissions remain open.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionLoad @ 258588832–258593567",
+        "AGY · Go struct @ 306382008",
+        "AGY · anonymous struct @ 287690776",
+        "AGY · ACP dispatcher call @ 258561958",
+        "AGY · acp/server/server.(*Server).completeSessionSetup @ 258575552–258577343",
+        "AGY · Go struct @ 302526536",
+        "AGY · release notes @ 165036887, 165084794, 165280836"
+      ],
+      "request": {
+        "schema.NewSessionParams": {
+          "cwd": "string",
+          "mcp_servers": "[]schema.MCPServerConfig · omitempty",
+          "mcpServers": "[]schema.MCPServerConfig · omitempty",
+          "additional_directories": "[]string · omitempty",
+          "additionalDirectories": "[]string · omitempty",
+          "_meta": "*schema.SessionMeta · omitempty"
+        },
+        "params.287690776": {
+          "sessionId": "string",
+          "session_id": "string"
+        }
+      },
+      "response": {
+        "schema.NewSessionResult": {
+          "sessionId": "string",
+          "models": "*schema.SessionModelState · omitempty",
+          "modes": "*schema.SessionModeState · omitempty",
+          "configOptions": "[]schema.ConfigOption · omitempty",
+          "_meta": "map[string]any · omitempty"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "session/fork",
+      "direction": "client → AGY",
+      "description": "Branch a session. A conditional _meta.jetbrains.air.fork can identify a message. Shared setup constructs the session result. Exact per-route omissions remain open.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionFork @ 258569632–258575071",
+        "AGY · Go struct @ 306382008",
+        "AGY · Go struct @ 303933608",
+        "AGY · Go struct @ 301022400",
+        "AGY · ACP dispatcher call @ 258561576",
+        "AGY · acp/server/server.(*Server).completeSessionSetup @ 258575552–258577343",
+        "AGY · Go struct @ 302526536",
+        "AGY · release notes @ 165145291"
+      ],
+      "request": {
+        "schema.NewSessionParams": {
+          "cwd": "string",
+          "mcp_servers": "[]schema.MCPServerConfig · omitempty",
+          "mcpServers": "[]schema.MCPServerConfig · omitempty",
+          "additional_directories": "[]string · omitempty",
+          "additionalDirectories": "[]string · omitempty",
+          "_meta": "*schema.SessionMeta · omitempty"
+        },
+        "schema.ForkSessionParams": {
+          "sessionId": "string",
+          "session_id": "string"
+        },
+        "schema.SessionForkPoint": {
+          "version": "int",
+          "messageId": "string",
+          "messageFingerprint": "string · omitempty",
+          "messageOccurrence": "int · omitempty"
+        }
+      },
+      "response": {
+        "schema.NewSessionResult": {
+          "sessionId": "string",
+          "models": "*schema.SessionModelState · omitempty",
+          "modes": "*schema.SessionModeState · omitempty",
+          "configOptions": "[]schema.ConfigOption · omitempty",
+          "_meta": "map[string]any · omitempty"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "session/prompt",
+      "direction": "client → AGY",
+      "description": "Send content blocks with sessionId. A live prompt can steer under some conditions. Treat the correlated prompt reply as the turn outcome. No specific queued UUID promotion or edit is established. The embedded notes describe an additional prompt steering an active turn. The terminal stopReason can include end_turn or cancelled. Keep the two RPC IDs separate.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionPrompt @ 258521152–258523871",
+        "AGY · Go struct @ 301022016",
+        "AGY · Go struct @ 296468584",
+        "AGY · ACP dispatcher call @ 258561892",
+        "AGY · release notes @ 165118463, 165213577, 165279156",
+        "AGY · acp/server/server.(*Server).awaitTurnRelease @ 258532256–258533695",
+        "AGY · release notes @ 165280836"
+      ],
+      "request": {
+        "schema.PromptParams": {
+          "sessionId": "string",
+          "prompt": "messages.ContentBlocks",
+          "messageId": "string · omitempty",
+          "_meta": "*schema.SessionMeta · omitempty"
+        }
+      },
+      "response": {
+        "schema.PromptResult": {
+          "stopReason": "string",
+          "usage": "*messages.Usage · omitempty"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "session/cancel",
+      "direction": "client → AGY",
+      "description": "Cancel work for sessionId by notification. Observe the outstanding prompt outcome. This does not identify one queued message.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionCancel @ 258600256–258601119",
+        "AGY · anonymous struct @ 287636064",
+        "AGY · ACP dispatcher call @ 258561837"
+      ],
+      "request": {
+        "params.287636064": {
+          "sessionId": "string"
+        }
+      },
+      "response": {},
+      "reply": "No response expected."
+    },
+    {
+      "name": "session/close",
+      "direction": "client → AGY",
+      "description": "Close a session. Pending interactions can be withdrawn.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionClose @ 258601760–258602591",
+        "AGY · anonymous struct @ 287636064",
+        "AGY · ACP dispatcher call @ 258561766"
+      ],
+      "request": {
+        "params.287636064": {
+          "sessionId": "string"
+        }
+      },
+      "response": {},
+      "reply": "An empty result object is constructed on success. Handle errors by id."
+    },
+    {
+      "name": "session/set_model",
+      "direction": "client → AGY",
+      "description": "Select an advertised modelId.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionSetModel @ 258478432–258479103",
+        "AGY · anonymous struct @ 287636448",
+        "AGY · ACP dispatcher call @ 258562147"
+      ],
+      "request": {
+        "params.287636448": {
+          "sessionId": "string",
+          "modelId": "string"
+        }
+      },
+      "response": {},
+      "reply": "An empty result object is constructed on success. Handle errors by id."
+    },
+    {
+      "name": "session/set_mode",
+      "direction": "client → AGY",
+      "description": "Use an advertised modeId. Permission semantics depend on that mode. Release notes name default, accept-edits and plan. Query the active set.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionSetMode @ 258511392–258511999",
+        "AGY · anonymous struct @ 287636320",
+        "AGY · ACP dispatcher call @ 258562080",
+        "AGY · release notes @ 165280836"
+      ],
+      "request": {
+        "params.287636320": {
+          "sessionId": "string",
+          "modeId": "string"
+        }
+      },
+      "response": {},
+      "reply": "An empty result object is constructed on success. Handle errors by id."
+    },
+    {
+      "name": "session/set_config_option",
+      "direction": "client → AGY",
+      "description": "Send configId and value selected from the current configOptions. Effort depends on the advertised model and options. The handler compares mode, model, thought_level and thinking_level. Use the advertised ID and value. The success body includes configOptions.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleSessionSetConfigOption @ 258483008–258484895",
+        "AGY · anonymous struct @ 287636168",
+        "AGY · ACP dispatcher call @ 258562216",
+        "AGY · anonymous struct @ 287598904",
+        "AGY · acp/sessionconfig/sessionconfig.ModelOptions @ 252589280–252592991"
+      ],
+      "request": {
+        "params.287636168": {
+          "sessionId": "string",
+          "configId": "string",
+          "value": "string"
+        }
+      },
+      "response": {
+        "params.287598904": {
+          "configOptions": "[]schema.ConfigOption"
+        }
+      },
+      "reply": "Match the JSON-RPC id. Inspect result or error."
+    },
+    {
+      "name": "$/cancel_request",
+      "direction": "client → AGY",
+      "description": "RPC cancellation by params.requestId. Distinct from session/cancel. Check the direction and ID of the outstanding request.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY · acp/server/server.(*Server).handleCancelRequest @ 258562592–258563071",
+        "AGY · anonymous struct @ 287630352",
+        "AGY · ACP dispatcher call @ 258562010"
+      ],
+      "request": {
+        "params.287630352": {
+          "requestId": "JSON"
+        }
+      },
+      "response": {},
+      "reply": "No response expected."
+    },
+    {
+      "name": "session/request_permission",
+      "direction": "AGY → client",
+      "description": "Reply to the RPC id using an offered optionId. Inspect options and toolCall.toolCallId. The installed result reads outcome.optionId. The seatd ACP helper additionally uses a nested outcome discriminator selected or cancelled.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).requestPermissionFromClient @ 258515456–258519487",
+        "AGY · Go struct @ 301022208",
+        "AGY · Go struct @ 299083536",
+        "AGY · Go struct @ 294234288",
+        "AGY · Go struct @ 294233088",
+        "seatd · apps/pipe/src/acp/acp-control.policy.ts / permissionOutcomeOf"
+      ],
+      "request": {
+        "schema.RequestPermissionParams": {
+          "sessionId": "string",
+          "toolCall": "messages.ToolCallSessionUpdate",
+          "options": "[]schema.PermissionOption",
+          "_meta": "*messages.ToolCallMeta · omitempty"
+        },
+        "schema.PermissionOption": {
+          "optionId": "string",
+          "name": "string",
+          "kind": "string · omitempty"
+        }
+      },
+      "response": {
+        "schema.RequestPermissionResult": {
+          "outcome": "schema.AllowedOutcome"
+        },
+        "schema.AllowedOutcome": {
+          "optionId": "string"
+        }
+      },
+      "example": {
+        "jsonrpc": "2.0",
+        "id": "<same RPC id>",
+        "result": {
+          "outcome": {
+            "outcome": "selected",
+            "optionId": "<offered optionId>"
+          }
+        }
+      },
+      "notes": "Examples in the sender include allow_once and reject_once option kinds. allow_conversation is conditional. Never turn an unanswered prompt into a standing approval. The example follows the seatd ACP helper."
+    },
+    {
+      "name": "elicitation/create",
+      "direction": "AGY → client",
+      "description": "A client advertising form support can receive a question. Return action and content keyed by requestedSchema, correlated to the request id. Do not turn answers into permission decisions. The answer reader checks action accept. Use the schema property names, including q<n> and optional q<n>_other when supplied. Chat fallback exists. Other action handling is unresolved.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).elicitQuestionAnswers @ 258490112–258490591",
+        "AGY · Go struct @ 302526104",
+        "AGY · Go struct @ 299083032",
+        "AGY · Go struct @ 302526320",
+        "AGY · Go struct @ 296468152",
+        "AGY · acp/server/server.questionAnswersFromElicitation @ 258487744–258489023",
+        "AGY · acp/server/server.buildQuestionElicitation @ 258485536–258487743",
+        "AGY · acp/server/server.(*Server).presentAskedQuestionInChat @ 258494560–258496159"
+      ],
+      "request": {
+        "schema.CreateElicitationParams": {
+          "sessionId": "string",
+          "toolCallId": "string · omitempty",
+          "mode": "string",
+          "message": "string",
+          "requestedSchema": "schema.ElicitationSchema"
+        },
+        "schema.ElicitationSchema": {
+          "type": "string",
+          "properties": "map[string]schema.ElicitationProperty",
+          "required": "[]string · omitempty"
+        },
+        "schema.ElicitationProperty": {
+          "type": "string",
+          "title": "string · omitempty",
+          "description": "string · omitempty",
+          "oneOf": "[]schema.ElicitationEnumOption · omitempty",
+          "items": "*schema.ElicitationMultiSelectItems · omitempty"
+        }
+      },
+      "response": {
+        "schema.CreateElicitationResult": {
+          "action": "string",
+          "content": "map[string]JSON · omitempty"
+        }
+      },
+      "example": {
+        "jsonrpc": "2.0",
+        "id": "<same RPC id>",
+        "result": {
+          "action": "accept",
+          "content": {
+            "<schema property>": "<chosen value>"
+          }
+        }
+      }
+    },
+    {
+      "name": "session/update",
+      "direction": "AGY → client",
+      "description": "Process update.sessionUpdate per sessionId. No reply.",
+      "sites": [
+        "AGY · acp/server/server.(*Server).sendStepUpdatesForGen @ 258630400–258634623",
+        "AGY · Go struct @ 296469016",
+        "AGY · acp/server/server.(*Server).sendToolAndInteractionUpdates @ 258634624–258640639",
+        "AGY · acp/server/server.(*Server).writeUsageUpdate @ 258649856–258650303",
+        "AGY · acp/server/server.(*Server).sendAvailableCommands @ 258650304–258651647"
+      ],
+      "request": {
+        "schema.SessionNotification": {
+          "sessionId": "string",
+          "update": "messages.SessionUpdate"
+        }
+      },
+      "response": {}
+    }
+  ],
+  "variants": [
+    {
+      "name": "text",
+      "direction": "ACP nested",
+      "description": "Content discriminator type. Input support varies with capabilities and message context.",
+      "sites": [
+        "AGY · acp/messages/messages.TextContentBlock.Type @ 171736128–171736159",
+        "AGY · Go struct @ 299283120"
+      ],
+      "shape": {
+        "messages.TextContentBlock": {
+          "text": "string"
+        }
+      }
+    },
+    {
+      "name": "resource_link",
+      "direction": "ACP nested",
+      "description": "Content discriminator type. Input support varies with capabilities and message context.",
+      "sites": [
+        "AGY · acp/messages/messages.ResourceLinkContentBlock.Type @ 171736320–171736351",
+        "AGY · Go struct @ 302766512"
+      ],
+      "shape": {
+        "messages.ResourceLinkContentBlock": {
+          "uri": "string",
+          "name": "string",
+          "title": "string · omitempty"
+        }
+      }
+    },
+    {
+      "name": "image",
+      "direction": "ACP nested",
+      "description": "Content discriminator type. Input support varies with capabilities and message context.",
+      "sites": [
+        "AGY · acp/messages/messages.ImageContentBlock.Type @ 171736672–171736703",
+        "AGY · Go struct @ 302766296"
+      ],
+      "shape": {
+        "messages.ImageContentBlock": {
+          "data": "string",
+          "mimeType": "string",
+          "uri": "string · omitempty"
+        }
+      }
+    },
+    {
+      "name": "audio",
+      "direction": "ACP nested",
+      "description": "Content discriminator type. Input support varies with capabilities and message context.",
+      "sites": [
+        "AGY · acp/messages/messages.AudioContentBlock.Type @ 171737024–171737055",
+        "AGY · Go struct @ 301312128"
+      ],
+      "shape": {
+        "messages.AudioContentBlock": {
+          "data": "string",
+          "mimeType": "string"
+        }
+      }
+    },
+    {
+      "name": "resource",
+      "direction": "ACP nested",
+      "description": "Content discriminator type. Input support varies with capabilities and message context.",
+      "sites": [
+        "AGY · acp/messages/messages.EmbeddedResourceContentBlock.Type @ 171737504–171737535",
+        "AGY · Go struct @ 299282952"
+      ],
+      "shape": {
+        "messages.EmbeddedResourceContentBlock": {
+          "resource": "messages.EmbeddedResource"
+        }
+      }
+    },
+    {
+      "name": "diff",
+      "direction": "ACP nested",
+      "description": "Content discriminator type. Input support varies with capabilities and message context.",
+      "sites": [
+        "AGY · acp/messages/messages.DiffToolCallContent.Type @ 171742560–171742591",
+        "AGY · Go struct @ 302766080"
+      ],
+      "shape": {
+        "messages.DiffToolCallContent": {
+          "path": "string",
+          "newText": "string",
+          "oldText": "string · omitempty"
+        }
+      }
+    },
+    {
+      "name": "content",
+      "direction": "ACP nested",
+      "description": "Content discriminator type. Input support varies with capabilities and message context.",
+      "sites": [
+        "AGY · acp/messages/messages.ContentToolCallContent.Type @ 171742912–171742943",
+        "AGY · Go struct @ 299282616"
+      ],
+      "shape": {
+        "messages.ContentToolCallContent": {
+          "content": "messages.ContentBlock · omitempty"
+        }
+      }
+    },
+    {
+      "name": "agent_thought_chunk",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.AgentThoughtChunkSessionUpdate.SessionUpdate @ 171743104–171743135",
+        "AGY · Go struct @ 301311936"
+      ],
+      "shape": {
+        "messages.AgentThoughtChunkSessionUpdate": {
+          "content": "messages.ContentBlock",
+          "messageId": "string · omitempty"
+        }
+      }
+    },
+    {
+      "name": "agent_message_chunk",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.AgentMessageChunkSessionUpdate.SessionUpdate @ 171743360–171743391",
+        "AGY · Go struct @ 301311744"
+      ],
+      "shape": {
+        "messages.AgentMessageChunkSessionUpdate": {
+          "content": "messages.ContentBlock",
+          "messageId": "string · omitempty"
+        }
+      }
+    },
+    {
+      "name": "user_message_chunk",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.UserMessageChunkSessionUpdate.SessionUpdate @ 171743616–171743647",
+        "AGY · Go struct @ 299283288"
+      ],
+      "shape": {
+        "messages.UserMessageChunkSessionUpdate": {
+          "content": "messages.ContentBlock"
+        }
+      }
+    },
+    {
+      "name": "available_commands_update",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.AvailableCommandsSessionUpdate.SessionUpdate @ 171743808–171743839",
+        "AGY · Go struct @ 299282280"
+      ],
+      "shape": {
+        "messages.AvailableCommandsSessionUpdate": {
+          "availableCommands": "[]messages.AvailableCommand"
+        }
+      }
+    },
+    {
+      "name": "tool_call",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.ToolCallSessionUpdate.SessionUpdate @ 171744096–171744127",
+        "AGY · Go struct @ 307694160",
+        "AGY · acp/server/server.(*Server).sendToolAndInteractionUpdates @ 258634624–258640639"
+      ],
+      "shape": {
+        "messages.ToolCallSessionUpdate": {
+          "toolCallId": "string",
+          "name": "string",
+          "args": "any · omitempty",
+          "status": "string",
+          "kind": "string · omitempty",
+          "title": "string · omitempty",
+          "locations": "[]messages.ToolCallLocation · omitempty",
+          "rawInput": "any · omitempty",
+          "rawOutput": "any · omitempty",
+          "content": "[]messages.ToolCallContent · omitempty",
+          "_meta": "*messages.ToolCallMeta · omitempty"
+        }
+      },
+      "values": [
+        "pending",
+        "in_progress",
+        "completed",
+        "failed"
+      ],
+      "reply": "Track by toolCallId. Permission requests and question forms use their own JSON-RPC IDs."
+    },
+    {
+      "name": "tool_call_update",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.ToolCallUpdateSessionUpdate.SessionUpdate @ 171744512–171744543",
+        "AGY · Go struct @ 307694568",
+        "AGY · acp/server/server.(*Server).sendToolAndInteractionUpdates @ 258634624–258640639"
+      ],
+      "shape": {
+        "messages.ToolCallUpdateSessionUpdate": {
+          "toolCallId": "string",
+          "name": "string",
+          "args": "any · omitempty",
+          "status": "string",
+          "kind": "string · omitempty",
+          "title": "string · omitempty",
+          "locations": "[]messages.ToolCallLocation · omitempty",
+          "rawInput": "any · omitempty",
+          "rawOutput": "any · omitempty",
+          "content": "[]messages.ToolCallContent · omitempty",
+          "_meta": "*messages.ToolCallMeta · omitempty"
+        }
+      },
+      "values": [
+        "pending",
+        "in_progress",
+        "completed",
+        "failed"
+      ],
+      "reply": "Track by toolCallId. Permission requests and question forms use their own JSON-RPC IDs."
+    },
+    {
+      "name": "config_option_update",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.ConfigOptionUpdateSessionUpdate.SessionUpdate @ 171744928–171744959",
+        "AGY · Go struct @ 299282448"
+      ],
+      "shape": {
+        "messages.ConfigOptionUpdateSessionUpdate": {
+          "configOptions": "any"
+        }
+      }
+    },
+    {
+      "name": "current_mode_update",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.CurrentModeUpdateSessionUpdate.SessionUpdate @ 171745120–171745151",
+        "AGY · Go struct @ 299282784"
+      ],
+      "shape": {
+        "messages.CurrentModeUpdateSessionUpdate": {
+          "currentModeId": "string"
+        }
+      }
+    },
+    {
+      "name": "session_info_update",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.SessionInfoUpdateSessionUpdate.SessionUpdate @ 171745312–171745343",
+        "AGY · Go struct @ 301312320"
+      ],
+      "shape": {
+        "messages.SessionInfoUpdateSessionUpdate": {
+          "title": "string · omitempty",
+          "updatedAt": "string · omitempty"
+        }
+      }
+    },
+    {
+      "name": "usage_update",
+      "direction": "AGY → client",
+      "description": "update.sessionUpdate",
+      "sites": [
+        "AGY · acp/messages/messages.UsageUpdateSessionUpdate.SessionUpdate @ 171745568–171745599",
+        "AGY · Go struct @ 302766728"
+      ],
+      "shape": {
+        "messages.UsageUpdateSessionUpdate": {
+          "used": "int64",
+          "size": "int64",
+          "_meta": "*messages.UsageUpdateMeta · omitempty"
+        }
+      }
+    }
+  ],
+  "flags": [
+    {
+      "name": "--add-dir",
+      "description": "Add a directory to the workspace (repeatable) (default [])",
+      "sites": [
+        "agy --help · line 2"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--agent",
+      "description": "Agent for the current CLI session",
+      "sites": [
+        "agy --help · line 3"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "-c",
+      "description": "Short alias for --continue",
+      "sites": [
+        "agy --help · line 4"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--continue",
+      "description": "Continue the most recent conversation",
+      "sites": [
+        "agy --help · line 5"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--conversation",
+      "description": "Resume a previous conversation by ID",
+      "sites": [
+        "agy --help · line 6"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--dangerously-skip-permissions",
+      "description": "Auto-approve all tool permission requests without prompting",
+      "sites": [
+        "agy --help · line 7"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--disable-slash-commands",
+      "description": "Disable slash command and skill expansion in print mode",
+      "sites": [
+        "agy --help · line 8"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--effort",
+      "description": "Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)",
+      "sites": [
+        "agy --help · line 9"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--hub",
+      "description": "Serve the Web UI on a local port instead of the terminal UI",
+      "sites": [
+        "agy --help · line 10"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--hub-port",
+      "description": "Port for the web UI in --hub mode; 0 uses 4400 (default 0)",
+      "sites": [
+        "agy --help · line 11"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "-i",
+      "description": "Short alias for --prompt-interactive",
+      "sites": [
+        "agy --help · line 12"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--input-format",
+      "description": "Input format for print mode (text, stream-json). stream-json reads one NDJSON message per line from stdin and runs a turn for each; it requires --output-format stream-json (default text)",
+      "sites": [
+        "agy --help · line 13"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--json-schema",
+      "description": "Optional JSON schema string or path to a schema file to enforce structured output (for stream-json, only applicable to the final result)",
+      "sites": [
+        "agy --help · line 14"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--log-file",
+      "description": "Override CLI log file path",
+      "sites": [
+        "agy --help · line 15"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--mode",
+      "description": "Set the agent execution mode for this session (accept-edits, auto, plan)",
+      "sites": [
+        "agy --help · line 16"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--model",
+      "description": "Model for the current CLI session",
+      "sites": [
+        "agy --help · line 17"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--new-project",
+      "description": "Create a new project for this session",
+      "sites": [
+        "agy --help · line 18"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--no-server",
+      "description": "Run with an embedded language server instead of attaching to or starting a shared server",
+      "sites": [
+        "agy --help · line 19"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--output-format",
+      "description": "Output format for print mode (text, json, stream-json) (default text)",
+      "sites": [
+        "agy --help · line 20"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "-p",
+      "description": "Short alias for --print",
+      "sites": [
+        "agy --help · line 21"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--print",
+      "description": "Run a single prompt non-interactively and print the response",
+      "sites": [
+        "agy --help · line 22"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--print-timeout",
+      "description": "Optional time limit for print mode; 0 waits until the turn completes (default 0s)",
+      "sites": [
+        "agy --help · line 23"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--project",
+      "description": "Project ID or project name for the current CLI session",
+      "sites": [
+        "agy --help · line 24"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--prompt",
+      "description": "Alias for --print",
+      "sites": [
+        "agy --help · line 25"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--prompt-interactive",
+      "description": "Run an initial prompt interactively and continue the session",
+      "sites": [
+        "agy --help · line 26"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "-r",
+      "description": "Short alias for --conversation",
+      "sites": [
+        "agy --help · line 27"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--remote-agent",
+      "description": "Run this session's conversations using remote agents; --project then names a remote project by ID or name, otherwise they open in this machine's default remote project",
+      "sites": [
+        "agy --help · line 28"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--remote-control",
+      "description": "Create a remote connection for the CLI session on start up",
+      "sites": [
+        "agy --help · line 29"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--resume",
+      "description": "Alias for --conversation",
+      "sites": [
+        "agy --help · line 30"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--sandbox",
+      "description": "Run in a sandbox with terminal restrictions enabled",
+      "sites": [
+        "agy --help · line 31"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--server",
+      "description": "Attach to a running shared CLI server (fail if none is running)",
+      "sites": [
+        "agy --help · line 32"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--settings",
+      "description": "Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path",
+      "sites": [
+        "agy --help · line 33"
+      ],
+      "evidence": "launch"
+    }
+  ],
+  "commands": [
+    {
+      "name": "acp",
+      "direction": "operator → CLI",
+      "description": "Start the Agent Client Protocol (ACP) stdio server",
+      "sites": [
+        "agy --help · line 36"
+      ]
+    },
+    {
+      "name": "agent",
+      "direction": "operator → CLI",
+      "description": "List available agents",
+      "sites": [
+        "agy --help · line 37"
+      ]
+    },
+    {
+      "name": "agents",
+      "direction": "operator → CLI",
+      "description": "List available agents",
+      "sites": [
+        "agy --help · line 38"
+      ]
+    },
+    {
+      "name": "agentview",
+      "direction": "operator → CLI",
+      "description": "Open the CLI on the Agent View: every conversation, what waits on you",
+      "sites": [
+        "agy --help · line 39"
+      ]
+    },
+    {
+      "name": "changelog",
+      "direction": "operator → CLI",
+      "description": "Show changelog and release notes",
+      "sites": [
+        "agy --help · line 40"
+      ]
+    },
+    {
+      "name": "conversations",
+      "direction": "operator → CLI",
+      "description": "Manage saved conversations (list, clean, compact)",
+      "sites": [
+        "agy --help · line 41"
+      ]
+    },
+    {
+      "name": "help",
+      "direction": "operator → CLI",
+      "description": "Show help for subcommands",
+      "sites": [
+        "agy --help · line 42"
+      ]
+    },
+    {
+      "name": "install",
+      "direction": "operator → CLI",
+      "description": "Configure environment paths and shell settings",
+      "sites": [
+        "agy --help · line 43"
+      ]
+    },
+    {
+      "name": "login",
+      "direction": "operator → CLI",
+      "description": "Sign in to your account",
+      "sites": [
+        "agy --help · line 44"
+      ]
+    },
+    {
+      "name": "logout",
+      "direction": "operator → CLI",
+      "description": "Sign out and clear saved credentials",
+      "sites": [
+        "agy --help · line 45"
+      ]
+    },
+    {
+      "name": "mcp",
+      "direction": "operator → CLI",
+      "description": "Manage MCP servers (add, remove, list, enable, disable)",
+      "sites": [
+        "agy --help · line 46"
+      ]
+    },
+    {
+      "name": "mic-serve",
+      "direction": "operator → CLI",
+      "description": "Serve this machine's microphone to a CLI on another host",
+      "sites": [
+        "agy --help · line 47"
+      ]
+    },
+    {
+      "name": "models",
+      "direction": "operator → CLI",
+      "description": "List available models",
+      "sites": [
+        "agy --help · line 48"
+      ]
+    },
+    {
+      "name": "plugin",
+      "direction": "operator → CLI",
+      "description": "Manage plugins (install, uninstall, list, enable, disable)",
+      "sites": [
+        "agy --help · line 49"
+      ]
+    },
+    {
+      "name": "plugins",
+      "direction": "operator → CLI",
+      "description": "Alias for plugin",
+      "sites": [
+        "agy --help · line 50"
+      ]
+    },
+    {
+      "name": "remote-control",
+      "direction": "operator → CLI",
+      "description": "Connect this machine to web/mobile Remote Control (start, status, stop)",
+      "sites": [
+        "agy --help · line 51"
+      ]
+    },
+    {
+      "name": "server",
+      "direction": "operator → CLI",
+      "description": "Manage the shared local CLI server (start, status, stop, restart, run)",
+      "sites": [
+        "agy --help · line 52"
+      ]
+    },
+    {
+      "name": "update",
+      "direction": "operator → CLI",
+      "description": "Update CLI",
+      "sites": [
+        "agy --help · line 53"
+      ]
+    },
+    {
+      "name": "usage",
+      "direction": "operator → CLI",
+      "description": "Show account quota usage",
+      "sites": [
+        "agy --help · line 54"
+      ]
+    }
+  ],
+  "acp_flags": [
+    {
+      "name": "--add-dir",
+      "description": "Add a directory to the workspace (repeatable) (default [])",
+      "sites": [
+        "agy help acp · line 6"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--agent",
+      "description": "Agent for the ACP session",
+      "sites": [
+        "agy help acp · line 7"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--app-data-dir",
+      "description": "Path where application data is stored (default antigravity-cli)",
+      "sites": [
+        "agy help acp · line 8"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--app_data_dir",
+      "description": "Path where application data is stored (default antigravity-cli)",
+      "sites": [
+        "agy help acp · line 9"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--cli_dir_name",
+      "description": "Subdirectory under app_data_dir for CLI settings and logs",
+      "sites": [
+        "agy help acp · line 10"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--cli_log_file",
+      "description": "Override ACP log file path",
+      "sites": [
+        "agy help acp · line 11"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--cloud_code_endpoint",
+      "description": "CCPA API URL",
+      "sites": [
+        "agy help acp · line 12"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--dangerously-skip-permissions",
+      "description": "Auto-approve all tool permission requests",
+      "sites": [
+        "agy help acp · line 13"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--disable-telemetry",
+      "description": "If true, disable telemetry",
+      "sites": [
+        "agy help acp · line 14"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--disable_telemetry",
+      "description": "If true, disable telemetry",
+      "sites": [
+        "agy help acp · line 15"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--gemini-dir",
+      "description": "Path where Gemini files are stored (default .gemini)",
+      "sites": [
+        "agy help acp · line 16"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--gemini_dir",
+      "description": "Path where Gemini files are stored (default .gemini)",
+      "sites": [
+        "agy help acp · line 17"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "-h",
+      "description": "Show help",
+      "sites": [
+        "agy help acp · line 18"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--help",
+      "description": "Show help",
+      "sites": [
+        "agy help acp · line 19"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--ide-mcp-port",
+      "description": "Port for host IDE tools MCP server (requires 'nc' in $PATH) (default 0)",
+      "sites": [
+        "agy help acp · line 20"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--ide_mcp_port",
+      "description": "Port for host IDE tools MCP server (requires 'nc' in $PATH) (default 0)",
+      "sites": [
+        "agy help acp · line 21"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--include-default-customizations",
+      "description": "Include default customizations (default true)",
+      "sites": [
+        "agy help acp · line 22"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--is_google3_workspace",
+      "description": "Whether running in Google environment",
+      "sites": [
+        "agy help acp · line 23"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--is_google_internal",
+      "description": "Deprecated: use is_google3_workspace",
+      "sites": [
+        "agy help acp · line 24"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--log-file",
+      "description": "Override ACP log file path",
+      "sites": [
+        "agy help acp · line 25"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--login",
+      "description": "Log in with Google interactively, then exit (ACP terminal auth)",
+      "sites": [
+        "agy help acp · line 26"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--override_user_agent_name",
+      "description": "Override user agent name for HTTP requests",
+      "sites": [
+        "agy help acp · line 27"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--process-per-session",
+      "description": "Serve each session from an isolated worker process",
+      "sites": [
+        "agy help acp · line 28"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--sandbox",
+      "description": "Run in a sandbox with terminal restrictions enabled",
+      "sites": [
+        "agy help acp · line 29"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--stdio",
+      "description": "Use stdio JSON-RPC transport (default)",
+      "sites": [
+        "agy help acp · line 30"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--use_stubby_auth",
+      "description": "Use LOAS auth",
+      "sites": [
+        "agy help acp · line 31"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "--worker",
+      "description": "Serve a single session for an ACP front process (internal)",
+      "sites": [
+        "agy help acp · line 32"
+      ],
+      "evidence": "launch"
+    }
+  ],
+  "hook_types": [
+    {
+      "name": "HookToolCall",
+      "shape": {
+        "name": "string",
+        "args": "Struct",
+        "id": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookToolCall"
+      ]
+    },
+    {
+      "name": "HookSystemMessageRenderInfo",
+      "shape": {
+        "title": "string",
+        "titlePrefix": "string",
+        "markdown": "string",
+        "hidden": "bool"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookSystemMessageRenderInfo"
+      ]
+    },
+    {
+      "name": "HookSystemMessage",
+      "shape": {
+        "systemMessage": "string",
+        "metadata": "[]MetadataEntry",
+        "media": "[]Media",
+        "renderInfo": "HookSystemMessageRenderInfo"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookSystemMessage"
+      ]
+    },
+    {
+      "name": "HookErrorMessage",
+      "shape": {
+        "modelMessage": "string",
+        "userMessage": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookErrorMessage"
+      ]
+    },
+    {
+      "name": "HookUserMessage",
+      "shape": {
+        "content": "string",
+        "media": "[]Media"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookUserMessage"
+      ]
+    },
+    {
+      "name": "HookEphemeralMessage",
+      "shape": {
+        "content": "string",
+        "media": "[]Media",
+        "metadata": "[]MetadataEntry"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookEphemeralMessage"
+      ]
+    },
+    {
+      "name": "HookCheckpoint",
+      "shape": {
+        "sessionSummary": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookCheckpoint"
+      ]
+    },
+    {
+      "name": "HookInjectedStep",
+      "shape": {
+        "toolCall": "HookToolCall",
+        "userMessage": "string",
+        "ephemeralMessage": "string",
+        "systemMessage": "HookSystemMessage",
+        "errorMessage": "HookErrorMessage",
+        "hookUserMessage": "HookUserMessage",
+        "hookEphemeralMessage": "HookEphemeralMessage",
+        "checkpoint": "HookCheckpoint",
+        "modelApiContentId": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookInjectedStep"
+      ]
+    },
+    {
+      "name": "HookArgsCommon",
+      "shape": {
+        "conversationId": "string",
+        "workspacePaths": "[]string",
+        "transcriptPath": "string",
+        "artifactDirectoryPath": "string",
+        "executionId": "string",
+        "modelName": "string",
+        "isBattleMode": "bool",
+        "lastUserInput": "string",
+        "agentName": "string",
+        "parentConversationId": "string",
+        "callerContext": "string",
+        "rootConversationId": "string",
+        "hookEventName": "string",
+        "cwd": "string",
+        "trajectorySource": "string",
+        "lastResponseModel": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookArgsCommon"
+      ]
+    },
+    {
+      "name": "HookArgs",
+      "shape": {
+        "common": "HookArgsCommon",
+        "preToolHookArgs": "PreToolHookArgs",
+        "postToolHookArgs": "PostToolHookArgs",
+        "preInvocationHookArgs": "PreInvocationHookArgs",
+        "postInvocationHookArgs": "PostInvocationHookArgs",
+        "stopHookArgs": "StopHookArgs",
+        "sessionStartHookArgs": "SessionStartHookArgs"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookArgs"
+      ]
+    },
+    {
+      "name": "PreToolHookArgs",
+      "shape": {
+        "toolCall": "HookToolCall",
+        "stepIdx": "int32",
+        "invokedBy": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PreToolHookArgs"
+      ]
+    },
+    {
+      "name": "PreToolHookResult",
+      "shape": {
+        "decision": "string",
+        "reason": "string",
+        "overwrite": "Struct",
+        "permissionOverrides": "[]string",
+        "allowTool": "bool",
+        "denyReason": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PreToolHookResult"
+      ]
+    },
+    {
+      "name": "PostToolHookArgs",
+      "shape": {
+        "stepIdx": "int32",
+        "toolCall": "HookToolCall",
+        "error": "string",
+        "result": "string",
+        "invokedBy": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PostToolHookArgs"
+      ]
+    },
+    {
+      "name": "PostToolHookResult",
+      "shape": {
+        "overwriteResult": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PostToolHookResult"
+      ]
+    },
+    {
+      "name": "PreInvocationHookArgs",
+      "shape": {
+        "invocationNum": "int32",
+        "initialNumSteps": "int32"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PreInvocationHookArgs"
+      ]
+    },
+    {
+      "name": "PreInvocationHookResult",
+      "shape": {
+        "injectSteps": "[]HookInjectedStep",
+        "terminationBehavior": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PreInvocationHookResult"
+      ]
+    },
+    {
+      "name": "PostInvocationHookArgs",
+      "shape": {
+        "invocationNum": "int32",
+        "initialNumSteps": "int32",
+        "modelOutput": "string",
+        "modelThinking": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PostInvocationHookArgs"
+      ]
+    },
+    {
+      "name": "PostInvocationHookResult",
+      "shape": {
+        "injectSteps": "[]HookInjectedStep",
+        "terminationBehavior": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PostInvocationHookResult"
+      ]
+    },
+    {
+      "name": "StopHookArgs",
+      "shape": {
+        "executionNum": "int32",
+        "terminationReason": "string",
+        "error": "string",
+        "fullyIdle": "bool",
+        "finalModelOutput": "string",
+        "continuationActive": "bool"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / StopHookArgs"
+      ]
+    },
+    {
+      "name": "StopHookResult",
+      "shape": {
+        "decision": "string",
+        "reason": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / StopHookResult"
+      ]
+    },
+    {
+      "name": "SessionStartHookArgs",
+      "shape": {},
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / SessionStartHookArgs"
+      ]
+    },
+    {
+      "name": "SessionStartHookResult",
+      "shape": {
+        "injectSteps": "[]HookInjectedStep"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / SessionStartHookResult"
+      ]
+    },
+    {
+      "name": "CommandHook",
+      "shape": {
+        "command": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / CommandHook"
+      ]
+    },
+    {
+      "name": "PromptHook",
+      "shape": {
+        "prompt": "string",
+        "model": "string"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / PromptHook"
+      ]
+    },
+    {
+      "name": "HookHandlerConfig",
+      "shape": {
+        "timeout": "int32",
+        "command": "CommandHook",
+        "prompt": "PromptHook"
+      },
+      "sites": [
+        "AGY · hooks.proto @ 158072234 / HookHandlerConfig"
+      ]
+    }
+  ],
+  "wire_types": [
+    {
+      "name": "params.287598904",
+      "shape": {
+        "configOptions": "[]schema.ConfigOption"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287598904"
+      ]
+    },
+    {
+      "name": "params.287630352",
+      "shape": {
+        "requestId": "JSON"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287630352"
+      ]
+    },
+    {
+      "name": "params.287636064",
+      "shape": {
+        "sessionId": "string"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287636064"
+      ]
+    },
+    {
+      "name": "params.287636168",
+      "shape": {
+        "sessionId": "string",
+        "configId": "string",
+        "value": "string"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287636168"
+      ]
+    },
+    {
+      "name": "params.287636320",
+      "shape": {
+        "sessionId": "string",
+        "modeId": "string"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287636320"
+      ]
+    },
+    {
+      "name": "params.287636448",
+      "shape": {
+        "sessionId": "string",
+        "modelId": "string"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287636448"
+      ]
+    },
+    {
+      "name": "params.287636576",
+      "shape": {
+        "sessionId": "string",
+        "session_id": "string"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287636576"
+      ]
+    },
+    {
+      "name": "params.287690776",
+      "shape": {
+        "sessionId": "string",
+        "session_id": "string"
+      },
+      "sites": [
+        "AGY · anonymous struct @ 287690776"
+      ]
+    },
+    {
+      "name": "steps.SubagentInfo",
+      "shape": {
+        "subagents": "[]steps.SubagentSpecInfo"
+      },
+      "sites": [
+        "AGY · Go struct @ 294227568"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AgentAuthCapabilities",
+      "shape": {
+        "logout": "*struct {} · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294232848"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AgentCapabilitiesMeta",
+      "shape": {
+        "antigravity": "*schema.AntigravityCapabilitiesMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294232968"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AllowedOutcome",
+      "shape": {
+        "optionId": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233088"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AntigravitySystemPromptCap",
+      "shape": {
+        "append": "bool"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233208"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AuthenticateResult",
+      "shape": {
+        "_meta": "map[string]any · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233328"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ClientElicitationCapabilities",
+      "shape": {
+        "form": "JSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233448"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ElicitationMultiSelectItems",
+      "shape": {
+        "anyOf": "[]schema.ElicitationEnumOption"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233568"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.JetBrainsAirSessionMeta",
+      "shape": {
+        "fork": "*schema.SessionForkPoint · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233688"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.JetBrainsSessionMeta",
+      "shape": {
+        "air": "*schema.JetBrainsAirSessionMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233808"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ListSessionsParams",
+      "shape": {
+        "cwd": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294233928"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.MCPCapabilities",
+      "shape": {
+        "http": "bool · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294234048"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.MCPServerMeta",
+      "shape": {
+        "antigravity": "JSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294234168"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.RequestPermissionResult",
+      "shape": {
+        "outcome": "schema.AllowedOutcome"
+      },
+      "sites": [
+        "AGY · Go struct @ 294234288"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.StreamInputUserMessage",
+      "shape": {
+        "content": "JSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294411048"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AntigravityToolCallMeta",
+      "shape": {
+        "autoReview": "*messages.AutoReview · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294415368"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AntigravityUsageUpdateMeta",
+      "shape": {
+        "turnUsage": "*messages.Usage · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294415488"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AvailableCommandInput",
+      "shape": {
+        "hint": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 294415608"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ToolCallMeta",
+      "shape": {
+        "antigravity": "*messages.AntigravityToolCallMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294415728"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.UsageUpdateMeta",
+      "shape": {
+        "antigravity": "*messages.AntigravityUsageUpdateMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 294415848"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.ExpandedCommand",
+      "shape": {
+        "name": "string",
+        "type": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 296456632"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.JSONCommand",
+      "shape": {
+        "name": "string",
+        "data": "JSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296456776"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.JSONDeniedAction",
+      "shape": {
+        "action": "string · omitempty",
+        "display_name": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 296456920"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.ToolError",
+      "shape": {
+        "type": "string",
+        "message": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 296457064"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AuthenticateParams",
+      "shape": {
+        "methodId": "string",
+        "_meta": "map[string]any · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296467720"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ClientAuthCapabilities",
+      "shape": {
+        "terminal": "bool · omitempty",
+        "_meta": "map[string]any · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296467864"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ClientCapabilities",
+      "shape": {
+        "auth": "*schema.ClientAuthCapabilities · omitempty",
+        "elicitation": "*schema.ClientElicitationCapabilities · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296468008"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.CreateElicitationResult",
+      "shape": {
+        "action": "string",
+        "content": "map[string]JSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296468152"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ElicitationEnumOption",
+      "shape": {
+        "const": "string",
+        "title": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 296468296"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ListSessionsResult",
+      "shape": {
+        "sessions": "[]schema.SessionInfo",
+        "nextCursor": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296468440"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.PromptResult",
+      "shape": {
+        "stopReason": "string",
+        "usage": "*messages.Usage · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296468584"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionModeState",
+      "shape": {
+        "currentModeId": "string",
+        "availableModes": "[]schema.SessionMode"
+      },
+      "sites": [
+        "AGY · Go struct @ 296468728"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionModelState",
+      "shape": {
+        "availableModels": "[]schema.ModelInfo",
+        "currentModelId": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 296468872"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionNotification",
+      "shape": {
+        "sessionId": "string",
+        "update": "messages.SessionUpdate"
+      },
+      "sites": [
+        "AGY · Go struct @ 296469016"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.StreamInputMessage",
+      "shape": {
+        "event": "string",
+        "message": "*printmode.StreamInputUserMessage · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296658088"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.streamInputContentBlock",
+      "shape": {
+        "type": "string",
+        "text": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 296658376"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AutoReviewTrigger",
+      "shape": {
+        "type": "string",
+        "detail": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296670760"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ToolCallLocation",
+      "shape": {
+        "path": "string",
+        "line": "*int · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 296670904"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "jsonrpc.Error",
+      "shape": {
+        "code": "int",
+        "message": "string",
+        "data": "any · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299082528"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ConfigOptionValue",
+      "shape": {
+        "value": "string",
+        "name": "string",
+        "description": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299082864"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ElicitationSchema",
+      "shape": {
+        "type": "string",
+        "properties": "map[string]schema.ElicitationProperty",
+        "required": "[]string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299083032"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.Implementation",
+      "shape": {
+        "name": "string",
+        "title": "string · omitempty",
+        "version": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 299083200"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ModelInfo",
+      "shape": {
+        "modelId": "string",
+        "name": "string",
+        "description": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299083368"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.PermissionOption",
+      "shape": {
+        "optionId": "string",
+        "name": "string",
+        "kind": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299083536"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.PromptCapabilities",
+      "shape": {
+        "image": "bool",
+        "audio": "bool",
+        "embeddedContext": "bool"
+      },
+      "sites": [
+        "AGY · Go struct @ 299083704"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionMode",
+      "shape": {
+        "id": "string",
+        "name": "string",
+        "description": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299083872"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.creditsJSON",
+      "shape": {
+        "remaining_credits": "int64",
+        "plan_name": "string · omitempty",
+        "upgrade_uri": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299274384"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.effortJSON",
+      "shape": {
+        "adjustable": "bool",
+        "current": "string · omitempty",
+        "available": "[]string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299274552"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.groupJSON",
+      "shape": {
+        "name": "string",
+        "description": "string · omitempty",
+        "buckets": "[]printmode.bucketJSON"
+      },
+      "sites": [
+        "AGY · Go struct @ 299274720"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.helpCommandJSON",
+      "shape": {
+        "name": "string",
+        "aliases": "[]string · omitempty",
+        "description": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 299274888"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.quotaJSON",
+      "shape": {
+        "description": "string · omitempty",
+        "overage_enabled": "bool · omitempty",
+        "groups": "[]printmode.groupJSON"
+      },
+      "sites": [
+        "AGY · Go struct @ 299275224"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AutoReview",
+      "shape": {
+        "decision": "string",
+        "mode": "string",
+        "trigger": "*messages.AutoReviewTrigger · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299281944"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AvailableCommand",
+      "shape": {
+        "name": "string",
+        "description": "string",
+        "input": "*messages.AvailableCommandInput · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299282112"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AvailableCommandsSessionUpdate",
+      "shape": {
+        "availableCommands": "[]messages.AvailableCommand"
+      },
+      "sites": [
+        "AGY · Go struct @ 299282280"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ConfigOptionUpdateSessionUpdate",
+      "shape": {
+        "configOptions": "any"
+      },
+      "sites": [
+        "AGY · Go struct @ 299282448"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ContentToolCallContent",
+      "shape": {
+        "content": "messages.ContentBlock · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 299282616"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.CurrentModeUpdateSessionUpdate",
+      "shape": {
+        "currentModeId": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 299282784"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.EmbeddedResourceContentBlock",
+      "shape": {
+        "resource": "messages.EmbeddedResource"
+      },
+      "sites": [
+        "AGY · Go struct @ 299282952"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.TextContentBlock",
+      "shape": {
+        "text": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 299283120"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.UserMessageChunkSessionUpdate",
+      "shape": {
+        "content": "messages.ContentBlock"
+      },
+      "sites": [
+        "AGY · Go struct @ 299283288"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.ToolInfo",
+      "shape": {
+        "name": "string · omitempty",
+        "parameters": "map[string]any · omitempty",
+        "output": "string · omitempty",
+        "error": "*steps.ToolError · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301013952"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "jsonrpc.Request",
+      "shape": {
+        "jsonrpc": "string",
+        "method": "string",
+        "params": "*JSON · omitempty",
+        "id": "*JSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301020864"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "jsonrpc.Response",
+      "shape": {
+        "jsonrpc": "string",
+        "result": "any · omitempty",
+        "error": "*jsonrpc.Error · omitempty",
+        "id": "*JSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301021056"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AntigravityCapabilitiesMeta",
+      "shape": {
+        "tier": "bool",
+        "systemPrompt": "*schema.AntigravitySystemPromptCap · omitempty",
+        "autoReview": "bool",
+        "turnUsage": "bool"
+      },
+      "sites": [
+        "AGY · Go struct @ 301021632"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.InitializeResult",
+      "shape": {
+        "protocolVersion": "int",
+        "agentCapabilities": "schema.AgentCapabilities",
+        "agentInfo": "schema.Implementation",
+        "authMethods": "[]schema.AuthMethod"
+      },
+      "sites": [
+        "AGY · Go struct @ 301021824"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.PromptParams",
+      "shape": {
+        "sessionId": "string",
+        "prompt": "messages.ContentBlocks",
+        "messageId": "string · omitempty",
+        "_meta": "*schema.SessionMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301022016"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.RequestPermissionParams",
+      "shape": {
+        "sessionId": "string",
+        "toolCall": "messages.ToolCallSessionUpdate",
+        "options": "[]schema.PermissionOption",
+        "_meta": "*messages.ToolCallMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301022208"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionForkPoint",
+      "shape": {
+        "version": "int",
+        "messageId": "string",
+        "messageFingerprint": "string · omitempty",
+        "messageOccurrence": "int · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301022400"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.abandonedTask",
+      "shape": {
+        "id": "string · omitempty",
+        "description": "string · omitempty",
+        "elapsed_seconds": "int64 · omitempty",
+        "log_uri": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301305600"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.modelJSON",
+      "shape": {
+        "id": "string",
+        "label": "string · omitempty",
+        "effort": "string · omitempty",
+        "is_default": "bool"
+      },
+      "sites": [
+        "AGY · Go struct @ 301305792"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.permissionScopeJSON",
+      "shape": {
+        "scope": "string",
+        "allow": "[]string · omitempty",
+        "deny": "[]string · omitempty",
+        "ask": "[]string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301305984"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AgentMessageChunkSessionUpdate",
+      "shape": {
+        "content": "messages.ContentBlock",
+        "messageId": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301311744"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AgentThoughtChunkSessionUpdate",
+      "shape": {
+        "content": "messages.ContentBlock",
+        "messageId": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301311936"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.AudioContentBlock",
+      "shape": {
+        "data": "string",
+        "mimeType": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 301312128"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.SessionInfoUpdateSessionUpdate",
+      "shape": {
+        "title": "string · omitempty",
+        "updatedAt": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 301312320"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.EmbeddedResource",
+      "shape": {
+        "uri": "string",
+        "mimeType": "string · omitempty",
+        "text": "string · omitempty",
+        "blob": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302289776"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.JSONUsage",
+      "shape": {
+        "input_tokens": "int",
+        "output_tokens": "int",
+        "thinking_tokens": "int",
+        "cache_read_tokens": "int",
+        "total_tokens": "int"
+      },
+      "sites": [
+        "AGY · Go struct @ 302522216"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.CreateElicitationParams",
+      "shape": {
+        "sessionId": "string",
+        "toolCallId": "string · omitempty",
+        "mode": "string",
+        "message": "string",
+        "requestedSchema": "schema.ElicitationSchema"
+      },
+      "sites": [
+        "AGY · Go struct @ 302526104"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ElicitationProperty",
+      "shape": {
+        "type": "string",
+        "title": "string · omitempty",
+        "description": "string · omitempty",
+        "oneOf": "[]schema.ElicitationEnumOption · omitempty",
+        "items": "*schema.ElicitationMultiSelectItems · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302526320"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.NewSessionResult",
+      "shape": {
+        "sessionId": "string",
+        "models": "*schema.SessionModelState · omitempty",
+        "modes": "*schema.SessionModeState · omitempty",
+        "configOptions": "[]schema.ConfigOption · omitempty",
+        "_meta": "map[string]any · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302526536"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionInfo",
+      "shape": {
+        "sessionId": "string",
+        "cwd": "string",
+        "title": "string · omitempty",
+        "updatedAt": "string · omitempty",
+        "additionalDirectories": "[]string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302526752"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.hookJSON",
+      "shape": {
+        "name": "string",
+        "enabled": "bool",
+        "source": "string · omitempty",
+        "read_only": "bool · omitempty",
+        "actions": "[]printmode.hookHandlerJSON · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302760464"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.pluginActionJSON",
+      "shape": {
+        "action": "string",
+        "plugin": "string",
+        "marketplace": "string · omitempty",
+        "status": "string",
+        "message": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 302760680"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.DiffToolCallContent",
+      "shape": {
+        "path": "string",
+        "newText": "string",
+        "oldText": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302766080"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ImageContentBlock",
+      "shape": {
+        "data": "string",
+        "mimeType": "string",
+        "uri": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302766296"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ResourceLinkContentBlock",
+      "shape": {
+        "uri": "string",
+        "name": "string",
+        "title": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302766512"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.UsageUpdateSessionUpdate",
+      "shape": {
+        "used": "int64",
+        "size": "int64",
+        "_meta": "*messages.UsageUpdateMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 302766728"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ForkSessionParams",
+      "shape": {
+        "sessionId": "string",
+        "session_id": "string"
+      },
+      "sites": [
+        "AGY · Go struct @ 303933608"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.StreamEvent",
+      "shape": {
+        "event": "string",
+        "conversation_id": "string · omitempty",
+        "init": "*steps.InitPayload · omitempty",
+        "step_update": "*steps.StepUpdatePayload · omitempty",
+        "result": "*steps.JSONOutput · omitempty",
+        "command": "*steps.JSONCommand · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 304211496"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.SubagentSpecInfo",
+      "shape": {
+        "type_name": "string · omitempty",
+        "role": "string · omitempty",
+        "initial_prompt": "string · omitempty",
+        "conversation_id": "string · omitempty",
+        "log_uri": "string · omitempty",
+        "workspace_uris": "[]string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 304211736"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AuthMethod",
+      "shape": {
+        "id": "string",
+        "name": "string",
+        "description": "string · omitempty",
+        "_meta": "map[string]any · omitempty",
+        "type": "string · omitempty",
+        "args": "[]string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 304216056"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionCapabilities",
+      "shape": {
+        "resume": "*schema.SessionResumeCapabilities · omitempty",
+        "close": "*schema.SessionCloseCapabilities · omitempty",
+        "load": "*schema.SessionLoadCapabilities · omitempty",
+        "list": "*schema.SessionListCapabilities · omitempty",
+        "additionalDirectories": "*schema.SessionAdditionalDirectoriesCapabilities · omitempty",
+        "fork": "*schema.SessionForkCapabilities · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 304216296"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.SessionMeta",
+      "shape": {
+        "disable_built_in_tools": "bool",
+        "disableBuiltInTools": "bool",
+        "additional_roots": "[]string · omitempty",
+        "additionalRoots": "[]string · omitempty",
+        "antigravity": "JSON · omitempty",
+        "jetbrains": "*schema.JetBrainsSessionMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 304216536"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.pluginJSON",
+      "shape": {
+        "name": "string",
+        "enabled": "bool",
+        "version": "string · omitempty",
+        "description": "string · omitempty",
+        "source": "string · omitempty",
+        "path": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 304407336"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.skillJSON",
+      "shape": {
+        "name": "string",
+        "description": "string · omitempty",
+        "path": "string · omitempty",
+        "plugin": "string · omitempty",
+        "builtin": "bool",
+        "model_invocable": "bool"
+      },
+      "sites": [
+        "AGY · Go struct @ 304407576"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.Usage",
+      "shape": {
+        "inputTokens": "int64",
+        "outputTokens": "int64",
+        "cachedReadTokens": "int64",
+        "cachedWriteTokens": "int64",
+        "thoughtTokens": "int64",
+        "totalTokens": "int64"
+      },
+      "sites": [
+        "AGY · Go struct @ 304410696"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.InitPayload",
+      "shape": {
+        "model": "string · omitempty",
+        "cwd": "string · omitempty",
+        "agent": "string · omitempty",
+        "tools": "[]string · omitempty",
+        "permission_mode": "string · omitempty",
+        "json_schema": "JSON · omitempty",
+        "expanded_commands": "[]steps.ExpandedCommand · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 305402920"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.ConfigOption",
+      "shape": {
+        "id": "string",
+        "name": "string",
+        "description": "string · omitempty",
+        "category": "string · omitempty",
+        "type": "string",
+        "currentValue": "string",
+        "options": "[]schema.ConfigOptionValue · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 305405824"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.InitializeParams",
+      "shape": {
+        "protocolVersion": "int",
+        "clientInfo": "JSON · omitempty",
+        "client_info": "JSON · omitempty",
+        "clientCapabilities": "*schema.ClientCapabilities · omitempty",
+        "client_capabilities": "*schema.ClientCapabilities · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 305406088"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "jsonrpc.Envelope",
+      "shape": {
+        "jsonrpc": "string",
+        "id": "JSON · omitempty",
+        "method": "string · omitempty",
+        "params": "JSON · omitempty",
+        "result": "JSON · omitempty",
+        "error": "*jsonrpc.Error · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 305887896"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.MCPServerConfig",
+      "shape": {
+        "type": "string · omitempty",
+        "name": "string",
+        "command": "string · omitempty",
+        "args": "[]string · omitempty",
+        "env": "any · omitempty",
+        "url": "string · omitempty",
+        "headers": "any · omitempty",
+        "_meta": "*schema.MCPServerMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 306381720"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.NewSessionParams",
+      "shape": {
+        "cwd": "string",
+        "mcp_servers": "[]schema.MCPServerConfig · omitempty",
+        "mcpServers": "[]schema.MCPServerConfig · omitempty",
+        "additional_directories": "[]string · omitempty",
+        "additionalDirectories": "[]string · omitempty",
+        "_meta": "*schema.SessionMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 306382008"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.agentErrorPayload",
+      "shape": {
+        "short_error": "string",
+        "status": "string · omitempty",
+        "error_code": "uint32 · omitempty",
+        "code_kind": "string · omitempty",
+        "retryable": "bool",
+        "error_id": "string · omitempty",
+        "reason": "string · omitempty",
+        "tasks": "[]printmode.abandonedTask · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 306494616"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.bucketJSON",
+      "shape": {
+        "id": "string · omitempty",
+        "name": "string",
+        "description": "string · omitempty",
+        "window": "string · omitempty",
+        "disabled": "bool · omitempty",
+        "remaining_fraction": "*float64 · omitempty",
+        "remaining_amount": "*int64 · omitempty",
+        "reset_time": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 306494904"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "printmode.hookHandlerJSON",
+      "shape": {
+        "event": "string",
+        "matcher": "string · omitempty",
+        "type": "string",
+        "command": "string · omitempty",
+        "prompt": "string · omitempty",
+        "model": "string · omitempty",
+        "timeout_seconds": "int · omitempty",
+        "base_dir": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 306495192"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "schema.AgentCapabilities",
+      "shape": {
+        "loadSession": "bool",
+        "load_session": "bool",
+        "promptCapabilities": "*schema.PromptCapabilities · omitempty",
+        "sessionCapabilities": "*schema.SessionCapabilities · omitempty",
+        "session_capabilities": "*schema.SessionCapabilities · omitempty",
+        "mcpCapabilities": "*schema.MCPCapabilities · omitempty",
+        "mcp_capabilities": "*schema.MCPCapabilities · omitempty",
+        "auth": "*schema.AgentAuthCapabilities · omitempty",
+        "_meta": "*schema.AgentCapabilitiesMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 306845392"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.StepUpdatePayload",
+      "shape": {
+        "conversation_id": "string",
+        "step_index": "int",
+        "state": "string",
+        "step_type": "string · omitempty",
+        "tool_name": "string · omitempty",
+        "text_delta": "string · omitempty",
+        "duration_seconds": "*float64 · omitempty",
+        "usage": "*steps.JSONUsage · omitempty",
+        "tool_info": "*steps.ToolInfo · omitempty",
+        "subagent_info": "*steps.SubagentInfo · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 307132216"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "steps.JSONOutput",
+      "shape": {
+        "conversation_id": "string",
+        "status": "string",
+        "response": "string",
+        "error": "string · omitempty",
+        "duration_seconds": "float64",
+        "num_turns": "int",
+        "structured_output": "JSON · omitempty",
+        "json_schema": "JSON · omitempty",
+        "usage": "steps.JSONUsage",
+        "command": "*steps.JSONCommand · omitempty",
+        "denied_actions": "[]steps.JSONDeniedAction · omitempty",
+        "finished_reason": "string · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 307524128"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ToolCallSessionUpdate",
+      "shape": {
+        "toolCallId": "string",
+        "name": "string",
+        "args": "any · omitempty",
+        "status": "string",
+        "kind": "string · omitempty",
+        "title": "string · omitempty",
+        "locations": "[]messages.ToolCallLocation · omitempty",
+        "rawInput": "any · omitempty",
+        "rawOutput": "any · omitempty",
+        "content": "[]messages.ToolCallContent · omitempty",
+        "_meta": "*messages.ToolCallMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 307694160"
+      ],
+      "evidence": "JSON tags"
+    },
+    {
+      "name": "messages.ToolCallUpdateSessionUpdate",
+      "shape": {
+        "toolCallId": "string",
+        "name": "string",
+        "args": "any · omitempty",
+        "status": "string",
+        "kind": "string · omitempty",
+        "title": "string · omitempty",
+        "locations": "[]messages.ToolCallLocation · omitempty",
+        "rawInput": "any · omitempty",
+        "rawOutput": "any · omitempty",
+        "content": "[]messages.ToolCallContent · omitempty",
+        "_meta": "*messages.ToolCallMeta · omitempty"
+      },
+      "sites": [
+        "AGY · Go struct @ 307694568"
+      ],
+      "evidence": "JSON tags"
+    }
+  ],
+  "seatd_source": {
+    "root": "products/temple/seatd",
+    "revision": "d638d6b4ec5cf416c4ff7a3d72e7610c2c824cd7",
+    "sha256": {
+      "apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts": "b825ce16ee56a298194f9c9da730300bef06c3e49757f840f6faeab9002b6827",
+      "apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts": "498ddc00fd03d41cf0584333099f256fbc4b446d19f683752531d2dff62ca3db",
+      "apps/pipe/src/drivers/agy/agy-process.adapter.ts": "b294f8e5bfa769cb4ab0372910900919f2d4f45325c2287c99de75bad2645524",
+      "apps/pipe/src/drivers/agy/agy-process.adapter.integration.test.ts": "a821794354c3b7b9f7a6653d92c7cb0b27c93c2e962faebad7f2817fdb55ccca",
+      "apps/pipe/src/drivers/agy/_agy-pipe-records.ts": "b650cb2de7a5b70eb890e2505c5d612e2e96e5dbe20915f327761fc6942c60e1",
+      "apps/pipe/src/drivers/agy/agy-hand-over.service.ts": "f072c11bce294a333bc67c0053c1a15464865a6481f18c5aa339241c4eb5fab8",
+      "apps/pipe/src/drivers/agy/agy-pipe.service.ts": "7248f91fe3e1cf28b522ae0ccb247e3b9b59a9a9342fc147915f173d9fa87d15",
+      "apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts": "3da5720b36d21230c5c7ac27c17c6d3ac75694a45b93bc442d898207cb890e25",
+      "apps/pipe/src/drivers/agy/agy-delivery.service.integration.test.ts": "d394cb14b831bbb0126837943639be8fbc639ff03f86040e5fdeaf0f0803b9ed",
+      "apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts": "7d779b5490120fa7991282aad3534d68dfba56b10dc5660c04fc44b95892dcc3",
+      "apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts": "9840a9bf37b76b91b12951f4b82d9d1fb20cace461330a160994ce416700215c",
+      "apps/pipe/src/drivers/agy/agy-pipe-stop.service.test.ts": "fb03b0a024f5d59045820897c73d5ce178396e0fe29f0ed2493d0f7d8d5d0432",
+      "apps/pipe/src/drivers/agy/agy-pipe-restart.service.test.ts": "39e77b4cdd8b185109fc5dcc9b8428bc2aa25ca74491aef98855d114d7534341",
+      "apps/pipe/src/drivers/agy/agy-pipe-asks.service.ts": "bd8b123a9bc14a4f6d216b9dddd6b079de1f880905fea2c4d7ec9f8e0e1fd383",
+      "apps/pipe/src/drivers/agy/agy-session-protocol.service.ts": "571f921d4efb8879846b1d563e71905c90d43e76f21e8616defc36457bc61deb",
+      "apps/pipe/src/drivers/agy/agy-record.policy.ts": "6f5fbf0e258b7b20f793a961a998aa1f2b8fc6a18905c6e6151ad17055d30cf1"
+    }
+  },
+  "transport": [
+    {
+      "name": "print / text",
+      "direction": "launch",
+      "description": "--print is noninteractive. --prompt and -p are aliases. --input-format text and --output-format text are defaults. --print-timeout is a launch limit. Zero waits for completion. --mode, --agent, --model, --effort and --settings select the session. Model support for a given effort is conditional.",
+      "sites": [
+        "agy --help",
+        "AGY · printmode/printmode.(*textEmitter).EmitFinal @ 264191136–264191167"
+      ]
+    },
+    {
+      "name": "print / json",
+      "direction": "stdout",
+      "description": "One final JSON document. Optional --json-schema can affect structured_output. Check status, finished_reason and errors even when there is text.",
+      "sites": [
+        "AGY · printmode/printmode.(*jsonEmitter).EmitFinal @ 264192672–264193247",
+        "AGY · printmode/printmode.finishedReason @ 264197856–264198367",
+        "AGY · Go struct @ 307524128"
+      ],
+      "shape": {
+        "steps.JSONOutput": {
+          "conversation_id": "string",
+          "status": "string",
+          "response": "string",
+          "error": "string · omitempty",
+          "duration_seconds": "float64",
+          "num_turns": "int",
+          "structured_output": "JSON · omitempty",
+          "json_schema": "JSON · omitempty",
+          "usage": "steps.JSONUsage",
+          "command": "*steps.JSONCommand · omitempty",
+          "denied_actions": "[]steps.JSONDeniedAction · omitempty",
+          "finished_reason": "string · omitempty"
+        }
+      }
+    },
+    {
+      "name": "print / stream-json",
+      "direction": "stdin and stdout",
+      "description": "Use --output-format stream-json for streamed events. Pair with --input-format stream-json for repeated NDJSON inputs. The pipe driver uses an empty --print= argument. Independent launch options remain separate from live event names. The decoder has one user branch. The handler runs turns synchronously. Input may be buffered before dispatch. Keep a client-side ledger if you need editable queued inputs.",
+      "sites": [
+        "AGY · printmode/printmode.runStreamMessages @ 264322848–264324095",
+        "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L11",
+        "AGY · printmode/printmode.(*session).runStreamTurn @ 264325696–264325951",
+        "AGY · printmode/printmode.(*session).runTurn @ 264313728–264321215",
+        "AGY · serial dispatch @ 264323328, 264324396, 264325784"
+      ]
+    },
+    {
+      "name": "hooks.json",
+      "direction": "external command",
+      "description": "A configured command hook receives event JSON on its own stdin and writes a JSON verdict on its own stdout. Merge the common and specific fields shown below for the flat event used by the pipe. The descriptor also contains an internal wrapper. Its nested HookArgs shape is not the seatd command payload. Match conversationId, rootConversationId, stepIdx and toolCall.id as applicable. The driver adds its own process marker. The timeout and hook selection are configuration, not live commands.",
+      "sites": [
+        "AGY · hooks.proto @ 158072234",
+        "AGY · release notes @ 165267089",
+        "seatd · apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts#L24",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L197"
+      ],
+      "example": {
+        "<group>": {
+          "PreToolUse": [
+            {
+              "matcher": "*",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "<handler>",
+                  "timeout": "<seconds>"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "portable hooks.json",
+      "direction": "plugin compatibility",
+      "description": "A separate Agent Plugins 1.1.0 compatibility path includes UserPromptSubmit, SessionStart, PreToolUse, PostToolUse and Stop locally. It excludes remote-agent sessions per release notes. Do not assume the six native hook result shapes for portable plugins.",
+      "sites": [
+        "AGY · release notes @ 165074330, 165063841"
+      ],
+      "evidence": "release notes"
+    },
+    {
+      "name": "ACP stdio",
+      "direction": "bidirectional",
+      "description": "agy acp runs a distinct JSON-RPC 2.0 session server. Use a request id for calls and echo it with either result or error. Notifications have no id. The reader and writer have newline and Content-Length paths. Prefer one consistent framing method. No negotiation was performed. Inspect sessionId separately from requestId, messageId and toolCallId.",
+      "sites": [
+        "AGY · acp/jsonrpc/jsonrpc.(*Stream).ReadMessage @ 236165920–236166751",
+        "AGY · acp/jsonrpc/jsonrpc.(*Stream).WriteMessage @ 236166912–236167839",
+        "AGY · acp/jsonrpc/jsonrpc.parseContentLengthHeader @ 236166752–236166911",
+        "agy help acp",
+        "AGY · Go struct @ 301020864",
+        "AGY · Go struct @ 301021056",
+        "AGY · Go struct @ 299082528"
+      ],
+      "shape": {
+        "jsonrpc.Request": {
+          "jsonrpc": "string",
+          "method": "string",
+          "params": "*JSON · omitempty",
+          "id": "*JSON · omitempty"
+        },
+        "jsonrpc.Response": {
+          "jsonrpc": "string",
+          "result": "any · omitempty",
+          "error": "*jsonrpc.Error · omitempty",
+          "id": "*JSON · omitempty"
+        },
+        "jsonrpc.Error": {
+          "code": "int",
+          "message": "string",
+          "data": "any · omitempty"
+        }
+      }
+    },
+    {
+      "name": "resume and discovery",
+      "direction": "launch / ACP",
+      "description": "--continue or -c selects the latest conversation. --conversation, --resume and -r select by ID. The bundled notes report rejection of unknown IDs and constraints on visibility of headless runs since 1.6.4. Keep IDs from init. ACP session/load and session/resume use session IDs. Cross-mode ID interchange is unverified.",
+      "sites": [
+        "agy --help",
+        "AGY · release notes @ 165196584, 165036632, 165280836"
+      ]
+    },
+    {
+      "name": "SIGINT · SIGTERM · SIGKILL",
+      "direction": "operating system",
+      "description": "Print sets a signal context for SIGINT and SIGTERM. SIGKILL cannot be handled. A result can say interrupted. Do not depend on a reply after termination. The Stop hook is invoked by AGY and cannot be sent as an input event. Use session/cancel for the ACP session path.",
+      "sites": [
+        "seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L48",
+        "seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L111",
+        "AGY · release notes @ 165286524",
+        "AGY · signal context @ 264276754, 313815944, 166553496",
+        "AGY · printmode/printmode.ExitCode @ 264276320–264276575"
+      ],
+      "seatd": "Interrupt sends SIGINT. Close ends stdin and sends SIGTERM. After a 3000 ms grace the process adapter can escalate to SIGKILL. The turn stop path does not always signal the process."
+    },
+    {
+      "name": "server · hub · remote",
+      "direction": "separate services",
+      "description": "--server attaches to an existing shared CLI server for interactive local sessions. The installed headless guard excludes the print stream from this route. --no-server embeds one. --hub serves a web UI. Remote control and --remote-agent choose other routes. These are launch or service-management surfaces. No extra public print-stream request set was established.",
+      "sites": [
+        "AGY · diagnostic @ 155085547, headless check @ 264932606",
+        "agy --help",
+        "agy help server",
+        "agy help remote-control",
+        "AGY · shared attachment @ 264870647, 264932606, 264933504, 155085547"
+      ]
+    }
+  ],
+  "management": [
+    {
+      "name": "agentview --needs-you",
+      "description": "Show only the conversations that wait on you",
+      "sites": [
+        "agy help agentview · line 8"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "agentview --remote-agent",
+      "description": "Run this session's conversations using remote agents",
+      "sites": [
+        "agy help agentview · line 9"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "conversations list",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. Inspection or help.",
+      "sites": [
+        "agy help conversations · line 4"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "conversations clean",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help conversations · line 5"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "conversations compact",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help conversations · line 6"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "mcp add",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help mcp · line 4"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "mcp remove",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help mcp · line 5"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "mcp list",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. Inspection or help.",
+      "sites": [
+        "agy help mcp · line 6"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "mcp enable",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help mcp · line 7"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "mcp disable",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help mcp · line 8"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin list",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. Inspection or help.",
+      "sites": [
+        "agy help plugin · line 4"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin import",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help plugin · line 5"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin install",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help plugin · line 6"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin uninstall",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help plugin · line 7"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin enable",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help plugin · line 9"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin disable",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help plugin · line 11"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin validate",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. Inspection or help.",
+      "sites": [
+        "agy help plugin · line 13"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "plugin help",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. Inspection or help.",
+      "sites": [
+        "agy help plugin · line 17"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "remote-control start",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help remote-control · line 4"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "remote-control status",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. Inspection or help.",
+      "sites": [
+        "agy help remote-control · line 5"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "remote-control stop",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help remote-control · line 6"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "remote-control pair",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help remote-control · line 7"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "remote-control unpair",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help remote-control · line 8"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "server start",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help server · line 7"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "server status",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. Inspection or help.",
+      "sites": [
+        "agy help server · line 8"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "server stop",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help server · line 9"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "server restart",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help server · line 10"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "server run",
+      "direction": "operator → CLI",
+      "description": "Separate management subcommand. May change persistent or running state.",
+      "sites": [
+        "agy help server · line 11"
+      ],
+      "evidence": "help only"
+    },
+    {
+      "name": "usage --json",
+      "description": "Shorthand for --output-format json",
+      "sites": [
+        "agy help usage · line 8"
+      ],
+      "evidence": "launch"
+    },
+    {
+      "name": "usage --output-format",
+      "description": "Output format (text, json, stream-json)",
+      "sites": [
+        "agy help usage · line 9"
+      ],
+      "evidence": "launch"
+    }
+  ],
+  "print_commands": [
+    {
+      "name": "/usage",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.usageReport @ 264202912–264203583",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165418355"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/quota",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.usageReport @ 264202912–264203583",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165418355"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/credits",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.creditsReport @ 264213344–264215263",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165418355"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/model",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.modelReport @ 264209504–264209695",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165418355"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/effort",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.effortReport @ 264212256–264212447",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165418355"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/skills",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.skillsReport @ 264219328–264219519",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165418355"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/permissions",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.permissionsReport @ 264233184–264233567",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165411766"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/hooks",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.hooksReport @ 264223744–264224351",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165411766"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/help",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.helpReport @ 264221184–264221823",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165411766"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/changelog",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.changelogReport @ 264199744–264200159",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165411766"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/config",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.configReport @ 264215264–264215455",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165411766"
+      ],
+      "evidence": "report and release notes"
+    },
+    {
+      "name": "/agents",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.agentsReport @ 264218400–264219327",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367"
+      ],
+      "evidence": "report handler"
+    },
+    {
+      "name": "/plugin",
+      "direction": "one-shot print",
+      "description": "Use the standalone print route. The plugin report and actions can modify installation state. Inspect subcommand help. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.",
+      "sites": [
+        "AGY · printmode/printmode.pluginReport @ 264237984–264264703",
+        "AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367",
+        "AGY · release notes @ 165128210"
+      ],
+      "evidence": "report and release notes"
+    }
+  ],
+  "interactive": [
+    {
+      "name": "queued input · Up / Esc",
+      "direction": "terminal UI",
+      "description": "The editor can recall queued or undelivered input. This is terminal behavior. The stream decoder exposes no UUID to recall, replace or reprioritize.",
+      "sites": [
+        "AGY · release notes @ 165074847, 165344206",
+        "AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695"
+      ]
+    },
+    {
+      "name": "/rewind · /resume · /tasks",
+      "direction": "terminal UI",
+      "description": "Interactive navigation, history and task controls are separate from print JSON. No per-message rewind or background-task stop method appears in the scoped ACP dispatcher.",
+      "sites": [
+        "AGY · release notes @ 165074936, 165127789, 165309862",
+        "AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ]
+    },
+    {
+      "name": "/model · /effort",
+      "direction": "terminal UI",
+      "description": "Interactive selection and completion differ from the one-shot read-only reports. Use launch flags or the ACP advertised option set for programmatic selection.",
+      "sites": [
+        "AGY · release notes @ 165389039, 165389146",
+        "agy --help"
+      ]
+    },
+    {
+      "name": "skills and slash expansion",
+      "direction": "conditional",
+      "description": "Print mode can expand configured skills and slash commands. These names are dynamic. A slash prefix in text does not define a new event or an ACP method. Inspect available_commands_update and init.expanded_commands.",
+      "sites": [
+        "AGY · release notes @ 165425143, 165418722",
+        "AGY · printmode/printmode.MaybeRejectUnsupportedSlashCommand @ 264296480–264296991",
+        "AGY · Go struct @ 305402920"
+      ]
+    }
+  ],
+  "driver": [
+    {
+      "name": "launch and parser",
+      "direction": "seatd",
+      "description": "The driver starts the print stream, adds --dangerously-skip-permissions and repeatable --add-dir, and passes configured --model, --effort and --conversation. It reads init, step_update and result, parses AGY_ERROR on stderr, and uses transcript side information. The pipe source comments mention older 1.6.2 and 1.6.3 builds. Tests with fake children do not verify installed behavior.",
+      "sites": [
+        "seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L65",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L133",
+        "seatd · apps/pipe/src/drivers/agy/agy-process.adapter.integration.test.ts#L34",
+        "seatd · apps/pipe/src/drivers/agy/_agy-pipe-records.ts#L16"
+      ]
+    },
+    {
+      "name": "queue and handover",
+      "direction": "seatd",
+      "description": "When idle, send a user turn. While busy, the driver queues input and can answer a held Stop hook. PreInvocation injects queued userMessage steps. isNow triggers reconciliation under a stopping condition. It is not serialized as a priority. Plan text prefixing is a driver convention.",
+      "sites": [
+        "seatd · apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L31",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L104",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L57",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L46",
+        "seatd · apps/pipe/src/drivers/agy/agy-delivery.service.integration.test.ts#L158"
+      ]
+    },
+    {
+      "name": "stop and restart",
+      "direction": "seatd",
+      "description": "A turn stop can deny outstanding asks, stop owned commands and finish locally. An idle pipe or held background work changes that path. A subsequent hook, a boundary reconciliation or a process restart can follow. Settings changes can be deferred to the next process. Preserve the conversation ID and ignore late results from previous processes.",
+      "sites": [
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L135",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts#L61",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts#L21",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-stop.service.test.ts#L29",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-restart.service.test.ts#L91"
+      ]
+    },
+    {
+      "name": "permissions and questions",
+      "direction": "seatd",
+      "description": "Only PreToolUse, PreInvocation and Stop are registered here. The shell wrapper substitutes explicit denial if its marked verdict is absent. The driver holds toolCall.id until answered or withdrawn. It can deliver question text as a denial reason and settle it locally. This convention differs from ACP forms.",
+      "sites": [
+        "seatd · apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts#L24",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe-asks.service.ts#L34",
+        "seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L128"
+      ]
+    },
+    {
+      "name": "adapter-only actions",
+      "direction": "seatd",
+      "description": "The action/name/payload envelope, settings actions such as set_effort, permission, question, interrupt, stop_task, and bridge facts such as turn opened belong to seatd. They are not additional print events or AGY RPC methods.",
+      "sites": [
+        "seatd · apps/pipe/src/drivers/agy/agy-session-protocol.service.ts#L42",
+        "seatd · apps/pipe/src/drivers/agy/agy-record.policy.ts#L99"
+      ]
+    }
+  ],
+  "comparison": [
+    {
+      "name": "text submission",
+      "direction": "Desktop ↔ AGY",
+      "description": "A text message can start a turn on either interface. The envelope, correlation and lifecycle differ.",
+      "sites": [
+        "AGY catalog · user · AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+        "AGY catalog · session/prompt · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ],
+      "evidence": "direct operation",
+      "fields": [
+        "user",
+        "session/prompt"
+      ]
+    },
+    {
+      "name": "initialize and capabilities",
+      "direction": "Desktop ↔ AGY",
+      "description": "Print emits init. ACP negotiates initialization and session setup separately. Desktop launch confirmations require independent evidence.",
+      "sites": [
+        "AGY catalog · init · AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135",
+        "AGY catalog · initialize · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY catalog · session/new · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ],
+      "evidence": "needs adapter",
+      "fields": [
+        "init",
+        "initialize",
+        "session/new"
+      ]
+    },
+    {
+      "name": "Send Now · update_queued_message",
+      "direction": "Desktop ↔ AGY",
+      "description": "No priority mutation by queued UUID found. ACP can steer with a second prompt. A seatd hook can inject queued input at a later boundary. Neither establishes applied or too_late for an existing item.",
+      "sites": [
+        "AGY catalog · session/prompt · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY catalog · PreInvocation · AGY · hooks.proto / PreInvocationHookArgs @ 158075397",
+        "AGY catalog · queue and handover · seatd · apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L31"
+      ],
+      "evidence": "no native equivalent established",
+      "fields": [
+        "session/prompt",
+        "PreInvocation",
+        "queue and handover"
+      ]
+    },
+    {
+      "name": "edit or cancel queued input · cancel_async_message",
+      "direction": "Desktop ↔ AGY",
+      "description": "Manage unsent input in the client. RPC cancellation does not imply withdrawal of a delivered user message.",
+      "sites": [
+        "AGY catalog · user · AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695",
+        "AGY catalog · $/cancel_request · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY catalog · session/cancel · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ],
+      "evidence": "no native equivalent established",
+      "fields": [
+        "user",
+        "$/cancel_request",
+        "session/cancel"
+      ]
+    },
+    {
+      "name": "Stop · interrupt",
+      "direction": "Desktop ↔ AGY",
+      "description": "ACP has session cancellation. Print uses lifecycle and process boundaries. A Stop callback is a continuation decision. No still_queued or cancelled UUID list established.",
+      "sites": [
+        "AGY catalog · session/cancel · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY catalog · Stop · AGY · hooks.proto / StopHookArgs @ 158075582",
+        "AGY catalog · SIGINT · SIGTERM · SIGKILL · seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L48"
+      ],
+      "evidence": "needs adapter",
+      "fields": [
+        "session/cancel",
+        "Stop",
+        "SIGINT · SIGTERM · SIGKILL"
+      ]
+    },
+    {
+      "name": "set_model and reasoning effort",
+      "direction": "Desktop ↔ AGY",
+      "description": "Launch with model and effort. ACP has a direct model selection and config options. Use the model-specific advertised levels.",
+      "sites": [
+        "AGY catalog · --model · agy --help · line 17",
+        "AGY catalog · --effort · agy --help · line 9",
+        "AGY catalog · session/set_model · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY catalog · session/set_config_option · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ],
+      "evidence": "needs adapter",
+      "fields": [
+        "--model",
+        "--effort",
+        "session/set_model",
+        "session/set_config_option"
+      ]
+    },
+    {
+      "name": "resume",
+      "direction": "Desktop ↔ AGY",
+      "description": "Resume by native ID. Maintain a mapping to the Desktop record. Distinguish replay and cross-transport visibility.",
+      "sites": [
+        "AGY catalog · --conversation · agy --help · line 6",
+        "AGY catalog · session/load · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY catalog · session/resume · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ],
+      "evidence": "direct operation",
+      "fields": [
+        "--conversation",
+        "session/load",
+        "session/resume"
+      ]
+    },
+    {
+      "name": "can_use_tool and request_user_dialog",
+      "direction": "Desktop ↔ AGY",
+      "description": "Map tool, request and user decision separately. A permission outcome, form answer and tool denial reason have distinct meanings.",
+      "sites": [
+        "AGY catalog · PreToolUse · AGY · hooks.proto / PreToolHookArgs @ 158075232",
+        "AGY catalog · session/request_permission · AGY · acp/server/server.(*Server).requestPermissionFromClient @ 258515456–258519487",
+        "AGY catalog · elicitation/create · AGY · acp/server/server.(*Server).elicitQuestionAnswers @ 258490112–258490591"
+      ],
+      "evidence": "needs adapter",
+      "fields": [
+        "PreToolUse",
+        "session/request_permission",
+        "elicitation/create"
+      ]
+    },
+    {
+      "name": "tools and MCP",
+      "direction": "Desktop ↔ AGY",
+      "description": "Print reports tool info. ACP sends calls and updates and accepts per-session MCP configuration. Desktop SDK in-process MCP transport is unresolved here.",
+      "sites": [
+        "AGY catalog · step_update · AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847",
+        "AGY catalog · tool_call · AGY · acp/messages/messages.ToolCallSessionUpdate.SessionUpdate @ 171744096–171744127",
+        "AGY catalog · tool_call_update · AGY · acp/messages/messages.ToolCallUpdateSessionUpdate.SessionUpdate @ 171744512–171744543",
+        "AGY catalog · session/new · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ],
+      "evidence": "needs adapter",
+      "fields": [
+        "step_update",
+        "tool_call",
+        "tool_call_update",
+        "session/new"
+      ]
+    },
+    {
+      "name": "stream and notifications",
+      "direction": "Desktop ↔ AGY",
+      "description": "Translate deltas or ACP updates, usage and terminal outcomes. No one-to-one lifecycle acknowledgement or full Desktop system subtype set is established.",
+      "sites": [
+        "AGY catalog · step_update · AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847",
+        "AGY catalog · result · AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247",
+        "AGY catalog · session/update · AGY · acp/server/server.(*Server).sendStepUpdatesForGen @ 258630400–258634623"
+      ],
+      "evidence": "needs adapter",
+      "fields": [
+        "step_update",
+        "result",
+        "session/update"
+      ]
+    },
+    {
+      "name": "stop_task and background_tasks",
+      "direction": "Desktop ↔ AGY",
+      "description": "Task ownership and queue policy in seatd do not create a public per-task control in the scanned transports.",
+      "sites": [
+        "AGY catalog · stop and restart · seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L135",
+        "AGY catalog · session/cancel · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591"
+      ],
+      "evidence": "no native equivalent established",
+      "fields": [
+        "stop and restart",
+        "session/cancel"
+      ]
+    },
+    {
+      "name": "end_session",
+      "direction": "Desktop ↔ AGY",
+      "description": "ACP session/close and print EOF or process termination have different scopes.",
+      "sites": [
+        "AGY catalog · session/close · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591",
+        "AGY catalog · EOF · AGY · printmode/printmode.runStreamMessages @ 264322848–264324095"
+      ],
+      "evidence": "needs adapter",
+      "fields": [
+        "session/close",
+        "EOF"
+      ]
+    }
+  ],
+  "counts": {
+    "stream": 10,
+    "hooks": 6,
+    "acp": 18,
+    "variants": 17,
+    "flags": 32,
+    "commands": 19,
+    "acp_flags": 27,
+    "hook_types": 25,
+    "wire_types": 118,
+    "transport": 9,
+    "management": 30,
+    "print_commands": 13,
+    "interactive": 4,
+    "driver": 5,
+    "comparison": 12
+  }
+}

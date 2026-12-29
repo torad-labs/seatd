@@ -1,0 +1,48 @@
+# Desktop 20.3155.2 and AGY 1.6.5
+
+Open index.html from a local checkout. These snapshots contain protocol names, offsets, authored analysis, synthetic cases and summarized observations. No installation is needed to read them. Archived live results describe earlier builds. The historical hand-written caller is retired. The reducer can regenerate its page from sanitized data with python3 -B -c "from live_results import render,read; render(read('live-results.json'))". Raw logs, databases and installed code remain outside Git.
+
+[Start with the linked index](index.html). The catalogs are standalone searchable HTML and plain UTF-8 JSON. The directory name predates the switch to AGY. No separate Claude CLI catalog or executable adapter is included.
+
+## Reproduce offline
+
+Run from this directory in the seatd tree. Set CLAUDE_DESKTOP_RESOURCES and AGY_BIN if installed elsewhere. Run the single check after generation. Dependencies are local Python 3.14, protobuf, Bun, bubblewrap, Git and seatd-pipe.
+
+    python3 -B build.py
+    seatd-pipe --group checks --kind worker --ephemeral -- python3 -B validate.py
+
+desktop.py and agy.py can regenerate their respective pairs independently. Keep assertions enabled. The scanners pin the package and ELF digests before using offsets. A different build requires rediscovery and review. AGY generation runs only version and help in a network-isolated environment with a fresh temporary HOME, empty inherited environment, closed input, read-only binary and system libraries. Validation does not start either product. The pages have no network dependencies.
+
+## Reading evidence
+
+- Desktop offsets are zero-based bytes in the ASAR member, starting at archive position 8 plus the second little-endian header word plus the file offset in the JSON directory. The fourth word gives the directory length. inspect_sources.py reads packaged members in memory. desktop.py scans literal request calls across both archives, adds reviewed constructors, forwarded requests, SDK receive branches and conditions. enrich.py separates SDK lists, status classification and callback fields. Each control uses its direction and name together. mcp_message goes both ways.
+- A host request object, SDK declaration, launch policy, renderer comparison, or local synthetic event does not prove a specific Code-tab delivery. Fields are a partial union. Frame keys are nearby vocabulary. Conditional spreads, open callbacks, RPC data and runtime extension names remain open. The older 6.28899.6 inventory and 19.28495.1 request fixture are comparison inputs only. The older MCP shortlist is filtered for current spelling evidence. Short-name matches do not establish a server binding.
+- AGY file offsets are decimal bytes in the installed native executable. scan.py reads Go function boundaries, type metadata and JSON tags. agy.py also reads protobuf JSON names from the embedded hook descriptor, handler call sites, selected constants, embedded release notes and help lines. Go tags do not establish required fields or model-specific support. Hook descriptors include internal wrapper types. Each transport has its own framing, IDs and response rules. Flag counts include aliases. The stream section includes errors and non-events. The separate ACP catalog is preserved for reference.
+- The driver comparison uses local seatd source, including test and simulated-child code. Its revision and file digests are recorded. Samples are structural placeholders. No captured conversation, logged-in test, live model session, private configuration or transcript contents were used. Source paths stay relative to the named roots. Protocol fields referring to credentials are names only.
+- validate.py checks input hashes, membership, counts, source bounds, Go function ranges, JSON field tags, dispatch call targets, fixture set differences, HTML anchors and search behavior with a small local DOM stub. Static checks cannot verify timing, backend acceptance, service routing, dynamic plugin names or completeness.
+
+## Native process review
+
+[Process map](process-map.html) · [Structured map](process-map.json) · [Operations](operations.html) · [Structured operations](operations.json)
+
+The map covers eight areas. Its button example follows the observed one-click batch scope. The installed renderer and terminal traces describe conditional routes. The original static map involved no runs. Later live and isolated trials have separate evidence pages. The primary mapping excludes the separate ACP reference.
+
+The semantic types are review proposals. Bind once to the available adapter profile, project an intent, then correlate only identified observations. A pending attempt can remain uncertain. No second session, durable queue or provider-specific pair implementation follows from these tables. The 12 example signatures are independent of wire casing. The retained source keys describe Desktop and AGY projections separately. An unknown field type stays open.
+
+- process_map.py joins installed function and type locations, local driver sources and selected simulated test locations. steering.py records the grouped renderer algorithm and mid-turn paths. trace.py checks direct targets in the pinned Go image, selected field offsets, declarations and constants. Indirect dispatch, captures and conditions are reviewed manually. Byte references into the binary identify evidence without shipping its contents.
+- operations.py and bindings.py generate the searchable mapping. The Desktop key is group, direction, exact name. Reverse coverage uses the native groups, six hooks, print and hook declarations, management, settings, launch flags and interactive metadata. The mixed resume reference is reduced to its native launch projection. Excluded categories are historical comparisons, the driver overlay, alternate protocol methods, flags, variants, and types belonging to those separate protocols.
+- The labels describe the named effect in its stated mode. A composed result can have unmet prerequisites. Internal means no supported wrapper path was established. An unsupported route is limited to that particular interface. A host-only classification is a scope choice. Unknown is a research gap. Reverse references include negative comparisons.
+- The historical comparison needs only names, preserved in baseline-names.json. A changed seatd checkout can alter file digests and line references. Review those changes before regenerating. The bundled method references and selected comparison files are local provenance. Only version, help and existing source facts were used. No authentication, network or installed-program changes are required.
+
+## Offline Desktop mock
+
+[Open the review](offline.html) · [Inspect the synthetic exchanges](offline.json) · [Historical trials](live.html)
+
+Run `python3 -B offline.py` in this directory to regenerate only the isolated review. It uses this seatd checkout, Bun, strace, the local checks group, the pinned Desktop archives, the redacted fixture and both catalogs. It has no live switch. Leave `live_probe.py` out of this workflow.
+
+* The Desktop mock uses the translator’s typed wire vocabulary and encoder. The actual translator, shared binding and direct adapter run in the foreground process. The adapter is constructed with an isolation sink and without a process owner, task launcher, credentials or transcript reader. It records the proposed arguments, JSON line, query scope, hook reply or EOF. The only writable test evidence is temporary local data, including the shared SQLite journal. The exported records use synthetic IDs and values.
+* `desktop_reference.py` executes selected installed decision functions in memory with controlled dependencies. `sdk_reference.py` runs selected SDK and UI builders and the installed callback dispatcher. Archive hashes are pinned. No entire application bundle or Electron session starts. The SDK comparison checks request bodies and the supplied callback results. Other field sets come from the source catalog. The redacted historical corpus is compared by shape only.
+* The mock applies conditional inputs deliberately. It models eligible local rows, a caller-held late arrival, a fresh control address, supplied steps and two open child invocation hooks. One selected renderer snapshot can have multiple manager writes. A removed manager entry never reaches the adapter. The supplied branch outcomes are independent of the adapter’s responses. They do not model an active UI’s scheduling, retries, cancellation success or backend timing.
+* The report separates the first sample of each control from additional variants. A host-only or unavailable route can yield an accurate refusal and still lack a native mapping. A typed command crossing the binding does not demonstrate native support. A projected hook answer does not prove receipt or execution. Empty handler bodies use supplied host callbacks. UI dialogs, arbitrary edits, hot settings, unsupported permission changes and host-managed state are not emulated.
+* For reproduction the helper validates journal ordering, all control keys and directions, field-set drift, exact projections, source comparisons and links. Its process trace covers exec, connection, send, bind, listen and signal calls on the isolated Bun runner. See the linked focused integration test for deterministic routing checks. No broad repository validation or release workflow belongs to this reproduction.
+* The older live queue trials used hand-assembled frames that differ from the installed decisions. In particular one old test split a single user ID into two native inputs, and another omitted a held sibling. The corrected branches are verified only offline.

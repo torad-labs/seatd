@@ -18,6 +18,8 @@ const ADD_DIR = "--add-dir";
 
 interface AgyProcessOptions {
   readonly binary: string;
+  /** Keep native approval checks in addition to the hook on a direct binding. */
+  readonly hasNativeApproval?: boolean;
   /** Where it starts when the conversation names no folder; where this process is when neither does. */
   readonly cwd?: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -30,6 +32,7 @@ interface AgyProcessOptions {
 }
 
 interface AgyProcess extends AgyProgram {
+  finishInput(): void;
   /** The signal that ended it; none while it runs, or when it ended by itself. */
   endSignal(): NodeJS.Signals | number | null;
 }
@@ -52,6 +55,23 @@ function endProcess(proc: Pick<Bun.Subprocess, "kill" | "exited">, signal: "SIGI
   proc.exited.then(gone, gone);
 }
 
+function approvalFlags(options: Pick<AgyProcessOptions, "hasNativeApproval">): readonly string[] {
+  if (options.hasNativeApproval === true) {
+    return [];
+  }
+  return [ASKS_ONLY_THE_HOOK];
+}
+function agyCommand(
+  options: Pick<AgyProcessOptions, "binary" | "folders" | "hasNativeApproval">,
+  started: Pick<Parameters<AgyPipeDeps["start"]>[0], "settings" | "conversation">,
+): string[] {
+  return [
+    options.binary,
+    ...pipeArgsOf(started.settings, started.conversation),
+    ...approvalFlags(options),
+    ...[...(started.settings.folders ?? []), ...options.folders].flatMap((folder) => [ADD_DIR, folder]),
+  ];
+}
 function startAgyProcess(
   options: AgyProcessOptions,
   started: Parameters<AgyPipeDeps["start"]>[0],
@@ -63,12 +83,7 @@ function startAgyProcess(
   const { settings } = started;
   const cwd = settings.cwd ?? options.cwd;
   const proc = Bun.spawn({
-    cmd: [
-      Bun.which(options.binary) ?? options.binary,
-      ...pipeArgsOf(settings, started.conversation),
-      ASKS_ONLY_THE_HOOK,
-      ...[...(settings.folders ?? []), ...options.folders].flatMap((folder) => [ADD_DIR, folder]),
-    ],
+    cmd: agyCommand({ ...options, binary: Bun.which(options.binary) ?? options.binary }, started),
     ...(cwd !== undefined && { cwd }),
     env: { ...stripChildCredentials(options.env), [SEATD_VARIABLE.agyProcess.current]: id },
     stdin: "pipe",
@@ -108,6 +123,9 @@ function startAgyProcess(
       }
       return true;
     },
+    finishInput: (): void => {
+      Promise.resolve(proc.stdin.end()).catch(inputClosed);
+    },
     interrupt: (): void => endProcess(proc, "SIGINT"),
     close: (): void => {
       proc.stdin.end();
@@ -120,4 +138,4 @@ function startAgyProcess(
 }
 
 export type { AgyProcess };
-export { startAgyProcess };
+export { agyCommand, startAgyProcess };

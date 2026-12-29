@@ -10,6 +10,7 @@ import {
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
 import { agyRosterReader } from "../drivers/agy/agy-roster.adapter.ts";
+import { runDirect } from "../stream/direct-pipe.adapter.ts";
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import type { AcpSessionDeps, ClaudeLaunchArgs, JsonRecord, SessionRecordStore } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
@@ -234,6 +235,16 @@ async function runAcpProcess(
   const launch = parseClaudeArgs(bridge.restArgv, {
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
+  if (bridge.isDirect === true) {
+    await runDirect({
+      binary: bridge.binary,
+      launch,
+      log,
+      shutdown: Promise.race([signals.requested, launcher.closing]),
+      cleanup: signals.cleanup,
+    });
+    return;
+  }
   const cwd = process.cwd();
   const agy = createTranslatorAgyState(Bun.env.HOME);
   const witnesses = startedWitnessesOf(bridge, { launch, log });
