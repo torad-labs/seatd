@@ -1,4 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { accountCarried, falseEnds, toldOf } from "./_acp-stop-claims.ts";
 import {
@@ -45,6 +46,15 @@ function usesOf(lines: readonly JsonRecord[], callId: string): readonly unknown[
     .flatMap(blocksOf)
     .filter((block) => block.id === callId || block.tool_use_id === callId)
     .map((block) => block.type);
+}
+
+/** The identity Desktop uses when it joins a live result to history on refocus. */
+function resultIds(lines: readonly JsonRecord[], callId: string): readonly unknown[] {
+  return lines
+    .filter((line) =>
+      blocksOf(line).some((block) => block.type === "tool_result" && block.tool_use_id === callId),
+    )
+    .map((line) => line.uuid);
 }
 
 /** Whether the frame gives the tool use `callId` an error result. */
@@ -111,6 +121,8 @@ test("a command left running is told Desktop under the call it drew, to one end,
     // Opened again, Desktop draws what the transcript holds: the call and its result, and no row of the task.
     const lines = await transcriptOf(session);
     expect(usesOf(lines, callId)).toEqual(["tool_use", "tool_result"]);
+    expect(resultIds(lines, callId)).toEqual([expect.any(String)]);
+    expect(resultIds(frames, callId)).toEqual(resultIds(lines, callId));
     expect(lines.filter((line) => line.type === "system" && line.task_id !== undefined)).toEqual([]);
     expect(lines.filter((line) => line.tool_use_id === taskId)).toEqual([]);
   });
@@ -177,8 +189,13 @@ test("a row shown again once agy is lost stays under the call Desktop drew, and 
     const command = notingCommand(session.world);
     const left = await startJob(session, { name: "left", callId: "call-a", command });
     await answer(session, "It is running.");
+    const owners = session.world.agyCount();
     const from = await carriedOver(session, left.row);
     await answer(session, "I am back.");
+    // Restoring the running command and delivering the unread prompt share one replacement.
+    expect(session.world.agyCount()).toBe(owners + 1);
+    const messages = await messagesGivenIn(session.world.root);
+    expect(messages.filter(({ text }) => text.includes("Are you there?"))).toHaveLength(1);
 
     // Its Stop is made on it alone and ends its row once; a second Stop finds no task, and tells Desktop no more.
     expect(await accountCarried(session, { job: left.job, row: left.row, from })).toEqual([]);

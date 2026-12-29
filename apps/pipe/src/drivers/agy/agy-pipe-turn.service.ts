@@ -250,20 +250,30 @@ class AgyTurn {
     if (idle) {
       return;
     }
-    const waiting = this.unclaimed() && !runner.isClosed;
     const lostWork = !edges.canReplace();
-    if (!settled) {
-      if (refusal !== undefined) {
-        this.failed(refusal, canRetry);
-      } else if (!waiting) {
-        this.finish({ kind: "lost" });
-      }
+    // Only the session can recover a command that outlived its owner. Hand it the
+    // unread turn too, before a replacement can start with an empty task list.
+    const isWaiting = this.unclaimed() && !runner.isClosed;
+    if (isWaiting && lostWork) {
+      this.finish({ kind: "lost" });
+    } else if (!settled) {
+      this.settleExit(refusal, canRetry, isWaiting);
     }
     edges.processOver();
-    if (waiting) {
-      this.follow(this.sayNext());
-    } else if (lostWork || refusal === undefined) {
+    if (lostWork) {
       edges.lost();
+    } else if (isWaiting) {
+      this.follow(this.sayNext());
+    } else if (refusal === undefined) {
+      edges.lost();
+    }
+  }
+
+  private settleExit(refusal: string | undefined, canRetry: boolean, isWaiting: boolean): void {
+    if (refusal !== undefined) {
+      this.failed(refusal, canRetry);
+    } else if (!isWaiting) {
+      this.finish({ kind: "lost" });
     }
   }
 

@@ -42,6 +42,8 @@ interface ToolEndedFact extends FactHead {
   /** `lost` when its turn ended first, or its connection did. */
   readonly outcome: "ok" | "error" | "lost";
   readonly output: string | undefined;
+  /** Identity of the saved user row, also used for its live tool result. */
+  readonly resultUuid?: string | undefined;
   /** What Desktop draws the call's MCP app from, when it opened one. */
   readonly app?: AppResult | undefined;
   /** The transcript no longer holds this call. Its loss needs no synthetic reply. */
@@ -51,6 +53,7 @@ interface ToolEndedFact extends FactHead {
 /** A result the drawer saw without an open call. Show it, but do not invent a tool lifetime. */
 interface ToolReportFact extends FactHead {
   readonly kind: "toolReport";
+  readonly resultUuid?: string | undefined;
   readonly status: "shown";
   readonly call: string;
   readonly text: string;
@@ -178,6 +181,7 @@ type TurnOutput =
     }
   | {
       readonly kind: "tool-result";
+      readonly resultUuid?: string | undefined;
       readonly app?: AppResult | undefined;
       readonly isUnpaired?: boolean;
       readonly call: string;

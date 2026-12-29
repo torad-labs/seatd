@@ -1,7 +1,9 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { toolResultBlockOf } from "../acp/acp-frames.policy.ts";
 import { stoppedResultFieldsOf } from "../acp/acp-stop-reason.policy.ts";
 import { userReplayFrame } from "../acp/acp-user-author.policy.ts";
+import type { DesktopHost } from "./desktop-translator.types.ts";
 import { framedWire, parseWireLine, wireObject } from "./translator-wire.policy.ts";
 
 /* The frames of a turn as Desktop reads it: the messages in it, what its tool calls gave, and how it ended. */
@@ -49,14 +51,21 @@ function toolUseFrame(
 }
 
 function toolResultFrame(
-  sessionId: string,
+  host: Pick<DesktopHost, "sessionId" | "nextUuid">,
   result: { readonly call: string; readonly text: string; readonly isError: boolean },
-  options: { readonly uuid: string; readonly toolResult?: Fields | undefined },
+  options: { readonly resultUuid: unknown; readonly toolResult?: Fields | undefined },
 ): string {
+  // Reopening Desktop must join this live result to the saved row, even between tool calls.
+  let uuid: string;
+  if (isName(options.resultUuid)) {
+    uuid = options.resultUuid;
+  } else {
+    uuid = host.nextUuid();
+  }
   return messageFrame(
-    sessionId,
+    host.sessionId,
     { role: "user", content: [toolResultBlockOf(result.call, result)] },
-    options,
+    { uuid, toolResult: options.toolResult },
   );
 }
 

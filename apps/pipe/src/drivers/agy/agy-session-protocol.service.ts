@@ -159,6 +159,7 @@ class AgySessionProtocol implements Protocol {
       case "toolReport":
         this.turns.emit("notice", {
           status: "toolResult",
+          ...(fact.resultUuid !== undefined && { resultUuid: fact.resultUuid }),
           call: fact.call,
           text: fact.text,
           isError: fact.isError,
