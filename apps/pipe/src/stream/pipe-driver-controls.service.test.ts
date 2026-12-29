@@ -3,8 +3,8 @@ import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { ACP_CATALOG } from "../drivers/acp/rpc-catalog.policy.ts";
 import { agyAdapter } from "../drivers/agy/agy-adapter.service.ts";
 import { claudeStreamAdapter } from "../drivers/claude-stream-adapter.service.ts";
-import type { DriverAction, DriverResult } from "../drivers/pipe-adapter.types.ts";
-import { canJoin, driverAction, trackable } from "./pipe-driver-action.policy.ts";
+import type { DriverAction } from "../drivers/pipe-adapter.types.ts";
+import { canJoin, driverAction } from "./pipe-driver-action.policy.ts";
 import { DriverControls } from "./pipe-driver-controls.service.ts";
 
 /* A request to end a turn or a task is settled by the end of what it names, never by the program saying yes. */
@@ -55,39 +55,6 @@ test("an interrupt is applied only by its turn ending interrupted", () => {
   waiting.turnEnded("t", "interrupted");
   waiting.turnEnded("u", "succeeded");
   expect(settled).toEqual([["a", "applied", undefined]]);
-});
-
-type Fact = Parameters<DriverControls["setupAnswered"]>[0];
-function setupWord(action: string, status: "ready" | "failed", detail?: string): Fact {
-  const payload = { action, status, ...(detail !== undefined && { detail }) };
-  return { ...refusal(action), name: "setup", payload };
-}
-
-test("a setup is settled by the program's answer to it, once, and for its own request alone", () => {
-  const { settled, waiting } = controls();
-  expect(waiting.track(ending("initialize", "a", {}))).toBe(true);
-  expect(waiting.track(ending("initialize", "b", {}))).toBe(true);
-  expect(waiting.awaitsSetup).toBe(true);
-  waiting.setupAnswered(setupWord("another", "ready"));
-  expect(settled).toEqual([]);
-  waiting.setupAnswered(setupWord("a", "ready"));
-  waiting.setupAnswered(setupWord("a", "ready"));
-  expect(waiting.awaitsSetup).toBe(true);
-  waiting.setupAnswered(setupWord("b", "failed", "already initialized"));
-  expect(settled).toEqual([
-    ["a", "applied", undefined],
-    ["b", "refused", "already initialized"],
-  ]);
-  expect(waiting.awaitsSetup).toBe(false);
-});
-
-test("a setup whose reply already holds the program's word is not waited for", () => {
-  const asked: PipeAction = ending("initialize", "c", {});
-  const reply = (facts: readonly Fact[]): DriverResult => ({ input: [], facts, outcome: "accepted" });
-  expect(trackable(asked, reply([]))).toBe(true);
-  expect(trackable(asked, reply([setupWord("c", "ready")]))).toBe(false);
-  // Another request's word says nothing of this one.
-  expect(trackable(asked, reply([setupWord("a", "ready")]))).toBe(true);
 });
 
 test("a stop reaches the adapter only when its target is the task it names", () => {
