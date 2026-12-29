@@ -191,10 +191,12 @@ card aside is not asked without end. After that one line says what is held, what
 words go on; the next message, or picking the setting once more, shows the card as before.
 
 A turn is one model's. The change is made the moment the turn's `agy` goes idle, which is before the session
-has told Desktop the turn's end, so the drawer keeps the model a turn began with until that end is told
-(`finishTurn` in `acp-turn.service.ts`). The turn's last reply and its result name the model that wrote them,
-live and in the transcript, and the model picked names what comes after. A model a running agent takes
-mid-turn names the rest of that turn too.
+has told Desktop the turn's end. So the drawer keeps the model a turn began with until that end is told, and
+Desktop is told of the change (the settings, and the answer to `set_model`) only after it (`afterTurn` in
+`acp-turn.service.ts`): the translator names a reply by the session's model, which must not move before the
+turn's last reply is written. The turn's last reply and its result name the model that wrote them, live and
+in the transcript, and the model picked names what comes after. A model a running agent takes mid-turn is
+told at once and names the rest of that turn too.
 
 Every card the translator asks itself, this one and Stop's among them, is told to the session's
 `PreToolUse` hooks as an `AskUserQuestion` call, as a question of agy's is, so a board that listens there

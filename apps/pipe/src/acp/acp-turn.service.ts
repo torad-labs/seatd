@@ -30,6 +30,7 @@ import { endCall } from "./acp-turn-call-end.service.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 import { type DrawerLeaveMethods, endRefusedCall, leaveMethodsOf } from "./acp-turn-leave.service.ts";
+import { type DrawerTurnMethods, tellAfterTurn, turnMethodsOf } from "./acp-turn-model.service.ts";
 import { breakOff, endOpenWork } from "./acp-turn-open-work.service.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
 import { tellResult } from "./acp-turn-result.service.ts";
@@ -49,7 +50,7 @@ import { queuePlaceSave } from "./acp-turn-transcript.service.ts";
 /** A turn's end as the session tells it: the drawer names the model itself (`finishTurn`). */
 type TurnClose = Omit<TurnEnd, "model">;
 
-interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeaveMethods {
+interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeaveMethods, DrawerTurnMethods {
   readonly apps: DrawerState["apps"];
   setParentUuid(uuid: string | null): void;
   /**
@@ -58,13 +59,6 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
    */
   savePlace(save: (place: string | null) => Promise<void> | undefined): void;
   setMcpServerNames(names: readonly string[]): void;
-  /** The model of the turn drawn now, or of what is drawn next when none is. */
-  turnModel(): string;
-  /**
-   * The model a `set_model` switched to. One a running agent took names the rest of the turn too; one that is taken
-   * only as `agy` starts (`isFromNextTurn`) leaves the turn drawn now to the model that ran it.
-   */
-  setModel(model: string, when: { readonly isFromNextTurn: boolean }): void;
   beginTurn(options: { readonly model: string; readonly isSilent: boolean }): void;
   /** `agy` compacts before it answers the turn begun: Desktop is told until `agy` draws, compacts or the turn ends. */
   showCompacting(): void;
@@ -101,8 +95,6 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
   scheduleKindOf(name: string): ScheduleKind | undefined;
   /** The invocation a Desktop row is of: its call's row and its task's row are of the same one. */
   lifecycleOfRow(rowId: string): TaskLifecycle | undefined;
-  /** Whether Desktop was told a call of this connection under `id`. */
-  hasCallUnder(id: string): boolean;
   /**
    * A stop found the command's launch gone and signalled nothing: ends the row of a command not seen to end since
    * its turn ended from under it, and says whether it did. Any other row is left to what `agy` reports of it.
@@ -196,8 +188,8 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "dr
 
 /**
  * A change `agy` takes as it starts is made the moment the turn's `agy` goes idle, before the session has told the
- * turn's end. The turn's last reply and its result still name the model that ran it (`setModel`), and the changed
- * one names what comes after.
+ * turn's end. The turn's last reply and its result still name the model that ran it, and Desktop is told of the
+ * change once they are written (`afterTurn`), so nothing that names a reply by the session's model names it wrongly.
  */
 function finishTurn(state: DrawerState, end: TurnClose): void {
   const { isSilent } = state;
@@ -211,8 +203,7 @@ function finishTurn(state: DrawerState, end: TurnClose): void {
     endOpenWork(state, end, end.stopReason ?? "end_turn");
     tellResult(state, { ...end, model: state.currentModel, isToolCut });
   }
-  state.currentModel = state.modelAfterTurn ?? state.currentModel;
-  state.modelAfterTurn = undefined;
+  tellAfterTurn(state);
 }
 
 function presentToolCardInTurn(state: DrawerState, toolCallId: string, card: ToolCard): string {
@@ -233,20 +224,6 @@ function presentForLeave(state: DrawerState, toolCallId: string, card: ToolCard)
   return faceId;
 }
 
-function modelMethodsOf(state: DrawerState): Pick<TurnDrawer, "turnModel" | "setModel" | "hasCallUnder"> {
-  return {
-    turnModel: (): string => state.currentModel,
-    setModel: (model: string, when: { readonly isFromNextTurn: boolean }): void => {
-      if (when.isFromNextTurn && state.isTurnActive) {
-        state.modelAfterTurn = model;
-      } else {
-        state.currentModel = model;
-      }
-    },
-    hasCallUnder: (id: string): boolean => state.lifecycle.byFace.has(id),
-  };
-}
-
 function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
   const state: DrawerState = createDrawerState(deps, (taskId: string): void =>
     subagentDiscoveryTimedOut(state, taskId),
@@ -261,11 +238,11 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     setMcpServerNames: (names: readonly string[]): void => {
       state.mcpServerNames = names;
     },
-    ...modelMethodsOf(state),
+    ...turnMethodsOf(state),
     ...recordMethodsOf(state),
     beginTurn: (options: { readonly model: string; readonly isSilent: boolean }): void => {
+      tellAfterTurn(state);
       state.currentModel = options.model;
-      state.modelAfterTurn = undefined;
       state.isSilent = options.isSilent;
       state.isTurnActive = true;
     },

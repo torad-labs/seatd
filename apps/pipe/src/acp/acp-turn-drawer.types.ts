@@ -106,8 +106,8 @@ interface DrawerState {
   /** Desktop was told `agy` is compacting and not yet that it stopped. */
   isCompactingShown: boolean;
   currentModel: string;
-  /** The model a change made while a turn is drawn brings: it names what comes after that turn. */
-  modelAfterTurn: string | undefined;
+  /** What waits for the turn drawn now to be told its end: a change made meanwhile is told Desktop after it. */
+  readonly afterTurn: (() => void)[];
   messageId: string | undefined;
   /** The id the open message's lines have in the transcript: `messageId`, or its own after a compaction seen late. */
   writtenMessageId: string | undefined;

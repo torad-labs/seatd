@@ -184,7 +184,7 @@ function createDrawerState(
     isTurnActive: false,
     isCompactingShown: false,
     currentModel: "",
-    modelAfterTurn: undefined,
+    afterTurn: [],
     messageId: undefined,
     writtenMessageId: undefined,
     blockIndex: 0,
