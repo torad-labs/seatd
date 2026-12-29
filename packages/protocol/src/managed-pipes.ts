@@ -115,6 +115,11 @@ type ManagedLaunch = Omit<Launch, "op" | "template" | "restore" | "takeOver"> & 
   readonly directory: string;
   readonly status: LaunchStatus;
   readonly reason?: string;
+  /**
+   * With `failed`: the daemon proved that nothing of the launch was started, as when it was stopped while it began
+   * one. The same launch asked again starts it.
+   */
+  readonly unstarted?: true;
   readonly episode?: string;
   readonly origin?: string;
   readonly source?: string;

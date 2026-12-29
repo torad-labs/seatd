@@ -109,12 +109,15 @@ async function finished(daemon: PlainDaemon, runId: string): Promise<Snapshot> {
   });
 }
 
+/** `more`: variables for the daemon beside the usual ones, as another launcher. */
 async function isolated(
   resources: AsyncDisposableStack,
+  more: Readonly<Record<string, string>> = {},
 ): Promise<{ daemon: PlainDaemon; restart(): Promise<PlainDaemon> }> {
+  const settings = { ...SETTINGS, ...more };
   const place = await plainPlace("private");
   resources.defer(() => removePlace(place));
-  let daemon = await bootPlainDaemon(place, SETTINGS);
+  let daemon = await bootPlainDaemon(place, settings);
   const pid = (await daemon.logLines()).find(
     (line) => line.message === "connected to the terminal holder",
   )?.pid;
@@ -130,7 +133,7 @@ async function isolated(
     daemon,
     async restart(): Promise<PlainDaemon> {
       await daemon.kill();
-      daemon = await bootPlainDaemon(place, SETTINGS);
+      daemon = await bootPlainDaemon(place, settings);
       return daemon;
     },
   };

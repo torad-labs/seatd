@@ -16,6 +16,12 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 type Launch = Extract<ManagedRequest, { op: "launch" }>;
+/** Why a session cannot start with the launcher installed here. */
+interface LauncherProblem {
+  readonly reason: string;
+  /** The launcher is not at fault: asking what it takes was cut off from outside, as when this daemon is stopped. */
+  readonly isCutOff?: true;
+}
 interface Registration {
   readonly request: Launch;
   readonly owner: ClientPrincipal;
@@ -123,7 +129,7 @@ interface ManagedIo {
     readonly hasGroupedTerminal: boolean;
     readonly isRestored: boolean;
     readonly isScoped?: boolean;
-  }): Promise<string | undefined>;
+  }): Promise<LauncherProblem | undefined>;
   /** Whether the episode's launcher has made its journal. */
   hasJournal(record: Registration): boolean;
   /** What the launcher of a launch that comes back recorded of its program. */
@@ -177,6 +183,7 @@ interface ManagedIo {
 
 export type {
   Launch,
+  LauncherProblem,
   LaunchRun,
   ManagedDelivery,
   ManagedIo,

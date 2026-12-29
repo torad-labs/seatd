@@ -4,6 +4,8 @@ import {
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
   type ManagedLaunch,
+  type ManagedReply,
+  type ManagedRequest,
 } from "@seatd/protocol/managed-pipes";
 import { checkProgramEnv } from "@seatd/protocol/program-stdio";
 import { envDenylistOf } from "@seatd/protocol/seatd-environment";
@@ -15,7 +17,7 @@ import { agentTurnPayloadOf, bareActionName, payloadOf } from "./endpoint-eviden
 import { endpointAction, identities, owned, ready, type Spec } from "./endpoint-identity.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { confirmRetired } from "./endpoint-settled.adapter.ts";
-import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import { changed, checkTime, type Limit, pause } from "./endpoint-wait.adapter.ts";
 import type { Live } from "./lifetime.types.ts";
 import { command, DaemonRefusal } from "./managed.adapter.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
@@ -35,6 +37,27 @@ function checkEndpointEnv(endpoint: Endpoint): void {
   }
 }
 
+const RELAUNCH_MS = 500;
+
+/**
+ * Asks the daemon for the launch. While it answers that it proved nothing of the launch was started,
+ * as when it was stopped while it began one, the same launch is asked again, which starts it. A
+ * daemon that ends meanwhile ends this host too, and the run is opened again by the next one.
+ */
+async function launched(
+  root: string,
+  request: Extract<ManagedRequest, { op: "launch" }>,
+  limit: Limit,
+): Promise<ManagedReply<"launch">> {
+  const launch = await command(root, request, limit);
+  const isOver = Date.now() + RELAUNCH_MS >= limit.deadline;
+  if (launch.status !== "failed" || launch.unstarted !== true || isOver) {
+    return launch;
+  }
+  await pause(limit, RELAUNCH_MS);
+  return await launched(root, request, limit);
+}
+
 async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Promise<Live> {
   const { id, bundle, seat, session, launchKey } = identities(spec);
   const template = launchTemplate(root, launchKey, spec.endpoint);
@@ -45,7 +68,7 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
   if (reservation.released) {
     throw new Error("Endpoint capacity already released");
   }
-  const launch = await command(
+  const launch = await launched(
     root,
     {
       op: "launch",

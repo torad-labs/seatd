@@ -24,6 +24,29 @@ function status(
     receipt: { ...record.receipt, status: state, ...(reason !== undefined && { reason }) },
   });
 }
+/** A launch that failed where the daemon proved that nothing of it was started: the same launch asked again starts it. */
+function unstarted(store: TaskStore, record: Registration, reason: string): Registration {
+  return save(store, {
+    ...record,
+    receipt: { ...record.receipt, status: "failed", reason, unstarted: true },
+  });
+}
+/**
+ * An unstarted launch as it was when it was reserved, so that it is started. Undefined when it is not one, or when
+ * another launch took its seat or its session meanwhile.
+ */
+function reservedAgain(store: TaskStore, record: Registration): Registration | undefined {
+  const { reason: _reason, unstarted: isUnstarted, ...receipt } = record.receipt;
+  const { seat, request } = record;
+  const isTaken = store
+    .openLaunches()
+    .some((row) => row.seat === seat || row.request.session === request.session);
+  // A launch that comes back has its own way to be started again.
+  if (isUnstarted !== true || record.receipt.restore !== undefined || isTaken) {
+    return;
+  }
+  return save(store, { ...record, receipt: { ...receipt, status: "reserved" } });
+}
 function liveEpisode(deps: ManagedDeps, record: Registration): boolean {
   const run = deps.features.seats.liveRun(record.seat);
   return run !== undefined && formatSeatId(run) === record.receipt.episode;
@@ -168,4 +191,4 @@ function updateRegistration(
   });
 }
 
-export { liveEpisode, observe, save, status };
+export { liveEpisode, observe, reservedAgain, save, status, unstarted };

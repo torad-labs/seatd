@@ -6,7 +6,7 @@ import { PROFILE_ADAPTER } from "@seatd/protocol/managed-pipes";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { PipeAdapterSpec } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
-import type { ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
+import type { LauncherProblem, ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
 import { readPrivateTail } from "./bounded-record.ts";
 
 /* The `seatd-pipe` that runs a managed session: whether the installed one can, starting it, and what it said last. */
@@ -72,6 +72,10 @@ const RECORD_PROGRAM = "--record-program";
 const USAGE_MS = 10_000;
 const MS_PER_SECOND = 1000;
 const MAX_USAGE = 1_048_576;
+/** The signals that end a process when its group or its service is stopped from outside. */
+const STOPS: ReadonlySet<string> = new Set(["SIGTERM", "SIGINT", "SIGHUP"]);
+/** A stop from outside ended the launcher while it was asked what it takes. That says nothing about the launcher. */
+class CutOff extends Error {}
 /** What a launcher says it takes. Whatever is at its path is asked, so it gets a time to answer in and a length. */
 async function usageOf(launcher: string): Promise<string> {
   const asked = Bun.spawn([launcher, "--help"], {
@@ -92,7 +96,11 @@ async function usageOf(launcher: string): Promise<string> {
       late.promise,
     ]);
     if (code !== 0) {
-      throw new Error(`--help ended with ${asked.signalCode ?? code}`);
+      const said = `--help ended with ${asked.signalCode ?? code}`;
+      if (STOPS.has(asked.signalCode ?? "")) {
+        throw new CutOff(said);
+      }
+      throw new Error(said);
     }
     return stdout + stderr;
   } finally {
@@ -105,7 +113,7 @@ const ABLE = new Map<string, string>();
  * Why the installed launcher cannot run a managed session, if it cannot. The two programs are installed apart, and a
  * launcher from before these sessions would take the request for a program to start.
  */
-async function launcherProblem(
+async function unable(
   launcher: string,
   { hasGroupedTerminal, isRestored, isScoped }: Parameters<ManagedIo["launcherProblem"]>[0],
 ): Promise<string | undefined> {
@@ -118,7 +126,7 @@ async function launcherProblem(
   try {
     offered ??= await usageOf(launcher);
   } catch (error: unknown) {
-    if (!(error instanceof Error)) {
+    if (!(error instanceof Error) || error instanceof CutOff) {
       throw error;
     }
     return `${launcher} does not run: ${error.message}`;
@@ -136,6 +144,24 @@ async function launcherProblem(
   }
   if ((isRestored || isScoped === true) && !offered.includes(RECORD_PROGRAM)) {
     return `${launcher} cannot say how a session ended, so it cannot come back: install seatd-pipe from the same release as this daemon`;
+  }
+}
+/** `unable`, and apart from it the launcher that a stop from outside ended while it was asked: no tool was started then. */
+async function launcherProblem(
+  launcher: string,
+  session: Parameters<ManagedIo["launcherProblem"]>[0],
+): Promise<LauncherProblem | undefined> {
+  try {
+    const reason = await unable(launcher, session);
+    if (reason !== undefined) {
+      return { reason };
+    }
+  } catch (error: unknown) {
+    if (!(error instanceof CutOff)) {
+      throw error;
+    }
+    const reason = `${launcher} was stopped while seatd asked what it takes (${error.message}). No tool was started`;
+    return { reason, isCutOff: true };
   }
 }
 function persist(path: string, text: string): void {
