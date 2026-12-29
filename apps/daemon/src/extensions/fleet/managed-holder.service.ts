@@ -108,17 +108,16 @@ function fenceOf(receipt: Pick<ManagedLaunch, "child" | "generation">): Fence {
   };
 }
 /**
- * Whether a reply ran in a launch, by its launcher's own word: a drain says whether a turn, a prompt or input it was
- * given is still open. Raw capture follows no turns, and a launch that is not ready, or whose launcher does not answer,
- * is not asked: of those nothing is said. A launch whose program has ended runs no reply.
+ * Whether a reply ran in a launch, by its launcher's own word: a drain says whether a turn is open (`isTurnOpen`). A launcher
+ * that cannot tell says nothing of it: its adapter follows no turns, or a turn may be about to open. Nothing is said
+ * either of a launch that is not ready, or whose launcher does not answer. A launch whose program has ended runs none.
  */
 async function turnOf(deps: ManagedDeps, record: Registration): Promise<ManagedTakeover["turn"]> {
   const { status } = record.receipt;
   if (status === "exited") {
     return "idle";
   }
-  const isRaw = (record.adapter ?? record.request.template.adapter) === "raw";
-  if (isRaw || status !== "ready" || !liveEpisode(deps, record)) {
+  if (status !== "ready" || !liveEpisode(deps, record)) {
     return "unknown";
   }
   const key = { sender: record.seat, id: `daemon:takeover:${deps.io.ids.uuid()}` };
@@ -136,13 +135,18 @@ async function turnOf(deps: ManagedDeps, record: Registration): Promise<ManagedT
     if (receipt?.outcome === "accepted") {
       receipt = await deps.io.exchange(record, { lookup: key });
     }
-    if (receipt?.outcome !== "applied" || receipt.drain === undefined) {
-      return "unknown";
+    // Only a launcher that looked and said so is taken at its word, for an open turn and for none.
+    let isTurnOpen: boolean | undefined;
+    if (receipt?.outcome === "applied") {
+      isTurnOpen = receipt.drain?.isTurnOpen;
     }
-    if (receipt.drain.settlement) {
+    if (isTurnOpen === true) {
+      return "running";
+    }
+    if (isTurnOpen === false) {
       return "idle";
     }
-    return "running";
+    return "unknown";
   } catch (error) {
     deps.io.logger.warn("a session's holder did not say whether a reply ran in it", {
       seat: record.seat,

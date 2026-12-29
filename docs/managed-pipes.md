@@ -188,9 +188,10 @@ const receipt = await managed(client, { op: "launch", launchKey: name, session: 
   * The answer to the launch that took the session over says what it ended, in `tookOver: {launchKey, episode,
     turn}`. No receipt keeps it: neither a later `inspect` nor the same launch sent again carries it. `episode` is
     absent when the ended launch never had one. `turn` is what the ended launch's launcher said just before:
-    `running` when a turn, a prompt or input it had been given was still open, and `idle` when nothing was, or when
-    the program had exited already. It is `unknown` when the launcher could not say: a `raw` session follows no
-    turns, and a holder that is not `ready` or does not answer is not asked.
+    `running` when a turn was open, and `idle` when none was, or when the program had exited already. It is
+    `unknown` whenever the launcher could not tell, and never a guess: a session whose adapter follows no turns, as
+    `raw` does; one that had been given something that had not settled, so a turn may have been about to open; a
+    launcher from before it reported this; and a holder that is not `ready` or does not answer, which is not asked.
 * An `interrupt` action to the holder stops its turn. The same key with the same request is a read, so a client that
   comes back asks again and gets the receipt.
 * A client holds nothing. It is a connection to the daemon, and the program runs in a scope of the daemon's, so a

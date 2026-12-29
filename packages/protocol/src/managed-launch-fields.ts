@@ -181,7 +181,7 @@ interface ManagedTakeover extends JsonObject {
   readonly launchKey: string;
   /** Absent when the ended launch never had an episode. */
   readonly episode?: string;
-  /** By the word of the ended launch's launcher. `unknown`: it follows no turns, or could not be asked. */
+  /** By the word of the ended launch's launcher. `unknown`: it could not tell, or could not be asked. */
   readonly turn: "running" | "idle" | "unknown";
 }
 /** What the answer to a launch says it ended to take its session, when it says so. */
