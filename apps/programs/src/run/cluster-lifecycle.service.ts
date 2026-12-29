@@ -9,6 +9,7 @@ import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
 import { terminatingChecker } from "./finalizer-terminal.service.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
+import { isRetryableRetirementError } from "./late-cleanup.policy.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Cut, Journal } from "./reactions.policy.ts";
@@ -195,9 +196,10 @@ async function retireClusterCapabilities(
       return;
     }
     try {
+      // A tool that only ran out of time is retired again, so it says nothing against the tools after it.
       await retireOneCapability(ctx, row, {
         cap,
-        isClean: options.isClean && firstError === undefined,
+        isClean: options.isClean && (firstError === undefined || isRetryableRetirementError(firstError)),
         ...(options.minCleanupMs !== undefined && { minCleanupMs: options.minCleanupMs }),
       });
     } catch (error) {

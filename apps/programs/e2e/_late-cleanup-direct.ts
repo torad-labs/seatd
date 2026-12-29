@@ -127,4 +127,9 @@ async function runDirectCallerDeferredRetirementProbe(
   };
 }
 
-export { buildDirectDeferredPlanFile, runDirectCallerDeferredRetirementProbe, waitForDeferredSettlingStatus };
+export {
+  buildDirectDeferredPlanFile,
+  runDirectCallerDeferredRetirementProbe,
+  waitForDeferredSettlingStatus,
+  writeDirectGatedToolScript,
+};

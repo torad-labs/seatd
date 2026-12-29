@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { retireAfterLeaseChange } from "./_late-cleanup-lease.ts";
+import { retireAfterLeaseChange, retireBesideSlowTool } from "./_late-cleanup-lease.ts";
 import { isolated, LIMIT_MS } from "./_program-session.ts";
 
 const EXPECTED_ANSWER = 42;
@@ -24,20 +24,34 @@ test(
 );
 
 test(
-  "a retried cleanup whose environment another run took meanwhile still reports the failed cleanup",
+  "a retried cleanup whose reset environment another run has since taken succeeds and leaves that lease alone",
   async () => {
     await using resources = new AsyncDisposableStack();
     const { daemon } = await isolated(resources);
     const verdict = await retireAfterLeaseChange(daemon, "taken");
-    expect(verdict.fault).toContain("Lease for tool remains quarantined");
-    expect(verdict.isRetired).toBe(false);
+    expect(verdict.fault).toBeUndefined();
+    expect(verdict.isRetired).toBe(true);
+    expect(verdict.cut).toMatchObject({ phase: "closed", cleanup: "proven", disposition: "success" });
+    expect(verdict.environment).toMatchObject({ state: "leased", fence: verdict.fence + 1 });
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a tool that overruns its cleanup allowance does not fail the run for the tool retired after it",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const verdict = await retireBesideSlowTool(daemon);
+    expect(verdict.fault).toBeUndefined();
+    expect(verdict.isRetired).toBe(true);
     expect(verdict.cut).toMatchObject({
       phase: "closed",
-      cleanup: "failed",
+      cleanup: "proven",
+      disposition: "success",
       values: { answer: EXPECTED_ANSWER },
     });
-    expect(verdict.environment).toMatchObject({ fence: verdict.fence + 1 });
-    expect(verdict.environment).not.toMatchObject({ state: "available" });
+    expect(verdict.environment).toMatchObject({ state: "available", fence: verdict.fence });
   },
   LIMIT_MS,
 );

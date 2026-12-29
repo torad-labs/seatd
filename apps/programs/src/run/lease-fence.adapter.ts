@@ -137,17 +137,18 @@ function interruptedOwner({ environments }: JsonObject, lease: LeaseFenceRecord)
   );
 }
 
-// A retirement that ran out of time is tried again, and its first try may already have
-// reset the lease. Only a reset leaves an environment free at a lease's own fence.
+// A retirement that ran out of time is tried again, and its first try may already have reset
+// the lease. Only that reset frees an environment at the lease's own fence, and only a later
+// reservation of the freed environment raises the fence past it.
 function resetBefore({ environments }: JsonObject, lease: LeaseFenceRecord): boolean {
   return (
     Array.isArray(environments) &&
     environments.some(
       (entry) =>
         isJsonObjectValue(entry) &&
-        entry.state === "available" &&
         entry.environmentId === lease.environmentId &&
-        entry.fence === lease.fence,
+        typeof entry.fence === "number" &&
+        (entry.fence > lease.fence || (entry.state === "available" && entry.fence === lease.fence)),
     )
   );
 }
