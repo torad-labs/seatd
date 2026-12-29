@@ -87,7 +87,11 @@ per verb and per target seat:
   may call every core verb but the host-only ones on any seat, so that one agent
   session can drive another, the way tmux allows. A program running in a
   seat is therefore fully trusted with the daemon, as it already runs
-  arbitrary code as the same user.
+  arbitrary code as the same user. Under a program root a seat acts as the
+  host on every run, and a run names the seats that started or changed it.
+  A seat a program itself started keeps to the runs it starts; that is a
+  convention, not confinement. Sent to another root, a live seat's command
+  uses that root's `host.token`, which it could read anyway.
 - An **attach token** is the one narrow credential. It is minted for one
   seat, is single-use, and may call only the interactive attach verbs
   (`attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize`,
@@ -425,7 +429,7 @@ action envelope at admission. An attachment does not widen the scoped process’
 
 Program observation grants name one run, subscriber revision, reader role and exact fields.
 Treat annotation addresses, operation names and keys as visible metadata. Keep secrets out
-of them. Only the host installs or revokes grants and supplies auxiliary evidence. A policy
+of them. Only the host, or a seat acting as it, installs or revokes grants and supplies auxiliary evidence. A policy
 role receives a projected menu and an acknowledgement, not the underlying effect payload.
 
 ### OS confinement (`isolate`) and `SEATD_BROKER_FD`
@@ -464,5 +468,5 @@ sandbox native terminals, authoring code, approved adapters, or other workflow a
 
 Optional author modules are trusted build inputs, not a mechanism for sandboxing source.
 Do not grant a projection private fields on the assumption that a mapping will hide them:
-the same reader can read the underlying granted fields. Only the host attests auxiliary
+the same reader can read the underlying granted fields. Only the host, or a seat acting as it, attests auxiliary
 observations. An allocation is evidence, not authorization to export data or train a model.

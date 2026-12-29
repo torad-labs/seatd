@@ -125,7 +125,10 @@ The CLI finds the root folder in this order; the first rule that applies wins:
 5. `$XDG_STATE_HOME/seatd` when `XDG_STATE_HOME` is absolute, else `$HOME/.local/state/seatd`.
 
 The socket is `<root>/seatd.sock`. A command authenticates with `SEATD_SEAT_TOKEN` (legacy alias `TORAD_SEAT_TOKEN`)
-when set — it is set inside every seat — otherwise with `<root>/host.token`. Attach tries `SEATD_ATTACH_TOKEN`
+when set — it is set inside every seat — otherwise with `<root>/host.token`. A seat's token belongs to its own
+daemon: when `--root` names another root, whose daemon does not know it, a live seat's command connects with that
+root's `host.token` instead.
+Attach tries `SEATD_ATTACH_TOKEN`
 (legacy alias `TORAD_ATTACH_TOKEN`) first. Conflicting values in a consulted pair are refused. Run `seatd doctor` to
 see which socket was chosen.
 
@@ -2086,8 +2089,8 @@ seatd managed [--wait-ready | --wait-settled] < request.json
 
 Sends one [managed-session](managed-pipes.md) request and prints the daemon's reply as one JSON line, so a program
 that drives managed sessions needs no wire client of its own. The request is one JSON object on standard input,
-exactly as `managed(client, request)` takes it: `launch`, `inspect`, `action`, `lookup`, `retire` and every other
-`op` of [managed pipes](managed-pipes.md). Nothing of it is read from the command line, and no credential is
+exactly as `managed(client, request)` takes it: `launch`, `inspect`, `send`, `action`, `lookup`, `retire` and every
+other `op` of [managed pipes](managed-pipes.md). Nothing of it is read from the command line, and no credential is
 passed: the token comes from the root, as for every command, and the daemon checks the request as it checks any
 client's.
 
@@ -2095,12 +2098,24 @@ client's.
 echo '{"op":"inspect","launchKey":"claude:ID"}' | seatd managed
 seatd managed --wait-ready < launch.json
 seatd managed --wait-settled < retire.json
+echo '{"op":"send","session":"claude:ID","id":"m1","text":"hello"}' | seatd managed
 ```
+
+A message for a session goes to whichever launch [holds it](managed-pipes.md#one-owner-for-a-programs-own-session)
+with `send`, which needs neither the holder's key nor its episode. The reply is `{receipt, launchKey, episode}`: the
+input's receipt and the launch it went to. A holder that is still starting is waited for inside the call, so `send`
+straight after `launch` goes through. An input the holder's launcher refused is a refusal (exit 4) in the launcher's
+words. A `launch` on a held session is refused with the holder's key and status. The same `launch` with
+`"takeOver": "KEY"` ends that holder and starts in its place, and its reply says what it ended in `tookOver`. If it
+ended the holder and is refused all the same, the refusal's reason ends with what it ended.
 
 | Option | Goes with | Meaning |
 |---|---|---|
-| `--wait-ready` | `launch`, `inspect` | After the first answer, ask `inspect` for that launch key again, ten times a second, until the receipt is `ready` with its `episode`, `child` and `generation`, or the launch is `failed`, `exited` or `settled`. Only the last receipt is printed. |
+| `--wait-ready` | `launch`, `inspect` | After the first answer, ask `inspect` for that launch key again, ten times a second, until the receipt is `ready` with its `episode`, `child` and `generation`, or the launch is `failed`, `exited` or `settled`. Only the last receipt is printed. After a `launch` with `takeOver` it keeps the `tookOver` of the first answer. If a later asking fails, that first answer is still printed on standard output (as `result` under `--json`) beside the failure. |
 | `--wait-settled` | `retire` | Repeat the same `retire`, ten times a second, until its receipt is `settled`. Only that receipt is printed. |
+
+Neither wait goes with `send`: its reply is the input's receipt, and `lookup` with the `launchKey` it names says what
+became of the input.
 
 Neither wait has a deadline of its own: end the command to give up. A refusal while waiting ends it at once
 with that refusal. With `--json`, the reply is the `result` of the usual envelope.
@@ -2415,7 +2430,7 @@ Live checks use real agent turns. Both automatic triggers are off by default. A 
 
 `run` submits one verified program to the daemon. Use `--command` or `--` for literal argv, `--program` for a declaration or plan. An executable path wins over a document-like suffix unless explicitly selected as a program. A command returns after durable terminal binding, not after exit. `check` reports whether the objective was independent, derived from source or embedded in a plan.
 
-`ps` and `stop` use the caller’s credentials. Unscoped roles and live seats have lifecycle access, not host history or administrative authority. An attach token remains scoped to its own seat. Use `cancel ID` to target a program explicitly. Use `show ID` for the full journal, `inspect ID` for outstanding work and `reconcile ID` for interrupted work.
+`ps` and `stop` use the caller’s credentials. A live seat drives a program root as the host does, and `inspect` names the seats that started or changed a run. A seat a program itself started drives the runs it starts and has lifecycle access to the rest, as a role's token sent without `--role` has: no host history or administrative authority. An attach token remains scoped to its own seat. Use `cancel ID` to target a program explicitly. Use `show ID` for the full journal, `inspect ID` for outstanding work and `reconcile ID` for interrupted work.
 
 - `batch PLAN WORK --id ID [--objective FILE]` admits a checked worklist (`--objective` is optional when embedded in `PLAN`); `withdraw ID SLOT` cancels one item and `abandon ID SLOT ORIGINAL-RUN` frees a retired disputed slot.
 - `link attach ID PORT TRIGGER REVISION PLAN` registers a child (programs can also dynamically `attach` runtime-authored `Source`/`ProgramPlan`s and multi-slot `Batch`es directly from rules). Use `link links ID`, then `link trigger ID PORT TRIGGER EPOCH` or the handover commands. `link cancel ID PORT TRIGGER EPOCH` targets just one child.

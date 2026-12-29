@@ -62,7 +62,7 @@ test("a launch needs a complete workspace and argv, and delegates only explicit 
     );
   }
 });
-test("launch-only group and restore fields are typed and cannot leak into unrelated operations", () => {
+test("launch-only group, restore and takeOver fields are typed and cannot leak into unrelated operations", () => {
   const template = {
     id: "script",
     workspace: "shared",
@@ -89,6 +89,13 @@ test("launch-only group and restore fields are typed and cannot leak into unrela
   }
   expect(parseManagedRequest({ op: "progress", launchKey: "key", episode: "seat_1" }).ok).toBe(true);
   expect(parseManagedRequest({ op: "progress", launchKey: "key" }).ok).toBe(false);
+  // A launch names the holder it takes its session from by that holder's key, never by a yes or a no.
+  const taking = { ...launch, takeOver: "holder" } as const;
+  expect(parseManagedRequest(taking)).toEqual({ ok: true, value: taking });
+  for (const takeOver of [true, false, null, "", 1, {}]) {
+    expect(parseManagedRequest({ ...launch, takeOver }).ok).toBe(false);
+  }
+  expect(parseManagedRequest({ op: "inspect", launchKey: "key", takeOver: "holder" }).ok).toBe(false);
   const receipt = {
     launchKey: "key",
     seat: "writer",
@@ -103,8 +110,17 @@ test("launch-only group and restore fields are typed and cannot leak into unrela
   for (const wrong of [{ ...restore, state: "later" }, { ...restore, starts: -1 }, "waiting", null]) {
     expect(readManagedReply("inspect", { ...receipt, restore: wrong }).ok).toBe(false);
   }
+  // The answer to a launch may say what it ended: a launch, its episode if it had one, one of three words.
+  const tookOver = { launchKey: "holder", episode: "seat_1", turn: "running" };
+  expect(readManagedReply("launch", { ...receipt, tookOver }).ok).toBe(true);
+  const neverBound = { launchKey: "holder", turn: "unknown" };
+  expect(readManagedReply("launch", { ...receipt, tookOver: neverBound }).ok).toBe(true);
+  for (const patch of [{ turn: "busy" }, { launchKey: "" }, { episode: "holder" }]) {
+    expect(readManagedReply("launch", { ...receipt, tookOver: { ...tookOver, ...patch } }).ok).toBe(false);
+  }
+  expect(readManagedReply("launch", { ...receipt, tookOver: "holder" }).ok).toBe(false);
 });
-test("attempt, episode, action and bundle guards reject malformed fences", () => {
+test("attempt, episode, action, send and bundle guards reject malformed fences", () => {
   const work = { op: "cancel", id: "a", episode: "seat_10", attempt: 1 };
   expect(parseManagedRequest(work).ok).toBe(true);
   expect(parseManagedRequest({ ...work, episode: "writer" }).ok).toBe(false);
@@ -121,6 +137,22 @@ test("attempt, episode, action and bundle guards reject malformed fences", () =>
   ).toBe(false);
   expect(readManagedReply("action", { receipt: null }).ok).toBe(false);
   expect(readManagedReply("lookup", { receipt: null }).ok).toBe(true);
+  // Words for a session's holder name the session, an id and the text, and no launch or episode.
+  const words = { op: "send", session: "run", id: "one", text: "hello  there\n" } as const;
+  expect(parseManagedRequest(words)).toEqual({ ok: true, value: words });
+  for (const patch of [{ launchKey: "key" }, { episode: "seat_1" }, { id: "" }, { text: 1 }]) {
+    expect(parseManagedRequest({ ...words, ...patch }).ok).toBe(false);
+  }
+  for (const missing of ["session", "id", "text"] as const) {
+    const { [missing]: _left, ...rest } = words;
+    expect(parseManagedRequest(rest).ok).toBe(false);
+  }
+  const taken = { sender: "writer", id: "one", generation: 1, seq: 1, outcome: "accepted" };
+  const sent = { receipt: taken, launchKey: "key", episode: "seat_1" };
+  expect(readManagedReply("send", sent).ok).toBe(true);
+  for (const patch of [{ receipt: null }, { launchKey: "" }, { episode: "writer" }]) {
+    expect(readManagedReply("send", { ...sent, ...patch }).ok).toBe(false);
+  }
 });
 test("a ready scoped launch must prove the exact generation and realm", () => {
   const ready = {

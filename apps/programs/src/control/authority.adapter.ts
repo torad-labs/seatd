@@ -1,4 +1,4 @@
-import { readToken } from "@seatd/client/fleet-connection";
+import { readToken, rootsOwnToken } from "@seatd/client/fleet-connection";
 import { chooseTokenSource } from "@seatd/client/fleet-root";
 import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import type { ControlPeer } from "@seatd/host/control-peer";
@@ -40,8 +40,11 @@ async function credential(root: string, role?: string): Promise<Credential> {
     throw new Error("Missing seat credential; reconnect the seat or submit from the owner's login session");
   }
   if (role !== undefined) {
+    // The host cannot tell a program's own seat from any other under a role's token, so no seat takes one.
     if (source.value.kind !== "hostFile") {
-      throw new Error("explicit seat or attach credentials cannot assume a workflow role");
+      throw new Error(
+        `--role ${role} reads the role's token from this root, and this command runs with the credential in $${source.value.variable}. A seat sends the request without --role and acts as the host; the role's own answer is sent from a login session outside a seat.`,
+      );
     }
     return { token: (await Bun.file(rolePath(root, role)).text()).trim(), role };
   }
@@ -52,7 +55,8 @@ async function credential(root: string, role?: string): Promise<Credential> {
   if (found.value === undefined) {
     throw new Error(`No daemon credential in ${root}; start seatd daemon or select its root with --root DIR`);
   }
-  return { token: found.value };
+  // A live seat of another daemon is sent as this root's host: no daemon knows another's seat tokens.
+  return { token: (await rootsOwnToken(root, source.value, Bun.env)) ?? found.value };
 }
 
 interface OwnerMatch {
@@ -86,9 +90,9 @@ async function episode(root: string, token: string): Promise<Principal> {
   return { kind: "seat", seat: live.seat, episode: live.episode };
 }
 
-/** Same unscoped lifecycle principals as Wire-1, not tap administrators.
+/** Same unscoped lifecycle principals as Wire-1, not tap administrators: a role, or a seat with its live episode.
  * The peer check precedes this lookup. An attach grant cannot call whoami. */
-async function lifecycleCaller(root: string, token: string): Promise<void> {
+async function lifecycleCaller(root: string, token: string): Promise<Principal> {
   const connection = await createSeatdClient({ socketPath: daemonAddress(root), token });
   if (!connection.ok) {
     throw new Error("Invalid program credential");
@@ -98,9 +102,13 @@ async function lifecycleCaller(root: string, token: string): Promise<void> {
     if (!caller.ok || (caller.value.kind !== "role" && caller.value.kind !== "seat")) {
       throw new Error("Program lifecycle requires an unscoped role or seat");
     }
+    if (caller.value.kind === "role") {
+      return { kind: "role", role: caller.value.seat };
+    }
   } finally {
     connection.value.close();
   }
+  return episode(root, token);
 }
 
 /** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
@@ -134,5 +142,5 @@ async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<Own
   }
 }
 
-export type { OwnerMatch };
+export type { OwnerMatch, Principal };
 export { authenticate, credential, lifecycleCaller, requireWorkflowPeer };

@@ -13,7 +13,8 @@ function barriers(value: JsonValue | undefined): boolean {
     (isJsonObjectValue(value) &&
       typeof value.transport === "boolean" &&
       typeof value.settlement === "boolean" &&
-      typeof value.handover === "boolean")
+      typeof value.handover === "boolean" &&
+      (value.isTurnOpen === undefined || typeof value.isTurnOpen === "boolean"))
   );
 }
 function cancellation(value: JsonValue | undefined): boolean {
