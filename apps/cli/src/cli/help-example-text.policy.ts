@@ -1,3 +1,4 @@
+import { MANAGED_EXAMPLE_TEXT } from "./managed-help.policy.ts";
 import type { HelpTopic } from "./usage.policy.ts";
 
 /* Examples whose printed form carries a stdin redirect an argv cannot say, by example index. */
@@ -19,6 +20,7 @@ const EXAMPLE_TEXT: Partial<Record<HelpTopic, Readonly<Record<number, string>>>>
     2: "seatd legacy --json < request.json",
   },
   signalChannel: { 1: "seatd signal-channel < request.json" },
+  managed: MANAGED_EXAMPLE_TEXT,
   screenState: { 1: "seatd screen-state --provider claude < frame.txt" },
 };
 

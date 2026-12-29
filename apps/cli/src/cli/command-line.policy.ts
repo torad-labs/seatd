@@ -13,7 +13,8 @@ import { takeGlobalOptions } from "./global-options.policy.ts";
 import { commandHelpRefusal, type HelpPage, helpPageOf } from "./help-topic.policy.ts";
 import { buildIsolate, type IsolateCommand } from "./isolate-command.policy.ts";
 import { buildKeyboardCommand, type KeyboardCommand } from "./keyboard-command.policy.ts";
-import { buildPipeControlCommand, type PipeControlCommand } from "./pipe-control-command.policy.ts";
+import { buildPipeOrManaged, type ManagedCommand } from "./managed-command.policy.ts";
+import type { PipeControlCommand } from "./pipe-control-command.policy.ts";
 import { buildReading, isReadingName, type ReadingCommand } from "./reading-commands.policy.ts";
 import { buildResize, type ResizeCommand } from "./resize-command.policy.ts";
 import type { ScreenStateCommand } from "./screen-state-command.policy.ts";
@@ -93,8 +94,8 @@ function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Resu
   if (isTerminalToolName(name) || name === "wait") {
     return buildToolOrWait(name, tokens, cwd);
   }
-  if (isPipeControlName(name)) {
-    return buildPipeControlCommand(name, tokens);
+  if (isPipeControlName(name) || name === "managed") {
+    return buildPipeOrManaged(name, tokens);
   }
   const first = operandAt(tokens, 0);
   switch (name) {
@@ -238,6 +239,7 @@ type ParsedCommand =
   | { readonly name: "submitDraft"; readonly seat: string; readonly draft: string | undefined }
   | { readonly name: "groupSet"; readonly group: string; readonly caps: Readonly<Record<string, string>> }
   | { readonly name: "groupStatus"; readonly group: string }
+  | ManagedCommand
   | { readonly name: "whoami" }
   | { readonly name: "doctor" }
   | { readonly name: "version" }

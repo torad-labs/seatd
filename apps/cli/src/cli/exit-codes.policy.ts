@@ -41,7 +41,7 @@ export const EXIT_CODE = {
  * Why a command did not do what it was asked, in the words a script and a person both read. `error` is
  * the daemon's own code when the daemon refused. The rest are named here, in capitals like the daemon's:
  * `USAGE`, `NO_ROOT`, `NO_TOKEN`, `TOKEN_UNREADABLE`, `NAME_CONFLICT`, `UNREACHABLE`, `PROTOCOL`,
- * `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`, `DELIVERY_UNSETTLED` and `DOCTOR_FAILED`.
+ * `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`, `DELIVERY_UNSETTLED`, `DOCTOR_FAILED` and `LAUNCH_ENDED`.
  */
 export interface CliFailure {
   readonly exitCode: number;

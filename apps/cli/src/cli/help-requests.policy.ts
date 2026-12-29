@@ -13,6 +13,7 @@ const REQUEST_EXAMPLES: Readonly<Partial<Record<CommandName, JsonObject>>> = {
   spawn: { seat: "demo", argv: ["bash"], workDir: "/tmp/work" },
   respawn: { seat: "demo", argv: ["bash", "-l"] },
   legacy: { args: ["list-sessions"] },
+  managed: { op: "inspect", launchKey: "claude:ID" },
 };
 
 export { REQUEST_EXAMPLES };

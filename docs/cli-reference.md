@@ -50,6 +50,7 @@ This reference covers Seatd’s command-line programs. For a guided first run, s
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
   - [set-model, set-effort and answer](#set-model-set-effort-and-answer)
+  - [managed: a managed-session request on stdin](#managed)
   - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
@@ -2076,6 +2077,39 @@ reason. Direct protocol 1 clients that can decode `status: "uncertain"` opt in w
 `pipeControl` arguments, alongside `seat` and `action`. Older daemons ignore this optional field; newer daemons
 keep the original failure response for requests that omit it. `seat` is the seat a daemon's answer names; if no
 result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat that is not running.
+
+### managed
+
+```
+seatd managed [--wait-ready | --wait-settled] < request.json
+```
+
+Sends one [managed-session](managed-pipes.md) request and prints the daemon's reply as one JSON line, so a program
+that drives managed sessions needs no wire client of its own. The request is one JSON object on standard input,
+exactly as `managed(client, request)` takes it: `launch`, `inspect`, `action`, `lookup`, `retire` and every other
+`op` of [managed pipes](managed-pipes.md). Nothing of it is read from the command line, and no credential is
+passed: the token comes from the root, as for every command, and the daemon checks the request as it checks any
+client's.
+
+```
+echo '{"op":"inspect","launchKey":"claude:ID"}' | seatd managed
+seatd managed --wait-ready < launch.json
+seatd managed --wait-settled < retire.json
+```
+
+| Option | Goes with | Meaning |
+|---|---|---|
+| `--wait-ready` | `launch`, `inspect` | After the first answer, ask `inspect` for that launch key again, ten times a second, until the receipt is `ready` with its `episode`, `child` and `generation`, or the launch is `failed`, `exited` or `settled`. Only the last receipt is printed. |
+| `--wait-settled` | `retire` | Repeat the same `retire`, ten times a second, until its receipt is `settled`. Only that receipt is printed. |
+
+Neither wait has a deadline of its own: end the command to give up. A refusal while waiting ends it at once
+with that refusal. With `--json`, the reply is the `result` of the usual envelope.
+
+| Exit | When |
+|---|---|
+| `0` | The daemon answered; with a wait, the receipt is `ready` or `settled`. |
+| `2` | Standard input is a terminal, is not a JSON object, or is not a managed request (the protocol reader's own words, such as `invalid managed pipe request`); a wait given with another `op`; both waits at once. Nothing was sent. |
+| `4` | The daemon refused, with its code and reason (`BACKEND_DENIED` and `unknown managed launch` for a key the host does not have; `daemon does not advertise ...` for an operation the daemon lacks). Also `LAUNCH_ENDED`: under `--wait-ready` the launch ended without becoming ready. Its last receipt is still printed on standard output (as `result` under `--json`), and the message carries the receipt's `reason`. |
 
 ### Agent checks: seatd-pipe --check
 

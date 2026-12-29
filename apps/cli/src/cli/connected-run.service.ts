@@ -15,6 +15,7 @@ import {
   startCommand,
   undeclareCommand,
 } from "../commands/lifecycle.handler.ts";
+import { managedCommand } from "../commands/managed.handler.ts";
 import {
   deliveryStatusCommand,
   sendMessageCommand,
@@ -208,6 +209,8 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
       return bypassOnFirstLaunchCommand(command, context);
     case "isolate":
       return isolateCommand(command, context);
+    case "managed":
+      return managedCommand(command, context);
     case "spawn":
     case "respawn":
     case "logOutput":
