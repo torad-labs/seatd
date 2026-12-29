@@ -1174,6 +1174,14 @@ seconds, and at most 32 connections may be unauthenticated at once. An unknown t
 | seat | `SEATD_SEAT_TOKEN` in the seat's environment, minted at spawn and revoked at exit | Everything the host may, **on any seat**. Like tmux, one seat can drive the others. |
 | attach | single-use, minted on request | Only `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize` and `activityHistory`, and only on **its own seat**. |
 
+A seat's token is minted by its own daemon. A command a seat sends to another root (`--root`) reaches a daemon that
+does not know that token, so the command connects with that root's own `host.token` instead, when the seat can read it.
+
+The same holds for the programs under a root (`seatd run`, `inspect`, `choose`, `reconcile` and the rest): the host
+and a seat may drive every run, and a run a seat started names that seat and its episode as `startedBy` in
+`seatd inspect`. A role's token sent without `--role` lists runs, stops them and starts a plain command, and nothing
+else. A child a program confined is refused at the socket whatever credential it presents.
+
 An attach token must be presented within 60 seconds and works once. At most 2 may be outstanding per seat, 64 in
 all, and minting is rate-limited.
 

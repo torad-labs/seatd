@@ -4,14 +4,21 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { fenceDrainedInPlace, fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { Starter } from "../adapters/sqlite/starters.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { authenticate, lifecycleCaller, type OwnerMatch } from "../control/authority.adapter.ts";
+import {
+  authenticate,
+  lifecycleCaller,
+  type OwnerMatch,
+  type Principal,
+} from "../control/authority.adapter.ts";
 import { parse } from "../control/program-request.adapter.ts";
 import type { Respond } from "../control/socket.adapter.ts";
 import { linkCommand } from "./attachment-selection.ts";
 import { programRoster } from "./prebind-inspection.ts";
 import { startProgramCoordinators } from "./program-coordinators.ts";
 import type { Command } from "./program-router.ts";
+import { RunStarters } from "./run-starters.ts";
 
 type Journal = ReactionStore;
 
@@ -39,50 +46,76 @@ function expand(journal: Journal, payload: JsonObject): JsonObject {
 const sides = new Set(["subscribe", "annotate", "deltas", "ack", "revoke", "menu", "select", "decisions"]);
 type Authorized =
   | { side: JsonObject; actor: string }
-  | { command: Command; lifecycleOnly?: true }
+  | { command: Command; lifecycleOnly?: true; starter?: Starter }
   | { link: LinkCommand; actor: string };
 
-async function principal(
+function principal(
   root: string,
   token: string,
   options: { readonly role: JsonValue | undefined; readonly matches: OwnerMatch },
-): Promise<string> {
+): Promise<Principal> {
   const { matches, role } = options;
   if (role !== undefined && typeof role !== "string") {
     throw new Error("Invalid program role");
   }
-  const actor = await authenticate(root, { token, ...(role !== undefined && { role }) }, matches);
-  if (actor.kind === "role") {
-    return actor.role;
-  }
-  if (actor.kind !== "host") {
-    throw new Error("Only the host may drive this program root");
-  }
-  return "host";
+  return authenticate(root, { token, ...(role !== undefined && { role }) }, matches);
 }
 
+/** The requests a role's token may send without naming its role: it lists, cancels and starts a plain command. */
+function isLifecycle(payload: JsonObject): boolean {
+  return (
+    payload.action === "list" ||
+    (payload.action === "cancel" && payload.port === undefined) ||
+    (payload.action === "run" && payload.argv !== undefined)
+  );
+}
+
+/**
+ * Who sent a request. A token that is not the host's and names no role is a seat's, or a role's own token sent
+ * bare: `lifecycle` then, which gets the lifecycle requests and their short answers and nothing else.
+ */
+async function callerOf(
+  root: string,
+  payload: JsonObject & { token: string },
+  matches: OwnerMatch,
+): Promise<Principal | "lifecycle"> {
+  const { token, role } = payload;
+  if (role !== undefined || matches.accepts(token) || !isLifecycle(payload)) {
+    return principal(root, token, { role, matches });
+  }
+  const caller = await lifecycleCaller(root, token);
+  if (caller.kind === "role") {
+    return "lifecycle";
+  }
+  return caller;
+}
+
+function hasToken(payload: JsonValue): payload is JsonObject & { token: string } {
+  return isJsonObjectValue(payload) && typeof payload.token === "string";
+}
+
+/**
+ * What a request may do. The host and a seat act as the host: a seat drives a program root as the host does, and its
+ * start names it as the run's starter (`RunStarters`). A role acts as itself, on the side and link requests open to it.
+ */
 async function authorized(
   root: string,
   payload: JsonValue,
   { journal, matches }: { journal: Journal; matches: OwnerMatch },
 ): Promise<Authorized> {
-  if (!isJsonObjectValue(payload) || typeof payload.token !== "string") {
+  if (!hasToken(payload)) {
     throw new Error("Program command requires host credentials");
   }
-  const { token, role } = payload;
-  if (
-    role === undefined &&
-    !matches.accepts(token) &&
-    (payload.action === "list" ||
-      (payload.action === "cancel" && payload.port === undefined) ||
-      (payload.action === "run" && payload.argv !== undefined))
-  ) {
-    await lifecycleCaller(root, token);
+  const caller = await callerOf(root, payload, matches);
+  if (caller === "lifecycle") {
     return { command: parse(payload), lifecycleOnly: true };
   }
   const link = linkCommand(payload);
   const { token: _token, role: _role, ...side } = payload;
-  const actor = await principal(root, token, { role, matches });
+  let actor = "host";
+  if (caller.kind === "role") {
+    actor = caller.role;
+  }
   if (typeof side.action === "string" && sides.has(side.action)) {
     return { side, actor };
   }
@@ -92,7 +125,20 @@ async function authorized(
   if (actor !== "host") {
     throw new Error("Program command requires host credentials");
   }
-  return { command: parse(expand(journal, payload)) };
+  const command = parse(expand(journal, payload));
+  if (caller.kind === "seat") {
+    return { command, starter: { seat: caller.seat, episode: caller.episode } };
+  }
+  return { command };
+}
+
+/** What `inspect` says of a run a seat started: the same, and the seat that started it. */
+function withStarter(starters: RunStarters, command: Command, result: unknown): unknown {
+  const starter = starters.of(command.id);
+  if (command.action !== "inspect" || starter === undefined || !isJsonObjectValue(result)) {
+    return result;
+  }
+  return { ...result, startedBy: { seat: starter.seat, episode: starter.episode } };
 }
 
 function ensureFencedHost(store: WorkflowStore): void {
@@ -112,6 +158,7 @@ function programHost(
 ): Disposable {
   ensureFencedHost(store);
   const journal = new ReactionStore(store);
+  const starters = new RunStarters(store);
   using resources = new DisposableStack();
   const { lifetimeSignal, taps, children, dispatch, sideCommand } = startProgramCoordinators(store, root, {
     journal,
@@ -132,14 +179,14 @@ function programHost(
       if (request.command.action === "list") {
         return programRoster(store, Boolean(request.lifecycleOnly));
       }
-      const result = await dispatch(request.command);
+      const result = await starters.run(request, () => dispatch(request.command));
       if (request.lifecycleOnly) {
         return { id: request.command.id, action: request.command.action };
       }
       if (request.command.action === "run") {
         taps.activate(request.command.id);
       }
-      return result;
+      return withStarter(starters, request.command, result);
     }),
   );
   return resources.move();

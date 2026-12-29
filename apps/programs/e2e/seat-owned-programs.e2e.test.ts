@@ -1,0 +1,133 @@
+import { expect, test } from "bun:test";
+import type { SeatdClient } from "@seatd/client/seatd-client";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { cli, invoke, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+
+/**
+ * A seat drives a program root as the host does, with its own token: it starts a program, inspects it, answers its
+ * menu and stops it, and a run it starts names the seat as its starter. Each command is the real `seatd`, with the
+ * seat's token in its environment as every seat has it.
+ */
+
+const attended = `
+import { cap, choose, on, program, stop } from "@seatd/program";
+const echo=cap.program("echo",{cmd:["cat"],io:"stdio",actions:{read:{input:{},outcomes:{Ready:{},Failed:{}}}}});
+export default program({name:"decision",mode:"attended",limit:2,caps:[echo],rules:[
+  on({when:"program.started",requests:[echo.actions.read]},()=>echo.actions.read({})),
+  on({when:"Ready",chooses:["answer"],stops:["success","failure"]},()=>choose("answer",{
+    context:[],options:{accept:stop("success"),reject:stop("failure")}
+  })),
+  on({when:"Failed",stops:["failure"]},()=>stop("failure"))
+]});`;
+
+const START = ["run", "--program", "decision.ts", "--id"];
+
+/** A live seat of `host`: its name, its episode and the environment its own commands run with. */
+async function seatOf(
+  host: SeatdClient,
+  seat: string,
+): Promise<{ episode: string | undefined; env: Record<string, string> }> {
+  const spawned = await host.spawn({ seat, provider: "sh" });
+  if (!spawned.ok) {
+    throw new Error(`spawn ${seat}: ${spawned.error.reason}`);
+  }
+  const { token, episode } = spawned.value;
+  return { episode, env: { [SEATD_VARIABLE.seatToken.current]: token } };
+}
+
+test(
+  "a seat starts a program, inspects it, answers it and stops it, and is named as its starter",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { host, place } = daemon;
+    await Bun.write(`${place.home}/decision.ts`, attended);
+    const worker = await seatOf(host, "worker");
+    const startedBy = { seat: "worker", episode: worker.episode };
+
+    expect(await invoke(place, worker.env, [...START, "mine"])).toMatchObject({ status: "parked" });
+    expect(await invoke(place, worker.env, ["inspect", "mine"])).toMatchObject({ startedBy });
+    expect(await invoke(place, worker.env, ["choose", "mine"])).toMatchObject({
+      run: "mine",
+      options: ["accept", "reject"],
+    });
+    // The same start again is the same run, still the seat's.
+    expect(await invoke(place, worker.env, [...START, "mine"])).toMatchObject({ status: "parked" });
+    expect(await cli(place, "inspect", "mine")).toMatchObject({ startedBy });
+
+    await invoke(place, worker.env, ["stop", "mine"]);
+    expect((await snapshot(daemon, "mine")).cut).toMatchObject({
+      phase: "closed",
+      disposition: "invalidated",
+    });
+    expect(await invoke(place, worker.env, ["inspect", "mine"])).toMatchObject({ startedBy });
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a seat drives a run the host or another seat started, and a start on it changes no starter",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { host, place } = daemon;
+    await Bun.write(`${place.home}/decision.ts`, attended);
+    const worker = await seatOf(host, "worker");
+    const peer = await seatOf(host, "peer");
+    await cli(place, ...START, "hosts");
+    await invoke(place, worker.env, [...START, "mine"]);
+
+    expect(await invoke(place, worker.env, ["choose", "hosts"])).toMatchObject({ run: "hosts" });
+    expect(await invoke(place, peer.env, ["choose", "mine"])).toMatchObject({ run: "mine" });
+    // A start on a run that is there is that run again: it names no new starter.
+    expect(await invoke(place, worker.env, [...START, "hosts"])).toMatchObject({ status: "parked" });
+    expect(await invoke(place, peer.env, [...START, "mine"])).toMatchObject({ status: "parked" });
+    expect(await invoke(place, worker.env, ["inspect", "hosts"])).not.toHaveProperty("startedBy");
+    expect(await invoke(place, peer.env, ["inspect", "mine"])).toMatchObject({
+      startedBy: { seat: "worker", episode: worker.episode },
+    });
+    expect(await invoke(place, peer.env, ["ps"])).toMatchObject({
+      result: { programs: ["hosts", "mine"] },
+    });
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a role's token sent bare is still held to listing and stopping, and is named starter of nothing",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { place } = daemon;
+    await Bun.write(`${place.home}/decision.ts`, attended);
+    const token = (await Bun.file(`${place.root}/operator.token`).text()).trim();
+    const role = { [SEATD_VARIABLE.seatToken.current]: token };
+    await cli(place, ...START, "hosts");
+
+    await expect(invoke(place, role, ["inspect", "hosts"])).rejects.toThrow("unknown live seat token");
+    await expect(invoke(place, role, [...START, "theirs"])).rejects.toThrow("unknown live seat token");
+    expect(await invoke(place, role, ["ps"])).toMatchObject({ result: { programs: ["hosts"] } });
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a seat reaching another root is sent as that root's host, since its own token belongs to its own daemon",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const own = await isolated(resources);
+    const other = await isolated(resources);
+    const worker = await seatOf(own.daemon.host, "worker");
+    const { place } = other.daemon;
+    await Bun.write(`${place.home}/decision.ts`, attended);
+
+    expect(await invoke(place, worker.env, ["whoami"])).toMatchObject({ result: { seat: "host" } });
+    expect(await invoke(place, worker.env, [...START, "there"])).toMatchObject({ status: "parked" });
+    expect(await invoke(place, worker.env, ["inspect", "there"])).not.toHaveProperty("startedBy");
+    // On its own root the same token is still the seat.
+    expect(await invoke(own.daemon.place, worker.env, ["whoami"])).toMatchObject({
+      result: { seat: "worker" },
+    });
+  },
+  LIMIT_MS,
+);

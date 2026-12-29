@@ -1,9 +1,7 @@
-import { readToken } from "@seatd/client/fleet-connection";
+import { readToken, rootsOwnToken } from "@seatd/client/fleet-connection";
 import { chooseTokenSource } from "@seatd/client/fleet-root";
 import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import type { ControlPeer } from "@seatd/host/control-peer";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { readVariable } from "@seatd/protocol/variable-names";
 import type { RealmRefusal } from "@seatd/protocol/verb-spec";
 import { readWhoamiResult } from "@seatd/protocol/verb-whoami";
 import { daemonAddress } from "../run/daemon-address.adapter.ts";
@@ -26,24 +24,18 @@ function rolePath(root: string, role: string): string {
   return `${root}/${role}.token`;
 }
 
-function seatEnvironment(): boolean {
-  const seat = readVariable(Bun.env, SEATD_VARIABLE.seat);
-  return !seat.ok || seat.value !== undefined;
-}
-
+/**
+ * The credential a program command sends to `root`. A role is its token file in the root, whoever asks. Otherwise it
+ * is the seat's token, so a seat acts as itself, or the host token beside the socket; a seat's token the daemon at
+ * `root` does not know belongs to another root's daemon, and this root's host token is sent in its place.
+ */
 async function credential(root: string, role?: string): Promise<Credential> {
+  if (role !== undefined) {
+    return { token: (await Bun.file(rolePath(root, role)).text()).trim(), role };
+  }
   const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
   if (!source.ok) {
     throw new Error("conflicting credential names");
-  }
-  if (source.value.kind === "hostFile" && seatEnvironment()) {
-    throw new Error("Missing seat credential; reconnect the seat or submit from the owner's login session");
-  }
-  if (role !== undefined) {
-    if (source.value.kind !== "hostFile") {
-      throw new Error("explicit seat or attach credentials cannot assume a workflow role");
-    }
-    return { token: (await Bun.file(rolePath(root, role)).text()).trim(), role };
   }
   const found = await readToken(source.value);
   if (!found.ok) {
@@ -52,7 +44,12 @@ async function credential(root: string, role?: string): Promise<Credential> {
   if (found.value === undefined) {
     throw new Error(`No daemon credential in ${root}; start seatd daemon or select its root with --root DIR`);
   }
-  return { token: found.value };
+  const known = await createSeatdClient({ socketPath: daemonAddress(root), token: found.value });
+  if (known.ok) {
+    known.value.close();
+    return { token: found.value };
+  }
+  return { token: (await rootsOwnToken(root, source.value, known.error)) ?? found.value };
 }
 
 interface OwnerMatch {
@@ -86,9 +83,9 @@ async function episode(root: string, token: string): Promise<Principal> {
   return { kind: "seat", seat: live.seat, episode: live.episode };
 }
 
-/** Same unscoped lifecycle principals as Wire-1, not tap administrators.
+/** Same unscoped lifecycle principals as Wire-1, not tap administrators: a role, or a seat with its live episode.
  * The peer check precedes this lookup. An attach grant cannot call whoami. */
-async function lifecycleCaller(root: string, token: string): Promise<void> {
+async function lifecycleCaller(root: string, token: string): Promise<Principal> {
   const connection = await createSeatdClient({ socketPath: daemonAddress(root), token });
   if (!connection.ok) {
     throw new Error("Invalid program credential");
@@ -98,9 +95,13 @@ async function lifecycleCaller(root: string, token: string): Promise<void> {
     if (!caller.ok || (caller.value.kind !== "role" && caller.value.kind !== "seat")) {
       throw new Error("Program lifecycle requires an unscoped role or seat");
     }
+    if (caller.value.kind === "role") {
+      return { kind: "role", role: caller.value.seat };
+    }
   } finally {
     connection.value.close();
   }
+  return episode(root, token);
 }
 
 /** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
@@ -134,5 +135,5 @@ async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<Own
   }
 }
 
-export type { OwnerMatch };
+export type { OwnerMatch, Principal };
 export { authenticate, credential, lifecycleCaller, requireWorkflowPeer };
