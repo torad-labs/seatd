@@ -129,7 +129,14 @@ function beginCleanup(cut: Cut): Cut {
   return pending;
 }
 
-function finishCleanup(before: Cut, result: "proven" | "failed"): Cut {
+/**
+ * A failed cleanup used to turn a pending success into `failure`, and entries written that way
+ * still replay so. With `isResultKept` the run keeps its result and `cleanup: "failed"` stands beside it.
+ */
+function finishCleanup(
+  before: Cut,
+  { result, isResultKept }: { readonly result: "proven" | "failed"; readonly isResultKept?: true },
+): Cut {
   if (before.phase !== "closed" || before.cleanup !== "pending") {
     throw new Error("No pending endpoint cleanup");
   }
@@ -140,7 +147,7 @@ function finishCleanup(before: Cut, result: "proven" | "failed"): Cut {
   if (!pendingDisposition) {
     return { ...cut, cleanup: result };
   }
-  if (result === "failed") {
+  if (result === "failed" && !isResultKept) {
     return { ...cut, cleanup: result, disposition: "failure" };
   }
   return { ...cut, cleanup: result, disposition: pendingDisposition };

@@ -120,7 +120,9 @@ function settledChildOutcome(
     return { status: "cancelled" };
   }
   const { cut } = options.journal.read(link.child);
-  if (Date.now() >= link.deadline && cut.cleanup !== "proven" && row.isRetiring !== true) {
+  // Past the deadline an unfinished cleanup is no result. A failed one is: the child kept what it closed with.
+  const isCleanupOver = cut.cleanup === "proven" || row.cleanupFault !== undefined;
+  if (Date.now() >= link.deadline && !isCleanupOver && row.isRetiring !== true) {
     return { status: "incomplete" };
   }
   return childResult(cut);

@@ -89,6 +89,17 @@ class AgySession {
   }
 
   async prompt(prompt: AgyPrompt): Promise<AgentAnswer> {
+    // A stopped owner may never reach another hook during a long reply. Reopen its conversation
+    // for the admitted priority prompt unless the owner still carries other work. endProcess
+    // detaches synchronously; runner.current waits for exit before writing to the next owner.
+    if (
+      prompt.isNow === true &&
+      this.pipe.hooks.isStopping &&
+      this.pipe.turn.current === undefined &&
+      !this.pipe.background.isAnythingLeft()
+    ) {
+      this.pipe.turn.follow(this.pipe.endProcess());
+    }
     const text = prompt.blocks.map((block) => stringField(block, "text") ?? "").join("");
     const raw = await this.pipe.send({ ...prompt, text });
     await this.news.flushed();

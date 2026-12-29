@@ -1,6 +1,7 @@
 import type { Observation } from "../run/evidence.policy.ts";
 import type { Request } from "../run/reactions.policy.ts";
 import type { SubprogramRuntime } from "../run/subprogram.types.ts";
+import type { HeldRecovery, StandsBehind } from "./held-recovery.types.ts";
 import type { Command } from "./program-router.ts";
 
 interface Host {
@@ -19,6 +20,12 @@ interface Controller {
   restore(): void;
   submit(command: Command): Promise<unknown> | undefined;
   wake(id: string): void;
+  /** Finishes the failed cleanup of a settled run. Answers what still holds it, or nothing once it holds nothing. */
+  recoverHeld: HeldRecovery["recover"];
+  /** Finishes the cleanup of every settled run whose tools the daemon has since seen end. Stops nothing. */
+  sweepHeld: HeldRecovery["sweep"];
+  /** What a run that has not started stands behind: workspaces that earlier runs' failed cleanups hold. */
+  standsBehind(run: string): readonly StandsBehind[];
 }
 
 export type { CancelDisplacedAttachment, ContinueRun, Controller, Host };

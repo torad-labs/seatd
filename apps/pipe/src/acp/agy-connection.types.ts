@@ -50,6 +50,7 @@ interface AgyContext {
 }
 
 interface AgyPrompt {
+  readonly isNow?: boolean;
   /** Desktop's message identifier, kept until the hook or the pipe takes this input. */
   readonly uuid?: string;
   /** The person's message, its text blocks joined with nothing between them. */

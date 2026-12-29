@@ -99,7 +99,7 @@ test(
 );
 
 test(
-  "a /compact to an idle session is entered while it runs, a message behind it is held, and a Send now on it is refused",
+  "a /compact to an idle session is entered while it runs, a message behind it is held, and Send now succeeds without stopping it",
   async () => {
     const { daemon, desktop, inbox } = await desktopInboxScene(world, SESSION, DESKTOP_ID);
     inbox.send({ id: "compact", text: "/compact", from: "chat-app" });
@@ -109,10 +109,10 @@ test(
     inbox.send({ id: "next", text: "and then the docs", from: "chat-app" });
     await untilReceipt(daemon, inbox, { id: "next", receipt: "held", clockSliceMs: 1 });
     inbox.send({ now: "compact" });
-    const refused = await awaitValue(daemon, () => inbox.heard().find((heard) => heard.now === "compact"), {
+    const answered = await awaitValue(daemon, () => inbox.heard().find((heard) => heard.now === "compact"), {
       what: "the Send now answered",
     });
-    expect(refused).toEqual({ now: "compact", receipt: "refused", reason: "already-entered" });
+    expect(answered).toEqual({ now: "compact", receipt: "done" });
 
     await desktop.write(END_TURN);
     await untilReceipt(daemon, inbox, { id: "next", receipt: "settled" });

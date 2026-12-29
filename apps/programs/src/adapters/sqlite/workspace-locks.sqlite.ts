@@ -40,14 +40,24 @@ function checkLockRow(existing: LockRow, input: LockRequest): "same" | "none" {
   return "none";
 }
 
+const lockRows =
+  "SELECT environment_id AS environmentId, workspace_path AS workspacePath, run, cap_id AS capId, state FROM workspace_locks";
+
+/** The locks of other runs that stand in the way of `input`, whatever their state. */
+function conflictingLockRows(db: WorkflowStore["db"], input: Omit<LockRequest, "capId">): LockRow[] {
+  return db
+    .query<LockRow, []>(lockRows)
+    .all()
+    .filter(
+      (existing) =>
+        existing.run !== input.run &&
+        (existing.environmentId === input.environmentId || isConflictingPath(input.workspacePath, existing)),
+    );
+}
+
 function acquireWorkspaceLockRow(db: WorkflowStore["db"], input: LockRequest): void {
   db.transaction(() => {
-    const rows = db
-      .query<LockRow, []>(
-        "SELECT environment_id AS environmentId, workspace_path AS workspacePath, run, cap_id AS capId, state FROM workspace_locks",
-      )
-      .all();
-    for (const existing of rows) {
+    for (const existing of db.query<LockRow, []>(lockRows).all()) {
       if (checkLockRow(existing, input) === "same") {
         return;
       }
@@ -92,4 +102,5 @@ function resetWorkspaceLockRow(db: WorkflowStore["db"], environmentId: string): 
   return cleared;
 }
 
-export { acquireWorkspaceLockRow, releaseWorkspaceLockRow, resetWorkspaceLockRow };
+export type { LockRow };
+export { acquireWorkspaceLockRow, conflictingLockRows, releaseWorkspaceLockRow, resetWorkspaceLockRow };

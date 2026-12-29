@@ -59,6 +59,8 @@ export interface PipeSession {
   mark(seat: SeatName): TranscriptMark;
   /** What the transcript shows past `from` of the messages watched, and where the read ended. */
   read(seat: SeatName, watch: PipeWatch): PipeRead;
+  /** Keeps the launch profile's reader for a final UUID-only read after the seat is gone. */
+  closingReader(seat: SeatName): (watch: PipeWatch) => PipeRead;
 }
 
 export interface PipeMessageLine {

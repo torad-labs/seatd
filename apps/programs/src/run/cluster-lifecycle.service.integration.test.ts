@@ -3,10 +3,11 @@ import { cap } from "@seatd/program/capabilities";
 import { ATTEMPT_LEASES_CAPABILITY } from "@seatd/protocol/attempt-leases";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY, MANAGED_UNKNOWN_LAUNCH } from "@seatd/protocol/managed-pipes";
+import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { plan, run } from "../composition/_inspection.ts";
+import { binding, plan, run } from "../composition/_inspection.ts";
 import { standIn } from "./_daemon-stand-in.ts";
 import { retireClusterCapabilities } from "./cluster-lifecycle.service.ts";
 import type { LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
@@ -141,4 +142,85 @@ test("a tool the daemon refuses to retire still quarantines the lease of the too
   expect(isRefused).toBe(true);
   expect(quick).toContain("revoke");
   expect(quick).not.toContain("reset");
+});
+
+/**
+ * The daemon after a tool ended by itself before its lease was released: it ended the lease as
+ * interrupted, refuses the release, resets when asked, and says the tool's run ended with `reason`.
+ */
+function interruptedLease(
+  held: LeaseFenceRecord,
+  { reason, asked }: { readonly reason: string; readonly asked: string[] },
+): (args: JsonObject) => JsonObject {
+  const ended = { ...held, state: "quarantined", endReason: "interrupted", expiresAtMs: 1 };
+  const row = { ...ended, episodeId: crypto.randomUUID(), runId: crypto.randomUUID() };
+  const producerEpoch = "00000000-0000-4000-8000-0000000000ff";
+  return (args: JsonObject): JsonObject => {
+    const action = text(args.action);
+    if (action === "" && typeof args.seat === "string") {
+      const end = { reason, at: 1, exitCode: 0, signal: null };
+      return { ok: true, result: { seat: args.seat, state: "exited", episode: "seat_1", end } };
+    }
+    asked.push(action);
+    if (action === "inspect") {
+      return { ok: true, result: { producerEpoch, environments: [row], hasMore: false } };
+    }
+    if (action === "reset") {
+      const freed = { environmentId: held.environmentId, fence: held.fence, state: "available" };
+      return { ok: true, result: { producerEpoch, idempotentReplay: false, lease: freed } };
+    }
+    return { ok: false, error: "BACKEND_DENIED", reason: "attempt lease refused" };
+  };
+}
+
+/** Retires a run of one leased tool that ended by itself, as the daemon recorded with `reason`. */
+async function retireEnded(
+  reason: string,
+): Promise<{ readonly failure: string; readonly asked: readonly string[] }> {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  const rows = new Endpoints(store);
+  const held = lease(QUICK_ENVIRONMENT);
+  const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "quick-seat" };
+  const row: Lifetime = {
+    run,
+    key: "key",
+    subject: "sample",
+    started: Date.now(),
+    plan: { ...plan, caps: [tool("quick", dir.path)] },
+    leaseBindings: { quick: held },
+    capLives: { quick: { ...live, kind: "pipe-tool" } },
+  };
+  const asked: string[] = [];
+  const advertised = [...Object.values(MANAGED_CAPABILITY), ATTEMPT_LEASES_CAPABILITY, SEAT_DONE_CAPABILITY];
+  using _daemon = standIn(dir.path, advertised, { undefined: interruptedLease(held, { reason, asked }) });
+  const { signal } = new AbortController();
+  const context = {
+    root: dir.path,
+    rows,
+    broker: rows.broker,
+    servicePool: new ServicePool(rows),
+    signal,
+    exited: new Set<string>(),
+  };
+  const [outcome] = await Promise.allSettled([retireClusterCapabilities(context, row, { isClean: true })]);
+  let failure = "";
+  if (outcome.status === "rejected") {
+    failure = String(outcome.reason);
+  }
+  return { failure, asked };
+}
+
+test("a piped tool that ended by itself before its release leaves its lease clean once the daemon saw it end", async () => {
+  const { failure, asked } = await retireEnded("natural");
+  expect(failure).toBe("");
+  expect(asked).toContain("reset");
+  expect(asked).not.toContain("revoke");
+});
+
+test("a piped tool the daemon lost sight of keeps its lease quarantined", async () => {
+  const { failure, asked } = await retireEnded("faultTruncated");
+  expect(failure).toContain("Lease for quick remains quarantined");
+  expect(asked).toContain("revoke");
+  expect(asked).not.toContain("reset");
 });

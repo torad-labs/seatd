@@ -15,6 +15,7 @@ import { runCoordinator } from "./run-coordinator.ts";
 import { SpawnedLoops } from "./spawned-loops.ts";
 
 type Journal = ReactionStore;
+const HELD_SWEEP_MS = 30_000;
 
 function resolveSlotTarget(batches: Batches, payload: JsonObject): JsonObject {
   if (typeof payload.slotId !== "string" || typeof payload.id !== "string") {
@@ -73,6 +74,14 @@ async function inspect(id: string, store: WorkflowStore, { root }: { root: strin
   });
 }
 
+/** A run that has not started says in its inspection what failed cleanups hold in its way. */
+function withWaiting(inspection: unknown, waitingOn: readonly unknown[]): unknown {
+  if (waitingOn.length === 0 || typeof inspection !== "object" || inspection === null) {
+    return inspection;
+  }
+  return { ...inspection, waitingOn };
+}
+
 function priorCallback(journal: Journal, command: Command): unknown {
   if (command.awakeable) {
     const { callbackToken, awakeableId, payload } = command.awakeable;
@@ -113,7 +122,11 @@ function dispatcher(
 ): (command: Command) => Promise<unknown> {
   async function dispatch(command: Command): Promise<unknown> {
     if (command.action === "inspect") {
-      return inspect(command.id, store, { root });
+      const batch = groups.submit({ action: "show", id: command.id });
+      if (batch !== undefined) {
+        return await batch;
+      }
+      return withWaiting(await inspect(command.id, store, { root }), managed.standsBehind(command.id));
     }
     const prior = priorCallback(journal, command);
     if (prior !== null) {
@@ -188,6 +201,23 @@ function lazySubprogramBridge(getLoops: () => SpawnedLoops | undefined): Subprog
   };
 }
 
+/** What a settled run's tools still hold comes free once the daemon has seen them end, whoever asks or not. */
+function sweepHeld(
+  sweep: () => Promise<void>,
+  lifetime: AbortSignal,
+  failed: (error: unknown) => void,
+): void {
+  const timer = setInterval(() => {
+    sweep().catch((error: unknown) => {
+      if (!lifetime.aborted) {
+        failed(error);
+      }
+    });
+  }, HELD_SWEEP_MS);
+  timer.unref();
+  lifetime.addEventListener("abort", () => clearInterval(timer));
+}
+
 function startProgramCoordinators(
   store: WorkflowStore,
   root: string,
@@ -227,6 +257,7 @@ function startProgramCoordinators(
   const children = new Attachments(store, managed, { signal: lifetime.signal, groups });
   groups.bindCancel((run: string) => children.cancelRun(run));
   childrenRef = children;
+  sweepHeld(managed.sweepHeld, lifetime.signal, options.failed);
   managed.restore();
   children.restore();
   groups.restore();

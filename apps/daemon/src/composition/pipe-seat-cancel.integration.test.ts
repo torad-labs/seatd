@@ -229,7 +229,7 @@ test("native Send now consumes the original UUID evidence rather than waiting on
     const after = ticks(inbox, PAST_THE_CEILING_TICKS + 1);
     expect(await replacement).toEqual({ ok: true, value: undefined });
     await after;
-    expect(actor.heard).toEqual([{ now: MESSAGE_ID, receipt: "refused", reason: "already-entered" }]);
+    expect(actor.heard).toEqual([{ now: MESSAGE_ID, receipt: "done" }]);
     expect(caller.receiptsOf(MESSAGE_ID)).toContain("entered");
     expect(await cancelled.next).toEqual({ ok: true, value: undefined });
   });

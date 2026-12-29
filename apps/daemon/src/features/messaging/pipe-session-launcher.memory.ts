@@ -102,4 +102,4 @@ function setupOf(
   };
 }
 
-export { answerOf, launcherRefusalOf, MEMORY_SETTLE_MS, setupOf, wrote };
+export { answerOf, launcherRefusalOf, MEMORY_QUEUED_AFTER_MS, MEMORY_SETTLE_MS, setupOf, wrote };

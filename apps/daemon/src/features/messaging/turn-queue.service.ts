@@ -172,6 +172,7 @@ function receive(queue: TurnQueueParts, request: QueueRequest, follower: InboxFo
       actions.answerLater({
         follower,
         asked: { now: request.id },
+        promoted: state.byId.get(request.id),
         answer: sendNow(state, request.id),
         afterwards: (): void => kick(state),
       });

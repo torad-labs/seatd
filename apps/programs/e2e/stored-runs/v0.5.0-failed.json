@@ -1,0 +1,236 @@
+{
+  "release": "v0.5.0",
+  "kind": "failed",
+  "run": "batch",
+  "cut": {
+    "phase": "closed",
+    "disposition": "failure",
+    "cleanup": "failed"
+  },
+  "userVersion": 2,
+  "objects": [
+    {
+      "type": "table",
+      "name": "runs",
+      "sql": "CREATE TABLE runs(\n    id TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest TEXT NOT NULL,\n    status TEXT NOT NULL, graph TEXT NOT NULL, cleanup INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "plans",
+      "sql": "CREATE TABLE plans(digest TEXT PRIMARY KEY, plan TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "endings",
+      "sql": "CREATE TABLE endings(run TEXT PRIMARY KEY, at INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "broker_revocations",
+      "sql": "CREATE TABLE broker_revocations(launch_key TEXT PRIMARY KEY)"
+    },
+    {
+      "type": "table",
+      "name": "broker_operations",
+      "sql": "CREATE TABLE broker_operations(\n    id TEXT PRIMARY KEY, run TEXT NOT NULL UNIQUE, launch_key TEXT NOT NULL UNIQUE,\n    issuer TEXT NOT NULL, grant_digest TEXT NOT NULL, request TEXT NOT NULL,\n    artifact TEXT, receipt TEXT, CHECK ((artifact IS NULL) = (receipt IS NULL)))"
+    },
+    {
+      "type": "table",
+      "name": "broker_grants",
+      "sql": "CREATE TABLE broker_grants(\n  operation_id TEXT PRIMARY KEY, run TEXT NOT NULL, realm TEXT NOT NULL,\n  launch_key TEXT NOT NULL UNIQUE, epoch INTEGER NOT NULL, action TEXT NOT NULL,\n  deadline_ms INTEGER NOT NULL, max_artifact_bytes INTEGER NOT NULL,\n  claimed_issuer TEXT, artifact TEXT)"
+    },
+    {
+      "type": "table",
+      "name": "endpoints",
+      "sql": "CREATE TABLE endpoints(run TEXT PRIMARY KEY, record TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "endpoint_stream_cursors",
+      "sql": "CREATE TABLE endpoint_stream_cursors(\n  run TEXT NOT NULL,\n  cap_id TEXT NOT NULL,\n  source TEXT NOT NULL,\n  watch TEXT,\n  cursor INTEGER NOT NULL,\n  PRIMARY KEY(run, cap_id)\n)"
+    },
+    {
+      "type": "table",
+      "name": "endpoint_channel_reads",
+      "sql": "CREATE TABLE endpoint_channel_reads(\n  run TEXT NOT NULL,\n  cap_id TEXT NOT NULL,\n  cursor INTEGER NOT NULL,\n  id TEXT NOT NULL UNIQUE,\n  channel TEXT NOT NULL,\n  PRIMARY KEY(run, cap_id, cursor)\n)"
+    },
+    {
+      "type": "table",
+      "name": "service_tickets",
+      "sql": "CREATE TABLE service_tickets(\n  service_id TEXT NOT NULL,\n  run TEXT NOT NULL,\n  ticket_id TEXT NOT NULL,\n  capacity INTEGER,\n  revision TEXT NOT NULL,\n  state TEXT NOT NULL,\n  seq INTEGER NOT NULL,\n  PRIMARY KEY(service_id, run)\n)"
+    },
+    {
+      "type": "table",
+      "name": "service_dispatches",
+      "sql": "CREATE TABLE service_dispatches(\n  run TEXT NOT NULL,\n  operation TEXT NOT NULL,\n  launch TEXT NOT NULL,\n  PRIMARY KEY(run, operation)\n)"
+    },
+    {
+      "type": "table",
+      "name": "service_endpoints",
+      "sql": "CREATE TABLE service_endpoints(\n  service_id TEXT PRIMARY KEY,\n  record TEXT NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "workspace_locks",
+      "sql": "CREATE TABLE workspace_locks(\n  environment_id TEXT PRIMARY KEY,\n  workspace_path TEXT NOT NULL DEFAULT '',\n  run TEXT NOT NULL,\n  cap_id TEXT NOT NULL,\n  state TEXT NOT NULL\n)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_runs",
+      "sql": "CREATE TABLE reaction_runs(\n    run TEXT PRIMARY KEY, principal TEXT NOT NULL, launch_key TEXT NOT NULL,\n    admission TEXT NOT NULL, started INTEGER NOT NULL, revision INTEGER NOT NULL,\n    phase TEXT NOT NULL, deadline INTEGER NOT NULL, snapshot TEXT NOT NULL,\n    UNIQUE(principal,launch_key))"
+    },
+    {
+      "type": "index",
+      "name": "reaction_ready",
+      "sql": "CREATE INDEX reaction_ready ON reaction_runs(phase,deadline)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_projections",
+      "sql": "CREATE TABLE reaction_projections(\n    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,\n    consumer TEXT NOT NULL, through INTEGER NOT NULL, PRIMARY KEY(run,consumer))"
+    },
+    {
+      "type": "table",
+      "name": "reaction_entries",
+      "sql": "CREATE TABLE reaction_entries(\n    run TEXT NOT NULL REFERENCES reaction_runs(run), seq INTEGER NOT NULL,\n    entry TEXT NOT NULL, PRIMARY KEY(run,seq))"
+    },
+    {
+      "type": "index",
+      "name": "reaction_turns",
+      "sql": "CREATE INDEX reaction_turns ON reaction_entries(run,json_extract(entry,'$.input.scope'),\n    json_extract(entry,'$.input.key'),json_extract(entry,'$.input.event')) WHERE json_extract(entry,'$.input.kind')='keyed'"
+    },
+    {
+      "type": "index",
+      "name": "reaction_callbacks",
+      "sql": "CREATE INDEX reaction_callbacks ON reaction_entries(run,json_extract(entry,'$.input.token'))\n    WHERE json_extract(entry,'$.input.kind')='awake'"
+    },
+    {
+      "type": "index",
+      "name": "reaction_dispatches",
+      "sql": "CREATE INDEX reaction_dispatches ON reaction_entries(run,json_extract(entry,'$.cut.request.operation'),seq)\n    WHERE json_extract(entry,'$.input.kind')='dispatch'"
+    },
+    {
+      "type": "index",
+      "name": "reaction_receipts",
+      "sql": "CREATE INDEX reaction_receipts ON reaction_entries(run,json_extract(entry, '$.input.receipt.request.operation'))"
+    },
+    {
+      "type": "table",
+      "name": "proof_revisions",
+      "sql": "CREATE TABLE proof_revisions(\n    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,\n    ordinal INTEGER NOT NULL, position TEXT NOT NULL, port TEXT, source TEXT, entry TEXT NOT NULL,\n    PRIMARY KEY(run,ordinal), UNIQUE(run,position))"
+    },
+    {
+      "type": "index",
+      "name": "proof_port",
+      "sql": "CREATE INDEX proof_port ON proof_revisions(run,port,ordinal)"
+    },
+    {
+      "type": "index",
+      "name": "proof_source",
+      "sql": "CREATE INDEX proof_source ON proof_revisions(run,source,ordinal)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_origins",
+      "sql": "CREATE TABLE reaction_origins(\n    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,\n    operation TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,\n    actor TEXT NOT NULL, role TEXT NOT NULL, checkpoint TEXT NOT NULL,\n    PRIMARY KEY(run,operation))"
+    },
+    {
+      "type": "table",
+      "name": "reaction_origin_policies",
+      "sql": "CREATE TABLE reaction_origin_policies(\n    run TEXT NOT NULL, operation TEXT NOT NULL, mode TEXT NOT NULL, learning INTEGER NOT NULL,\n    PRIMARY KEY(run,operation),\n    FOREIGN KEY(run,operation) REFERENCES reaction_origins(run,operation) ON DELETE CASCADE)"
+    },
+    {
+      "type": "index",
+      "name": "reaction_subjects",
+      "sql": "CREATE INDEX reaction_subjects ON reaction_entries(\n    run,json_extract(entry,'$.input.receipt.fields.subject'),\n    json_extract(entry,'$.input.receipt.request.inputVersion'),seq)\n    WHERE json_extract(entry,'$.input.kind')='receipt'"
+    },
+    {
+      "type": "index",
+      "name": "reaction_origin_steps",
+      "sql": "CREATE INDEX reaction_origin_steps ON reaction_origins(run,seq)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_awakeables",
+      "sql": "CREATE TABLE reaction_awakeables(\n    token TEXT PRIMARY KEY,\n    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,\n    port TEXT NOT NULL,\n    rule_id TEXT NOT NULL,\n    epoch INTEGER NOT NULL,\n    scope_key TEXT,\n    deadline INTEGER NOT NULL,\n    status TEXT NOT NULL,\n    payload TEXT)"
+    },
+    {
+      "type": "index",
+      "name": "reaction_awakeables_run",
+      "sql": "CREATE INDEX reaction_awakeables_run ON reaction_awakeables(run,status,deadline)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_finalizers",
+      "sql": "CREATE TABLE reaction_finalizers(\n    id TEXT NOT NULL,\n    run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,\n    seq INTEGER NOT NULL,\n    action TEXT NOT NULL,\n    cap TEXT,\n    scope_key TEXT,\n    epoch INTEGER NOT NULL,\n    arguments TEXT,\n    status TEXT NOT NULL,\n    PRIMARY KEY(run,id))"
+    },
+    {
+      "type": "index",
+      "name": "reaction_finalizers_run",
+      "sql": "CREATE INDEX reaction_finalizers_run ON reaction_finalizers(run,status,seq)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_turn_prefix",
+      "sql": "CREATE TABLE reaction_turn_prefix(run TEXT PRIMARY KEY REFERENCES reaction_runs(run) ON DELETE CASCADE, through INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_cluster_prefix",
+      "sql": "CREATE TABLE reaction_cluster_prefix(run TEXT PRIMARY KEY, through INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "reaction_legacy_prefix",
+      "sql": "CREATE TABLE reaction_legacy_prefix(run TEXT PRIMARY KEY, through INTEGER NOT NULL)"
+    }
+  ],
+  "tables": {
+    "endpoints": [
+      {
+        "run": "batch",
+        "record": "{\"run\":\"batch\",\"key\":\"worker\",\"subject\":\"record\",\"started\":1,\"plan\":{\"version\":2,\"name\":\"inspection\",\"subscriptions\":{\"program.started\":\"root\",\"check.passed\":\"root\",\"check.failed\":\"root\",\"check.unknown\":\"root\",\"check.expired\":\"root\"},\"bank\":{\"program.started\":{\"id\":\"open\",\"when\":\"program.started\",\"intent\":\"inspect\"},\"check.passed\":{\"id\":\"accept\",\"when\":\"check.passed\",\"intent\":\"success\"},\"check.failed\":{\"id\":\"reject\",\"when\":\"check.failed\",\"intent\":\"failure\"},\"check.unknown\":{\"id\":\"resolve\",\"when\":\"check.unknown\",\"intent\":\"uncertain\"},\"check.expired\":{\"id\":\"timeout\",\"when\":\"check.expired\",\"intent\":\"expired\"}},\"objective\":{\"action\":\"inspect\",\"timeoutMs\":100,\"endpoint\":{\"template\":{\"id\":\"worker\",\"cwd\":\"/made-up/workspace\",\"workspace\":\"shared\",\"argv\":[\"worker\"],\"adapter\":\"test\"},\"catalog\":{\"adapter\":\"test\",\"revision\":\"v1\"},\"actions\":[\"inspect\"],\"cleanupMs\":1000}},\"endpoint\":{\"template\":{\"id\":\"worker\",\"cwd\":\"/made-up/workspace\",\"workspace\":\"shared\",\"argv\":[\"worker\"],\"adapter\":\"test\"},\"catalog\":{\"adapter\":\"test\",\"revision\":\"v1\"},\"actions\":[\"inspect\"],\"cleanupMs\":1000}},\"live\":{\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"source\":\"stream\",\"child\":1,\"attempt\":1,\"episode\":\"seat_1\",\"seat\":\"worker\"},\"settled\":true,\"isRetired\":false,\"fault\":\"Error: release refused\"}"
+      }
+    ],
+    "reaction_runs": [
+      {
+        "run": "batch",
+        "principal": "host",
+        "launch_key": "worker",
+        "admission": "{\"run\":\"batch\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"principal\":\"host\",\"launchKey\":\"worker\",\"plan\":{\"version\":2,\"name\":\"inspection\",\"subscriptions\":{\"program.started\":\"root\",\"check.passed\":\"root\",\"check.failed\":\"root\",\"check.unknown\":\"root\",\"check.expired\":\"root\"},\"bank\":{\"program.started\":{\"id\":\"open\",\"when\":\"program.started\",\"intent\":\"inspect\"},\"check.passed\":{\"id\":\"accept\",\"when\":\"check.passed\",\"intent\":\"success\"},\"check.failed\":{\"id\":\"reject\",\"when\":\"check.failed\",\"intent\":\"failure\"},\"check.unknown\":{\"id\":\"resolve\",\"when\":\"check.unknown\",\"intent\":\"uncertain\"},\"check.expired\":{\"id\":\"timeout\",\"when\":\"check.expired\",\"intent\":\"expired\"}},\"objective\":{\"action\":\"inspect\",\"timeoutMs\":100,\"endpoint\":{\"template\":{\"id\":\"worker\",\"cwd\":\"/made-up/workspace\",\"workspace\":\"shared\",\"argv\":[\"worker\"],\"adapter\":\"test\"},\"catalog\":{\"adapter\":\"test\",\"revision\":\"v1\"},\"actions\":[\"inspect\"],\"cleanupMs\":1000}},\"endpoint\":{\"template\":{\"id\":\"worker\",\"cwd\":\"/made-up/workspace\",\"workspace\":\"shared\",\"argv\":[\"worker\"],\"adapter\":\"test\"},\"catalog\":{\"adapter\":\"test\",\"revision\":\"v1\"},\"actions\":[\"inspect\"],\"cleanupMs\":1000}},\"objective\":{\"action\":\"inspect\",\"timeoutMs\":100,\"endpoint\":{\"template\":{\"id\":\"worker\",\"cwd\":\"/made-up/workspace\",\"workspace\":\"shared\",\"argv\":[\"worker\"],\"adapter\":\"test\"},\"catalog\":{\"adapter\":\"test\",\"revision\":\"v1\"},\"actions\":[\"inspect\"],\"cleanupMs\":1000}},\"input\":\"record\",\"version\":1}",
+        "started": 1,
+        "revision": 5,
+        "phase": "closed",
+        "deadline": 101,
+        "snapshot": "{\"phase\":\"closed\",\"event\":\"check.passed\",\"cause\":3,\"deadline\":101,\"remaining\":0,\"state\":{\"subject\":\"record\",\"result\":\"check.passed\"},\"rule\":\"accept\",\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"},\"finish\":4,\"proofs\":[{\"id\":\"open\",\"cause\":3,\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"}}],\"disposition\":\"failure\",\"cleanup\":\"failed\"}"
+      }
+    ],
+    "reaction_entries": [
+      {
+        "run": "batch",
+        "seq": 1,
+        "entry": "{\"seq\":1,\"at\":1,\"input\":{\"kind\":\"reduce\"},\"compact\":true,\"cut\":{\"phase\":\"committed\",\"event\":\"program.started\",\"cause\":1,\"deadline\":101,\"remaining\":0,\"state\":{\"subject\":\"record\"},\"rule\":\"open\",\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"}}}"
+      },
+      {
+        "run": "batch",
+        "seq": 2,
+        "entry": "{\"seq\":2,\"at\":1,\"input\":{\"kind\":\"dispatch\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}}},\"compact\":true,\"cut\":{\"phase\":\"sent\",\"event\":\"program.started\",\"cause\":2,\"deadline\":101,\"remaining\":0,\"state\":{\"subject\":\"record\"},\"rule\":\"open\",\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"}}}"
+      },
+      {
+        "run": "batch",
+        "seq": 3,
+        "entry": "{\"seq\":3,\"at\":1,\"input\":{\"kind\":\"receipt\",\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"}},\"compact\":true,\"cut\":{\"phase\":\"answered\",\"event\":\"check.passed\",\"cause\":3,\"deadline\":101,\"remaining\":0,\"state\":{\"subject\":\"record\"},\"rule\":\"open\",\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"}}}"
+      },
+      {
+        "run": "batch",
+        "seq": 4,
+        "entry": "{\"seq\":4,\"at\":1,\"input\":{\"kind\":\"reduce\"},\"compact\":true,\"cut\":{\"phase\":\"closed\",\"event\":\"check.passed\",\"cause\":3,\"deadline\":101,\"remaining\":0,\"state\":{\"subject\":\"record\",\"result\":\"check.passed\"},\"rule\":\"accept\",\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"},\"finish\":4,\"proofs\":[{\"id\":\"open\",\"cause\":3,\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"}}],\"disposition\":\"settling\",\"cleanup\":\"pending\",\"pendingDisposition\":\"success\"}}"
+      },
+      {
+        "run": "batch",
+        "seq": 5,
+        "entry": "{\"seq\":5,\"at\":2,\"input\":{\"kind\":\"settleCleanup\",\"result\":\"failed\"},\"compact\":true,\"cut\":{\"phase\":\"closed\",\"event\":\"check.passed\",\"cause\":3,\"deadline\":101,\"remaining\":0,\"state\":{\"subject\":\"record\",\"result\":\"check.passed\"},\"rule\":\"accept\",\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"},\"finish\":4,\"proofs\":[{\"id\":\"open\",\"cause\":3,\"receipt\":{\"request\":{\"run\":\"batch\",\"operation\":\"[\\\"root\\\",0,\\\"open\\\",0]\",\"binding\":{\"launch\":\"worker\",\"child\":\"process\",\"generation\":3,\"realm\":{\"run\":\"batch\",\"id\":\"local\",\"revision\":2}},\"action\":\"inspect\",\"payload\":\"{\\\"subject\\\":\\\"record\\\"}\",\"fingerprint\":\"2b34a2e876ee709cc8d83933c4bcae2ee4226cf4976210e1fe822b9b3ac490ca\",\"inputVersion\":1,\"family\":\"check\"},\"application\":\"proof\",\"outcome\":\"check.passed\"}}],\"disposition\":\"failure\",\"cleanup\":\"failed\"}}"
+      }
+    ]
+  }
+}

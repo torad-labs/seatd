@@ -49,8 +49,13 @@ function isFailedRow(row: Lifetime | undefined): boolean {
   if (row === undefined) {
     return false;
   }
+  // A run that kept its result beside a failed cleanup did not fail: its held tools keep the place charged.
   return (
-    row.fault !== undefined || (row.settled === true && row.isRetiring !== true && row.isRetired === false)
+    row.fault !== undefined ||
+    (row.settled === true &&
+      row.isRetiring !== true &&
+      row.isRetired === false &&
+      row.cleanupFault === undefined)
   );
 }
 
@@ -74,7 +79,7 @@ function assertDisplacedCleanup(links: Links, rows: Endpoints, batches: Batches,
     isDeferredSlotRetirement(links, rows, { run: child, lifetime: row, batches }) ||
     hasDescendantCleanupFailure(links, rows, batches, child);
   if (isUnretired) {
-    throw new Error(row?.fault ?? "Displaced attachment cleanup failed");
+    throw new Error(row?.fault ?? row?.cleanupFault?.reason ?? "Displaced attachment cleanup failed");
   }
 }
 

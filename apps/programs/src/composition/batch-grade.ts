@@ -9,9 +9,10 @@ import { hasDescendantCleanupFailure, isDeferredSlotRetirement } from "./descend
 const DEFERRED_RETIRE_PARK_MS = 250;
 
 // The endpoint's terminal control decision alone is not evidence of a grade.
-// In particular cleanup failure can turn a pending success into "failure".
-function measured(cut: Cut, plan: BatchRecord["plan"]): string {
-  if (cut.phase !== "closed" || cut.cleanup !== "proven") {
+// In particular a cleanup failure recorded before results were kept turned a pending success into "failure".
+// A run that kept its result beside a failed cleanup is graded on that result.
+function measured(cut: Cut, plan: BatchRecord["plan"], isResultKept = false): string {
+  if (cut.phase !== "closed" || !(cut.cleanup === "proven" || (isResultKept && cut.cleanup === "failed"))) {
     return "uncertain";
   }
   if (cut.invalidated !== undefined || cut.ruleFailure || cut.forbidden !== undefined) {
@@ -111,7 +112,7 @@ function measureSlot(journal: ReactionStore, run: string, lifetime: Lifetime | u
   ) {
     return "expired";
   }
-  return measured(cut, lifetime.plan);
+  return measured(cut, lifetime.plan, lifetime.cleanupFault !== undefined);
 }
 
 function resolveSlotDisposition(
@@ -173,8 +174,11 @@ function decideBatchSlotFinish(
   if (isDeferredSlotRetirement(ctx.links, ctx.leases, { run, lifetime, batches: ctx.queue })) {
     return { kind: "park", deadline: Date.now() + DEFERRED_RETIRE_PARK_MS };
   }
+  // A slot whose run kept its result takes that result; its place stays charged while its tools are held.
+  const isResultKept = lifetime?.cleanupFault !== undefined && lifetime.fault === undefined;
   if (
-    (lifetime?.settled && (lifetime.isRetired === false || lifetime.fault !== undefined)) ||
+    (lifetime?.settled &&
+      ((lifetime.isRetired === false && !isResultKept) || lifetime.fault !== undefined)) ||
     hasDescendantCleanupFailure(ctx.links, ctx.leases, ctx.queue, run)
   ) {
     return { kind: "finish", disposition: "uncertain", isQuarantined: true };

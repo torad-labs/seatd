@@ -25,6 +25,8 @@ function newMessage(
     phase: "waiting",
     status: "waiting",
     isNow: false,
+    shouldRetryPromotion: false,
+    shouldInterrupt: false,
     isProgram: request.isProgram,
     unconfirmedUntil: undefined,
     isRestoredInSession: false,
@@ -56,7 +58,7 @@ function isHandedLine(row: Pick<StoredTurnMessage, "seam">): boolean {
   const { seam } = row;
   return (
     seam.kind === "pipe" &&
-    (seam.phase === "sending" || seam.phase === "inSession") &&
+    (seam.phase === "sending" || seam.phase === "inSession" || seam.isPromoting === true) &&
     seam.write !== "none" &&
     seam.mark !== undefined
   );
@@ -71,6 +73,7 @@ function backInSession(state: PipeState, message: PipeMessage, seam: PipeFacts):
   message.phase = "inSession";
   message.status = "entering";
   message.write = seam.write;
+  message.shouldRetryPromotion = seam.isPromoting === true;
   message.handedAt = seam.mark;
   message.isRestoredInSession = true;
   message.ownMark = seam.mark;

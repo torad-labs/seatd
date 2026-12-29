@@ -224,3 +224,25 @@ test("offline runs cannot claim a batch, an internal item run or an invalid host
   expect(await client(["list", ...root])).toEqual([]);
   expect(await client([...start, "1.other-lot"])).toHaveProperty("dispatch");
 });
+
+/** Runs the program client as a person does, on the store in `root`, and gives how it ended and what it said. */
+async function seatd(root: string, words: readonly string[]): Promise<{ exitCode: number; stderr: string }> {
+  const entry = `${import.meta.dir}/../main.ts`;
+  const asked = [process.execPath, "--no-install", entry, "client", ...words, "--program-root", root];
+  const child = Bun.spawn(asked, { stdout: "ignore", stderr: "pipe" });
+  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  return { exitCode, stderr };
+}
+
+test("a run this store never admitted says so, and how to see what is there or start it", async () => {
+  using dir = replayDirectory();
+  expect(await seatd(dir.path, ["init"])).toMatchObject({ exitCode: 0 });
+  const said =
+    "No run ghost in this store: it was never admitted here, or it was archived, so there is nothing of it to read or recover. seatd list shows the runs this store has; seatd run with --id ghost starts it";
+  for (const action of ["reconcile", "show"]) {
+    const answer = await seatd(dir.path, [action, "ghost"]);
+    expect(answer.exitCode).not.toBe(0);
+    expect(answer.stderr).toContain(said);
+  }
+  expect(await seatd(dir.path, ["list"])).toMatchObject({ exitCode: 0 });
+});

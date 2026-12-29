@@ -71,16 +71,16 @@ test("graduation waits for the whole LIFO stack and retirement; a failed cleanup
   expect(pending.disposition).toBe("settling");
   expect(() => handleDrainFinalizer(pending, "workspace")).toThrow("LIFO");
   const partial = handleDrainFinalizer(pending, "client");
-  expect(() => finishCleanup(partial, "proven")).toThrow("Missing finalizer evidence");
+  expect(() => finishCleanup(partial, { result: "proven" })).toThrow("Missing finalizer evidence");
   const drained = handleDrainFinalizer(partial, "workspace");
   expect(drained.disposition).toBe("settling");
-  expect(finishCleanup(drained, "proven").disposition).toBe("graduated");
+  expect(finishCleanup(drained, { result: "proven" }).disposition).toBe("graduated");
 
-  const failed = finishCleanup(partial, "failed");
+  const failed = finishCleanup(partial, { result: "failed" });
   expect(failed.disposition).toBe("failure");
   expect(failed.finalizers?.[0]).toMatchObject({ id: "workspace", status: "draining" });
   expect(() => handleDrainFinalizer(failed, "workspace")).toThrow();
-  expect(() => finishCleanup(failed, "proven")).toThrow();
+  expect(() => finishCleanup(failed, { result: "proven" })).toThrow();
 });
 
 test("resolveCapabilityAction routes qualified and unique unqualified actions and rejects ambiguity", () => {

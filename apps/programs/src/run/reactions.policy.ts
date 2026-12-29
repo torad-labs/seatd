@@ -192,7 +192,7 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     if (before.phase === "closed" && before.cleanup === undefined) {
       pending = beginCleanup(before);
     }
-    return finishCleanup(pending, step.input.result);
+    return finishCleanup(pending, step.input);
   }
   const current = resumeWindow(admission, before, step);
   const next = idleWindow(

@@ -27,6 +27,7 @@ function takingTurns(raw: string, names: readonly string[] = [raw]): InboxSeat {
 }
 
 interface World {
+  readonly clock: ReturnType<typeof createManualClock>;
   readonly seats: InboxSeat[];
   readonly folder: ReturnType<typeof createInboxFolderMemory>;
   readonly listener: ReturnType<typeof createInboxListenerMemory>;
@@ -51,6 +52,7 @@ function world(
   const pipeSession = createPipeSessionMemory();
   const inbox = options.inbox ?? createTurnInboxRepositoryMemory();
   let lastId = 0;
+  const clock = createManualClock(START_MS);
   const sockets = createInboxSockets({
     watchInput: unwatchedInput,
     seats: {
@@ -70,11 +72,11 @@ function world(
       lastId += 1;
       return `uuid-${lastId}`;
     },
-    clock: createManualClock(START_MS),
+    clock,
     logger: createMemoryLogger(),
     isReady: options.isReady ?? ((): boolean => true),
   });
-  return { seats, folder, listener, entry, pipeSession, inbox, sockets };
+  return { clock, seats, folder, listener, entry, pipeSession, inbox, sockets };
 }
 
 function line(value: unknown): Uint8Array {
