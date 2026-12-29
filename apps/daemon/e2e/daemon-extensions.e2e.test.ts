@@ -5,6 +5,7 @@ import { FLEET_CURRENT_CAPABILITY } from "@seatd/protocol/fleet-current";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_CAPABILITY,
+  MANAGED_HELD_CAPABILITIES,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
@@ -133,12 +134,14 @@ describe("claims left seatd", () => {
   // byte for byte: the gym keeps its claims now, and a client of this daemon sees no trace of them. The
   // hello alone differs, by `kill-episode-label` and each capability added since appended at the end of
   // its list: the hello's list may grow only at its end.
+  // The managed verbs' capabilities as they were first listed. The ones added since are each named where they came.
+  const later = [MANAGED_LAUNCH_RESTORE_CAPABILITY, ...MANAGED_HELD_CAPABILITIES];
   const ManagedHello = [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
-    (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY,
+    (capability) => !later.includes(capability),
   );
   const claimsOffHello = (optional: readonly string[]): string =>
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY, FLEET_CURRENT_CAPABILITY, WITHDRAW_MESSAGE_CAPABILITY, ...optional])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY, FLEET_CURRENT_CAPABILITY, WITHDRAW_MESSAGE_CAPABILITY, ...optional, ...MANAGED_HELD_CAPABILITIES])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("neither hello nor a labeled spawn exposes claims or their extension fields by default", async () => {

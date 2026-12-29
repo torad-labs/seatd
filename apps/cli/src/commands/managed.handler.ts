@@ -7,7 +7,7 @@ import {
   type ManagedRequest,
   parseManagedRequest,
 } from "@seatd/protocol/managed-pipes";
-import type { Result } from "@seatd/protocol/protocol-result";
+import { ok, type Result } from "@seatd/protocol/protocol-result";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { commandInput } from "../cli/command-input.policy.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
@@ -22,7 +22,8 @@ const ENDED: ReadonlySet<string> = new Set(["failed", "exited", "settled"]);
 /** The requests whose answer is a launch's receipt, which `--wait-ready` goes with. */
 type ReceiptRequest = Extract<ManagedRequest, { readonly op: "launch" | "inspect" }>;
 type RetireRequest = Extract<ManagedRequest, { readonly op: "retire" }>;
-type Receipt = Result<ManagedLaunch, ClientFailure>;
+/** A launch's receipt. The answer to the launch itself may also say what it ended to take its session. */
+type Receipt = Result<ManagedReply<"launch">, ClientFailure>;
 
 /** The reply as the one line it is printed as, and as the value `--json` wraps. */
 function replyView(reply: ManagedReply): View {
@@ -66,13 +67,23 @@ function endedFailure(receipt: ManagedLaunch): CliFailure {
   return { exitCode: EXIT_CODE.refused, error: "LAUNCH_ENDED", reason };
 }
 
+/** The last receipt, with what the launch's own answer said it ended: no later inspect says that again. */
+function carried(first: Receipt, last: Receipt): Receipt {
+  if (!(first.ok && last.ok) || first.value.tookOver === undefined) {
+    return last;
+  }
+  return ok({ ...last.value, tookOver: first.value.tookOver });
+}
+
 /** `--wait-ready`: the last receipt alone is printed, with exit 0 only when it is ready. */
 async function reportReady(context: CommandContext, request: ReceiptRequest): Promise<number> {
-  const outcome = await awaited({
+  const first: Receipt = await managed(context.client, request);
+  const last = await awaited({
     ask: () => managed(context.client, { op: "inspect", launchKey: request.launchKey }),
     isOver: (receipt: ManagedLaunch) => isReady(receipt) || ENDED.has(receipt.status),
-    outcome: await managed(context.client, request),
+    outcome: first,
   });
+  const outcome = carried(first, last);
   if (!outcome.ok || isReady(outcome.value)) {
     return reportOutcome(context.report, { outcome, view: replyView });
   }

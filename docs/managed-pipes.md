@@ -144,16 +144,60 @@ const receipt = await managed(client, { op: "launch", launchKey: name, session: 
 ```
 
 * The daemon reserves the session before it starts anything, and one open launch holds a session name. A launch
-  under another key that names the same session starts nothing, and its refusal says who has it: `session
-  claude:ID is held by launch KEY: inspect that launch, send to it, or retire it first`. Another owner's launch is
-  named as that, without its key.
-* Whoever finds the session held sends to its launch instead: an `input` action joins the turn that runs or opens the
-  next one, and an `interrupt` stops the turn. The same key with the same request is a read, so a client that
+  under another key that names the same session starts nothing and ends nothing. Its refusal names the holder, the
+  holder's status and both ways through: `session claude:ID is held by launch KEY (ready): send it a message with
+  {"op":"send","session":"claude:ID"}, or launch with "takeOver": "KEY" to end it and start this one`. Another
+  owner's launch is named as that, without its key: `session claude:ID is held by another owner's launch`.
+* **`send`** passes a person's words to the holder. It loses nothing, and it is the way to take first:
+
+  ```ts
+  const { receipt, launchKey, episode } = await managed(client, { op: "send", session: name, id, text });
+  ```
+
+  The caller needs neither the holder's key nor its episode. The daemon hands `text` to the holder as one ordinary
+  `input` action under `id`, fenced by the holder's receipt as it is now. The reply is the action's receipt and the
+  launch and episode it went to, so `lookup` and `inspect` work from there. The input joins the turn that runs or
+  opens the next one. The same `id` sent again answers the first one's receipt and reaches the program once.
+  `managed-send-v1` in the hello says that the daemon answers `send`. It refuses in words that say what works:
+
+  | When | Refusal |
+  |---|---|
+  | Nobody holds the session | `no launch holds session claude:ID: launch it first` |
+  | Another owner's launch holds it | `session claude:ID is held by another owner's launch` |
+  | The holder is `exited` or `retiring` | `session claude:ID is held by launch KEY (exited), which takes no message any more: launch with "takeOver": "KEY" to end it and start this one` |
+  | The holder is not ready yet | `session claude:ID is held by launch KEY (registered), which takes no message yet: {"op":"inspect","launchKey":"KEY"} says when it is ready, or launch with "takeOver": "KEY" to end it and start this one` |
+
+* **`takeOver`** ends the holder and starts the new launch in the same call. It names the launch it ends, by the key
+  the refusal gave:
+
+  ```ts
+  const started = await managed(client, { op: "launch", launchKey, session: name, seat, takeOver: "KEY", template });
+  ```
+
+  The daemon ends only the launch that `takeOver` names, waits until it is released, and then reserves and starts
+  the new one. What ran in the ended launch is cut off, so `send` comes first where it does. `takeOver` belongs to
+  the call, not to the frozen request: the same key sent again, with it or without, is a read and ends nothing.
+  `managed-launch-takeover-v1` in the hello says that the daemon reads the field
+  (`MANAGED_LAUNCH_TAKEOVER_CAPABILITY`), and the client sends no launch with it to a daemon that does not.
+  * If another launch holds the session by now, nothing is ended. The launch is refused with the sentence above,
+    naming the holder as it is now, and its caller decides again.
+  * If nobody holds the session any more, the launch goes ahead.
+  * Another owner's launch is never ended: the refusal is the same with `takeOver` and without.
+  * A seat name that something else has is refused before anything is ended. The new launch may take the holder's
+    own seat name.
+  * The answer to the launch that took the session over says what it ended, in `tookOver: {launchKey, episode,
+    turn}`. No receipt keeps it: neither a later `inspect` nor the same launch sent again carries it. `episode` is
+    absent when the ended launch never had one. `turn` is what the ended launch's launcher said just before:
+    `running` when a turn, a prompt or input it had been given was still open, and `idle` when nothing was, or when
+    the program had exited already. It is `unknown` when the launcher could not say: a `raw` session follows no
+    turns, and a holder that is not `ready` or does not answer is not asked.
+* An `interrupt` action to the holder stops its turn. The same key with the same request is a read, so a client that
   comes back asks again and gets the receipt.
 * A client holds nothing. It is a connection to the daemon, and the program runs in a scope of the daemon's, so a
   client that is killed in the middle of a turn takes nothing with it: the turn ends in the journal, `lookup` says
   what became of its input, and the next client goes on from there.
-* `retire` frees the name, and a new launch may then resume the id under another key.
+* `retire` frees the name too, for a caller that has the holder's key and episode, and a new launch may then resume
+  the id under another key.
 * The hold is among the managed launches of one daemon. A program started any other way on the same id is not seen.
 * A caller that has no front of its own sends the program's setup request with the action `initialize`, which
   `claude-stream` and `codex` take (see [pipe drivers](pipe-drivers.md)). Claude Code loads the plugins it was

@@ -5,7 +5,7 @@ import { NO_LABELS } from "#kernel/label-map.ts";
 import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { Launch, Registration } from "./managed.port.ts";
 import { ARMED } from "./managed-restore.policy.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
@@ -15,6 +15,19 @@ const DIRECTORY_BYTES = 8;
 function launchDirectory(deps: ManagedDeps): string {
   return `${deps.io.root}/m-${deps.io.ids.token(DIRECTORY_BYTES)}`;
 }
+/** The seat of the name a launch gives, when a managed seat can take that name and no seat runs under it. */
+function freeSeat(deps: ManagedDeps, name: string): SeatName | undefined {
+  const seat = parseSeatName(name);
+  if (seat.ok && parseSeatId(name) === undefined && !deps.features.seats.isAlive(seat.value)) {
+    return seat.value;
+  }
+}
+/** Why a launch is refused whoever holds its seat and session, said before anything is reserved or ended for it. */
+function scopeProblem(deps: ManagedDeps, request: Launch): string | undefined {
+  if (request.scoped === true && deps.peerSupport !== "live") {
+    return "scoped launch requires live socket peer identification";
+  }
+}
 function reserveLaunch(
   store: TaskStore,
   request: Launch,
@@ -22,8 +35,8 @@ function reserveLaunch(
 ): Registration | undefined {
   const { owner, deps } = options;
   const { session, launchKey, template, group } = request;
-  const seat = parseSeatName(request.seat);
-  if (!seat.ok || parseSeatId(request.seat) !== undefined || deps.features.seats.isAlive(seat.value)) {
+  const seat = freeSeat(deps, request.seat);
+  if (seat === undefined) {
     return;
   }
   const open = store.openLaunches();
@@ -49,29 +62,11 @@ function reserveLaunch(
     ...(request.scoped === true && { scoped: true }),
     ...(request.restore === true && { restore: ARMED }),
   };
-  const record = { request, owner, seat: seat.value, source, receipt };
+  const record = { request, owner, seat, source, receipt };
   store.saveLaunch(record);
   return record;
 }
-/**
- * Why `reserveLaunch` gave a launch nothing: who has the session or the seat it names, and what its caller can do.
- * The key of a launch is told to its own owner alone.
- */
-function whyTaken(open: readonly Registration[], request: Launch, caller: ClientPrincipal): string {
-  const { session, seat } = request;
-  const holder = open.find((row) => row.request.session === session) ?? open.find((row) => row.seat === seat);
-  if (holder === undefined) {
-    return `seat ${seat} is running already, or is no name a managed seat can take: name another seat`;
-  }
-  let held = `seat ${seat}`;
-  if (holder.request.session === session) {
-    held = `session ${session}`;
-  }
-  if (formatPrincipal(holder.owner) !== formatPrincipal(caller)) {
-    return `${held} is held by another owner's launch`;
-  }
-  return `${held} is held by launch ${holder.request.launchKey}: inspect that launch, send to it, or retire it first`;
-}
+/** Whether two launches ask for the same thing. `takeOver` is no part of it: it belongs to a call, not to the launch. */
 function sameLaunch(left: Launch, right: Launch): boolean {
   const a = left.template;
   const b = right.template;
@@ -131,4 +126,4 @@ function spawnRequest(record: Registration, deps: ManagedDeps): SpawnRequest {
   };
 }
 
-export { launchDirectory, managedRecord, reserveLaunch, sameLaunch, spawnRequest, whyTaken };
+export { freeSeat, launchDirectory, managedRecord, reserveLaunch, sameLaunch, scopeProblem, spawnRequest };

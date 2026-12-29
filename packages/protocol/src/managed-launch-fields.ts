@@ -7,7 +7,10 @@ import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import { parseSeatPlacement } from "./seat-placement.ts";
 import { isBindingMode } from "./verb-spec.ts";
 
-/* The fields of a managed launch (`managed-pipes.ts`): its template, the group it is placed in, and whether it comes back. */
+/*
+ * The fields of a managed launch (`managed-pipes.ts`): its template, the group it is placed in, whether it comes back,
+ * and the holder of its session that it takes the session from.
+ */
 
 const MAX_NAME = 512;
 function word(value: unknown): value is string {
@@ -81,6 +84,7 @@ function launchFields(row: JsonObject): boolean {
       "restore",
       "scoped",
       "realmPolicy",
+      "takeOver",
       "template",
     ]) &&
     word(row.session) &&
@@ -88,6 +92,7 @@ function launchFields(row: JsonObject): boolean {
     (row.group === undefined || typeof row.group === "string") &&
     (row.restore === undefined || row.restore === true) &&
     (row.scoped === undefined || row.scoped === true) &&
+    (row.takeOver === undefined || word(row.takeOver)) &&
     delegated(row) &&
     template(row.template)
   );
@@ -170,5 +175,26 @@ function launchReply(row: JsonObject): boolean {
   );
 }
 
-export type { LaunchStatus };
-export { attempt, launchFields, launchPlaced, launchReply, word };
+const TURNS: readonly string[] = ["running", "idle", "unknown"];
+/** What a launch ended to take its session: the launch that held it, and whether a reply ran in it then. */
+interface ManagedTakeover extends JsonObject {
+  readonly launchKey: string;
+  /** Absent when the ended launch never had an episode. */
+  readonly episode?: string;
+  /** By the word of the ended launch's launcher. `unknown`: it follows no turns, or could not be asked. */
+  readonly turn: "running" | "idle" | "unknown";
+}
+/** What the answer to a launch says it ended to take its session, when it says so. */
+function takenOver(value: JsonValue | undefined): boolean {
+  return (
+    value === undefined ||
+    (isJsonObjectValue(value) &&
+      word(value.launchKey) &&
+      (value.episode === undefined || isSeatEpisodeId(value.episode)) &&
+      word(value.turn) &&
+      TURNS.includes(value.turn))
+  );
+}
+
+export type { LaunchStatus, ManagedTakeover };
+export { attempt, launchFields, launchPlaced, launchReply, takenOver, word };

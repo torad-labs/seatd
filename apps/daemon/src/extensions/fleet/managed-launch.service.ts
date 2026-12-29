@@ -231,6 +231,7 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
   }
   return status(store, latest, "settled");
 }
+/** The states of a launch whose program is being started or runs. */
 const RUNNING: ReadonlySet<string> = new Set(["reserved", "registered", "ready"]);
 async function current(deps: LaunchDeps, store: TaskStore, record: Registration): Promise<Registration> {
   const { status: known, episode } = record.receipt;
@@ -256,4 +257,4 @@ async function current(deps: LaunchDeps, store: TaskStore, record: Registration)
   return seen;
 }
 
-export { current, type LaunchDeps, retire, start };
+export { current, type LaunchDeps, RUNNING, retire, start };

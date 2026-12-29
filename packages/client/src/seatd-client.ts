@@ -7,6 +7,7 @@ import {
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
+  MANAGED_LAUNCH_TAKEOVER_CAPABILITY,
   type ManagedReply,
   type ManagedRequest,
   readManagedReply,
@@ -95,22 +96,30 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
+/** The capability each optional field of a managed launch is behind, in the order a missing one is named. */
+const LAUNCH_FIELDS = [
+  { field: "group", capability: MANAGED_LAUNCH_GROUP_CAPABILITY },
+  { field: "restore", capability: MANAGED_LAUNCH_RESTORE_CAPABILITY },
+  { field: "scoped", capability: MANAGED_LAUNCH_SCOPED_CAPABILITY },
+  { field: "takeOver", capability: MANAGED_LAUNCH_TAKEOVER_CAPABILITY },
+] as const;
+
+/** What the daemon has to offer for a managed request: its operation, and each field a launch carries. */
+function capabilitiesOf(request: ManagedRequest): readonly string[] {
+  const own = MANAGED_CAPABILITY[request.op];
+  if (request.op !== "launch") {
+    return [own];
+  }
+  const carried = LAUNCH_FIELDS.filter(({ field }) => request[field] !== undefined);
+  return [own, ...carried.map(({ capability }) => capability)];
+}
+
 /** Managed operations never fall back to legacy start, sendMessage or an unregistered process. */
 export function managed<R extends ManagedRequest>(
   client: Pick<SeatdClient, "hasCapability" | "call">,
   request: R,
 ): Promise<Result<ManagedReply<R["op"]>, ClientFailure>> {
-  const needs = [MANAGED_CAPABILITY[request.op]];
-  if (request.op === "launch" && request.group !== undefined) {
-    needs.push(MANAGED_LAUNCH_GROUP_CAPABILITY);
-  }
-  if (request.op === "launch" && request.restore !== undefined) {
-    needs.push(MANAGED_LAUNCH_RESTORE_CAPABILITY);
-  }
-  if (request.op === "launch" && request.scoped !== undefined) {
-    needs.push(MANAGED_LAUNCH_SCOPED_CAPABILITY);
-  }
-  const missing = needs.find((capability) => !client.hasCapability(capability));
+  const missing = capabilitiesOf(request).find((capability) => !client.hasCapability(capability));
   if (missing !== undefined) {
     return Promise.resolve(err(unadvertisedFailure(missing)));
   }

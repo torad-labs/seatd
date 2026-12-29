@@ -16,12 +16,13 @@ import type { Registration } from "./managed.port.ts";
 import { assign, bundle } from "./managed-bundle.service.ts";
 import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
+import { sendToHolder, takingOver, whyTaken } from "./managed-holder.service.ts";
 import { retire } from "./managed-launch.service.ts";
 import { isRunning } from "./managed-loss.service.ts";
 import { observe } from "./managed-observation.service.ts";
 import { type Ensure, openings } from "./managed-openings.service.ts";
 import { identify, lineage, lookup, peerAuthority } from "./managed-queries.service.ts";
-import { managedRecord, reserveLaunch, sameLaunch, whyTaken } from "./managed-reservation.service.ts";
+import { managedRecord, reserveLaunch, sameLaunch, scopeProblem } from "./managed-reservation.service.ts";
 import { progressed } from "./managed-restore.policy.ts";
 import { endRestoring, withRestore } from "./managed-restore.service.ts";
 import { endStopped, type SeatStop } from "./managed-stops.service.ts";
@@ -105,12 +106,15 @@ function reserve(ctx: Context, request: Target): Registration | Reply {
   if (request.op !== "launch" || store.launch(request.launchKey) !== undefined) {
     return missingLaunch(ctx, request);
   }
-  if (request.scoped === true && deps.peerSupport !== "live") {
-    return refuse("scoped launch requires live socket peer identification");
+  const problem = scopeProblem(deps, request);
+  if (problem !== undefined) {
+    return refuse(problem);
   }
-  const record = reserveLaunch(store, request, { owner: caller, deps });
+  // `takeOver` belongs to this call alone: the launch is frozen without it.
+  const { takeOver: _holder, ...frozen } = request;
+  const record = reserveLaunch(store, frozen, { owner: caller, deps });
   if (record === undefined) {
-    return refuse(whyTaken(store.openLaunches(), request, caller));
+    return refuse(whyTaken(ctx, request));
   }
   return record;
 }
@@ -179,7 +183,7 @@ async function metered(
   if (previous !== undefined && request.op !== "inspect") {
     usage.follow(previous);
   }
-  const result = await operate(ctx, request, ensure);
+  const result = await takingOver(ctx, request, { tools, run: () => operate(ctx, request, ensure) });
   const bound = managedRecord(ctx.store, request.launchKey, ctx.caller);
   if (bound !== undefined) {
     usage.follow(bound);
@@ -245,6 +249,8 @@ function createManaged(deps: ManagedDeps): ManagedService {
         case "archive":
           usage.read(request);
           return await finish(ctx, request);
+        case "send":
+          return await sendToHolder(ctx, request, { ensure, usage });
         default:
           return await metered(ctx, request, { ensure, usage });
       }

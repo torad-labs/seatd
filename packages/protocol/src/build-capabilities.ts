@@ -3,6 +3,7 @@ import { helloCapabilities } from "./capabilities.ts";
 import { FLEET_CAPABILITY } from "./fleet.ts";
 import { FLEET_CURRENT_CAPABILITY } from "./fleet-current.ts";
 import {
+  MANAGED_HELD_CAPABILITIES,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
@@ -26,5 +27,6 @@ export const BUILD_HELLO_CAPABILITIES: readonly string[] = helloCapabilities([
   FLEET_CURRENT_CAPABILITY,
   WITHDRAW_MESSAGE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
+  ...MANAGED_HELD_CAPABILITIES,
   "program-control-v1",
 ]);

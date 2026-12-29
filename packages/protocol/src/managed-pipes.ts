@@ -1,23 +1,31 @@
 import { isActionReceipt } from "./action-receipt.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import { type FleetTask, readFleetReply } from "./fleet.ts";
-import { key, label, only, seatReference } from "./fleet-fields.ts";
+import { only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import {
-  attempt,
   type LaunchStatus,
   launchFields,
   launchPlaced,
   launchReply,
+  type ManagedTakeover,
+  takenOver,
   word,
 } from "./managed-launch-fields.ts";
+import {
+  action,
+  assignment,
+  finished,
+  ids,
+  message,
+  peerAuthority,
+  report,
+} from "./managed-request-fields.ts";
 import type { ManagedRestore } from "./managed-restore.types.ts";
-import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import { isTerminalTurn, type TerminalTurnReading } from "./terminal-turn.ts";
-import { isPositiveSafePid, isProcStart } from "./verb-seat-process-check.ts";
 import { type BindingMode, type RealmRefusal, readRealmRefusal } from "./verb-spec.ts";
 
 /** The adapter a template asks for to get the one its program's harness profile names (`pipeAdapter`). */
@@ -58,10 +66,19 @@ type Launch = Key & {
     }[];
   };
   readonly scoped?: true;
+  /**
+   * The key of the launch that holds the session, which this launch ends to take the session, behind
+   * `managed-launch-takeover-v1`. It belongs to the call and is not frozen with the request: the same key sent again,
+   * with or without it, is a read and ends nothing.
+   */
+  readonly takeOver?: string;
   readonly template: ManagedTemplate;
 };
+/** A person's words for the launch that holds `session`, whichever it is, behind `managed-send-v1`. */
+type Send = Readonly<Record<"session" | "id" | "text", string>> & { readonly op: "send" };
 type ManagedRequest =
   | Launch
+  | Send
   | { readonly op: "peerAuthority"; readonly pid: number; readonly start: string; readonly numeric?: true }
   | (Key & { readonly op: "inspect" })
   | (Fence & { readonly op: "retire" })
@@ -89,7 +106,7 @@ interface ManagedBinding extends JsonObject {
   readonly child: string;
   readonly generation: number;
 }
-type ManagedLaunch = Omit<Launch, "op" | "template" | "restore"> & {
+type ManagedLaunch = Omit<Launch, "op" | "template" | "restore" | "takeOver"> & {
   readonly restore?: ManagedRestore;
   readonly binding?: ManagedBinding;
   readonly declaration: string;
@@ -108,25 +125,37 @@ type Episode = Readonly<Record<"seat" | "episode", string>>;
 type Lineage = Episode & Partial<ManagedLaunch> & { readonly origin: string };
 type Bundle = Readonly<{ bundle: string; ids: readonly string[]; released: true | false }>;
 type Op = ManagedRequest["op"];
-type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire" | "progress"
-  ? ManagedLaunch
-  : K extends "lineage"
-    ? Lineage
-    : K extends "identifyEpisode"
-      ? Episode
-      : K extends "action" | "lookup"
-        ? { readonly receipt: ActionReceipt | null }
-        : K extends "reserve" | "release"
-          ? Bundle
-          : K extends "terminalTurn"
-            ? TerminalTurnReading
-            : K extends "peerAuthority"
-              ? { readonly isAllowed: boolean; readonly realmRefusal?: RealmRefusal }
-              : { readonly task: FleetTask };
+/** The answer to a launch. `tookOver` is in the answer of the call that ended the holder, and in no receipt after. */
+type Launched = ManagedLaunch & { readonly tookOver?: ManagedTakeover };
+/** The answer to `send`: the action's receipt, and the launch and episode it went to, for `lookup` and `inspect`. */
+type Sent = Fence & { readonly receipt: ActionReceipt };
+type ManagedReply<K extends Op = Op> = K extends "launch"
+  ? Launched
+  : K extends "inspect" | "retire" | "progress"
+    ? ManagedLaunch
+    : K extends "send"
+      ? Sent
+      : K extends "lineage"
+        ? Lineage
+        : K extends "identifyEpisode"
+          ? Episode
+          : K extends "action" | "lookup"
+            ? { readonly receipt: ActionReceipt | null }
+            : K extends "reserve" | "release"
+              ? Bundle
+              : K extends "terminalTurn"
+                ? TerminalTurnReading
+                : K extends "peerAuthority"
+                  ? { readonly isAllowed: boolean; readonly realmRefusal?: RealmRefusal }
+                  : { readonly task: FleetTask };
 
 const MANAGED_LAUNCH_SCOPED_CAPABILITY = "managed-launch-scoped-v1";
 /** Offered when a launch reads `restore`, and with it the `progress` operation. */
 const MANAGED_LAUNCH_RESTORE_CAPABILITY = "managed-launch-restore-v1";
+/** Offered when the daemon answers `send`. */
+const MANAGED_SEND_CAPABILITY = "managed-send-v1";
+/** Offered when a launch reads `takeOver`, and its answer says what it ended in `tookOver`. */
+const MANAGED_LAUNCH_TAKEOVER_CAPABILITY = "managed-launch-takeover-v1";
 
 const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   launch: "managed-launch-v1",
@@ -135,6 +164,7 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   progress: MANAGED_LAUNCH_RESTORE_CAPABILITY,
   action: "managed-action-v1",
   lookup: "managed-action-v1",
+  send: MANAGED_SEND_CAPABILITY,
   cancel: "managed-cancel-v1",
   identifyEpisode: "identify-episode-v1",
   lineage: "pipe-lineage-v1",
@@ -153,50 +183,32 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
  */
 const MANAGED_LAUNCH_GROUP_CAPABILITY = "managed-launch-group-v1";
 
+/** The capabilities that came after the first managed verbs. The hello lists each where it was added: at its end. */
+const LATER: readonly string[] = [MANAGED_LAUNCH_RESTORE_CAPABILITY, MANAGED_SEND_CAPABILITY];
 /** In hello order. The later launch capabilities follow process events, not the existing managed verbs. */
 const MANAGED_VERB_CAPABILITIES: readonly string[] = [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
-  (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  (capability) => !LATER.includes(capability),
 );
+/** What a held session offers, in hello order: `send` to its holder, and a launch that takes it over. */
+const MANAGED_HELD_CAPABILITIES: readonly string[] = [
+  MANAGED_SEND_CAPABILITY,
+  MANAGED_LAUNCH_TAKEOVER_CAPABILITY,
+];
 
 const MANAGED_UNKNOWN_LAUNCH = "unknown managed launch";
 const MANAGED_UNKNOWN_BUNDLE = "unknown managed bundle";
 
-const MAX_BUNDLE = 64;
-function ids(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.length <= MAX_BUNDLE &&
-    value.every(key) &&
-    new Set(value).size === value.length
-  );
-}
-function action(row: JsonObject): boolean {
-  const { task } = row;
-  return (
-    row.action !== undefined &&
-    readPipeAction(row.action).ok &&
-    (task === undefined || (isJsonObjectValue(task) && only(task, ["id", "attempt"]) && attempt(task)))
-  );
-}
-function peerAuthority(row: JsonObject): boolean {
-  return (
-    only(row, ["op", "pid", "start", "numeric"]) &&
-    (row.numeric === undefined || row.numeric === true) &&
-    isPositiveSafePid(row.pid) &&
-    isProcStart(row.start)
-  );
-}
 function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
   const named = word(row.launchKey);
   const fenced = named && isSeatEpisodeId(row.episode);
   const base = ["op", "launchKey", "episode"];
-  const work = ["op", "id", "attempt", "episode"];
   switch (row.op) {
     case "peerAuthority":
       return peerAuthority(row);
     case "launch":
       return named && launchFields(row);
+    case "send":
+      return message(row);
     case "inspect":
       return only(row, ["op", "launchKey"]) && named;
     case "lineage":
@@ -217,24 +229,12 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
     case "release":
       return only(row, ["op", "bundle"]) && word(row.bundle);
     case "assign":
-      return (
-        only(row, [...base, "bundle", "id", "goal", "criteria"]) &&
-        fenced &&
-        word(row.bundle) &&
-        key(row.id) &&
-        label(row.goal) &&
-        label(row.criteria)
-      );
+      return fenced && assignment(row);
     case "report":
-      return (
-        only(row, [...work, "artifact"]) &&
-        attempt(row) &&
-        isSeatEpisodeId(row.episode) &&
-        label(row.artifact)
-      );
+      return report(row);
     case "cancel":
     case "archive":
-      return only(row, work) && attempt(row) && isSeatEpisodeId(row.episode);
+      return finished(row);
     default:
       return false;
   }
@@ -262,10 +262,13 @@ function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & Mana
         (row.realmRefusal === undefined || readRealmRefusal(row) !== undefined)
       );
     case "launch":
+      return launchReply(row) && takenOver(row.tookOver);
     case "inspect":
     case "retire":
     case "progress":
       return launchReply(row);
+    case "send":
+      return isActionReceipt(row.receipt) && word(row.launchKey) && isSeatEpisodeId(row.episode);
     case "identifyEpisode":
       return seatReference(row.seat) && isSeatEpisodeId(row.episode);
     case "lineage":
@@ -292,9 +295,11 @@ function readManagedReply<K extends Op>(op: K, value: JsonValue): ParseResult<Ma
 export type { ManagedBinding, ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
 export {
   MANAGED_CAPABILITY,
+  MANAGED_HELD_CAPABILITIES,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
+  MANAGED_LAUNCH_TAKEOVER_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
   MANAGED_VERB_CAPABILITIES,
