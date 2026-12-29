@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AcpSessionMapping } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { pendingHistoryOf } from "./acp-pinned-servers.policy.ts";
 import type { AcpSessionState, SessionMapStage } from "./acp-session-mcp.service.ts";
@@ -37,7 +37,7 @@ function saveCursor(
     return undefined;
   }
   return state.deps.sessionMap?.write(live.sessionId, entry).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: session map write failed: ${messageOf(error)}`);
   });
 }
 

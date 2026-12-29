@@ -3,8 +3,8 @@ import { DONE, DROP, FIRST_DELAY, gaveUp, type Scene, startSession } from "./_ac
 import { assistantTexts, emitPlannerReply, emitText } from "./_acp-end-turn-helpers.ts";
 import { controlLine, findControlReply, parsedRecord } from "./_acp-fake.ts";
 import { commandHook, fakeHooks, type HookRun, settingsOf } from "./_acp-hooks-scene.ts";
-import { CANCELLED, promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
-import { readStepOf } from "./_acp-steer-scene.ts";
+import { CANCELLED } from "./_acp-steer-read-scene.ts";
+import { promptCalls, promptTextOf, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 
@@ -43,7 +43,7 @@ async function stop(scene: Scene, id: string): Promise<void> {
 }
 
 function prompted(scene: Scene, count: number): Promise<void> {
-  return waitUntil(() => promptsOf(scene.agy).length === count);
+  return waitUntil(() => promptCalls(scene.agy).length === count);
 }
 
 test("what agy said before a drop is a message of its own, and the turn's reply is what it says after", async () => {
@@ -115,7 +115,7 @@ test("a message given twice, the second time after agy gave up before it had it,
     ["second", "cancelled"],
     ["third", "cancelled"],
   ]);
-  expect(promptsOf(scene.agy)).toHaveLength(LAST + 1);
+  expect(promptCalls(scene.agy)).toHaveLength(LAST + 1);
 });
 
 test("a message sent during the wait joins the turn as soon as it goes on", async () => {
@@ -148,7 +148,7 @@ test("a message agy had not read when it gave the turn up is given once more, as
   await scene.close();
   expect(shown(scene)).toEqual(["<first>", "<second>", "Both done."]);
   expect(scene.results().map((line) => line.is_error)).toEqual([false]);
-  expect(promptsOf(scene.agy)).toHaveLength(LAST);
+  expect(promptCalls(scene.agy)).toHaveLength(LAST);
 });
 
 test("a message agy had read when it gave the turn up is in the conversation, and is not given again", async () => {
@@ -162,7 +162,7 @@ test("a message agy had read when it gave the turn up is in the conversation, an
   await scene.reply("Both done.");
   await scene.close();
   expect(shown(scene)).toEqual(["<first>", "<second>", "Both done."]);
-  expect(promptsOf(scene.agy)).toHaveLength(AFTER);
+  expect(promptCalls(scene.agy)).toHaveLength(AFTER);
 });
 
 test("agy's reads of what it was asked to go on with, seen late, are not the read of a message behind them", async () => {
@@ -203,7 +203,7 @@ test.each(["signal", "forced"] as const)("no retry outlives the session (%s end)
   scene.ends[end]();
   await waitUntil(() => scene.clock.pending() === 0);
   await scene.close();
-  expect(promptsOf(scene.agy)).toHaveLength(1);
+  expect(promptCalls(scene.agy)).toHaveLength(1);
 });
 
 test("a session that ends during the wait leaves in its transcript why its last turn stopped", async () => {

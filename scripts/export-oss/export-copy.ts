@@ -72,11 +72,9 @@ interface Step {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-/**
- * Runs `command` and gives its output, or a refusal that names the step and its exit and nothing else. What it says on
- * its error output can repeat a path or a value it read, so it is never printed: it goes to the log folder, which is in
- * the work folder the export removes when it ends.
- */
+/** Where a git run runs and what it reads: `git` names the step itself. */
+type Place = Omit<Step, "step">;
+
 /** Starts `command`, or a refusal naming `step` when it cannot start, as when the program is not on PATH. */
 function started(
   command: readonly string[],
@@ -108,6 +106,11 @@ async function writeInput(stdin: Bun.FileSink, input: Uint8Array | undefined): P
   }
 }
 
+/**
+ * Runs `command` and gives its output, or a refusal that names the step and its exit and nothing else. What it says on
+ * its error output can repeat a path or a value it read, so it is never printed: it goes to the log folder, which is in
+ * the work folder the export removes when it ends.
+ */
 async function ran(command: readonly string[], options: Step): Promise<Uint8Array> {
   const { step, log, input } = options;
   const child = started(command, options);
@@ -130,8 +133,8 @@ async function ran(command: readonly string[], options: Step): Promise<Uint8Arra
 }
 
 /** A git run in the tree at `root`, isolated from the repository's own index and store when `env` names a store. */
-async function git(args: readonly string[], step: Step): Promise<Uint8Array> {
-  return await ran(["git", ...ISOLATED, ...args], { ...step, step: `git ${args[0] ?? ""}` });
+async function git(args: readonly string[], place: Place): Promise<Uint8Array> {
+  return await ran(["git", ...ISOLATED, ...args], { ...place, step: `git ${args[0] ?? ""}` });
 }
 
 /** The NUL-separated records in `bytes`, each kept as its bytes. */
@@ -171,9 +174,9 @@ function isUnder(path: string, excluded: string): boolean {
 }
 
 /** The objects of `entries`, read in one `git cat-file --batch`. */
-async function objectsOf(entries: readonly Entry[], step: Step): Promise<Copied[]> {
+async function objectsOf(entries: readonly Entry[], place: Place): Promise<Copied[]> {
   const input = new TextEncoder().encode(entries.map((entry) => `${entry.object}\n`).join(""));
-  const out = await git(["cat-file", "--batch"], { ...step, input });
+  const out = await git(["cat-file", "--batch"], { ...place, input });
   const decoder = new TextDecoder();
   let at = 0;
   return entries.map((entry) => {
@@ -223,7 +226,7 @@ async function keptEntries(
   root: string,
   { work, log, excludes }: { work: string; log: string; excludes: readonly string[] },
 ): Promise<{ entries: Entry[]; env: Readonly<Record<string, string>> }> {
-  const plain = { step: "git", cwd: root, log };
+  const plain = { cwd: root, log };
   const objects = new TextDecoder()
     .decode(await git(["rev-parse", "--path-format=absolute", "--git-path", "objects"], plain))
     .trim();
@@ -260,10 +263,10 @@ async function keptEntries(
  */
 async function markersElsewhere(
   entries: readonly Entry[],
-  { markers, step }: { markers: Uint8Array; step: Step },
+  { markers, place }: { markers: Uint8Array; place: Place },
 ): Promise<void> {
   const id = new TextDecoder()
-    .decode(await git(["hash-object", "--no-filters", "--stdin"], { ...step, input: markers }))
+    .decode(await git(["hash-object", "--no-filters", "--stdin"], { ...place, input: markers }))
     .trim();
   if (entries.some((entry) => entry.object === id)) {
     throw new Refusal(
@@ -288,17 +291,15 @@ async function copied(
   const log = `${work}/log`;
   await ran(["mkdir", "--", log], { step: "mkdir", cwd: work, log: work });
   const { entries, env } = await keptEntries(root, { work, log, excludes });
-  const plain = { step: "git", cwd: root, log, env, input: new Uint8Array(0) };
+  const plain = { cwd: root, log, env };
   const emptyTree = new TextDecoder().decode(await git(ATTRIBUTES_FROM_NOTHING, plain)).trim();
-  const step = {
-    step: "git",
-    cwd: root,
-    log,
+  const place = {
+    ...plain,
     env: Object.fromEntries([...Object.entries(env), ["GIT_ATTR_SOURCE", emptyTree]]),
   };
-  await markersElsewhere(entries, { markers, step });
-  await git(["checkout-index", "--all", "--force", `--prefix=${out}/`], step);
-  const held = await objectsOf(entries, step);
+  await markersElsewhere(entries, { markers, place });
+  await git(["checkout-index", "--all", "--force", `--prefix=${out}/`], place);
+  const held = await objectsOf(entries, place);
   const gitignore = held.find(({ entry }) => entry.path === ".gitignore" && entry.mode !== "120000");
   if (gitignore === undefined) {
     return held;
@@ -314,4 +315,4 @@ async function copied(
   });
 }
 
-export { type Copied, copied, type Entry, git, ran };
+export { type Copied, copied, git, ran };

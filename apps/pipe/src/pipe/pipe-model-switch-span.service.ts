@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
@@ -9,7 +10,6 @@ import type { ChildStart, SwapRequest, SwitchState } from "./pipe-model-switch-s
 import type { UnstartedEnding } from "./pipe-open-turn-words.policy.ts";
 import { boundLaunchOf } from "./pipe-permission-replay.policy.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 
 /*
@@ -156,7 +156,7 @@ async function settleFailedSwap(state: SwitchState, line: string, ending: Unstar
   try {
     await state.openTurn?.endUnstarted(line, ending);
   } catch (error: unknown) {
-    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${ending.model}: ${describeError(error)}`);
+    state.deps.err(`seatd-pipe: failed to close unstarted turn for ${ending.model}: ${messageOf(error)}`);
   }
   // The candidate can exit cleanly on stdin EOF before SIGTERM reaches it.
   // A failed handoff with no way back is still a launcher failure.
@@ -166,14 +166,24 @@ async function settleFailedSwap(state: SwitchState, line: string, ending: Unstar
   state.finished.resolve(exit);
 }
 
+/** Ends the seat after a swap that failed, as `settleFailedSwap` does, and all the same when that fails too. */
+function endFailedSwap(state: SwitchState, line: string, ending: UnstartedEnding): void {
+  void settleFailedSwap(state, line, ending).catch((error: unknown) => {
+    state.deps.err(
+      `seatd-pipe: failed to settle the failed swap to ${ending.model} (${ending.by}): ${messageOf(error)}`,
+    );
+    state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
+  });
+}
+
 export {
   abortIfSignalled,
   beginReplacing,
+  endFailedSwap,
   inSwap,
   isFreshSessionFor,
   nextLaunchOf,
   releaseStoppedScope,
-  settleFailedSwap,
   tellDaemon,
   toldArgvOf,
   untilReplayable,

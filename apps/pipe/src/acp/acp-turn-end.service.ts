@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
@@ -69,14 +69,6 @@ function isReplyTheTurnsEnd(state: AcpSessionState): boolean {
   return (
     isReplyReadyToEnd(state) && isDriverCaughtUp(state) && state.live?.drawer.hasBackgroundWork() === true
   );
-}
-
-/** Ends the Desktop turn at `agy`'s reply: from here what `agy` streams is its own, never this turn's. */
-function endTurnAtReply(state: AcpSessionState): void {
-  if (isReplyTheTurnsEnd(state)) {
-    moveTurn(state, "replied");
-    state.steer.replied?.resolve();
-  }
 }
 
 /**
@@ -192,9 +184,7 @@ function holdPrompt(state: AcpSessionState, held: ActivePrompt | undefined): voi
       if (state.steer.heldPrompt === held) {
         state.steer.heldPrompt = undefined;
       }
-      state.deps.log(
-        `seatd-pipe: the prompt agy held open after its reply rejected: ${describeError(error)}`,
-      );
+      state.deps.log(`seatd-pipe: the prompt agy held open after its reply rejected: ${messageOf(error)}`);
     },
   );
 }
@@ -246,7 +236,6 @@ async function isOpenerUngiven(answer: AgentAnswer, answered: Promise<AgentAnswe
 }
 
 export {
-  endTurnAtReply,
   endTurnAtSettledReply,
   isDriverCaughtUp,
   isNativeEndTurn,

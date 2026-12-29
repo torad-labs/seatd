@@ -78,7 +78,6 @@ for (const { how, leave } of LEAVES) {
     ]);
     await session.onClient(user("u-2"));
     await session.onClient(asked("m-1", { subtype: "set_model", model: "gem-4-carbon" }));
-    await session.onClient(user("u-clear", "/clear"));
     const frames = parseFrames((await leave(session)).frames);
     const [running, idle, unrun, ...controls] = frames;
     expect([running?.user_message_uuid, idle?.state, unrun?.user_message_uuid]).toEqual([
@@ -87,13 +86,11 @@ for (const { how, leave } of LEAVES) {
       "u-2",
     ]);
     expect([running?.is_error, unrun?.is_error]).toEqual([true, true]);
-    expect(controls.map((frame) => frame.type)).toEqual(["control_response", "result"]);
+    expect(controls.map((frame) => frame.type)).toEqual(["control_response"]);
     expect(controls[0]?.response).toMatchObject({
       subtype: "error",
       ...Object.fromEntries([["request_id", "m-1"]]),
     });
-    expect(controls[1]?.user_message_uuid).toBe("u-clear");
-    expect(controls[1]?.is_error).toBe(true);
     const late = [
       turnEnded({ status: "succeeded", reply: "late" }),
       makeFact("d", "input", {
@@ -146,33 +143,6 @@ test("a call that came without its input is refused, with no card to approve, an
     name: "permission",
     payload: { decision: "deny", native: "n-1", call: "c-1" },
   });
-});
-
-test("a /clear asked while one is under way joins it, and each gets the answer of that one under its own id", async () => {
-  for (const end of ["cleared", "closed"]) {
-    const session = await openDesktop();
-    const clear = requireAction((await session.onClient(user("c-1", "/clear"))).actions);
-    for (const id of ["c-2", "c-1", "c-2"]) {
-      expect(await session.onClient(user(id, "/clear")), end).toMatchObject({ frames: [], actions: [] });
-    }
-    let output: TranslatorOutput;
-    if (end === "cleared") {
-      const receipt = { sender: "desktop", id: clear.id, generation: 1, seq: 1, outcome: "applied" } as const;
-      await session.onStream({ kind: "outcome", child: 1, seq: 1, at: 1, receipt });
-      output = await session.replace(2, DESKTOP_FULL_CATALOG);
-    } else {
-      output = await session.close();
-    }
-    const results = parseFrames(output.frames).filter((frame) => frame.type === "result");
-    expect(
-      results.map((frame) => [frame.user_message_uuid, frame.subtype === "success"]),
-      end,
-    ).toEqual([
-      ["c-1", end === "cleared"],
-      ["c-2", end === "cleared"],
-    ]);
-    await session.close();
-  }
 });
 
 test("what did not go through is answered under its own id, or said in the transcript when it has none", async () => {

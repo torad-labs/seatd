@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { seatRow } from "../roster/_seat-row.ts";
 import type { PlacedSeat } from "../roster/roster-groups.policy.ts";
-import { type Look, PLAIN_LOOK } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
+import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { type RecentActivity, rosterBlock } from "./roster-view.policy.ts";
 

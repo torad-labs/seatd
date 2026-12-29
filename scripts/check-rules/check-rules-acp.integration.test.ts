@@ -1,18 +1,13 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { ruleScope, type SourceLine } from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 /*
  * The rule that keeps whether an `agy` turn is in progress in one place
- * (ast-grep/rules/turn-in-progress-from-one-place.yml), held to cases: lines it must report and lines it must not, in a file it covers, and none in the files it leaves out.
+ * (ast-grep/rules/turn-in-progress-from-one-place.yml), held to cases: lines it must report and lines it must not, in
+ * a file it covers, and none in the files it leaves out.
  */
 
 const RULE = "turn-in-progress-from-one-place";
@@ -41,15 +36,11 @@ const LEFT = [
 ];
 
 test("another || of a turn in progress's parts is reported, only where the rule looks", async () => {
-  const sample = sourceOf(CASES);
-  const files = [...COVERED, ...LEFT];
-  const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, sample])));
-  const reported = Object.fromEntries(
-    files.map((file) => [file, linesReportedBy(findings, { ruleId: RULE, file })]),
-  );
-  const expected = Object.fromEntries([
-    ...COVERED.map((file) => [file, expectedLinesOf(CASES)]),
-    ...LEFT.map((file) => [file, []]),
-  ]);
+  const { reported, expected } = await ruleScope({
+    ruleId: RULE,
+    cases: CASES,
+    covered: COVERED,
+    left: LEFT,
+  });
   expect(reported).toEqual(expected);
 });

@@ -9,12 +9,11 @@ import {
   requireNumber,
   requireString,
 } from "./result-field-readers.ts";
-import type { VerbShape as SubmitDraftShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly submitDraft: SubmitDraftShape<SubmitDraftArguments, SubmitDraftResult>;
+    readonly submitDraft: VerbShape<SubmitDraftArguments, SubmitDraftResult>;
   }
 }
 
@@ -165,17 +164,11 @@ function readSubmitDraftResult(result: JsonValue): ParseResult<SubmitDraftResult
  * id is one more Enter, so after `notCleared` the caller looks again rather than repeating the call.
  */
 const SUBMIT_DRAFT_VERB: VerbSpec<SubmitDraftArguments, SubmitDraftResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveSelf,
   waits: false,
   targetArgument: "seat",
   capability: SUBMIT_DRAFT_CAPABILITY,
-  addedCapabilities: [{ capability: SUBMIT_DRAFT_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: SUBMIT_DRAFT_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseSubmitDraft,
   readResult: readSubmitDraftResult,
 };

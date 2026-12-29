@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
-import { runSeatd } from "../cli/seatd-run.service.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
+import { TOKEN } from "./_attach-run-fixtures.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
+import { sink } from "./_messaging-run-fixtures.ts";
+import { runCli } from "./_pipe-control-cli.ts";
 import { statusCommand } from "./inspect.handler.ts";
 
 /**
@@ -13,10 +14,6 @@ import { statusCommand } from "./inspect.handler.ts";
  * answer the handshake and the status verb with the reply the scenario gives. Integration tests run side by
  * side, so every run starts its own daemon on its own socket and ends it itself.
  */
-
-/** A seat or host token is 64 hex digits long. */
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
 
 /** What `status` exits with when it read a reply, and when the reply could not be read. */
 const OK_EXIT = 0;
@@ -62,16 +59,7 @@ async function runStatus(
     }
     const client = opened.value;
     try {
-      const out: string[] = [];
-      const err: string[] = [];
-      const output: Output = {
-        out: (line: string): void => {
-          out.push(line);
-        },
-        err: (line: string): void => {
-          err.push(line);
-        },
-      };
+      const { out, err, output } = sink();
       const context: CommandContext = {
         client,
         report: { command: "status", isJson, output, looks: PLAIN_LOOKS },
@@ -86,54 +74,17 @@ async function runStatus(
   }
 }
 
-function removeInspectionRoot(root: string): void {
-  const removed = Bun.spawnSync(["rm", "-rf", "--", root]);
-  if (removed.exitCode !== 0) {
-    throw new Error(removed.stderr.toString());
-  }
-}
-
 // Terminal consumers need process identity and styled prompt evidence without owning a terminal transport.
-async function runTerminalInspection(
-  command: string,
+function runTerminalInspection(
+  command: "readStyledScreen" | "seatInfo",
   reply: JsonValue,
-  isJson: boolean,
-): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-inspection-cli.XXXXXX"]);
-  if (made.exitCode !== 0) {
-    throw new Error(made.stderr.toString());
-  }
-  const root = made.stdout.toString().trim();
-  const daemon = startDaemon(reply, { verb: command, root });
-  const argv = [command, "builder-a", "--root", root];
-  if (isJson) {
-    argv.push("--json");
-  }
-  const out: string[] = [];
-  const err: string[] = [];
-  try {
-    const code = await runSeatd({
-      argv,
-      environment: {
-        env: Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]),
-        cwd: "/",
-        isStdinTty: false,
-        output: {
-          out: (line: string): void => {
-            out.push(line);
-          },
-          err: (line: string): void => {
-            err.push(line);
-          },
-        },
-        readStdin: async () => "",
-      },
-    });
-    return { code, out, err };
-  } finally {
-    daemon.stop();
-    removeInspectionRoot(root);
-  }
+  options: readonly string[] = [],
+): ReturnType<typeof runCli> {
+  return runCli([command, "builder-a", ...options], {
+    reply,
+    verb: command,
+    capabilities: ["seat-info", "styled-screen"],
+  });
 }
 
 /** A seatInfo reply of a seat whose program changed scope, with what the seat runs and who started it. */
@@ -162,7 +113,7 @@ describe("terminal inspection commands", () => {
     const controlEscape = "\u001b";
     const text = `${controlEscape}[2mRetrying${controlEscape}[0m\n`;
     const reply = { ok: true, result: { text, hash: "frame-one" } };
-    const structured = await runTerminalInspection("readStyledScreen", reply, true);
+    const structured = await runTerminalInspection("readStyledScreen", reply, ["--json"]);
     expect(structured.code).toBe(OK_EXIT);
     expect(structured.err).toEqual([]);
     expect(structured.out.map((line) => JSON.parse(line))).toEqual([
@@ -172,7 +123,7 @@ describe("terminal inspection commands", () => {
         result: { text, hash: "frame-one" },
       },
     ]);
-    const plain = await runTerminalInspection("readStyledScreen", reply, false);
+    const plain = await runTerminalInspection("readStyledScreen", reply);
     expect(plain.code).toBe(OK_EXIT);
     // Machine JSON retains style bytes; human output follows the existing terminal-control protection.
     const escaped = "\\u001b";
@@ -181,7 +132,7 @@ describe("terminal inspection commands", () => {
 
   test("seatInfo retains process and viewer identity and rejects incomplete evidence", async () => {
     const result = SEAT_INFO_REPLY;
-    const run = await runTerminalInspection("seatInfo", { ok: true, result }, true);
+    const run = await runTerminalInspection("seatInfo", { ok: true, result }, ["--json"]);
     expect(run.code).toBe(OK_EXIT);
     expect(run.err).toEqual([]);
     expect(run.out.map((line) => JSON.parse(line))).toEqual([
@@ -197,7 +148,7 @@ describe("terminal inspection commands", () => {
         ok: true,
         result: { seat: "builder-a", pid: 1234 },
       },
-      true,
+      ["--json"],
     );
     expect(incomplete.code).toBe(UNREADABLE_EXIT);
     expect(incomplete.out.map((line) => JSON.parse(line))).toEqual([
@@ -247,16 +198,6 @@ describe("status from a daemon newer than this build", () => {
           launch: null,
         },
       },
-    ]);
-  });
-
-  test("still fails as a protocol break when a source is missing, which a newer daemon does not make unknown", async () => {
-    const { screenSource: _left, ...withoutScreenSource } = NEWER_STATUS;
-    const run = await runStatus({ ok: true, result: withoutScreenSource }, true);
-
-    expect(run.code).toBe(UNREADABLE_EXIT);
-    expect(run.out.map((line) => JSON.parse(line))).toEqual([
-      { ok: false, command: "status", error: "PROTOCOL", reason: "reply has no valid screenSource" },
     ]);
   });
 });

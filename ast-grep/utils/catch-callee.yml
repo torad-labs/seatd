@@ -1,0 +1,13 @@
+# The callee of a promise's `.catch(...)` or `["catch"](...)`.
+id: catch-callee
+language: TypeScript
+rule:
+  any:
+    - kind: member_expression
+      has: { field: property, kind: property_identifier, regex: "^catch$" }
+    - kind: subscript_expression
+      has:
+        field: index
+        any:
+          - { kind: string, regex: "^[\"']catch[\"']$" }
+          - { kind: template_string, regex: "^`catch`$" }

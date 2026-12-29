@@ -1,12 +1,10 @@
 import { controlLine, createLineStream, parsedRecord } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
+import { codexDeps } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
-import type { CodexAnswer } from "./codex-connection.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -32,7 +30,6 @@ interface CodexWorld {
   readonly transcriptLines: string[];
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly running: Promise<void>;
-  answerTurnStart(): void;
 }
 
 function harnessDeps(options: {
@@ -41,30 +38,13 @@ function harnessDeps(options: {
   readonly emitted: JsonRecord[];
   readonly transcriptLines: string[];
 }): CodexSessionDeps {
-  let seq = 0;
   let clock = Date.parse(COMPACTED_AT) - CLOCK_LEAD_MS;
-  return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
-    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-1"]),
+  return codexDeps(options.emitted, {
     now: (): number => {
       clock += CLOCK_STEP_MS;
       return clock;
     },
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      options.emitted.push(line);
-    },
-    log: (): void => undefined,
     startCodex: () => Promise.resolve({ connection: options.codex.connection, reason: "" }),
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:42000/mcp", token: "t", close: (): void => undefined }),
     openTranscript: () => ({
       readExisting: () => Promise.resolve(options.transcriptLines.join("\n") || undefined),
       appendLine: (line: string): Promise<void> => {
@@ -72,7 +52,6 @@ function harnessDeps(options: {
         return Promise.resolve();
       },
     }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
     readRolloutTail: (path: string): Promise<string | undefined> => {
       if (path !== ROLLOUT_PATH) {
         return Promise.resolve(undefined);
@@ -80,20 +59,19 @@ function harnessDeps(options: {
       return Promise.resolve(options.rollout());
     },
     transcriptPathOf: () => TRANSCRIPT_PATH,
-  };
+  });
 }
 
 async function startTurn(
   rollout: () => string | undefined,
-  options?: { readonly isStartHeld?: boolean; readonly firstMarks?: JsonRecord },
+  options?: { readonly firstMarks?: JsonRecord },
 ): Promise<CodexWorld> {
-  const turn = Promise.withResolvers<CodexAnswer>();
   const codex = createFakeCodex((method) => {
     if (method === "thread/start" || method === "thread/read") {
       return { kind: "result", result: { thread: { id: "thread-codex-1", path: ROLLOUT_PATH } } };
     }
     if (method === "turn/start") {
-      return turn.promise;
+      return { kind: "result", result: { turn: { id: "turn-1" } } };
     }
     return { kind: "result", result: {} };
   });
@@ -108,15 +86,8 @@ async function startTurn(
     ...options?.firstMarks,
     message: { role: "user", content: "Run the suites" },
   });
-  await waitUntil(() => codex.calls.some((call) => call.method === "turn/start"));
-  const answerTurnStart = (): void => {
-    turn.resolve({ kind: "result", result: { turn: { id: "turn-1" } } });
-  };
-  if (options?.isStartHeld !== true) {
-    answerTurnStart();
-    await waitUntil(() => codex.hasStarted("turn-1"), "Codex start the turn");
-  }
-  return { codex, emitted, transcriptLines, stdin, running, answerTurnStart };
+  await waitUntil(() => codex.hasStarted("turn-1"), "Codex start the turn");
+  return { codex, emitted, transcriptLines, stdin, running };
 }
 
 function notify(world: CodexWorld, method: string, params: JsonRecord): void {
@@ -236,7 +207,6 @@ function summaryTextOf(world: CodexWorld): string {
   return stringField(recordField(summary, "message"), "content") ?? "";
 }
 
-export type { CodexWorld };
 export {
   boundariesOf,
   compact,

@@ -10,7 +10,6 @@
         "integrations/campaign/workflow/plan.ts",
         "scripts/_soak-holder.ts",
         "scripts/downloads/{publish,release-notes,worker}.ts",
-        "scripts/lint-scope/biome-scope.ts",
         "scripts/systemd-acceptance/accept-systemd-scopes.ts",
         "scripts/export-oss/export-oss.ts",
         "scripts/**/*.test.ts"

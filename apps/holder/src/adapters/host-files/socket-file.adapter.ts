@@ -1,18 +1,12 @@
 import { chmodSync } from "node:fs";
-import { err, ok, type Result } from "#kernel/result.ts";
+import { err, ok, type Result } from "@seatd/host/result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 
 const OWNER_ONLY_SOCKET_MODE = 0o600;
 
 /** Why a socket file could not be sealed: the file system's words. */
 interface SocketSealFailure {
   readonly reason: string;
-}
-
-function _detailOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return "the socket file could not be sealed";
 }
 
 /**
@@ -24,7 +18,7 @@ function sealSocketFile(socketPath: string): Result<void, SocketSealFailure> {
   try {
     chmodSync(socketPath, OWNER_ONLY_SOCKET_MODE);
   } catch (error) {
-    return err({ reason: `cannot seal the socket at ${socketPath}: ${_detailOf(error)}` });
+    return err({ reason: `cannot seal the socket at ${socketPath}: ${messageOf(error)}` });
   }
   return ok();
 }

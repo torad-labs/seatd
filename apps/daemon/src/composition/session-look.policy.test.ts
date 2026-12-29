@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import { isLookKept, LATE_MS, SETTLE_MS, type SeatMarks, type SeatMoment } from "./session-look.policy.ts";
 
 /*
- * The name watch's lookup of one seat, as a transition table (33-session-names.md section 4): from the seat's last
- * lookup and what the daemon holds now, whether that lookup is kept or the seat is looked up again. A seat with no
- * lookup is looked up; a kept lookup stays in its state; a lookup made again moves the seat to the state the new one
- * is in, recent or settled, by how long after the seat last drew it was made.
+ * The name watch's lookup of one seat, as a transition table: from the seat's last lookup and what the daemon holds
+ * now, whether that lookup is kept or the seat is looked up again. A kept lookup stays in its state; a lookup made
+ * again moves the seat to the state the new one is in, recent or settled, by how long after the seat last drew it was
+ * made.
  */
 
 const DREW_AT = 1_000_000;
@@ -38,8 +38,7 @@ const rolledBack: number = SETTLED_AT - STEP_BACK_MS;
 const forward: number = SETTLED_AT + STEP_ON_MS;
 const missing = { openedAt: undefined, lastOutputAt: undefined };
 
-const decisions: readonly (readonly [string, SeatMoment | undefined, SeatMoment, boolean])[] = [
-  ["no lookup", undefined, settled, false],
+const decisions: readonly (readonly [string, SeatMoment, SeatMoment, boolean])[] = [
   ["one ms short of settling", moment(RECENT_AT), moment(RECENT_AT + A_PERIOD), false],
   ["settled", settled, moment(tick), true],
   ["one ms before expiry", settled, moment(SETTLED_AT + LATE_MS - 1), true],

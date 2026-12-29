@@ -1,9 +1,9 @@
 /*
  * Every control request Claude Desktop can send, by name. Desktop's own bundle is the source: each request body it
- * builds is an object whose first key is `subtype`, and `@seatd/pipe-plan/desktop-requests` reads those names out of a
- * bundle file (`scripts/desktop-requests.ts` prints them). The list Desktop's installed version gave is recorded in
- * `fixtures/desktop-cli-protocol/desktop-requests.json`, and `acp-request-decisions.policy.test.ts` holds this list to
- * it. A name in none of Desktop's files cannot arrive from Desktop: a line carrying one is broken input.
+ * builds is an object whose first key is `subtype`, and `packages/pipe-plan/src/desktop-requests.policy.ts` reads those
+ * names out of a bundle file (`scripts/desktop-requests.ts` prints them). The list Desktop's installed version gave is
+ * recorded in `fixtures/desktop-cli-protocol/desktop-requests.json`, and `acp-request-decisions.policy.test.ts` holds
+ * this list to it. A name in none of Desktop's files cannot arrive from Desktop: a line carrying one is broken input.
  *
  * Desktop sends many of these only to a program that says it offers the feature they belong to, and some only to
  * programs other than a session's (a remote session, a tool host); every one is named here all the same, because

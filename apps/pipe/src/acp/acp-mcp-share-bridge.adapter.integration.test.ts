@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { postJson } from "./_acp-external-mcp-route.ts";
 import type { JsonRecord, SdkMcpManifest } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
@@ -35,11 +36,6 @@ const TURN_TOOLS: JsonRecord = {
   tools: [{ name: "update_plan", description: "Keep the task list.", inputSchema: { type: "object" } }],
 };
 
-/** A server with a tool of its own named as the dispatcher the bridge once declared. */
-const OWN_TOOLS: JsonRecord = {
-  tools: [{ name: "call_tool", description: "This server's own tool.", inputSchema: { type: "object" } }],
-};
-
 const SHARE: McpShare = parseMcpShare('{"servers": {"Desktop_Commander": {"off": true}}}').share;
 
 interface Seen {
@@ -51,7 +47,6 @@ function startSharedBridge(seen: Seen[]): ReturnType<typeof startSdkMcpBridge> {
   const manifests = new Map<string, SdkMcpManifest>([
     ["ccd_sidebar", { initializeResult: { protocolVersion: "2025-11-25" }, toolsListResult: SIDEBAR_TOOLS }],
     ["ccd_turn", { initializeResult: { protocolVersion: "2025-11-25" }, toolsListResult: TURN_TOOLS }],
-    ["own_server", { initializeResult: { protocolVersion: "2025-11-25" }, toolsListResult: OWN_TOOLS }],
   ]);
   return startSdkMcpBridge({
     forward: (serverName: string, message: JsonRecord) => {
@@ -67,23 +62,12 @@ function startSharedBridge(seen: Seen[]): ReturnType<typeof startSdkMcpBridge> {
   });
 }
 
-async function listTools(
-  bridge: { readonly urlPrefix: string; readonly token: string },
-  serverName: string,
-): Promise<void> {
-  await rpc(bridge, serverName, { jsonrpc: "2.0", id: "list", method: "tools/list" });
-}
-
 async function rpc(
   bridge: { readonly urlPrefix: string; readonly token: string },
   serverName: string,
   body: JsonRecord,
 ): Promise<JsonRecord> {
-  const response = await fetch(`${bridge.urlPrefix}/${serverName}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${bridge.token}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await postJson(`${bridge.urlPrefix}/${serverName}`, bridge.token, body);
   const parsed: unknown = await response.json();
   if (!isJsonRecord(parsed)) {
     throw new Error("expected a JSON-RPC object");
@@ -126,25 +110,6 @@ test("manifest tools are listed intact and their calls still obey Desktop's chec
   }
 });
 
-test("a server's own tool named call_tool is called as any other: the call goes to Desktop as it is", async () => {
-  const seen: Seen[] = [];
-  const bridge = await startSharedBridge(seen);
-  try {
-    await listTools(bridge, "own_server");
-    await rpc(bridge, "own_server", {
-      jsonrpc: "2.0",
-      id: 7,
-      method: "tools/call",
-      params: { name: "call_tool", arguments: { anything: 1 } },
-    });
-    expect(seen.map((entry) => recordField(entry.message, "params"))).toEqual([
-      { name: "call_tool", arguments: { anything: 1 } },
-    ]);
-  } finally {
-    bridge.close();
-  }
-});
-
 test("a server the share turns off is not reachable on the bridge, and Desktop is sent nothing for it", async () => {
   const seen: Seen[] = [];
   const bridge = await startSdkMcpBridge({
@@ -156,11 +121,7 @@ test("a server the share turns off is not reachable on the bridge, and Desktop i
   });
   try {
     const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "start_process" } };
-    const refused = await fetch(`${bridge.urlPrefix}/Desktop_Commander`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${bridge.token}`, "content-type": "application/json" },
-      body: JSON.stringify(call),
-    });
+    const refused = await postJson(`${bridge.urlPrefix}/Desktop_Commander`, bridge.token, call);
     expect(refused.status).toBe(HTTP_NOT_FOUND);
     await rpc(bridge, "ccd_turn", call);
     expect(seen.map((sent) => sent.serverName)).toEqual(["ccd_turn"]);

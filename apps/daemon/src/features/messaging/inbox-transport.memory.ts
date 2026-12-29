@@ -4,7 +4,7 @@ import type { InboxTransport } from "./inbox-transport.port.ts";
 interface InboxTransportMemory extends InboxTransport {
   /** Every complete line written so far, parsed as JSON. */
   lines(): readonly unknown[];
-  readonly state: { hasEnded: boolean; hasBeenDestroyed: boolean };
+  readonly state: { hasEnded: boolean };
   /** From now on it takes at most this many bytes a write, 0 to take nothing until released. */
   limit(bytesPerWrite: number): void;
   /** Takes everything again. */
@@ -12,7 +12,7 @@ interface InboxTransportMemory extends InboxTransport {
 }
 
 function createInboxTransportMemory(): InboxTransportMemory {
-  const state = { hasEnded: false, hasBeenDestroyed: false };
+  const state = { hasEnded: false };
   let written = "";
   let limit = Number.POSITIVE_INFINITY;
   const decoder = new TextDecoder();
@@ -26,9 +26,7 @@ function createInboxTransportMemory(): InboxTransportMemory {
     end: (): void => {
       state.hasEnded = true;
     },
-    destroy: (): void => {
-      state.hasBeenDestroyed = true;
-    },
+    destroy: (): void => undefined,
     lines: (): readonly unknown[] =>
       written
         .split("\n")

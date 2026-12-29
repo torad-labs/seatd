@@ -27,7 +27,7 @@ interface ScopedSeatMeta {
 }
 
 interface ScopedEventState {
-  readonly wake?: ((seat: SeatName) => void) | undefined;
+  wake(seat: SeatName): void;
   /** Subscribers that take output events, and those that leave them out, each up to its own cap. */
   readonly maxOutputObservers: number;
   readonly maxOutputFreeObservers: number;
@@ -45,7 +45,7 @@ interface ScopedEventState {
   nextSeq: number;
 }
 
-function generationStarted(state: ScopedEventState, seat: SeatName): void {
+function forgetGeneration(state: ScopedEventState, seat: SeatName): void {
   state.lastActivity.delete(seat);
   state.lastAssessed.delete(seat);
   state.seatMeta.delete(seat);
@@ -127,7 +127,7 @@ function publishActivity(
   }
   state.lastActivity.set(seat, activity);
   state.lastAssessed.set(seat, assessed);
-  state.wake?.(seat);
+  state.wake(seat);
   if (isWordKept && state.assessedObservers === 0) {
     return;
   }
@@ -170,7 +170,7 @@ function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNo
   if (targets.size === 0) {
     return;
   }
-  const meta = state.seatMeta.get(seat);
+  const meta = metaOf(state, seat);
   fanOutScopedEvent(
     targets,
     {
@@ -178,10 +178,8 @@ function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNo
       seat,
       seq: nextSequence(state),
       exit,
-      group: meta?.group,
-      requester: meta?.requester,
-      pid: exit.pid ?? meta?.pid,
-      isPipe: meta?.isPipe,
+      ...meta,
+      pid: exit.pid ?? meta.pid,
       activity: "dead",
     },
     { nextSeq: () => nextSequence(state), logger: state.logger },
@@ -244,7 +242,7 @@ export interface ScopedEventHub {
 }
 
 export function createScopedEventHub(deps: {
-  wake?(seat: SeatName): void;
+  wake(seat: SeatName): void;
   readonly maxOutputObservers: number;
   readonly maxOutputFreeObservers: number;
   readonly logger: Logger | undefined;
@@ -264,7 +262,7 @@ export function createScopedEventHub(deps: {
     nextSeq: 0,
   };
   return {
-    started: (seat: SeatName): void => generationStarted(state, seat),
+    started: (seat: SeatName): void => forgetGeneration(state, seat),
     replaced: (seat: SeatName, notice: SeatReplacedNotice): void => processReplaced(state, seat, notice),
     spawned: (seat: SeatName, notice: SeatSpawnedNotice): void => publishSpawned(state, seat, notice),
     activityChanged: (
@@ -274,11 +272,7 @@ export function createScopedEventHub(deps: {
     ): void => publishActivity(state, seat, { activity, assessed: reading?.assessed ?? activity }),
     output: (seat: SeatName): void => publishOutput(state, seat),
     exited: (seat: SeatName, exit: SeatExitNotice): void => publishExited(state, seat, exit),
-    forgetSeat: (seat: SeatName): void => {
-      state.lastActivity.delete(seat);
-      state.lastAssessed.delete(seat);
-      state.seatMeta.delete(seat);
-    },
+    forgetSeat: (seat: SeatName): void => forgetGeneration(state, seat),
     subscribe: (observer: ScopedSeatObserver): Result<EventSubscription, ScopedObserverCapReached> =>
       registerObserver(state, observer),
     observerDrained: (observer: ScopedSeatObserver): void => {

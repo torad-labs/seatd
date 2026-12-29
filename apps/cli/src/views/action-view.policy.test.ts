@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
 import { parseCommandLine } from "../cli/command-line.policy.ts";
-import type { Look } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import type { Block } from "../style/rich-line.types.ts";
 import { sessionBlock } from "./session-view.policy.ts";
-
-const PLAIN: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 
 function textOf(block: Block): string[] {
   return block.map((line) => plainText(line).trimEnd());
@@ -27,7 +25,7 @@ const inspection: SessionInspection = {
 
 describe("sessionInspect", () => {
   test("numbers its candidates and says how to bind one with the selection it was made against", () => {
-    const lines = textOf(sessionBlock({ verb: "sessionInspect", result: inspection, look: PLAIN }));
+    const lines = textOf(sessionBlock({ verb: "sessionInspect", result: inspection, look: PLAIN_LOOK }));
     expect(lines).toEqual([
       "✓ inspected the session of w",
       "  state      ambiguous",
@@ -53,7 +51,7 @@ describe("sessionInspect", () => {
       },
     });
     const bound = { ...inspection, state: "bound" as const, sessionId: first, candidates: [] };
-    expect(textOf(sessionBlock({ verb: "sessionBind", result: bound, look: PLAIN }))[0]).toBe(
+    expect(textOf(sessionBlock({ verb: "sessionBind", result: bound, look: PLAIN_LOOK }))[0]).toBe(
       "✓ bound w to session s-a",
     );
   });

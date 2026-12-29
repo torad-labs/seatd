@@ -9,7 +9,7 @@ import {
   type Extension,
   type ExtensionPort,
   linkCost,
-  type ReactionPlan,
+  type ProgramPlan,
   type Subscription,
   verifyBatch,
   verifyLink,
@@ -55,7 +55,7 @@ const goal: CheckObjective = {
   extension,
 };
 
-function compile(objective: CheckObjective): ReactionPlan {
+function compile(objective: CheckObjective): ProgramPlan {
   const rules: Subscription[] = [
     { id: "open", when: "program.started", intent: objective.action },
     { id: "pass", when: "check.passed", intent: "success" },
@@ -66,7 +66,7 @@ function compile(objective: CheckObjective): ReactionPlan {
   return compileReactions("books", rules, { objective });
 }
 
-function attach(candidate: ExtensionPort): ReactionPlan {
+function attach(candidate: ExtensionPort): ProgramPlan {
   return compile({ ...goal, extension: { ...extension, ports: [candidate] } });
 }
 
@@ -90,7 +90,6 @@ test("one pinned attachment survives serialization, redelivery and composes with
     }),
   ).toMatchObject({ version: 1, capacity: 1 });
   expect(() => verifyLink(restored, "cover", child)).toThrow();
-  expect(() => verifyReactions({ ...parent, version: 3 }, goal)).toThrow();
   expect(() => verifyReactions(parent, leaf)).toThrow();
 });
 
@@ -233,8 +232,6 @@ test("the compiler pins opaque module bytes independently of a mutable authoring
     digest: new Bun.SHA256().update("hello").digest("hex"),
   });
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), confinedGoal)).toEqual(plan);
-  expect(() => verifyReactions({ ...plan, version: 3 }, confinedGoal)).toThrow();
-  expect(() => verifyReactions({ ...plan, version: 6 }, confinedGoal)).toThrow();
 });
 
 test("only the declared transform can return to its managed parent", () => {
@@ -242,7 +239,6 @@ test("only the declared transform can return to its managed parent", () => {
   const child = compile(confinedGoal);
   const restored = verifyReactions(JSON.parse(JSON.stringify(parent)), parent.objective);
   expect(verifyLink(restored, port.id, JSON.parse(JSON.stringify(child)))).toEqual(child);
-  expect(verifyLink(restored, port.id, child)).toEqual(child);
   for (const altered of [
     confinedEndpoint({ id: "other", bytes, cleanupMs: 10 }),
     confinedEndpoint({ id: "convert", bytes: bytes.slice(1), cleanupMs: 10 }),

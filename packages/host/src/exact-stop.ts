@@ -1,13 +1,7 @@
 import { err, ok, type Result } from "./result.ts";
+import { messageOf } from "./thrown-error.ts";
 
 const SIGKILL_NUMBER = 9;
-
-function _reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 function _hasEnded(target: KillableProcess): boolean {
   return target.exitCode !== null || target.signalCode !== null;
@@ -74,7 +68,7 @@ export async function killProcessExactly<T>(
   try {
     target.kill("SIGKILL");
   } catch (error: unknown) {
-    const reason = _reasonOf(error);
+    const reason = messageOf(error);
     logger?.warn("an exact stop could not kill the terminal process", { pid: target.pid, reason });
     return err({ reason: `the kill failed: ${reason}` });
   }
@@ -82,7 +76,7 @@ export async function killProcessExactly<T>(
   try {
     isEndSeen = await _endSeen(target, clock);
   } catch (error: unknown) {
-    const reason = _reasonOf(error);
+    const reason = messageOf(error);
     logger?.warn("an exact stop could not see the terminal process end", { pid: target.pid, reason });
     return err({ reason: `the process's end could not be read: ${reason}` });
   }
@@ -95,6 +89,21 @@ export async function killProcessExactly<T>(
     return err({ reason: "the observed exit was not SIGKILL" });
   }
   return ok();
+}
+
+/** A process killed by a signal has no exit code. Bun names the signal, or gives its number when it has no name. */
+export function processExitOf(target: Pick<KillableProcess, "exitCode" | "signalCode">): {
+  readonly code: number | undefined;
+  readonly signal: string | undefined;
+} {
+  const { exitCode, signalCode } = target;
+  if (signalCode === null) {
+    return { code: exitCode ?? undefined, signal: undefined };
+  }
+  if (typeof signalCode === "number") {
+    return { code: undefined, signal: `SIG${signalCode}` };
+  }
+  return { code: undefined, signal: signalCode };
 }
 
 export { EXACT_STOP_OBSERVE_MS, type KillableProcess };

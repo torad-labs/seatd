@@ -1,5 +1,5 @@
 import { replayDirectory } from "../apps/programs/src/adapters/host-files/program-files.adapter.ts";
-import { reactions } from "../apps/programs/src/adapters/sqlite/reactions.sqlite.ts";
+import { initializeJournal } from "../apps/programs/src/adapters/sqlite/schema.sqlite.ts";
 import { WorkflowStore } from "../apps/programs/src/adapters/sqlite/workflows.sqlite.ts";
 import { HOST_TOKEN, standIn } from "../apps/programs/src/run/_daemon-stand-in.ts";
 import { isJsonObjectValue } from "../packages/protocol/src/field-readers.ts";
@@ -103,7 +103,7 @@ export async function consoleSession(
 ): Promise<ConsoleResult> {
   using dir = replayDirectory();
   using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
-  reactions(store);
+  initializeJournal(store.db);
   using _socket = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority, "whoami-kind"], {
     undefined: () => ({ ok: true, result: { seat: "host", kind: "host" } }),
     program: answer,

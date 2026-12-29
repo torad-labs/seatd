@@ -8,12 +8,10 @@ import {
 } from "@seatd/gym";
 import { cap, on, program, reduce, spec } from "@seatd/program";
 import { type CheckObjective, compileProgram, type ProgramPlan, verifyBatch } from "@seatd/program/reactions";
-import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+import { isolated, LIMIT_MS, waitSettledEndpoint } from "./_program-session.ts";
 
 const TIMEOUT_MS = 30_000;
 const SLOT_TIMEOUT_MS = 15_000;
-const POLL_MS = 25;
 const RESERVE_MS = 500;
 const EXPECTED_SLOTS = 3;
 const BATCH_CAPACITY = 2;
@@ -21,24 +19,6 @@ const CAMPAIGN_LIMIT = 4;
 const EXTENSION_MAX_CHILDREN = 2;
 const EXTENSION_MAX_ACTIONS = 8;
 const EXTENSION_MAX_PROPOSALS = 2;
-
-async function waitClosed(daemon: PlainDaemon, runId: string): Promise<Awaited<ReturnType<typeof snapshot>>> {
-  const deadline = Date.now() + TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const snap = await snapshot(daemon, runId);
-    if (
-      snap.endpoint.settled === true &&
-      snap.endpoint.isRetiring !== true &&
-      snap.cut.phase === "closed" &&
-      snap.cut.cleanup !== "pending" &&
-      snap.cut.disposition !== "settling"
-    ) {
-      return snap;
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  throw new Error(`Timed out waiting for ${runId} to close`);
-}
 
 async function writePeers(home: string): Promise<{ readonly toolPeer: string; readonly reviewPeer: string }> {
   const toolPeer = `${home}/round-peer.js`;
@@ -260,7 +240,7 @@ test(
       });
       const runId = `campaign-run-${reviewMode}`;
       await programs.run({ id: runId, plan: JSON.parse(JSON.stringify(parentPlan)), subject: "round-4" });
-      const settled = await waitClosed(daemon, runId);
+      const settled = await waitSettledEndpoint(daemon, runId);
       expect(settled.cut.disposition).toBe("success");
       expect(settled.cut.values?.batchWins).toBe(EXPECTED_SLOTS);
       let expectedReviewStatus = "skipped";

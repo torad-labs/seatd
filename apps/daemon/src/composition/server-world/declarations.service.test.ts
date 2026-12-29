@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   answeredAtOnce,
   argsOf,
@@ -13,7 +14,6 @@ import {
   NEW_PIN,
   newestOf,
   runningAdHoc,
-  seatNamed,
   seatOf,
   storedBy,
   worldAt,

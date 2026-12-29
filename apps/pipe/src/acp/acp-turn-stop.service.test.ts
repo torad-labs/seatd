@@ -4,7 +4,7 @@ import {
   answerCall,
   beginCommand,
   endsOf,
-  rowsOf,
+  rowOf,
   SLEEP,
   STEP_A,
   STEP_B,
@@ -25,11 +25,6 @@ import { announce, launchToken, tokenOf } from "./_acp-task-lifecycle-witness.ts
  */
 
 afterAll(endOwned);
-
-/** The one row Desktop was shown for a tool use. */
-function rowOf(scene: Parameters<typeof rowsOf>[0], toolUseId: string): string {
-  return rowsOf(scene, toolUseId)[0] ?? "";
-}
 
 test("both rows retain their foreground launch when a later command reuses the call or task name", () => {
   for (const collision of ["call id", "task name"]) {

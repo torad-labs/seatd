@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { pipeOptionsOf } from "./pipe-options.policy.ts";
 
 /*
- * `seatd-pipe`'s command line as Claude Desktop builds it (32-pipe-seats.md): the launcher's own words from the
- * managed setting, then the Claude Code binary and its arguments, which belong to the program however they look.
+ * `seatd-pipe`'s command line as Claude Desktop builds it: the launcher's own words from the managed setting,
+ * then the Claude Code binary and its arguments, which belong to the program however they look.
  */
 
 const TOO_MANY_TAGS = 17;
@@ -32,32 +32,17 @@ test("only a managed launch records its program", () => {
   expect(pipeOptionsOf(["--record-program", "--", "cat"])).toBe("usage");
 });
 
-test("a launcher's program, group and recording flags end at the command", () => {
-  const launch = {
-    name: undefined,
+test("a launcher's own words end at `--`, whatever the command after it looks like", () => {
+  expect(pipeOptionsOf(["--name", "desk", "--", "--program", "a"])).toEqual({
+    name: "desk",
     program: undefined,
     group: undefined,
     root: undefined,
     record: undefined,
     harnessMap: undefined,
     extraSettings: [],
-    command: CLAUDE,
-    args: CLAUDE_ARGS,
-  };
-  expect(pipeOptionsOf(["--name", "desk", "--", "--program", "a"])).toEqual({
-    ...launch,
-    name: "desk",
     command: "--program",
     args: ["a"],
-  });
-  expect(pipeOptionsOf(["--program", "desktop", "--group", "desktop", CLAUDE, ...CLAUDE_ARGS])).toEqual({
-    ...launch,
-    program: "desktop",
-    group: "desktop",
-  });
-  expect(pipeOptionsOf(["--record", "/tmp/proto-captures", CLAUDE, ...CLAUDE_ARGS])).toEqual({
-    ...launch,
-    record: "/tmp/proto-captures",
   });
 });
 test("kind, ephemeral and repeated tags classify the seat only before the command", () => {

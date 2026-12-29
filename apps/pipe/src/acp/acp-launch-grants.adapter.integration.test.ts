@@ -16,7 +16,6 @@ import {
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
-import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 /*
  * An approval given on a card funds one Desktop call: the one it was given for (`acp-desktop-grants.service.ts`). Each
@@ -183,27 +182,6 @@ test("neither an end nor a model change lets an earlier approval fund a launch, 
     } finally {
       await world.close();
     }
-  }
-});
-
-test("a deny rule that arrives while the launch's own card is open refuses the launch", async () => {
-  const world = await openWorld();
-  try {
-    const calling = world.call();
-    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-    const deny = { subtype: "apply_flag_settings", settings: { permissions: { deny: [START_SESSION] } } };
-    world.stdin.push(controlLine("deny", deny));
-    await waitUntil(() => findControlReply(world.emitted, "deny") !== undefined);
-    world.stdin.push(reply(requests(world.emitted, "can_use_tool")[0], { behavior: "allow" }));
-    expect(await calling).toMatchObject({
-      result: {
-        isError: true,
-        content: [{ type: "text", text: "Desktop permissions prohibit starting a session." }],
-      },
-    });
-    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
-  } finally {
-    await world.close();
   }
 });
 

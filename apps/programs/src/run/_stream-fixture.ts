@@ -1,7 +1,7 @@
 import { cap, type EndpointCapability, type StreamCapability } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
 import { compileProgram, type EvidencePort } from "@seatd/program/reactions";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { launch } from "./program.service.ts";
 
@@ -91,7 +91,10 @@ function admit(store: WorkflowStore, isMixed = false, hasAlternates = false): vo
       },
     },
   );
-  reactions(store).admit({ ...launch({ plan, run, input: "sample" }, "reader"), version: 2 }, Date.now());
+  new ReactionStore(store).admit(
+    { ...launch({ plan, run, input: "sample" }, "reader"), version: 2 },
+    Date.now(),
+  );
 }
 
 export { admit, combined, first, run, second, timeoutMs };

@@ -1,8 +1,8 @@
-import { removeFileIfThereSync } from "../adapters/host-files/peer-files.adapter.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { removeFileIfThereSync } from "../adapters/host-files/peer-key-files.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostPidDomain, readProcStart } from "../composition/platform.ts";
 import type { SessionRecordStore, UserSessionTitle } from "./acp.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
 /*
@@ -13,19 +13,6 @@ import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
 const ENTRYPOINT = "claude-desktop";
 const BRIDGE_KIND = "seatd-pipe";
-
-function removeRecordSafely(path: string | undefined): void {
-  if (path === undefined) {
-    return;
-  }
-  try {
-    removeFileIfThereSync(path);
-  } catch (error: unknown) {
-    if (errorCode(error) !== "ENOENT") {
-      process.stderr.write(`seatd-pipe: could not remove session record ${path}: ${describeError(error)}\n`);
-    }
-  }
-}
 
 interface SessionRecordOptions {
   readonly path: string | undefined;
@@ -123,15 +110,15 @@ function createSessionRecordStore(options: SessionRecordOptions): SessionRecordS
         await persist(current, now);
       } catch (error: unknown) {
         // A status update must not interrupt a Desktop turn.
-        process.stderr.write(`seatd-pipe: could not write session record ${path}: ${describeError(error)}\n`);
+        process.stderr.write(`seatd-pipe: could not write session record ${path}: ${messageOf(error)}\n`);
       }
     },
     remove: (): Promise<void> => {
-      removeRecordSafely(path);
+      removeFileIfThereSync(path);
       return Promise.resolve();
     },
     // At once, so a forced exit can withdraw it too.
-    removeSync: (): void => removeRecordSafely(path),
+    removeSync: (): void => removeFileIfThereSync(path),
   };
 }
 

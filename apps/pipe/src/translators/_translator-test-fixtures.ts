@@ -26,7 +26,6 @@ const DESKTOP_FULL_CATALOG: AdapterCatalog = {
     ["question", { type: "object", required: ["answers"] }],
     ["set_model", { type: "object", required: ["model"] }],
     ["set_effort", { type: "object", required: ["effort"] }],
-    ["clear", { type: "object", required: ["trigger"] }],
     ["stop_task", { type: "object", required: ["task"] }],
   ]),
   evidenceKinds: ["protocol"],

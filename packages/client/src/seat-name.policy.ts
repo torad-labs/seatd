@@ -110,5 +110,4 @@ function freeNameOf(name: string, taken: ReadonlySet<string>): string {
   return counted(copy);
 }
 
-export type { NamePlace };
 export { freeNameOf, programNameOf, seatNameFor, seatPrefixOf };

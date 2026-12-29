@@ -2,6 +2,7 @@ import { argumentsOf, strictOptionalStringArrayField, strictOptionalStringField 
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
+  eachOf,
   type OrUnknown,
   objectOf,
   requireMember,
@@ -9,7 +10,7 @@ import {
   requireString,
 } from "./result-field-readers.ts";
 import type { VerbShape as ActivityHistoryVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /**
  * `activityHistory`, whole: what it takes and answers, its line in the verb set's types and its spec
@@ -111,26 +112,6 @@ function parseActivityHistory(args: JsonObject | undefined): ParseResult<Activit
   return ok(window);
 }
 
-/** Every element of an array the daemon always sends, each read by `read`. */
-function eachOf<Element>(
-  raw: JsonValue | undefined,
-  what: string,
-  read: (value: JsonValue) => ParseResult<Element>,
-): ParseResult<Element[]> {
-  if (!Array.isArray(raw)) {
-    return malformed(`reply has no ${what}`);
-  }
-  const elements: Element[] = [];
-  for (const value of raw) {
-    const element = read(value);
-    if (!element.ok) {
-      return element;
-    }
-    elements.push(element.value);
-  }
-  return ok(elements);
-}
-
 function readChange(value: JsonValue): ParseResult<ActivityChange> {
   const shape = objectOf(value);
   if (!shape.ok) {
@@ -174,7 +155,7 @@ function readSeatHistory(value: JsonValue): ParseResult<SeatActivityHistory> {
   if (!held.ok) {
     return held;
   }
-  const changes = eachOf(shape.value.changes, "changes", readChange);
+  const changes = eachOf(shape.value, "changes", { read: readChange });
   if (!changes.ok) {
     return changes;
   }
@@ -186,7 +167,7 @@ function readActivityHistoryResult(result: JsonValue): ParseResult<ActivityHisto
   if (!shape.ok) {
     return shape;
   }
-  const seats = eachOf(shape.value.seats, "seats", readSeatHistory);
+  const seats = eachOf(shape.value, "seats", { read: readSeatHistory });
   if (!seats.ok) {
     return seats;
   }
@@ -198,18 +179,12 @@ function readActivityHistoryResult(result: JsonValue): ParseResult<ActivityHisto
  * another's, or a list of seats, or every seat.
  */
 const ACTIVITY_HISTORY_VERB: VerbSpec<ActivityHistoryArguments, ActivityHistoryResult> = {
-  access: {
-    callers: "everyone",
-    attach: "ownSeat",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeOwnControl,
   waits: false,
   targetArgument: "seat",
   isTargetOptional: true,
   capability: ACTIVITY_HISTORY_CAPABILITY,
-  addedCapabilities: [{ capability: ACTIVITY_HISTORY_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: ACTIVITY_HISTORY_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseActivityHistory,
   readResult: readActivityHistoryResult,
 };

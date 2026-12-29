@@ -1,7 +1,6 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
 import { visibleText } from "./_terminal-journey.adapter.ts";
 import {
   clickTerminal,
@@ -12,8 +11,6 @@ import {
 } from "./_terminal-modes.adapter.ts";
 import { observeTerminalSizes } from "./_terminal-size.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
-const CLEANUP_TIMEOUT_MS = 90_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const LEGACY_MOUSE_X = 900;
@@ -22,31 +19,16 @@ const BINARY_MOUSE_REPORT =
   /APP_BINARY=1b5b4d20[89a-f][0-9a-f][0-9a-f]{2}1b5b4d23[89a-f][0-9a-f][0-9a-f]{2}/u;
 const UTF8_BYTES = /APP_UTF8=(?<report>[0-9a-f]+)/u;
 const CURSOR_REPLY = /QUERY_REPLY=1b5b(?:3[0-9])+3b(?:3[0-9])+52(?:\r?\n|$)/u;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  CLEANUP_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 test(
   "terminal applications receive mode-aware physical keys, touch arrows and mouse reports",
   async () => {
-    if (world === undefined) {
-      throw new Error("The isolated browser fixture did not start.");
-    }
     const context = await newBrowserContext({ viewport: { width: 1600, height: 900 } });
     try {
       const page = await context.newPage();
       const receipts = observeTerminalSizes(page);
-      const response = await page.goto(world.invitations.control);
+      const response = await page.goto(startedWorld().invitations.control);
       expect(response, "control navigation response").not.toBeNull();
       expect(response?.status()).toBe(HTTP_OK);
       await startModeProbe(page);

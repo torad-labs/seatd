@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { ActivityState } from "#kernel/activity-record.ts";
 import { ok } from "#kernel/result.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { type ActivityHistoryService, createActivityHistoryService } from "./activity-history.service.ts";
 import { historyVerbs } from "./activity-history-verbs.handler.ts";
 import { createActivityRecorder } from "./activity-recorder.service.ts";
@@ -19,17 +20,8 @@ const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
 
 const HOST = { kind: "host" } as const;
 /** Times on the manual clock, in epoch milliseconds and as offsets from its start. */
-const TIMES = { start: 1_800_000_000_000, sweep: 5000, minute: 60_000, aSecond: 1000 } as const;
-const MINUTES = { later: 10, asked: 5 } as const;
+const TIMES = { start: 1_800_000_000_000, sweep: 5000, aSecond: 1000 } as const;
 const MAX_ENTRIES = 100;
-
-function seatNamed(raw: string): SeatName {
-  const seat = parseSeatName(raw);
-  if (!seat.ok) {
-    throw new Error(`${raw} is not a seat name`);
-  }
-  return seat.value;
-}
 
 /** The history over a few seats, the state each is in, and the public history they expose. */
 interface HistoryWorld {
@@ -82,27 +74,6 @@ describe("activityHistory", () => {
         seats: [
           { seat: "alpha", ...begun },
           { seat: "beta", ...begun },
-        ],
-      },
-    });
-  });
-
-  test("over the last minutes asked, answers their changes and holds the one in force when they began", async () => {
-    const world = worldOf(["alpha"]);
-    await world.history.sweep();
-    world.clock.advance(MINUTES.later * TIMES.minute);
-    world.states.set(seatNamed("alpha"), "idle");
-    await world.history.sweep();
-    expect(await world.call({ seat: "alpha", sinceMinutes: MINUTES.asked })).toEqual({
-      kind: "reply",
-      result: {
-        seats: [
-          {
-            seat: "alpha",
-            since: TIMES.start,
-            held: { state: "working", at: TIMES.start },
-            changes: [{ state: "idle", at: TIMES.start + MINUTES.later * TIMES.minute }],
-          },
         ],
       },
     });

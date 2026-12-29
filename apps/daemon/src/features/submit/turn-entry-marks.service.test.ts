@@ -5,7 +5,7 @@ import { type ClaudeWorld, claudeWorld } from "./_turn-entry-world.ts";
 
 const SECOND_PIECE = 2;
 
-/* The hooks a caller stores its marks in before something reaches the seat (35-durable-turn-inbox.md section 4). */
+/* The hooks a caller stores its marks in before something reaches the seat. */
 
 describe("a resumed attempt", () => {
   test("a resumed attempt runs the typing hook again, before its own first byte, after the pieces already typed", async () => {

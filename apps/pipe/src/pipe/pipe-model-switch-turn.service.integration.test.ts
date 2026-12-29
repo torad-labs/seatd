@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
@@ -25,13 +24,13 @@ import {
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * A Desktop session whose model is changed to another translator's while a turn runs (32-pipe-seats.md section 2.1),
- * driven through the whole launcher: Desktop sees the stopped program's lines, one `result` that ends the turn, and
- * then the replacement's own output, and its next message reaches the replacement. What the stopped program left open
- * is closed: Desktop's requests it never answered are asked of the replacement when it can answer them as well and are
- * answered otherwise, and its own requests to Desktop are withdrawn. A line
- * seatd puts in before the replacement answers the switch is handed back, and reaches the replacement once it has; it
- * is said unwritten when no replacement takes over. A second switch waits for the replacement's answer to the first.
+ * A Desktop session whose model is changed to another translator's while a turn runs, driven through the whole
+ * launcher: Desktop sees the stopped program's lines, one `result` that ends the turn, and then the replacement's own
+ * output, and its next message reaches the replacement. What the stopped program left open is closed: Desktop's
+ * requests it never answered are asked of the replacement when it can answer them as well and are answered otherwise,
+ * and its own requests to Desktop are withdrawn. A line seatd puts in before the replacement answers the switch is
+ * handed back, and reaches the replacement once it has; it is said unwritten when no replacement takes over. A second
+ * switch waits for the replacement's answer to the first.
  */
 
 const NEXT = '{"type":"user","message":{"role":"user","content":"And then?"}}';
@@ -67,7 +66,7 @@ const DESKTOP_REQUESTS: readonly string[] = [
 test("a swap resolves outstanding control requests and ends the old turn once before handing off the next message", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n${BRIEF}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
@@ -132,10 +131,7 @@ test("a line seatd puts in before the replacement answers the switch is handed b
           process.end({ code: 1, signal: undefined });
         }
       });
-      const desktop = asDesktop(deps, {
-        session: DESKTOP_SESSION,
-        bridge: pipeBindings.process.desktop,
-      });
+      const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
       host.send(`${INITIALIZE}\n${BRIEF}\n`);
       const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
       await until(
@@ -191,10 +187,7 @@ test("a line seatd puts in while a swap runs is said unwritten when the replacem
           process.end({ code: 1, signal: undefined });
         }
       });
-      const desktop = asDesktop(deps, {
-        session: DESKTOP_SESSION,
-        bridge: pipeBindings.process.desktop,
-      });
+      const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
       host.send(`${INITIALIZE}\n${BRIEF}\n`);
       const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
       await until(
@@ -225,7 +218,7 @@ test("a second switch waits for the replacement to answer the first, and Desktop
     '{"type":"control_request","request_id":"r2","request":{"subtype":"set_model","model":"claude-fable-5-2"}}';
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");

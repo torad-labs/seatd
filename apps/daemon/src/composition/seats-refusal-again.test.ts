@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { MemoryLogLine } from "@seatd/host/logger.memory";
 import { launchOf } from "#features/seats/seat-pipe-launch.handler.ts";
 import { REFUSAL_LOG_WINDOW_MS } from "#features/seats/seat-refusal-log.service.ts";
 import { CALLER_PID, SEAT, started } from "./_pipe-seat-world.ts";
-import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
+import { fieldsOf, refusalLines } from "./_refusal-lines.ts";
+import { createSeatWorld } from "./_seat-world.ts";
 
 /*
  * A held pipe seat's registration again whose new process is not in the seat's scope, over the real seat service wired
@@ -11,18 +11,8 @@ import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
  * line (`seats-refusal-kinds.test.ts`); the registration again of a held seat writes the same one.
  */
 
-const REFUSED = "a spawn was refused";
-const HELD_BACK = "spawns were refused and their lines held back";
 const RETRIES = 12;
 const LATER_PID = 7300;
-
-function refusalLines(world: SeatWorld): readonly MemoryLogLine[] {
-  return world.logger.lines().filter((line) => line.message === REFUSED || line.message === HELD_BACK);
-}
-
-function fieldsOf(world: SeatWorld): readonly unknown[] {
-  return refusalLines(world).map((line) => line.fields);
-}
 
 describe("a held pipe seat's registration again", () => {
   test("a valid repeat stays quiet; losing the scope refuses a new leader and counts further retries", async () => {

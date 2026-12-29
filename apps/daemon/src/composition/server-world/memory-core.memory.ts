@@ -8,14 +8,12 @@ import {
 } from "#composition/daemon-access.ts";
 import { harnessOfSeat } from "#composition/fleet-bridges.ts";
 import {
-  createReplySlot,
   createSeatChangeFeed,
   createSeatDraftSubmit,
   createSeatScreenService,
   createSeatSubmit,
+  type ReplySlot,
   type SeatChangeFeed,
-  seatNoticesOf,
-  seatScreensOf,
 } from "#composition/seat-bridges.ts";
 import { launchingOn } from "#composition/seat-launcher-lives.memory.ts";
 import {
@@ -27,11 +25,9 @@ import { DEFAULT_EVENT_LIMITS } from "#features/events/event.types.ts";
 import { createEventService, type EventService } from "#features/events/events.service.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
-import { type EpisodeExtensions, NO_REPLY_FIELDS } from "#features/seats/episode-extensions.port.ts";
 import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memory.ts";
 import { createSeatService, type SeatLimits, type SeatService } from "#features/seats/seat.service.ts";
 import type { SeatCredentials } from "#features/seats/seat-credentials.port.ts";
-import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { SeatOutputLogs } from "#features/seats/seat-output-log.port.ts";
 import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
@@ -44,7 +40,7 @@ import { absolutePathOf } from "./memory-names.memory.ts";
 const DEFAULT_MAX_SEATS = 8;
 
 /** The legacy's submit defaults: 3 attempts, 2 s waits, 5 ms polls. */
-const MEMORY_SUBMIT_LIMITS: SubmitLimits = { maxAttempts: 3, waitMs: 2000, pollMs: 5 };
+const MEMORY_SUBMIT_LIMITS: SubmitLimits = { waitMs: 2000, pollMs: 5 };
 
 /** What the seat service is wired to, built before it. */
 interface SeatWiring {
@@ -59,21 +55,12 @@ interface SeatWiring {
 interface MemoryCoreOptions {
   readonly maxSeats?: number;
   readonly nameMaxBytes?: number;
-  readonly episodeExtensions?: EpisodeExtensions;
   /** The host's processes, on which each process the launcher starts runs as a life of its pid. */
   readonly lives?: ProcessSignalsMemory;
   /** The daemon's own pid, for a world where a seat's leader is the daemon itself. */
   readonly daemonPid?: number;
   /** Where spawns that ask for one copy their output; absent, this core writes no output logs. */
   readonly outputLogs?: SeatOutputLogs;
-}
-
-/** The launcher the seat service is handed: one whose processes run on `lives`, where the world has them. */
-function launcherOn(launcher: SeatLauncher, lives: ProcessSignalsMemory | undefined): SeatLauncher {
-  if (lives === undefined) {
-    return launcher;
-  }
-  return launchingOn(launcher, lives);
 }
 
 function createMemoryAccess(doubles: MemoryDoubles): AccessService {
@@ -116,7 +103,7 @@ function createMemorySeats(
   const { events, screens, seatChanges } = wiring;
   return createSeatService({
     pipeGeneration: "memory",
-    launcher: launcherOn(doubles.launcher, options?.lives),
+    launcher: launchingOn(doubles.launcher, options?.lives),
     lives: options?.lives,
     pids: doubles.pids,
     daemonPid: options?.daemonPid,
@@ -129,10 +116,9 @@ function createMemorySeats(
     journal: doubles.journal,
     storage: doubles.storage,
     credentials: wiring.credentials,
-    screens: seatScreensOf(screens),
+    screens,
     facts: seatChanges,
-    extensions: options?.episodeExtensions ?? { opened: () => NO_REPLY_FIELDS },
-    notices: seatNoticesOf(events),
+    notices: events,
     trust: { settings: doubles.trustSettings, files: doubles.executables },
     clock: doubles.clock,
     logger: doubles.logger,
@@ -167,7 +153,7 @@ export function createMemoryCore(doubles: MemoryDoubles, options: MemoryCoreOpti
     createEventService({ limits: DEFAULT_EVENT_LIMITS, logger }),
     () => seatsOrUndefined,
   );
-  const replies = createReplySlot();
+  const replies: ReplySlot = { sink: undefined };
   const screens = createSeatScreenService({ engines: doubles.engines, events, replies, clock, logger });
   const credentials = createSeatCredentials(access, revocation);
   const seatInput = createSeatInputGate();

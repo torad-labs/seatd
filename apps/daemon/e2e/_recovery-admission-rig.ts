@@ -2,36 +2,21 @@ import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import type { ScopeLaunch, ScopeLimits, SeatScopes, SurvivorScan } from "#features/seats/seat-scopes.port.ts";
 import type { TerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
-import type { HolderConnection, HolderEvents, TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { awaitValue } from "./_awaits.ts";
 import type { BootedDaemon, DaemonHome } from "./_harness.ts";
-import { interruptedSeat, type MemoryHolderRig, SEAT } from "./_memory-holder-rig.ts";
+import { interceptSpawns, interruptedSeat, type MemoryHolderRig, SEAT } from "./_memory-holder-rig.ts";
 
 function countSpawns(holder: TerminalHolderMemory): () => number {
-  const { connect } = holder;
-  const spawns: number[] = [];
-  holder.connect = async (events: HolderEvents): ReturnType<TerminalHolderMemory["connect"]> => {
-    const connected = await connect(events);
-    if (!connected.ok) {
-      return connected;
+  const spawned: number[] = [];
+  interceptSpawns(holder, async (spawn, request) => {
+    const started = await spawn(request);
+    if (started.ok) {
+      spawned.push(started.value.pid);
     }
-    const connection = connected.value;
-    return {
-      ...connected,
-      value: {
-        ...connection,
-        spawn: async (spawn: TerminalSpawn): ReturnType<HolderConnection["spawn"]> => {
-          const result = await connection.spawn(spawn);
-          if (result.ok) {
-            spawns.push(result.value.pid);
-          }
-          return result;
-        },
-      },
-    };
-  };
-  return (): number => spawns.length;
+    return started;
+  });
+  return (): number => spawned.length;
 }
 
 /**

@@ -44,7 +44,7 @@ interface FlowState {
   /**
    * The `agy`s whose transcript has shown a read, and the messages first given to one before it had: with no read of
    * that `agy`'s to be seen, the translator takes such a message as `agy`'s when it is given, and gives none again
-   * (`isReadWatched`, `isAgyWatched`).
+   * (`isAgyWatched`).
    */
   readonly watched: Set<number>;
   readonly unwatched: Set<string>;

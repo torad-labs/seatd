@@ -32,6 +32,7 @@ import {
   CONNECTION_ENDED,
   end,
   finishDetach,
+  hasEnded,
   type Session,
   type SpawnAnswer,
   send,
@@ -59,12 +60,8 @@ const STOP_ANSWER_WAIT_MS: number = EXACT_STOP_OBSERVE_MS + STOP_ANSWER_MARGIN_M
  */
 const SPAWN_ANSWER_WAIT_MS = 10_000;
 
-function isSessionEnded(session: Session): boolean {
-  return session.phase.kind === "ended";
-}
-
 function beginDetach(session: Session): Promise<void> | undefined {
-  if (isSessionEnded(session)) {
+  if (hasEnded(session)) {
     return undefined;
   }
   session.isDetached = true;
@@ -73,7 +70,7 @@ function beginDetach(session: Session): Promise<void> | undefined {
     sendControl(session, encodeDetach());
     session.isDetaching = true;
   }
-  if (isSessionEnded(session)) {
+  if (hasEnded(session)) {
     return undefined;
   }
   if (session.unsent.length === 0) {

@@ -1,10 +1,9 @@
 import type { JsonObject } from "./json-value.types.ts";
+import type { EvidenceKind } from "./pipe-interfaces.types.ts";
 
 /** Pipe Stream v2: durable, line-framed, typed NDJSON stream. See docs/pipes-and-programs.md. */
 
 type PipeStreamV2Descriptor = "stdout" | "stderr";
-
-type PipeStreamV2Kind = "output" | "process" | "fact" | "action" | "outcome" | "catalog" | "gap" | "closed";
 
 /** `snapshot` is only read: launchers before revision 2 of the recorder wrote what a process used several times a second. */
 type PipeProcessEventKind = "started" | "exited" | "snapshot";
@@ -14,8 +13,6 @@ type PipeProcessEventKind = "started" | "exited" | "snapshot";
  * where the host tells nothing. The program itself is `partial`: neither proves that nothing else ran.
  */
 type PipeProcessCoverage = "complete" | "events" | "sampled" | "partial";
-
-type PipeFactEvidence = "protocol" | "transcript" | "process" | "inferred" | "read";
 
 type PipeEntityKind = "turn" | "prompt" | "task" | "process" | "input" | "session";
 
@@ -81,7 +78,7 @@ interface PipeCatalogFrameBody {
   readonly facts: Readonly<Record<string, JsonObject>>;
   readonly actions: Readonly<Record<string, JsonObject>>;
   readonly interfaces: readonly string[];
-  readonly evidenceKinds?: readonly PipeFactEvidence[];
+  readonly evidenceKinds?: readonly EvidenceKind[];
 }
 
 interface PipeFactFrameBody {
@@ -91,7 +88,7 @@ interface PipeFactFrameBody {
   readonly factId?: string;
   readonly revision?: string;
   readonly fact: string;
-  readonly evidence: PipeFactEvidence;
+  readonly evidence: EvidenceKind;
   readonly entity?: string;
   readonly entityKind?: PipeEntityKind;
   readonly status?: string;
@@ -190,7 +187,6 @@ export type {
   PipeCatalogFrameBody,
   PipeClosedFrameBody,
   PipeEntityKind,
-  PipeFactEvidence,
   PipeFactFrameBody,
   PipeFramerTimer,
   PipeGapFrameBody,
@@ -210,6 +206,5 @@ export type {
   PipeStreamV2Failure,
   PipeStreamV2FailureKind,
   PipeStreamV2Frame,
-  PipeStreamV2Kind,
   PipeStreamV2Push,
 };

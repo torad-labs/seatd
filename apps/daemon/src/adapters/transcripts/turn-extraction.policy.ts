@@ -2,16 +2,13 @@
  * Pure turn extraction across JSONL transcript formats: Claude Code (`processRecords`), OpenAI/standard chat JSONL,
  * Codex rollouts (`dayFolders`), and Gemini/Google GenAI (`role: "model"`, `parts: [{ text }]`).
  */
+import { isJsonRecord } from "#kernel/json-shape.ts";
 
 type TurnRole = "user" | "assistant";
 
 interface Turn {
   readonly role: TurnRole;
   readonly text: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 function isTurnRole(value: unknown): value is TurnRole {
@@ -45,21 +42,21 @@ function containsToolUse(content: unknown): boolean {
   const blocks: unknown[] = content;
   return blocks.some(
     (block: unknown): boolean =>
-      isRecord(block) &&
+      isJsonRecord(block) &&
       (block.type === "tool_use" || block.type === "tool_call" || block.functionCall !== undefined),
   );
 }
 
 /** Whether a record or its message calls tools beside its content, as OpenAI's `tool_calls` and `function_call` do. */
-function callsTools(holder: Record<string, unknown>): boolean {
+function callsTools(holder: Readonly<Record<string, unknown>>): boolean {
   const { tool_calls: toolCalls, function_call: functionCall } = holder;
-  return (Array.isArray(toolCalls) && toolCalls.length > 0) || isRecord(functionCall);
+  return (Array.isArray(toolCalls) && toolCalls.length > 0) || isJsonRecord(functionCall);
 }
 
 /** Whether a block holds words of the turn: not a GenAI `thought` part, nor a reasoning or tool block. */
 function isSpoken(block: unknown): block is { readonly text: string } {
   return (
-    isRecord(block) &&
+    isJsonRecord(block) &&
     block.thought !== true &&
     !UNSPOKEN_BLOCKS.has(block.type) &&
     typeof block.text === "string" &&
@@ -85,7 +82,7 @@ function contentToText(content: unknown): string | undefined {
   if (Array.isArray(content)) {
     return arrayContentToText(content);
   }
-  if (isRecord(content) && typeof content.text === "string" && content.text.trim().length > 0) {
+  if (isJsonRecord(content) && typeof content.text === "string" && content.text.trim().length > 0) {
     return content.text;
   }
   return undefined;
@@ -98,7 +95,7 @@ function contentToText(content: unknown): string | undefined {
 function turnOf(
   role: TurnRole,
   content: unknown,
-  options: { readonly isCallingTools: boolean } = { isCallingTools: false },
+  options: { readonly isCallingTools: boolean },
 ): Turn | undefined {
   const text = contentToText(content);
   if (text === undefined) {
@@ -111,14 +108,14 @@ function turnOf(
 }
 
 function payloadTurn(payload: unknown): Turn | undefined {
-  if (!isRecord(payload)) {
+  if (!isJsonRecord(payload)) {
     return undefined;
   }
   if (isTurnRole(payload.role)) {
     return turnOf(payload.role, payload.content, { isCallingTools: callsTools(payload) });
   }
   const { item: eventItem } = payload;
-  if (!isRecord(eventItem)) {
+  if (!isJsonRecord(eventItem)) {
     return undefined;
   }
   const { type: itemType, content: itemContent } = eventItem;
@@ -132,9 +129,11 @@ function payloadTurn(payload: unknown): Turn | undefined {
   return { role: "assistant", text };
 }
 
-function queuedCommand(value: Record<string, unknown>): Record<string, unknown> | undefined {
+function queuedCommand(
+  value: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> | undefined {
   const { attachment } = value;
-  if (value.type !== "attachment" || !isRecord(attachment) || attachment.type !== "queued_command") {
+  if (value.type !== "attachment" || !isJsonRecord(attachment) || attachment.type !== "queued_command") {
     return undefined;
   }
   if (attachment.commandMode !== undefined && attachment.commandMode !== "prompt") {
@@ -144,11 +143,11 @@ function queuedCommand(value: Record<string, unknown>): Record<string, unknown> 
 }
 
 function extractTurn(value: unknown): Turn | undefined {
-  if (!isRecord(value)) {
+  if (!isJsonRecord(value)) {
     return undefined;
   }
   const { message } = value;
-  if (isTurnRole(value.type) && isRecord(message)) {
+  if (isTurnRole(value.type) && isJsonRecord(message)) {
     const msgRole = normalizedRoleOf(message.role);
     if (msgRole !== undefined) {
       return turnOf(msgRole, message.content ?? message.parts ?? message.text, {
@@ -170,7 +169,7 @@ export function extractUserText(value: unknown): string | undefined {
   if (turn?.role === "user") {
     return turn.text;
   }
-  if (!isRecord(value)) {
+  if (!isJsonRecord(value)) {
     return undefined;
   }
   const queued = queuedCommand(value);
@@ -181,7 +180,7 @@ export function extractUserText(value: unknown): string | undefined {
 }
 
 export function turnIdOf(value: unknown): string | undefined {
-  if (!isRecord(value)) {
+  if (!isJsonRecord(value)) {
     return undefined;
   }
   const sourceUuid = queuedCommand(value)?.source_uuid;

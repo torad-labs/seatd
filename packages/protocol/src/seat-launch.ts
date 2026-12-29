@@ -1,13 +1,13 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import { numberOrUndefined, stringOrUndefined } from "./result-field-readers.ts";
+import { isString, numberOrUndefined, stringOrUndefined } from "./result-field-readers.ts";
 
 /*
- * A seat's `launch` section, which `seatInfo` and `status` append after every field a client built before it reads
- * (docs/agent-integration.md section 3.1): what the seat runs, in which folder, who asked for it, and since when. A seat whose
- * program draws nothing, such as a headless `claude --print`, can still be told apart by it. The argv is held to a
- * budget, since an argument can be a whole prompt: the arguments are kept whole while they fit, the one that does not
- * is cut, the rest are left out, and `isArgvCut` says so.
+ * A seat's `launch` section, which `seatInfo` and `status` append after every field a client built before it reads:
+ * what the seat runs, in which folder, who asked for it, and since when. A seat whose program draws nothing, such as
+ * a headless `claude --print`, can still be told apart by it. The argv is held to a budget, since an argument can be
+ * a whole prompt: the arguments are kept whole while they fit, the one that does not is cut, the rest are left out,
+ * and `isArgvCut` says so.
  */
 
 /** The first and last code unit that opens a surrogate pair, which a cut must not leave alone. */
@@ -24,18 +24,15 @@ function headOf(text: string, units: number): string {
   return text.slice(0, end);
 }
 
+function isStringList(value: JsonValue | undefined): value is readonly string[] {
+  return Array.isArray(value) && value.every(isString);
+}
+
 function stringsOrUndefined(value: JsonValue | undefined): readonly string[] | undefined {
-  if (!Array.isArray(value)) {
+  if (!isStringList(value)) {
     return undefined;
   }
-  const strings: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== "string") {
-      return undefined;
-    }
-    strings.push(entry);
-  }
-  return strings;
+  return value;
 }
 
 /** The most UTF-16 code units the argv's arguments take on the wire together, the cut marker included. */
@@ -99,8 +96,7 @@ export function writeSeatLaunchSection(facts: SeatLaunchFacts | undefined): Json
 
 /**
  * The `launch` section of a reply: undefined from a daemon that predates it, for a seat it has no launch for, and for
- * a section this build cannot read, which is never taken for a malformed reply, as an appended field is read
- * (docs/agent-integration.md section 3.3).
+ * a section this build cannot read, which is never taken for a malformed reply, as an appended field is read.
  */
 export function readSeatLaunchSection(result: JsonObject): SeatLaunchSection | undefined {
   const section = result.launch;

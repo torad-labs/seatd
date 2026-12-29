@@ -1,44 +1,19 @@
 import { expect, test } from "bun:test";
-import { createMirrorWorld } from "./_agy-mirror-world.ts";
-import type { AcpSessionMapping, JsonRecord, JsonValue } from "./acp.types.ts";
-import { isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { createMirrorWorld, stepLine, userLine } from "./_agy-mirror-world.ts";
+import type { AcpSessionMapping, JsonRecord } from "./acp.types.ts";
+import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import { syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyConversationSummary, AgyMirrorStats } from "./agy-mirror.types.ts";
 
 const EXPECTED_COMBINED_LINES = 3;
 const EXPECTED_AFTER_DESKTOP_AND_CLI = 5;
 const LARGE_LINE_BYTES = 100_000;
-const USER_TAG = "USER_REQUEST";
-
-function wrapUser(body: string): string {
-  return `<${USER_TAG}>\n${body}\n</${USER_TAG}>`;
-}
-
-function stepLine(entries: readonly (readonly [string, JsonValue | undefined])[]): string {
-  return JSON.stringify(wireObject(entries));
-}
 
 function parsedLinesOf(raw: string | undefined): readonly JsonRecord[] {
   return (raw ?? "")
     .trim()
     .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => {
-      const parsed: unknown = JSON.parse(line);
-      if (isJsonRecord(parsed)) {
-        return parsed;
-      }
-      return {};
-    });
-}
-
-function userStepLine(createdAt: string, text: string): string {
-  return `${stepLine([
-    ["source", "USER_EXPLICIT"],
-    ["type", "USER_INPUT"],
-    ["created_at", createdAt],
-    ["content", wrapUser(text)],
-  ])}\n`;
+    .map((line) => parseJsonRecordLine(line) ?? {});
 }
 
 function summaryOf(
@@ -51,13 +26,13 @@ function summaryOf(
 }
 
 test("mirrors brand-new agy sessions with title and acp-map, and propagates title renames once", async () => {
-  const agyLog = `${userStepLine("2026-11-22T20:00:00Z", "Hello agy")}${stepLine([
+  const agyLog = `${userLine("Hello agy", "2026-11-22T20:00:00Z")}${stepLine([
     ["source", "MODEL"],
     ["type", "PLANNER_RESPONSE"],
     ["created_at", "2026-11-22T20:00:02Z"],
     ["model", "gemini-4-neon-high"],
     ["content", "Hi there!"],
-  ])}\n`;
+  ])}`;
   const conversations: AgyConversationSummary[] = [
     summaryOf("agy-new-1", "Fresh CLI Chat", "/workspace/app", 2),
   ];
@@ -93,7 +68,7 @@ test("mirrors brand-new agy sessions with title and acp-map, and propagates titl
 });
 
 test("a large Desktop turn advances the mirror cursor without duplicating or forking the next CLI turn", async () => {
-  const initialAgy = userStepLine("2026-11-22T19:00:00Z", "CLI turn 1");
+  const initialAgy = userLine("CLI turn 1", "2026-11-22T19:00:00Z");
   const agyLogs = new Map([["shared-h1", initialAgy]]);
   const world = createMirrorWorld({ conversations: [summaryOf("shared-h1", "Shared Chat")], agyLogs });
 
@@ -109,7 +84,7 @@ test("a large Desktop turn advances the mirror cursor without duplicating or for
     message: { role: "user", content: "x".repeat(LARGE_LINE_BYTES) },
   });
   world.claudeLogs.set("shared-h1", `${world.claudeLogs.get("shared-h1") ?? ""}${desktopTurn}\n`);
-  agyLogs.set("shared-h1", `${initialAgy}${userStepLine("2026-11-22T19:05:00Z", "Desktop turn 2")}`);
+  agyLogs.set("shared-h1", `${initialAgy}${userLine("Desktop turn 2", "2026-11-22T19:05:00Z")}`);
 
   const afterDesktop = await syncAgySessionsOnce(world.deps);
   expect(afterDesktop).toEqual({
@@ -123,7 +98,7 @@ test("a large Desktop turn advances the mirror cursor without duplicating or for
 
   agyLogs.set(
     "shared-h1",
-    `${agyLogs.get("shared-h1") ?? ""}${userStepLine("2026-11-22T19:10:00Z", "CLI turn 3")}`,
+    `${agyLogs.get("shared-h1") ?? ""}${userLine("CLI turn 3", "2026-11-22T19:10:00Z")}`,
   );
   const afterCli = await syncAgySessionsOnce(world.deps);
   expect(afterCli).toEqual({
@@ -142,21 +117,21 @@ test("a large Desktop turn advances the mirror cursor without duplicating or for
 });
 
 test("re-baselines cleanly with a warning when an agy transcript shrinks below the cursor offset", async () => {
-  const longAgy = `${userStepLine("2026-11-22T19:00:00Z", "Original long turn with extra padding text")}${stepLine(
+  const longAgy = `${userLine("Original long turn with extra padding text", "2026-11-22T19:00:00Z")}${stepLine(
     [
       ["source", "MODEL"],
       ["type", "PLANNER_RESPONSE"],
       ["created_at", "2026-11-22T19:00:02Z"],
       ["content", "Original answer with plenty of bytes"],
     ],
-  )}\n`;
+  )}`;
   const agyLogs = new Map([["trunc-1", longAgy]]);
   const world = createMirrorWorld({
     conversations: [summaryOf("trunc-1", "Trunc", "/workspace/s", 2)],
     agyLogs,
   });
   await syncAgySessionsOnce(world.deps);
-  agyLogs.set("trunc-1", userStepLine("2026-11-22T19:10:00Z", "Short"));
+  agyLogs.set("trunc-1", userLine("Short", "2026-11-22T19:10:00Z"));
   const synced = await syncAgySessionsOnce(world.deps);
   expect(synced.appendedLines).toBe(1);
   expect(world.warnings.some((entry) => entry.includes("shrank"))).toBe(true);
@@ -201,8 +176,8 @@ function closedDesktopSession(inAgyFolder: string | undefined): ReturnType<typeo
   if (inAgyFolder !== undefined) {
     claudeLogs.set(DESKTOP_SESSION, inAgyFolder);
   }
-  const desktopTurn = userStepLine("2026-11-22T20:00:00Z", "Desktop turn");
-  const cliTurn = userStepLine("2026-11-22T20:05:00Z", "Later CLI turn");
+  const desktopTurn = userLine("Desktop turn", "2026-11-22T20:00:00Z");
+  const cliTurn = userLine("Later CLI turn", "2026-11-22T20:05:00Z");
   return createMirrorWorld({
     conversations: [summaryOf(HELD_CONVERSATION, "Mapped Session")],
     agyLogs: new Map([[HELD_CONVERSATION, `${desktopTurn}${cliTurn}`]]),
@@ -260,11 +235,11 @@ test("a closed Desktop session's conversation is mirrored only into the session'
 });
 
 test("isolates per-conversation mirror errors so healthy siblings still sync in the same pass", async () => {
-  const healthyLog = userStepLine("2026-11-22T21:00:00Z", "Healthy turn");
+  const healthyLog = userLine("Healthy turn", "2026-11-22T21:00:00Z");
   const world = createMirrorWorld({
     conversations: [summaryOf("agy-broken", "Broken Chat"), summaryOf("agy-healthy", "Healthy Chat")],
     agyLogs: new Map([
-      ["agy-broken", userStepLine("2026-11-22T20:00:00Z", "Broken turn")],
+      ["agy-broken", userLine("Broken turn", "2026-11-22T20:00:00Z")],
       ["agy-healthy", healthyLog],
     ]),
   });

@@ -5,20 +5,13 @@ import { createSeatRecoveryRepositoryMemory } from "#features/daemon/seat-recove
 import { createDoneRepositoryMemory } from "#features/done/done.repository.memory.ts";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createDrainedSeatsResume } from "./drained-seats.ts";
 import { hasRecordedDone } from "./seat-done.ts";
 
 const DRAINED_AT = 5000;
 const STARTED_AT = 1000;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** One run of the seat, which a graceful drain stopped. */
 function drainedRun(
@@ -60,19 +53,18 @@ describe("createDrainedSeatsResume", () => {
       cleanupRecoveryScopes: (): Promise<boolean> => Promise.resolve(false),
       cancelLaunched: (): Promise<void> => Promise.resolve(),
       declarations: {
-        resumeAfterDrain: (seats: readonly SeatName[]) =>
+        resumeAfterDrain: (drained: SeatName) =>
           Promise.resolve({
-            resumed: [],
-            skipped: seats.map((each) => ({ seat: each, reason: "no session of its own is recorded" })),
-            failed: [],
+            kind: "skipped",
+            unresumed: { seat: drained, reason: "no session of its own is recorded" },
           }),
       },
     });
 
-    await resume.pending?.();
+    await resume.pending();
     expect(recovery.list()).toEqual([]);
     expect(clock.pendingTimers).toBe(0);
-    resume.stop?.();
+    resume.stop();
   });
 });
 
@@ -115,9 +107,12 @@ test("a drained seat whose newest run recorded its Done is never restarted; one 
     cleanupRecoveryScopes: (): Promise<boolean> => Promise.resolve(false),
     cancelLaunched: (): Promise<void> => Promise.resolve(),
     declarations: {
-      resumeAfterDrain: (seats: readonly SeatName[]) => {
-        asked.push(...seats);
-        return Promise.resolve({ resumed: [], skipped: [], failed: [] });
+      resumeAfterDrain: (drained: SeatName) => {
+        asked.push(drained);
+        return Promise.resolve({
+          kind: "resumed",
+          resumed: { seat: drained, pid: STARTED_AT, isWakeSent: false },
+        });
       },
     },
   });
@@ -127,5 +122,5 @@ test("a drained seat whose newest run recorded its Done is never restarted; one 
   expect(asked).toEqual([working]);
   expect(recovery.cancellationOf(finished)).toBeDefined();
   expect(recovery.list()).not.toContain(finished);
-  resume.stop?.();
+  resume.stop();
 });

@@ -1,3 +1,4 @@
+import { scopeText } from "@seatd/protocol/changed-scope";
 import { activityOfRow, type SeatRow } from "@seatd/protocol/verb-results-roster";
 import {
   countsOf,
@@ -16,7 +17,6 @@ import { inStateTone, stateWord } from "../style/state-tone.policy.ts";
 import { type TreeNode, treeLines } from "../style/tree.policy.ts";
 import { activityStrip, type StripRecord, type StripWindow } from "./activity-strip.policy.ts";
 import { countText } from "./count-text.policy.ts";
-import { scopeText } from "./scope-text.policy.ts";
 
 /**
  * What a person reads of the seat list: a tree of the seats under their groups, each heading counting its
@@ -152,11 +152,8 @@ function treeOf(
   input: SeatLook & { readonly levels: readonly RosterLevel[] },
 ): Block {
   const { look } = input;
-  const lines = new Map<PlacedSeat, Line>();
   const aligned = tableLines({ rows: seats.map((seat) => seatCells(seat, input)) });
-  for (const [index, seat] of seats.entries()) {
-    lines.set(seat, aligned[index] ?? []);
-  }
+  const lines = new Map(seats.map((seat, index): [PlacedSeat, Line] => [seat, aligned[index] ?? []]));
   const lineOf = (seat: PlacedSeat): Line => lines.get(seat) ?? [];
   const groups = seatGroupsOf(seats, input.levels).map((group) => groupNode(group, lineOf, look));
   return treeLines({ line: totalsLine(seats), children: groups }, { look, indent: "" });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
+import { viewAtOpsEnd } from "./_acp-session-quiet-checks.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 
@@ -28,8 +28,7 @@ async function toldAfter(
   ops: readonly QuietOp[],
 ): Promise<{ readonly told: string | undefined; readonly broken: readonly string[] }> {
   const { broken, trace } = await runQuietModel(ops);
-  const opsEnd = trace.findIndex((event) => event.kind === "ops_end");
-  return { told: desktopViewOf(trace, opsEnd).told, broken };
+  return { told: viewAtOpsEnd(trace).told, broken };
 }
 
 test("the first record of words agy said in two turns is the ended turn's, and the open one runs on", async () => {

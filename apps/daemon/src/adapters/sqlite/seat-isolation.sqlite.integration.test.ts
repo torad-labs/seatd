@@ -1,23 +1,20 @@
 import { Database } from "bun:sqlite";
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { resourceContract } from "#features/seats/seat-isolation.repository.contract.ts";
 import type { Resource } from "#features/seats/seat-isolation.types.ts";
-import { SEATD_MIGRATIONS } from "./migrations.ts";
+import { memoryDatabases } from "./_memory-database.ts";
+import { migrate } from "./_older-schema.ts";
 import { sqliteResources } from "./seat-isolation.sqlite.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
-const stores = new DisposableStack();
-afterAll(() => stores.dispose());
-resourceContract(() => sqliteResources(stores.use(openSeatdDatabase({ path: ":memory:" })).database));
+const memoryDatabase = memoryDatabases();
+resourceContract(() => sqliteResources(memoryDatabase()));
 
 const SCHEMA_BEFORE_HOLDER = 23;
 const ID_LENGTH = 32;
 function writePreviousStore(path: string, rows: readonly Resource[]): void {
   using database = new Database(path, { create: true, strict: true });
-  for (const migration of SEATD_MIGRATIONS.slice(0, SCHEMA_BEFORE_HOLDER)) {
-    database.run(migration);
-  }
-  database.run(`PRAGMA user_version = ${SCHEMA_BEFORE_HOLDER}`);
+  migrate(database, { to: SCHEMA_BEFORE_HOLDER });
   const insert = database.query("INSERT INTO seat_resources VALUES (?,?,'ephemeral',?)");
   for (const row of rows) {
     insert.run(row.resourceId, row.launchSeat, JSON.stringify(row));

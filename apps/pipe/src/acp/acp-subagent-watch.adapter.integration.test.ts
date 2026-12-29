@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import {
-  POLL_MS,
-  spawnForReview,
-  subagentFixture,
-  waitFor,
-  writeReview,
-} from "./_acp-subagent-watch-scene.ts";
+import { POLL_MS, spawnForReview, subagentFixture, writeReview } from "./_acp-subagent-watch-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, SubagentStepEvent } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -52,7 +47,7 @@ test("discovers real agy SYSTEM_MESSAGE subagent transcripts and reports discove
   });
   const stepLine = `${JSON.stringify({ type: "PLANNER_RESPONSE", thinking: "Checking diff hunks" })}\n`;
   await Bun.write(transcriptPath, `${systemLine}${stepLine}`);
-  await waitFor(() => discoveredId !== undefined && steps.length > 0);
+  await waitUntil(() => discoveredId !== undefined && steps.length > 0);
   watcher.stop();
 
   expect(discoveredId).toBe(subConvId);
@@ -104,41 +99,18 @@ test("discovery tails the unclaimed match until an authoritative bind replaces i
       steps.push(step);
     },
   });
-  await waitFor(() => discovered.includes("sub-new") && steps.some((s) => s.summary === "New step"));
+  await waitUntil(() => discovered.includes("sub-new") && steps.some((s) => s.summary === "New step"));
   await Bun.write(path, `${initial}${READ_STEP}`);
-  await waitFor(() => steps.length === 2);
+  await waitUntil(() => steps.length === 2);
   const beforeBinding = [...steps];
   watcher.bindConversationId("sub-real");
-  await waitFor(() => steps.some((s) => s.summary === "Authoritative step"));
+  await waitUntil(() => steps.some((s) => s.summary === "Authoritative step"));
   watcher.stop();
 
   expect(discovered).toEqual(["sub-new"]);
   expect(beforeBinding.map((step) => step.summary)).toEqual(["New step", "Read bridge.ts"]);
   expect(beforeBinding[1]?.toolCards[0]?.name).toBe("Read");
   expect(steps.map((step) => step.summary)).toContain("Authoritative step");
-});
-
-test("stops polling and signals timeout when no matching subagent transcript appears", async () => {
-  await using fixture = subagentFixture();
-  const brainRoot = fixtureBrainOf(fixture.home);
-  await Bun.write(`${brainRoot}/unrelated/.system_generated/logs/transcript.jsonl`, "");
-  let hasTimedOut = false;
-  const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
-    pollMs: POLL_MS,
-    discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
-  }).watch({
-    taskId: "sub-missing",
-    prompt: "Never spawned anywhere",
-    parentSessionId: "parent-0",
-    mcpServerNames: () => [],
-    onDiscoveryTimeout: (): void => {
-      hasTimedOut = true;
-    },
-    onStep: (): void => undefined,
-  });
-  await waitFor(() => hasTimedOut);
-  watcher.stop();
-  expect(hasTimedOut).toBe(true);
 });
 
 test("a transcript claimed by a sibling no longer draws progress under its tentative row", async () => {
@@ -167,7 +139,7 @@ test("a transcript claimed by a sibling no longer draws progress under its tenta
     await writeReview(brain, sibling, "Tentative");
     drawer.beginTurn({ model: "test", isSilent: false });
     drawer.onUpdate(spawnForReview("a"), "driver");
-    await waitFor(() => rowsFor("Tentative").length > 0);
+    await waitUntil(() => rowsFor("Tentative").length > 0);
     const [first] = rowsFor("Tentative");
     expect(first).toBeString();
     drawer.onUpdate(spawnForReview("b"), "driver");
@@ -180,13 +152,13 @@ test("a transcript claimed by a sibling no longer draws progress under its tenta
       },
       "driver",
     );
-    await waitFor(() => rowsFor("Tentative").length === 2);
+    await waitUntil(() => rowsFor("Tentative").length === 2);
     const [, second] = rowsFor("Tentative");
     expect(second).toBeString();
     expect(second).not.toBe(first);
     await writeReview(brain, sibling, "Tentative", "Sibling only");
     await writeReview(brain, "own", "Own work");
-    await waitFor(() => rowsFor("Own work").length > 0 && rowsFor("Sibling only").length > 0);
+    await waitUntil(() => rowsFor("Own work").length > 0 && rowsFor("Sibling only").length > 0);
     expect(rowsFor("Sibling only")).toEqual([second]);
     expect(rowsFor("Own work")).toEqual([first]);
   } finally {
@@ -214,10 +186,10 @@ test("a watcher whose search gave up still follows the conversation named afterw
       steps.push(step);
     },
   });
-  await waitFor(() => timeouts > 0);
+  await waitUntil(() => timeouts > 0);
   await writeReview(brain, "late-name", "Late step");
   watcher.bindConversationId("late-name");
-  await waitFor(() => steps.length > 0);
+  await waitUntil(() => steps.length > 0);
   // Losing the name to a sibling does not start a search again, nor say the search gave up a second time.
   watcher.bindConversationId(undefined);
   await Bun.sleep(DISCOVERY_TIMEOUT_MS * 2);

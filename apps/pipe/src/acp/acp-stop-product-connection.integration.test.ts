@@ -9,7 +9,6 @@ import { isSuccess, replyTo, unmadeIn } from "./_acp-stop-frames.ts";
 import { notingCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
-  closeSession,
   control,
   controlReply,
   conversationOf,
@@ -71,7 +70,7 @@ test("after agy is lost and another takes the conversation, the command left run
     expect(await unaskedFaults(session, replacement.job)).toEqual([]);
     await turn(session, "What is still running?");
     expect(runningRowFaults(session, replacement)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(await unaskedFaults(session, replacement.job)).toEqual([]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -85,7 +84,7 @@ test("after the launcher is closed and the session resumed, a command still runn
     const command = notingCommand(first.world);
     const left = await startJob(first, { name: "left", callId: "call-a", command });
     await answer(first, "It is running.");
-    expect(await closeSession(first)).toBe(0);
+    expect(await first.world.close()).toBe(0);
     expect(falseEnds(first)).toEqual([]);
 
     const second = await openSession(ends, { root: first.world.root, sessionArgs: ["--resume", sessionId] });
@@ -101,7 +100,7 @@ test("after the launcher is closed and the session resumed, a command still runn
     expect(await unaskedFaults(second, replacement.job)).toEqual([]);
     await turn(second, "What is still running?");
     expect(runningRowFaults(second, replacement)).toEqual([]);
-    expect(await closeSession(second)).toBe(0);
+    expect(await second.world.close()).toBe(0);
     expect(await unaskedFaults(second, replacement.job)).toEqual([]);
     expect(falseEnds(second)).toEqual([]);
   } finally {
@@ -129,7 +128,7 @@ test("after a clear, the old conversation's command is accounted for, and the ne
     expect(await unaskedFaults(session, replacement.job)).toEqual([]);
     await turn(session, "What is still running?");
     expect(runningRowFaults(session, replacement)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(await unaskedFaults(session, replacement.job)).toEqual([]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -191,7 +190,7 @@ test("Wait preserves work, and a message sent after a model and effort change wa
     expect(await lastStartedWith(session)).toContain("argon");
     expect((await givenTexts(session)).filter((text) => text.includes(QUESTION))).toHaveLength(1);
     await answer(session, "No, you stopped it.");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });
@@ -240,7 +239,7 @@ test("dropping the change sends a message that waited for the model on at once, 
     expect(queueMarksOf(reopened, stringField(typed, "uuid") ?? "")).not.toContain("remove");
     expect(unmadeIn(await stop(session, left.row))).toBe("");
     await gone(session, left.job);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });
@@ -282,7 +281,7 @@ test("a Stop reaches a message that waits for the model: it is answered as stopp
     await answer(session, "Noted.");
     expect(unmadeIn(await stop(session, left.row))).toBe("");
     await gone(session, left.job);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   });
 });
 

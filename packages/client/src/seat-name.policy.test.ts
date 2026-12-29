@@ -3,7 +3,7 @@ import { freeNameOf, programNameOf, seatNameFor, seatPrefixOf } from "./seat-nam
 
 const SEATD = "git@github.com:torad-labs/seatd.git";
 const SEATD_DEV = { kind: "repository", folder: "/w/seatd", origin: SEATD, checkout: "dev" } as const;
-/** The most bytes a new seat's name may take (19-contracts.md section 5). */
+/** The most bytes a new seat's name may take. */
 const NAME_LIMIT = 64;
 /** A name at the limit with a count of 2 keeps this much of itself: the count takes `-2`. */
 const COUNTED_KEEPS = 62;

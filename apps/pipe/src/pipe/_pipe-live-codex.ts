@@ -63,11 +63,15 @@ function depsOf(scene: Scene, edges: CodexEdges, shutdown: AbortSignal, saved: s
   };
 }
 
-function childInput(scene: Scene, stdin: ReturnType<typeof createLineStream>): { feed(): void } {
+/** Feeds `stdin` just the complete lines written to `process` since the previous feed. */
+function childInput(
+  process: FakeProcess | undefined,
+  stdin: ReturnType<typeof createLineStream>,
+): { feed(): void } {
   let fed = 0;
   return {
     feed: (): void => {
-      const lines = inputOf(scene.first).split("\n").slice(0, -1);
+      const lines = inputOf(process).split("\n").slice(0, -1);
       for (const line of lines.slice(fed)) {
         const record = parseJsonRecordLine(line);
         if (record !== undefined) {
@@ -94,7 +98,7 @@ function attachCodex(scene: Scene, edges: CodexEdges): Translator {
   });
   return {
     saved,
-    ...childInput(scene, stdin),
+    ...childInput(scene.first, stdin),
     stop: async (): Promise<void> => {
       shutdown.abort();
       stdin.end();

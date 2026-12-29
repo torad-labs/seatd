@@ -11,10 +11,6 @@ interface PipeDriver {
   replace(generation: number): Promise<DriverResult>;
   close(): Promise<void>;
 }
-/** Receives program output, including native requests. No write or action capability. */
-interface PipeObserver {
-  observe(output: ProgramOutput): Promise<readonly AdapterFact[]>;
-}
 /** One program that is only read. Its launcher tells of its start and its end, and each answer is there at once. */
 interface ReadProgram {
   started(process: string, at: number): readonly AdapterFact[];
@@ -36,7 +32,6 @@ interface PipeAdapter {
   /** There when it only reads the program, which then needs nobody between it and its caller. */
   readonly reader?: PipeReader;
   readonly driver: PipeDriver;
-  readonly observers: readonly PipeObserver[];
 }
 
-export type { PipeAdapter, PipeDriver, PipeObserver, PipeReader, ReadProgram };
+export type { PipeAdapter, PipeDriver, PipeReader, ReadProgram };

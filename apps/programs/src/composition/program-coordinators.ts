@@ -2,7 +2,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Choices } from "../adapters/sqlite/choices.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { withDaemon } from "../run/daemon-connection.adapter.ts";
@@ -14,7 +14,7 @@ import { type Command, runOrdinary } from "./program-router.ts";
 import { runCoordinator } from "./run-coordinator.ts";
 import { SpawnedLoops } from "./spawned-loops.ts";
 
-type Journal = ReturnType<typeof reactions>;
+type Journal = ReactionStore;
 
 function resolveSlotTarget(batches: Batches, payload: JsonObject): JsonObject {
   if (typeof payload.slotId !== "string" || typeof payload.id !== "string") {
@@ -223,13 +223,8 @@ function startProgramCoordinators(
   managed.bindSubprograms(lazySubprogramBridge(() => loops));
   const groups = new BatchRunner(store, managed, lifetime.signal, { shouldDeferPump: true });
   loops = new SpawnedLoops(store, root, { managed, groups, signal: lifetime.signal, failed: options.failed });
-  managed.bindSubprograms(loops);
   wakeRun = (run: string): void => routeWake(run, { groups, children: childrenRef, managed });
-  const children = new Attachments(store, managed, {
-    signal: lifetime.signal,
-    failed: options.failed,
-    groups,
-  });
+  const children = new Attachments(store, managed, { signal: lifetime.signal, groups });
   groups.bindCancel((run: string) => children.cancelRun(run));
   childrenRef = children;
   managed.restore();

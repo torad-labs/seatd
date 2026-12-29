@@ -1,7 +1,6 @@
 import { CSI, sgrFor } from "@seatd/screen-engine/terminal-style";
 import {
   type CanonicalScreen,
-  type CellStyle,
   DEFAULT_CELL_STYLE,
   type ScreenCheckpointCursor,
   type ScreenCheckpointState,
@@ -13,7 +12,7 @@ import { cropRow, paintCells } from "./viewport.policy.ts";
 /*
  * A checkpoint: bytes that redraw a seat's screen on a new screen of the same size, which is what the
  * terminal holder keeps so the next daemon can rebuild the screen without the seat's whole output
- * (docs/architecture.md section 5). The screen it builds must go on as the old one would: fed what
+ * (docs/architecture.md). The screen it builds must go on as the old one would: fed what
  * follows the checkpoint, it matches the screen that kept parsing. So it draws what the engine
  * reports: the modes a client mirrors, every cell in its style, the saved cursor and the cursor each
  * with its pen and a pending wrap, the scroll region, and the primary screen under an alternate one.
@@ -33,7 +32,6 @@ import { cropRow, paintCells } from "./viewport.policy.ts";
  */
 
 const ALTERNATE_SCREEN_ON = `${CSI}?1049h`;
-const BRACKETED_PASTE_ON = `${CSI}?2004h`;
 const SGR_DEFAULT = `${CSI}0m`;
 const CURSOR_SHOW = `${CSI}?25h`;
 const CURSOR_HIDE = `${CSI}?25l`;
@@ -41,17 +39,6 @@ const ORIGIN_MODE_ON = `${CSI}?6h`;
 const AUTOWRAP_OFF = `${CSI}?7l`;
 const INSERT_MODE_ON = `${CSI}4h`;
 const SAVE_CURSOR = "\u001b7";
-
-function modesOf(screen: CanonicalScreen): string {
-  let modes = "";
-  if (screen.modes.isAlternateScreen) {
-    modes += ALTERNATE_SCREEN_ON;
-  }
-  if (screen.modes.isBracketedPaste) {
-    modes += BRACKETED_PASTE_ON;
-  }
-  return modes;
-}
 
 function rowsOf(
   cells: readonly SnapshotRow[],
@@ -69,8 +56,6 @@ function rowsOf(
   return rows;
 }
 
-const DEFAULT_STYLE: CellStyle = { ...DEFAULT_CELL_STYLE };
-
 /**
  * The glyph whose print leaves a cursor on the last column with a wrap pending, and the column it starts at: the
  * last cell, or the leader of the wide glyph that ends there. A cell nothing was written to prints as a space.
@@ -81,7 +66,7 @@ function lastGlyph(cells: SnapshotRow, cols: number): { readonly col: number; re
   if (last?.width === 0 && leader?.width === 2) {
     return { col: cols - 2, cell: leader };
   }
-  const cell = last ?? { chars: " ", width: 1, style: DEFAULT_STYLE };
+  const cell = last ?? { chars: " ", width: 1, style: DEFAULT_CELL_STYLE };
   if (cell.chars === "") {
     return { col: cols - 1, cell: { ...cell, chars: " " } };
   }
@@ -186,12 +171,11 @@ export function renderCheckpoint(screen: CanonicalScreen, state: ScreenCheckpoin
   const place = { cells: screen.cells, cols: screen.grid.cols, firstRow: 0 };
   let beneath = "";
   if (screen.modes.isAlternateScreen) {
-    beneath = primaryOf(state, screen.grid);
+    // Entering the alternate screen blanks it, so the primary one is drawn first.
+    beneath = `${primaryOf(state, screen.grid)}${ALTERNATE_SCREEN_ON}`;
   }
-  // Entering the alternate screen blanks it, so the primary one is drawn first.
   return [
     beneath,
-    modesOf(screen),
     rowsOf(screen.cells, screen.grid),
     SGR_DEFAULT,
     savedCursorOf(state, place),

@@ -4,8 +4,8 @@ import { WITHDRAW_MESSAGE_CAPABILITY } from "@seatd/protocol/message-withdrawal"
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import {
   connectTo,
-  type FakeDaemon,
   HELLO,
+  helloWith,
   startFakeDaemon,
   startRecordingDaemon,
   withHello,
@@ -22,29 +22,20 @@ const VIEWPORT_GENERATION = 7;
 const TOO_LARGE_REFUSAL =
   /^MALFORMED: request too large: it takes 3\d{5} bytes, at most 262144 fit in one frame$/u;
 
-/** A daemon that answers the token with a hello listing `capabilities`, and records every verb frame after it. */
-function startKillDaemon(capabilities: readonly string[]): {
-  readonly daemon: FakeDaemon;
-  readonly seen: JsonObject[];
-} {
-  const seen: JsonObject[] = [];
-  const daemon = startFakeDaemon((frame, send) => {
-    if (typeof frame.token === "string") {
-      send({
-        ok: true,
-        result: { authenticated: true, protocolVersion: 1, capabilities, writeEnc: ["latin1", "base64"] },
-      });
-      return;
-    }
-    seen.push(frame);
-    send({ ok: true, result: { killed: seen.length === 1 } });
-  });
-  return { daemon, seen };
+/** A daemon that lists `capabilities`, kills the first seat it is asked to, and finds nothing to kill the second time. */
+function startKillDaemon(...capabilities: readonly string[]): ReturnType<typeof startRecordingDaemon> {
+  return startRecordingDaemon(
+    [
+      { ok: true, result: { killed: true } },
+      { ok: true, result: { killed: false } },
+    ],
+    helloWith(...capabilities),
+  );
 }
 
 describe("a kill", () => {
   test("a kill carries the episode label when the daemon lists kill-episode-label, and no label key when none is given", async () => {
-    const { daemon, seen } = startKillDaemon(["write-enc", "kill-episode-label"]);
+    const { daemon, seen } = startKillDaemon("write-enc", "kill-episode-label");
     const client = await connectTo(daemon);
 
     expect(client.hasCapability("kill-episode-label")).toBe(true);
@@ -60,7 +51,7 @@ describe("a kill", () => {
   });
 
   test("a kill naming a label is never sent to a daemon that does not list kill-episode-label, which would drop the label and kill the seat", async () => {
-    const { daemon, seen } = startKillDaemon(["write-enc", "seat-status"]);
+    const { daemon, seen } = startKillDaemon("write-enc", "seat-status");
     const client = await connectTo(daemon);
 
     expect(client.hasCapability("kill-episode-label")).toBe(false);
@@ -199,15 +190,7 @@ test("Stop, send and withdrawal bypass an unanswered submit on the same client",
   const submitted = Promise.withResolvers<void>();
   const daemon = startFakeDaemon((frame, send) => {
     if (typeof frame.token === "string") {
-      send({
-        ok: true,
-        result: {
-          authenticated: true,
-          protocolVersion: 1,
-          capabilities: ["attach-stream", "write-enc", "seat-messaging", WITHDRAW_MESSAGE_CAPABILITY],
-          writeEnc: ["latin1", "base64"],
-        },
-      });
+      send(helloWith("attach-stream", "write-enc", "seat-messaging", WITHDRAW_MESSAGE_CAPABILITY));
     } else if (frame.verb === "submit") {
       submitted.resolve();
     } else if (frame.verb === "stop") {

@@ -1,11 +1,7 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import {
-  PIPE_PEER_SOCKET_CAPABILITY,
-  PIPE_SWAP_REPORTS_CAPABILITY,
-  parsePipeReport,
-} from "@seatd/protocol/verb-pipe-seat";
+import { PIPE_PEER_SOCKET_CAPABILITY, parsePipeReport } from "@seatd/protocol/verb-pipe-seat";
 import { HOST_TOKEN } from "./_pipe-stand-in.ts";
 
 /*
@@ -24,11 +20,8 @@ interface ScriptedDaemon {
   end(): void;
 }
 
-function helloOf(hasSwapReports: boolean): JsonValue {
-  const capabilities = ["pipe-seats", "token-identify", "pipe-input", PIPE_PEER_SOCKET_CAPABILITY];
-  if (hasSwapReports) {
-    capabilities.push(PIPE_SWAP_REPORTS_CAPABILITY);
-  }
+function helloOf(): JsonValue {
+  const capabilities = ["pipe-seats", "token-identify", PIPE_PEER_SOCKET_CAPABILITY];
   return {
     ok: true,
     result: { authenticated: true, protocolVersion: 1, capabilities, writeEnc: ["latin1"] },
@@ -70,10 +63,9 @@ function reply(socket: Bun.Socket<FrameDecoder>, answer: Answer): void {
   }
 }
 
-/** A daemon on its root's socket that answers each request by `answerOf`, the verbs it heard so far before it. */
+/** A daemon on its root's socket that answers each request by `answerOf`. */
 async function scriptedDaemon(
-  answerOf: (verb: string, heard: readonly string[], payload: JsonValue) => Answer,
-  options: { readonly hasSwapReports?: boolean } = {},
+  answerOf: (verb: string, payload: JsonValue) => Answer,
 ): Promise<ScriptedDaemon> {
   const root = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-pipe-scripted.XXXXXX"]).stdout.toString().trim();
   await Bun.write(`${root}/host.token`, HOST_TOKEN);
@@ -81,11 +73,10 @@ async function scriptedDaemon(
   const answerTo = (payload: JsonValue): Answer => {
     const verb = verbHeard(payload);
     if (verb === undefined) {
-      return helloOf(options.hasSwapReports !== false);
+      return helloOf();
     }
-    const before = [...heard];
     heard.push(verb);
-    return answerOf(verb, before, payload);
+    return answerOf(verb, payload);
   };
   const server = Bun.listen<FrameDecoder>({
     unix: `${root}/seatd.sock`,

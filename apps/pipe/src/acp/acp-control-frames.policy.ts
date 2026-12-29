@@ -11,8 +11,8 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 /*
  * Control-plane and task frames for `seatd-pipe --agy`: `SDKControlResponse` (`initialize`, `mcp_status`, ok/error;
  * `get_context_usage` is `acp-context-usage.policy.ts`), outbound `can_use_tool` / `control_cancel_request` /
- * `mcp_message` requests (`elicitation` is `acp-elicitation-frames.policy.ts`), and `system` `task_*` / `background_tasks_changed` / `thinking_tokens` frames for Claude
- * Desktop.
+ * `mcp_message` requests (`elicitation` is `acp-elicitation-frames.policy.ts`), and `system` `task_*` /
+ * `background_tasks_changed` frames for Claude Desktop.
  */
 
 const OUTPUT_STYLE = "default";

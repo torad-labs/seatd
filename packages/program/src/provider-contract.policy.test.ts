@@ -73,7 +73,6 @@ test("shared clients occupy provider tickets, not aliases, queue spaces, or the 
   const two = compile("program", program("reader", 2));
   const root = compile("program", parent(two.objective, 2));
   expect(verifyLink(root, "audit", two)).toEqual(two);
-  expect(verifyLink(root, "audit", two)).toEqual(two);
   const nested = { ...root.objective, timeoutMs: 200 };
   const tree = { ...root.objective, extension: links(link("nested", nested)) };
   expect(() => compile("waits", tree)).toThrow("scan → nested → audit → service:pool → scan");

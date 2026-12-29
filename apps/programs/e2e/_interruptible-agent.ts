@@ -1,5 +1,12 @@
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
-import { type AgentFrame, agentCatalog, makeFact, readPriorText } from "./_cluster-capabilities.ts";
+import {
+  type AgentAction,
+  agentCatalog,
+  type FactPlace,
+  makeFact,
+  readPriorText,
+  runAdapter,
+} from "./_cluster-capabilities.ts";
 
 const PEER: string = import.meta.path;
 const interruptibleCatalog: AdapterCatalog = {
@@ -14,8 +21,11 @@ const interruptibleCatalog: AdapterCatalog = {
   },
 };
 
-function turnUpdate(raw: string, generation: number, key: string): unknown[] {
-  const { id, outcome }: { id: string; outcome?: string } = JSON.parse(raw);
+function turnUpdate(
+  { id, outcome }: { readonly id: string; readonly outcome?: string },
+  { sequence, generation, index }: FactPlace,
+): unknown[] {
+  const key = `${sequence}-${index}`;
   const turn = { id, generation, turnId: `turn-${id}` };
   if (outcome === undefined) {
     return [makeFact(`start-${key}`, "turn.started", { generation, payload: turn })];
@@ -27,30 +37,6 @@ function turnUpdate(raw: string, generation: number, key: string): unknown[] {
       payload: { id, receipt: { application: `result-${id}`, turnId: turn.turnId, generation, outcome } },
     }),
   ];
-}
-
-async function runAgentAdapter(): Promise<void> {
-  const catalog = interruptibleCatalog;
-  await Bun.stdout.write(`${JSON.stringify(catalog)}\n`);
-  let tail = "";
-  for await (const line of console) {
-    const frame: AgentFrame = JSON.parse(line);
-    const { sequence, generation } = frame;
-    const input: string[] = [];
-    if (frame.kind === "action") {
-      const message = frame.action;
-      input.push(`${JSON.stringify(message)}\n`);
-    }
-    const facts: unknown[] = [];
-    if (frame.kind === "output") {
-      const lines = (tail + frame.chunk).split("\n");
-      tail = lines.pop() ?? "";
-      for (const raw of lines) {
-        facts.push(...turnUpdate(raw, generation, `${sequence}-${facts.length}`));
-      }
-    }
-    await Bun.stdout.write(`${JSON.stringify({ sequence, input, facts, outcome: "accepted" })}\n`);
-  }
 }
 
 async function interruptibleAgent(ledger: string): Promise<void> {
@@ -83,7 +69,10 @@ async function interruptibleAgent(ledger: string): Promise<void> {
 if (Bun.main === PEER) {
   const [, , mode, path] = Bun.argv;
   if (mode === "interruptible-adapter") {
-    await runAgentAdapter();
+    await runAdapter(interruptibleCatalog, {
+      inputOf: (action: AgentAction) => action,
+      factsOf: turnUpdate,
+    });
   } else if (mode === "interruptible-agent" && path !== undefined) {
     await interruptibleAgent(path);
   }

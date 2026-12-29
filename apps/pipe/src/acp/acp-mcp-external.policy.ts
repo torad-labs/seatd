@@ -25,13 +25,10 @@ function isHttpTarget(raw: string): boolean {
 /** Only explicitly opted-in HTTP transports are proxied. Native names are owned by agy. */
 function externalHttpTargetsOf(
   parsed: ParsedMcpServers,
-  share: McpShare | undefined,
+  share: McpShare,
   native: readonly OwnMcpServer[],
 ): ReadonlyMap<string, RemoteMcpServer> {
   const targets = new Map<string, RemoteMcpServer>();
-  if (share === undefined) {
-    return targets;
-  }
   const unavailable = new Set([...native.map(({ name }) => name), ...parsed.sdkNames]);
   for (const server of parsed.external) {
     const policy = shareOfServer(share, server.name);

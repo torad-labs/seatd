@@ -9,16 +9,17 @@ import {
   verifyReactions,
 } from "@seatd/program/reactions";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { type Cut, type Receipt, replay } from "../src/run/reactions.policy.ts";
 import { completed, send, writer } from "./_batch.ts";
 import { limit } from "./_batch-peer.ts";
+import { receiptsOf } from "./_program-session.ts";
+import { gymModule } from "./_review-campaign.ts";
 
 const EXAMPLES = Bun.fileURLToPath(new URL("../../../examples/workflows/portable/", import.meta.url));
-const GYM_ENTRY = Bun.fileURLToPath(new URL("../../../packages/gym/src/gym.ts", import.meta.url));
 const CLEANUP_MS = 5000;
 
 interface Submission {
@@ -43,8 +44,6 @@ interface Authoring {
 interface StrippedBundle {
   readonly planJson: string;
   readonly batchJson: string;
-  readonly planPath: string;
-  readonly batchPath: string;
 }
 
 interface StrippedExecution {
@@ -52,34 +51,18 @@ interface StrippedExecution {
     readonly id: string;
     readonly run: string;
     readonly cut: Cut;
-    readonly replayed: Cut;
+    readonly replayed: Cut | undefined;
     readonly receipts: readonly Receipt[];
   }[];
-  readonly sqliteTables: readonly string[];
   readonly dispatchCountBeforeReplay: number;
   readonly dispatchCountAfterReplay: number;
-}
-
-async function bundleGymModule(): Promise<AuthorModule> {
-  const built = await Bun.build({
-    entrypoints: [GYM_ENTRY],
-    external: ["@seatd/program/program", "@seatd/program/fragments", "@seatd/program/expr"],
-    format: "esm",
-    target: "browser",
-    throw: false,
-  });
-  const [output] = built.outputs;
-  if (!built.success || output === undefined) {
-    throw new Error("Failed to bundle @seatd/gym author module");
-  }
-  return { name: "@seatd/gym", source: await output.text(), abi: 1 };
 }
 
 async function author(home: string, name: Example): Promise<Authoring> {
   const flags: string[] = [];
   const modules: AuthorModule[] = [];
   if (name !== "direct") {
-    modules.push(await bundleGymModule());
+    modules.push(await gymModule());
     const path = `${home}/${name}.modules.json`;
     await Bun.write(path, JSON.stringify(modules));
     flags.push("--modules", path);
@@ -95,15 +78,11 @@ async function author(home: string, name: Example): Promise<Authoring> {
   return { flags, submission: { objective, batch } };
 }
 
-function place(
-  cwd: string,
-  objective: CheckObjective,
-  workspace: "shared" | "isolated" = "shared",
-): Endpoint {
+function place(cwd: string, objective: CheckObjective): Endpoint {
   const adapter = "jsonl";
   const argv = [process.execPath, `${EXAMPLES}world.ts`];
   return {
-    template: { id: "bench", workspace, cwd, argv, adapter, io: "jsonl" },
+    template: { id: "bench", workspace: "shared", cwd, argv, adapter, io: "jsonl" },
     catalog: { adapter: "seatd:jsonl", revision: "1" },
     actions: objective.endpoint?.actions ?? [objective.action],
     cleanupMs: CLEANUP_MS,
@@ -157,49 +136,31 @@ async function execute(daemon: PlainDaemon, name: Example): Promise<Recordings> 
     throw new Error(`Unsettled lamp: ${name}`);
   }
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const history = reactions(store).history(slot.run);
-  const receipts: Receipt[] = [];
-  for (const { input } of history.entries) {
-    if (input.kind === "receipt") {
-      receipts.push(input.receipt);
-    }
-  }
-  return { subject: history.admission.input, cut: replay(history), receipts };
+  const history = new ReactionStore(store).history(slot.run);
+  return { subject: history.admission.input, cut: replay(history), receipts: receiptsOf(history) };
 }
 
-/** Compile the multi-role @seatd/gym campaign and write standalone ProgramPlan + Batch JSON. */
-async function compileCampaignBundle(
-  home: string,
-  options?: { readonly workspace?: "shared" | "isolated"; readonly concurrency?: number },
-): Promise<StrippedBundle> {
-  const modules: AuthorModule[] = [await bundleGymModule()];
+/** Compile the multi-role @seatd/gym campaign to standalone ProgramPlan + Batch JSON. */
+async function compileCampaignBundle(home: string): Promise<StrippedBundle> {
+  const modules: AuthorModule[] = [await gymModule()];
   const modulesPath = `${home}/campaign.modules.json`;
   await Bun.write(modulesPath, JSON.stringify(modules));
   const raw = await buildSource(`${EXAMPLES}campaign.ts`, modules);
   const campaign: Submission = JSON.parse(JSON.stringify(raw));
-  const endpoint = place(home, campaign.objective, options?.workspace ?? "shared");
+  const endpoint = place(home, campaign.objective);
   const caps = bindWorldEndpoint(campaign.objective.caps, endpoint);
   const objective: CheckObjective = { ...campaign.objective, endpoint, ...(caps && { caps }) };
-  let { batch } = campaign;
-  if (options?.concurrency !== undefined) {
-    batch = { ...batch, capacity: options.concurrency };
-  }
   const specPath = `${home}/campaign.spec.json`;
   await Bun.write(specPath, JSON.stringify(objective));
   const args = ["build", `${EXAMPLES}campaign-source.ts`, "--spec", specPath, "--modules", modulesPath];
   const verified = verifyReactions(await client(args), objective);
-  verifyBatch(verified, batch);
-  const planJson = JSON.stringify(verified);
-  const batchJson = JSON.stringify(batch);
-  const planPath = `${home}/stripped-plan.json`;
-  const batchPath = `${home}/stripped-batch.json`;
-  await Promise.all([Bun.write(planPath, planJson), Bun.write(batchPath, batchJson)]);
-  return { planJson, batchJson, planPath, batchPath };
+  verifyBatch(verified, campaign.batch);
+  return { planJson: JSON.stringify(verified), batchJson: JSON.stringify(campaign.batch) };
 }
 
 function countAllDispatches(root: string, settled: Awaited<ReturnType<typeof completed>>): number {
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   return settled.slots.reduce(
     (total, slot) =>
       total + journal.history(slot.run).entries.filter((entry) => entry.input.kind === "dispatch").length,
@@ -213,26 +174,19 @@ function collectStrippedReport(
   options: { readonly wireReplays: ReadonlyMap<string, Cut>; readonly dispatchCountBeforeReplay: number },
 ): StrippedExecution {
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const sqliteTables = store.db
-    .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-    .all()
-    .map((row) => row.name);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const slots = settled.slots.map((slot) => {
     const history = journal.history(slot.run);
-    const persisted = journal.read(slot.run).cut;
-    const receipts: Receipt[] = [];
-    for (const { input } of history.entries) {
-      if (input.kind === "receipt") {
-        receipts.push(input.receipt);
-      }
-    }
-    const replayed = options.wireReplays.get(slot.id) ?? replay(history);
-    return { id: slot.id, run: slot.run, cut: persisted, replayed, receipts };
+    return {
+      id: slot.id,
+      run: slot.run,
+      cut: journal.read(slot.run).cut,
+      replayed: options.wireReplays.get(slot.id),
+      receipts: receiptsOf(history),
+    };
   });
   return {
     slots,
-    sqliteTables,
     dispatchCountBeforeReplay: options.dispatchCountBeforeReplay,
     dispatchCountAfterReplay: countAllDispatches(root, settled),
   };
@@ -255,17 +209,9 @@ async function executeStrippedCampaign(
   bundle: StrippedBundle,
 ): Promise<StrippedExecution> {
   const { root } = daemon.place;
-  const plan: ProgramPlan = JSON.parse(await Bun.file(bundle.planPath).text());
-  const batch: Batch = JSON.parse(await Bun.file(bundle.batchPath).text());
-  const verified = verifyReactions(plan, plan.objective);
-  const verifiedBatch = verifyBatch(verified, batch);
-  const command = {
-    id: "proofs",
-    action: "batch",
-    plan: verified,
-    objective: verified.objective,
-    batch: verifiedBatch,
-  };
+  const plan: ProgramPlan = JSON.parse(bundle.planJson);
+  const batch: Batch = JSON.parse(bundle.batchJson);
+  const command = { id: "proofs", action: "batch", plan, objective: plan.objective, batch };
   let pending: Promise<unknown>;
   {
     using _firstWriter = writer(root);

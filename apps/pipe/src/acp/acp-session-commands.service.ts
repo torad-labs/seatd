@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { DiscoveredSkills, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { appendUserSessionTitle } from "./acp-session-title.service.ts";
@@ -31,11 +31,18 @@ function skillsRefreshNoteOf(discovered: DiscoveredSkills): string {
   return `<skills_refreshed>\nLocal skills were reloaded on disk. Available local skills: ${names.join(", ")}.\n</skills_refreshed>`;
 }
 
-/** The session's transcript, with an `agy` open or none. */
-function sessionTranscriptOf(state: AcpSessionState): {
+interface SessionTranscript {
   readonly sessionId: string;
   readonly transcript: TranscriptStore;
-} {
+}
+
+/** The session's transcript, with an agent open or none. */
+function sessionTranscriptOf(state: {
+  readonly live: SessionTranscript | undefined;
+  readonly resumeSessionId: string | undefined;
+  readonly earlySessionId: string;
+  readonly deps: { openTranscript(sessionId: string): TranscriptStore };
+}): SessionTranscript {
   const { live } = state;
   const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   return { sessionId, transcript: live?.transcript ?? state.deps.openTranscript(sessionId) };
@@ -53,7 +60,7 @@ async function renameSession(state: AcpSessionState, requestId: string, request:
     await appendUserSessionTitle(transcript, { sessionId, title: userTitle });
     await state.sessionRecord.rename(userTitle);
   } catch (error: unknown) {
-    const message = describeError(error);
+    const message = messageOf(error);
     state.deps.log(`seatd-pipe: rename_session failed: ${message}`);
     if (!state.isClosed) {
       state.deps.writeLine(controlError(requestId, `rename_session: ${message}`));
@@ -82,7 +89,7 @@ async function reloadSkills(state: AcpSessionState, requestId: string): Promise<
   try {
     await rediscoverSkills(state);
   } catch (error: unknown) {
-    const message = describeError(error);
+    const message = messageOf(error);
     state.deps.log(`seatd-pipe: could not reload skills: ${message}`);
     if (!state.isClosed) {
       state.deps.writeLine(controlError(requestId, `reload_skills: ${message}`));

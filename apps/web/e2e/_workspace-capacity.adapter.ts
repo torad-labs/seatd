@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { readWorkspaceResult } from "@seatd/protocol/verb-workspace";
 import {
   WORKSPACE_LIMITS,
@@ -7,10 +7,10 @@ import {
   type WorkspaceNode,
 } from "@seatd/protocol/workspace.types";
 import type { terminalReceipts } from "./_browser-lifecycle.adapter.ts";
+import type { GatewayCall } from "./_inspector-world.adapter.ts";
 import { typeMarker, visibleText } from "./_terminal-journey.adapter.ts";
 import { waitUntil } from "./_workspace-journey.adapter.ts";
 
-type Gateway = (verb: string, args: JsonObject) => Promise<JsonValue>;
 type Page = Parameters<typeof terminalReceipts>[0];
 
 function workspaceOf(reply: JsonValue): Workspace {
@@ -36,7 +36,7 @@ function shallowPane(root: WorkspaceNode): string {
 }
 
 async function editWorkspace(
-  request: Gateway,
+  request: GatewayCall,
   options: { readonly workspace: Workspace; readonly edit: WorkspaceEdit },
 ): Promise<Workspace> {
   return workspaceOf(
@@ -50,7 +50,7 @@ async function editWorkspace(
 
 /** Build supported maximum layouts through public revisions, without launching more programs. */
 async function createCapacityWorkspaces(
-  request: Gateway,
+  request: GatewayCall,
   seat: string,
 ): Promise<{ readonly panes: Workspace; readonly windows: Workspace }> {
   let panes = workspaceOf(
@@ -81,11 +81,11 @@ async function createCapacityWorkspaces(
 export async function exerciseWorkspaceCapacity(
   page: Page,
   options: {
-    readonly request: Gateway;
+    readonly request: GatewayCall;
     readonly seat: string;
     readonly receipts: Awaited<ReturnType<typeof terminalReceipts>>;
   },
-): Promise<{ readonly panes: number; readonly windows: number; readonly hasMarker: boolean }> {
+): Promise<void> {
   const { receipts } = options;
   const layouts = await createCapacityWorkspaces(options.request, options.seat);
   await page
@@ -98,7 +98,6 @@ export async function exerciseWorkspaceCapacity(
     async () => receipts.accepted("watch") === accepted + WORKSPACE_LIMITS.panes,
     "every pane in a maximum layout acknowledged by the real daemon",
   );
-  const panes = receipts.accepted("watch") - accepted;
   accepted = receipts.accepted("watch");
   await page.locator("#workspace-select").selectOption(layouts.windows.id);
   for (const [index, window] of layouts.windows.windows.entries()) {
@@ -108,7 +107,6 @@ export async function exerciseWorkspaceCapacity(
       `healthy retained stream for ${window.name}`,
     );
   }
-  const windows = receipts.accepted("watch") - accepted;
   await page.getByRole("tab", { name: "Window 1", exact: true }).click();
   await page.getByRole("button", { name: "Keyboard", exact: true }).click();
   const marker = await typeMarker(page);
@@ -116,5 +114,4 @@ export async function exerciseWorkspaceCapacity(
     async () => (await visibleText(page)).includes(marker),
     "input after visiting every window",
   );
-  return { panes, windows, hasMarker: (await visibleText(page)).includes(marker) };
 }

@@ -1,7 +1,8 @@
 import { ok, type Result } from "@seatd/protocol/protocol-result";
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { ChildSeatClient } from "./pipe-child-seats.service.ts";
 
 function makeRow(overrides: Partial<SeatRow> & { readonly seat: string }): SeatRow {
@@ -48,13 +49,13 @@ function createFakeSeatClient(getRows: () => readonly SeatRow[], killed: string[
   };
 }
 
-function parseEmittedFrames(emittedRaw: readonly string[]): readonly Record<string, unknown>[] {
+function parseEmittedFrames(emittedRaw: readonly string[]): readonly JsonRecord[] {
   return emittedRaw
     .join("")
     .trim()
     .split("\n")
     .map((line): unknown => JSON.parse(line))
-    .filter(isPlainRecord);
+    .filter(isJsonRecord);
 }
 
 export { createFakeSeatClient, makeRow, parseEmittedFrames, stopTaskLine };

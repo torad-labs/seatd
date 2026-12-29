@@ -8,9 +8,9 @@ import type {
 } from "#features/groups/group-containment.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatCaps } from "#kernel/seat-caps.ts";
-import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
+import { groupLineage, parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import { type OwnProcesses, sparedOf } from "./own-processes.ts";
-import { NOTHING, type SummedUse, summedUseOf } from "./summed-use.ts";
+import { summedUseOf } from "./summed-use.ts";
 
 /*
  * GroupContainment for session containment (.dev/plans/macos-support, milestone 10): a group is the variable its seats'
@@ -37,30 +37,16 @@ interface SessionGroupsDeps {
   readonly ownProcesses: OwnProcesses;
 }
 
-function isInGroup(placed: SeatGroup, group: SeatGroup): boolean {
-  return placed === group || placed.startsWith(`${group}-`);
-}
-
 /** Every scope the pass found carrying `group` or a group nested in it, once each. */
 function scopesIn(placements: Placements, group: SeatGroup): readonly GroupedScope[] {
   const scopes = new Map<string, SeatGroup>();
   for (const placement of placements.values()) {
     const placed = parseSeatGroup(placement.group ?? "");
-    if (placement.scope !== undefined && placed.ok && isInGroup(placed.value, group)) {
+    if (placement.scope !== undefined && placed.ok && groupLineage(placed.value).includes(group)) {
       scopes.set(placement.scope, placed.value);
     }
   }
   return [...scopes].map(([scope, inGroup]) => ({ scope, group: inGroup }));
-}
-
-function add(left: SummedUse, right: SummedUse): SummedUse {
-  return {
-    memoryBytes: left.memoryBytes + right.memoryBytes,
-    cpuUsec: left.cpuUsec + right.cpuUsec,
-    cpuUserUsec: left.cpuUserUsec + right.cpuUserUsec,
-    cpuSystemUsec: left.cpuSystemUsec + right.cpuSystemUsec,
-    tasks: left.tasks + right.tasks,
-  };
 }
 
 function readGroup(deps: SessionGroupsDeps, group: SeatGroup): Result<GroupReading, string> {
@@ -70,15 +56,15 @@ function readGroup(deps: SessionGroupsDeps, group: SeatGroup): Result<GroupReadi
     return err(`the user's processes could not be read: ${JSON.stringify(placements)}`);
   }
   const scopes = scopesIn(placements.value, group);
-  let use = NOTHING;
+  const pids: number[] = [];
   for (const { scope } of scopes) {
     const budget = { processes: SWEEP_PROCESSES };
-    const pids = sweep(host, { id: scope, placements: placements.value, budget });
-    if (pids.kind === "known") {
-      use = add(use, summedUseOf(deps.facts, pids.value));
+    const inScope = sweep(host, { id: scope, placements: placements.value, budget });
+    if (inScope.kind === "known") {
+      pids.push(...inScope.value);
     }
   }
-  return ok({ isActive: scopes.length > 0, ...use, caps: NO_CAPS, scopes });
+  return ok({ isActive: scopes.length > 0, ...summedUseOf(deps.facts, pids), caps: NO_CAPS, scopes });
 }
 
 /** Groups by their variable: read by one pass over the user's processes, never capped. */

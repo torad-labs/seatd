@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { InboxActionAnswer } from "@seatd/protocol/inbox";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { settle } from "#kernel/_settle.ts";
 import { digestOf, listenerOf } from "./_turn-queue-world.ts";
 import { createPendingActions } from "./pending-actions.service.ts";
 import { createTurnInboxRepositoryMemory } from "./turn-inbox.repository.memory.ts";
@@ -15,14 +16,10 @@ function stateOf(): {
   readonly state: AnsweringState;
   readonly logger: ReturnType<typeof createMemoryLogger>;
 } {
-  const parsed = parseSeatName("builder-a");
-  if (!parsed.ok) {
-    throw new Error("test seat name is not canonical");
-  }
   const logger = createMemoryLogger();
   let seq = 0;
   const state: AnsweringState = {
-    seat: parsed.value,
+    seat: seatNamed("builder-a"),
     clock: createManualClock(),
     logger,
     inbox: createTurnInboxRepositoryMemory(),
@@ -35,12 +32,6 @@ function stateOf(): {
     sha256: digestOf,
   };
   return { state, logger };
-}
-
-async function flushMicrotasks(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
 }
 
 describe("pending inbox actions on rejection", () => {
@@ -67,7 +58,7 @@ describe("pending inbox actions on rejection", () => {
       asked: { stop: true },
       answer: Promise.reject(new Error("signal failed")),
     });
-    await flushMicrotasks();
+    await settle(SETTLE_TURNS);
 
     expect(follower.heard).toEqual([
       { cancel: "m1", receipt: "refused", reason: "action-failed", detail: "erase failed" },
@@ -78,7 +69,7 @@ describe("pending inbox actions on rejection", () => {
     expect(waiting.heard).toEqual([]);
     actions.ended("seat-gone");
     late.reject(new Error("late failure"));
-    await flushMicrotasks();
+    await settle(SETTLE_TURNS);
 
     expect(waiting.heard).toEqual([{ cancel: "other", receipt: "refused", reason: "seat-gone" }]);
     expect(follower.heard).toHaveLength(THREE_REJECTED_ACTIONS);

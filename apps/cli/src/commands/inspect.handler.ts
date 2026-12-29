@@ -1,7 +1,6 @@
 import { changedScopeFields } from "@seatd/protocol/changed-scope";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { classificationWireOf } from "@seatd/protocol/seat-classification";
+import { presentClassificationFields } from "@seatd/protocol/seat-classification";
 import type { ReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { readSeatInfoResult, type SeatInfoResult } from "@seatd/protocol/verb-seat-info";
@@ -81,31 +80,27 @@ export async function seatInfoCommand(
   });
   return reportOutcome(context.report, {
     outcome,
-    view: (result: SeatInfoResult): View => {
-      let foreground: { pid: number; command: string } | null = null;
-      if (result.foreground !== undefined) {
-        foreground = { pid: result.foreground.pid, command: result.foreground.command };
-      }
-      let wire: JsonObject = {
-        seat: result.seat,
-        state: result.state,
-        pid: result.pid ?? null,
-        exitCode: result.exitCode ?? null,
-        signal: result.signal ?? null,
-        foreground,
-        viewers: result.viewers,
-        remainsOnExit: result.isRetainedOnExit,
-        outputLog: result.outputLog ?? null,
-        ...isolationFields(result.isolation),
-        launch: launchWire(result.launch),
-      };
-      if (result.hostSession !== undefined) {
-        // The Claude Desktop session that started a pipe seat, as the daemon appends it (docs/architecture.md).
-        wire = { ...wire, hostSession: result.hostSession };
-      }
-      wire = { ...wire, ...classificationWireOf(result), ...changedScopeFields(result) };
-      return viewOf({ wire, out: seatInfoBlock(result, Date.now()) });
-    },
+    view: (result: SeatInfoResult) =>
+      viewOf({
+        wire: {
+          seat: result.seat,
+          state: result.state,
+          pid: result.pid ?? null,
+          exitCode: result.exitCode ?? null,
+          signal: result.signal ?? null,
+          foreground: (result.foreground && { ...result.foreground }) ?? null,
+          viewers: result.viewers,
+          remainsOnExit: result.isRetainedOnExit,
+          outputLog: result.outputLog ?? null,
+          ...isolationFields(result.isolation),
+          launch: launchWire(result.launch),
+          // The Claude Desktop session that started a pipe seat, as the daemon appends it (docs/architecture.md).
+          ...(result.hostSession !== undefined && { hostSession: result.hostSession }),
+          ...presentClassificationFields(result),
+          ...changedScopeFields(result),
+        },
+        out: seatInfoBlock(result, Date.now()),
+      }),
   });
 }
 

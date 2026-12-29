@@ -1,12 +1,12 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
 import type {
-  ProcessObservation,
   ProcessObserver,
   ProcessOwner,
   ProcessWriters,
   WritableFile,
 } from "./process-observation.types.ts";
-import { knownValue, ProcessReadUnavailableError } from "./process-reads.policy.ts";
+import { knownValue, ownerKeyOf, ProcessReadUnavailableError } from "./process-reads.policy.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
 /** The work budget of the whole leader and descendant scan: every descriptor of every table counts, once for the threads that share it. */
@@ -16,15 +16,8 @@ const MAX_CACHED_OWNERS = 256;
 
 interface CachedWriters {
   readonly at: number;
-  readonly topology: ProcessObservation;
+  readonly topology: SeatProcessObservation;
   readonly answer: ProcessWriters;
-}
-
-function ownerOf(owner: number | ProcessOwner): ProcessOwner {
-  if (typeof owner === "number") {
-    return { pid: owner };
-  }
-  return owner;
 }
 
 function rememberFile(files: Map<string, WritableFile>, file: WritableFile): void {
@@ -65,27 +58,26 @@ function readProcessWriters(
     readonly observer: Pick<ProcessObserver, "observe" | "revalidate">;
     readonly cache: Map<string, CachedWriters>;
   },
-  owner: number | ProcessOwner,
+  owner: ProcessOwner,
   isFresh: boolean,
 ): ProcessWriters {
   const { facts, observer, cache } = deps;
-  const requested = ownerOf(owner);
-  const key = `${requested.pid}:${requested.startedAtMs ?? ""}:${requested.scope ?? ""}`;
+  const key = ownerKeyOf(owner);
   const cached = cache.get(key);
   if (
     !isFresh &&
     cached !== undefined &&
     Date.now() - cached.at < DESCRIPTOR_CACHE_MS &&
-    observer.revalidate(requested, cached.topology)
+    observer.revalidate(owner, cached.topology)
   ) {
     return cached.answer;
   }
-  const topology = observer.observe(requested, { isFresh: true });
+  const topology = observer.observe(owner, { isFresh: true });
   if (topology.kind === "unknown") {
     return { kind: "unknown" };
   }
   const files = filesOfProcesses(facts, topology.processes);
-  if (!observer.revalidate(requested, topology)) {
+  if (!observer.revalidate(owner, topology)) {
     return { kind: "unknown" };
   }
   const answer: ProcessWriters = { kind: "complete", coverage: topology.coverage, files };
@@ -104,9 +96,9 @@ function readProcessWriters(
 export function createProcessWriters(deps: {
   readonly facts: ProcessFacts;
   readonly observer: Pick<ProcessObserver, "observe" | "revalidate">;
-}): (owner: number | ProcessOwner, options?: { readonly isFresh?: boolean }) => ProcessWriters {
+}): (owner: ProcessOwner, options?: { readonly isFresh?: boolean }) => ProcessWriters {
   const cache = new Map<string, CachedWriters>();
-  return (owner: number | ProcessOwner, options: { readonly isFresh?: boolean } = {}): ProcessWriters => {
+  return (owner: ProcessOwner, options: { readonly isFresh?: boolean } = {}): ProcessWriters => {
     try {
       return readProcessWriters({ ...deps, cache }, owner, options.isFresh === true);
     } catch (error) {

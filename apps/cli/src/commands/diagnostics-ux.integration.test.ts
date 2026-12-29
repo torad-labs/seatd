@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { BUILD_HELLO_CAPABILITIES } from "@seatd/protocol/build-capabilities";
-import { CAPABILITY } from "@seatd/protocol/capabilities";
 import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
-import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { startDaemonHint } from "../cli/doctor-remediation.policy.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
 import { hostPlatform } from "../composition/platform.ts";
+import type { WireCheck } from "./_diagnostics-fixtures.ts";
+import { sink } from "./_messaging-run-fixtures.ts";
 
 /*
  * What a new user meets before any daemon runs: `version --json` names this build and its host and says the daemon
@@ -30,36 +30,23 @@ interface Run {
 const UTF8: Readonly<Record<string, string>> = Object.fromEntries([["LANG", "C.UTF-8"]]);
 
 async function run(argv: readonly string[], extra: Readonly<Record<string, string>> = {}): Promise<Run> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const environment: CliEnvironment = {
-    env: { ...UTF8, ...extra },
-    cwd: "/",
-    isStdinTty: false,
-    output: {
-      out: (line: string): void => {
-        out.push(line);
-      },
-      err: (line: string): void => {
-        err.push(line);
-      },
+  const { out, err, output } = sink();
+  const code = await runSeatd({
+    argv: [...argv],
+    environment: {
+      env: { ...UTF8, ...extra },
+      cwd: "/",
+      isStdinTty: false,
+      output,
+      readStdin: async () => "",
     },
-    readStdin: async () => "",
-  };
-  const code = await runSeatd({ argv: [...argv], environment });
+  });
   return { code, out, err };
 }
 
 /** A root folder no daemon has ever run in: nothing is at it. */
 function nowhere(): string {
   return `/tmp/seatd-diagnostics-ux-${crypto.randomUUID()}`;
-}
-
-interface WireCheck {
-  readonly name: string;
-  readonly status: string;
-  readonly detail: string;
-  readonly remediation: string | null;
 }
 
 /** What a run printed on stdout, as JSON: the one line a script parses. */
@@ -112,9 +99,6 @@ describe("version with no daemon", () => {
         },
       },
     });
-    // The build's list is the hello's whole list, from the four protocol 1 names on, with no daemon to ask.
-    expect(BUILD_HELLO_CAPABILITIES.slice(0, 1)).toEqual([CAPABILITY.attachEventDiverged]);
-    expect(BUILD_HELLO_CAPABILITIES).toContain(CAPABILITY.seatLifecycle);
     const commit = reply.result.commit ?? null;
     expect(commit === null || SHORT_COMMIT.test(commit)).toBe(true);
     expect(reply.result.daemon?.reason).toContain("no host token");

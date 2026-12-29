@@ -1,18 +1,11 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { BOUNDED_OUTPUT_LOG_CAPABILITY } from "@seatd/protocol/output-log-path";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import {
   parseSeatTags,
   SEAT_CLASSIFICATION_CAPABILITY,
   type SeatClassificationInput,
 } from "@seatd/protocol/seat-classification";
-import { SEAT_GROUPS_CAPABILITY } from "@seatd/protocol/seat-placement";
-import {
-  SPAWN_DETACHED_CAPABILITY,
-  SPAWN_GRID_CAPABILITY,
-  SPAWN_OPTIONS_CAPABILITY,
-} from "@seatd/protocol/spawn-options";
 import {
   readSignalChannelResult,
   readWaitForResult,
@@ -21,7 +14,6 @@ import {
 } from "@seatd/protocol/verb-channels";
 import { type LogOutputResult, readLogOutputResult } from "@seatd/protocol/verb-output-log";
 import { readSpawnResult, type SpawnResult } from "@seatd/protocol/verb-results-spawn";
-import { WORK_LABEL_CAPABILITY } from "@seatd/protocol/work-label";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { commandInput as requestOf } from "../cli/command-input.policy.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
@@ -53,54 +45,13 @@ function spawnView(input: {
     });
 }
 
-/** Why each unadvertised capability refuses the request before it is sent. */
-const UNADVERTISED = {
-  boundedLog: "the daemon does not advertise bounded-output-log; the operation was not sent",
-  detached: "the daemon does not advertise spawn-detached; the launch was not sent",
-  grid: "the daemon does not advertise spawn-grid; the operation was not sent",
-  options: "the daemon does not advertise spawn-options; the launch was not sent",
-  groups: "the daemon does not advertise seat-groups; the launch was not sent",
-  work: "the daemon does not advertise work-label; the launch was not sent",
-  classification: "the daemon does not advertise seat-classification; the launch was not sent",
-} as const;
-
 function isSent(args: JsonObject, field: string): boolean {
   return args[field] !== undefined && args[field] !== null;
 }
 
-/**
- * The refusal for a request whose meaning an older daemon would silently drop, because the authenticated
- * connection does not advertise the capability that carries it; undefined when the daemon reads all of it.
- */
-function unadvertisedCapability(
-  context: CommandContext,
-  request: { readonly name: TerminalCommand["name"]; readonly args: JsonObject },
-): keyof typeof UNADVERTISED | undefined {
-  const { name, args } = request;
-  const isLaunch = name === "spawn" || name === "respawn";
-  const isBoundedLog =
-    (isLaunch && isSent(args, "outputLogMaxBytes")) || (name === "logOutput" && isSent(args, "maxBytes"));
-  const isExtendedLaunch =
-    name === "respawn" ||
-    (name === "spawn" && ["remainOnExit", "unsetEnv", "outputLog"].some((field) => isSent(args, field)));
-  // In order: the first capability a request needs and the daemon lacks is the one its refusal names.
-  const needs: readonly (readonly [boolean, string, keyof typeof UNADVERTISED])[] = [
-    [isBoundedLog, BOUNDED_OUTPUT_LOG_CAPABILITY, "boundedLog"],
-    [isLaunch && (isSent(args, "cols") || isSent(args, "rows")), SPAWN_GRID_CAPABILITY, "grid"],
-    [isExtendedLaunch, SPAWN_OPTIONS_CAPABILITY, "options"],
-    [isLaunch && (isSent(args, "group") || isSent(args, "limits")), SEAT_GROUPS_CAPABILITY, "groups"],
-    [name === "spawn" && isSent(args, "work"), WORK_LABEL_CAPABILITY, "work"],
-    [
-      name === "spawn" && (isSent(args, "kind") || isSent(args, "ephemeral") || isSent(args, "tags")),
-      SEAT_CLASSIFICATION_CAPABILITY,
-      "classification",
-    ],
-    [isLaunch, SPAWN_DETACHED_CAPABILITY, "detached"],
-  ];
-  const missing = needs.find(
-    ([isNeeded, capability]) => isNeeded && !context.client.hasCapability(capability),
-  );
-  return missing?.[2];
+/** Whether a spawn classifies its seat, which a daemon older than seat-classification would silently drop. */
+function isClassified(name: TerminalCommand["name"], args: JsonObject): boolean {
+  return name === "spawn" && ["kind", "ephemeral", "tags"].some((field) => isSent(args, field));
 }
 
 /**
@@ -119,10 +70,13 @@ async function runTerminal(
   request: { readonly name: TerminalCommand["name"]; readonly args: JsonObject },
 ): Promise<number> {
   const { name, args } = request;
-  const unadvertised = unadvertisedCapability(context, request);
-  if (unadvertised !== undefined) {
+  if (isClassified(name, args) && !context.client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
     return reportFailure(context.report, {
-      failure: { exitCode: EXIT_CODE.refused, error: "MALFORMED", reason: UNADVERTISED[unadvertised] },
+      failure: {
+        exitCode: EXIT_CODE.refused,
+        error: "MALFORMED",
+        reason: "the daemon does not advertise seat-classification; the launch was not sent",
+      },
     });
   }
   if (name === "spawn" || name === "respawn") {
@@ -167,23 +121,14 @@ function mergeTagMaps(
   existing: JsonObject[string] | undefined,
   overrides: Readonly<Record<string, string>>,
 ): Result<JsonObject, string> {
-  const combined = new Map<string, JsonObject[string]>();
-  if (existing !== undefined && existing !== null) {
-    if (!isJsonObjectValue(existing)) {
-      return err("tags in request JSON must be an object");
-    }
-    for (const [key, value] of Object.entries(existing)) {
-      combined.set(key, value);
-    }
+  if (existing !== undefined && existing !== null && !isJsonObjectValue(existing)) {
+    return err("tags in request JSON must be an object");
   }
-  for (const [key, value] of Object.entries(overrides)) {
-    combined.set(key, value);
-  }
-  const validated = parseSeatTags(Object.fromEntries(combined));
+  const validated = parseSeatTags({ ...existing, ...overrides });
   if (!validated.ok) {
     return err(validated.error.reason);
   }
-  return ok(Object.fromEntries(Object.entries(validated.value ?? {})));
+  return ok({ ...validated.value });
 }
 
 function mergeSpawnClassification(

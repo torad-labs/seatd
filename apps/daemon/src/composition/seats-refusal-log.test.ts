@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { MemoryLogLine } from "@seatd/host/logger.memory";
 import { REFUSAL_LOG_WINDOW_MS } from "#features/seats/seat-refusal-log.service.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { fieldsOf, HELD_BACK, REFUSED, refusalLines } from "./_refusal-lines.ts";
+import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { DRAIN_DEADLINE_MS, NATURAL_EXIT } from "./_seats-fixtures.ts";
 
 /*
@@ -14,24 +15,12 @@ import { DRAIN_DEADLINE_MS, NATURAL_EXIT } from "./_seats-fixtures.ts";
 const CEILING = 2;
 const RETRIES = 25;
 
-const REFUSED = "a spawn was refused";
-const HELD_BACK = "spawns were refused and their lines held back";
-
 /** A world filled to its ceiling by the `gym` role. */
 async function fullWorld(): Promise<SeatWorld> {
   const world = createSeatWorld({ maxSeats: CEILING });
   await world.spawned(spawnRequest("lab-1"));
   await world.spawned(spawnRequest("lab-2"));
   return world;
-}
-
-/** The refusal lines, whole: every line the log holds about refused spawns. */
-function refusalLines(world: SeatWorld): readonly MemoryLogLine[] {
-  return world.logger.lines().filter((line) => line.message === REFUSED || line.message === HELD_BACK);
-}
-
-function fieldsOf(world: SeatWorld): readonly unknown[] {
-  return refusalLines(world).map((line) => line.fields);
 }
 
 async function retry(world: SeatWorld, times: number): Promise<void> {

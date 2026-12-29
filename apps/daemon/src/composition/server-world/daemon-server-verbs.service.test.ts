@@ -1,18 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { attachTokenFor, seatNamed } from "./_connection-world.ts";
-import {
-  arrayOf,
-  connected,
-  errorOf,
-  hostPeer,
-  objectOf,
-  okResult,
-  onlyResponse,
-  settled,
-  startedWorld,
-  stringOf,
-  untilUnread,
-} from "./_daemon-server-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { errorOf, objectOf, okResult, onlyResponse, settled, untilUnread } from "./_connection-peer.ts";
+import { attachTokenFor } from "./_connection-world.ts";
+import { arrayOf, connected, hostPeer, startedWorld, stringOf } from "./_daemon-server-world.ts";
 
 describe("verbs over the socket: list", () => {
   test("list reports a crashed seat with the number of the signal it died from", async () => {

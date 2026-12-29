@@ -1,13 +1,12 @@
 import type { JsonValue } from "./json-value.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
-import type { VerbShape as StyledScreenVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { parseSeatOnly, type SeatArguments } from "./verbs-seat-or-nothing.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly readStyledScreen: StyledScreenVerbShape<SeatArguments, StyledScreenResult>;
+    readonly readStyledScreen: VerbShape<SeatArguments, StyledScreenResult>;
   }
 }
 
@@ -44,17 +43,11 @@ export function readStyledScreenResult(result: JsonValue): ParseResult<StyledScr
 
 /** Ordinary, as `readScreen` is: the host and roles read any seat, a seat its own. */
 export const READ_STYLED_SCREEN_VERB: VerbSpec<SeatArguments, StyledScreenResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: "seat",
   capability: STYLED_SCREEN_CAPABILITY,
-  addedCapabilities: [{ capability: STYLED_SCREEN_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: STYLED_SCREEN_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseSeatOnly,
   readResult: readStyledScreenResult,
 };

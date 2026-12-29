@@ -1,7 +1,8 @@
-import type { SpawnedSeat } from "#features/seats/seat.service.ts";
+import type { RespawnChange, SpawnedSeat } from "#features/seats/seat.service.ts";
 import type { SeatExit } from "#features/seats/seat.types.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { settle } from "./_pipe-seat-world.ts";
 import { exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
@@ -15,18 +16,6 @@ import { exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.t
 const BASE_SHA_DIGITS = 40;
 
 const encoder = new TextEncoder();
-
-function scopeNamed(raw: string): ScopeName {
-  const parsed = parseScopeName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test scope name ${raw} is not a seat scope`);
-  }
-  return parsed.value;
-}
-
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isInteger(value) && value >= 1;
-}
 
 /** The canonical grid a seat starts at, and the grid a resize test moves it to. */
 export const CANONICAL_COLS = 80;
@@ -74,6 +63,17 @@ export const LABELS: Readonly<Record<string, string>> = {
   run: "nightly-12",
 };
 
+/** A respawn that changes nothing of what the seat last ran with. */
+export const NO_CHANGE: RespawnChange = {
+  argv: undefined,
+  workDir: undefined,
+  env: undefined,
+  unsetEnv: undefined,
+  shouldRemainOnExit: undefined,
+  outputLog: undefined,
+  requester: spawnRequest("lab-1").requester,
+};
+
 export function bytes(text: string): Uint8Array {
   return encoder.encode(text);
 }
@@ -88,14 +88,6 @@ export function scopeOf(world: SeatWorld, seat: SpawnedSeat): ScopeName {
     throw new Error(`${seat.seat} ran without a scope`);
   }
   return scope;
-}
-
-/** An episode row id, as `seatd.db` numbers them from 1. */
-export function episodeId(value: number): EpisodeId {
-  if (!isEpisodeId(value)) {
-    throw new Error(`${value} is not an episode id`);
-  }
-  return value;
 }
 
 /** The episode a spawn opened. */
@@ -122,18 +114,12 @@ export function frameOf(world: SeatWorld, seat: SeatName): string | undefined {
   return frame.value.frame;
 }
 
-export interface NaturalExitOptions {
-  /** How the process ends. Default: the code 0. */
-  readonly exit?: SeatExit;
-}
-
-/** Spawns, then ends the process naturally and waits until an observer hears the exit. */
+/** Spawns, then ends the process naturally, with the code 0 unless `exit` says, and waits until an observer hears it. */
 export async function exitNaturally(
   world: SeatWorld,
   raw: string,
-  options: NaturalExitOptions = {},
+  { exit = NATURAL_EXIT }: { readonly exit?: SeatExit } = {},
 ): Promise<SpawnedSeat> {
-  const { exit = NATURAL_EXIT } = options;
   const seat = await world.spawned(spawnRequest(raw));
   const watched = world.watch(seat.seat);
   world.processOf(seat).exit(exit);

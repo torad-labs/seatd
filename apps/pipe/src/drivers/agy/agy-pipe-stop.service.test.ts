@@ -18,7 +18,7 @@ test("stopping a turn leaves the owner ready to take a new instruction", async (
   await agy.pipe.open(undefined);
   const turn = agy.pipe.send({ text: "count to a million" });
   await settled();
-  await agy.pipe.stop();
+  agy.pipe.stop();
   expect((await turn).kind).toBe("stopped");
   expect(agy.programs[0]?.isInterrupted).toBe(false);
   agy.give("go on");
@@ -29,12 +29,12 @@ test("stopping a turn leaves the owner ready to take a new instruction", async (
 test("a stop leaves a background command running", async () => {
   const { agy, turn } = await goingOnBesideCommand();
   const waiting = await agy.hook("PreToolUse", { call: { ...COMMAND, id: "call-2" }, step: 6, from: 0 });
-  await agy.pipe.stop();
+  agy.pipe.stop();
   expect((await turn).kind).toBe("stopped");
   expect(agy.programs[0]?.isInterrupted).toBe(false);
   expect(waiting.reply?.decision).toBe("deny");
   expect(agy.stoppedCalls).toEqual(["call-2"]);
-  expect((await agy.hook("PostInvocation")).reply).toEqual({ terminationBehavior: "terminate" });
+  expect((await agy.hook("PreInvocation")).reply).toEqual({ terminationBehavior: "terminate" });
 });
 
 test("one subagent is stopped at its next step, and the conversation goes on", async () => {
@@ -57,9 +57,8 @@ test("one subagent is stopped at its next step, and the conversation goes on", a
 test("a message sent as a turn agy began itself is stopped is given to agy, not answered as stopped", async () => {
   const { agy } = await leftRunning();
   await agy.say(over(2));
-  const stopping = agy.pipe.stop();
+  agy.pipe.stop();
   const turn = agy.pipe.send({ text: "sent now" });
-  await stopping;
   await settled();
   expect((await agy.hook("PreInvocation")).reply).toEqual({ injectSteps: [{ userMessage: "sent now" }] });
   expect(givenTo(agy)).toEqual(["start the server"]);
@@ -75,7 +74,7 @@ test("a message stopped while agy starts is not given with the next one", async 
   while (agy.pipe.runner.starting === undefined) {
     await Promise.resolve();
   }
-  await agy.pipe.stop();
+  agy.pipe.stop();
   agy.give("the next one");
   expect((await first).kind).toBe("stopped");
   await settled();
@@ -98,7 +97,7 @@ test("the context of a message given again after a stop is told once", async () 
   await agy.pipe.open(undefined);
   agy.give("first");
   agy.give("second", [{ text: "a hook's note" }]);
-  await agy.pipe.stop();
+  agy.pipe.stop();
   agy.give("second", [{ text: "a hook's note" }]);
   await settled();
   const told = JSON.stringify((await agy.hook("PreInvocation")).reply);
@@ -117,7 +116,7 @@ test("agy is told what came with a message once its model is called, though that
   };
   agy.give("first", [context]);
   await settled();
-  await agy.pipe.stop();
+  agy.pipe.stop();
   expect(told).toBe(0);
   agy.give("second");
   await settled();

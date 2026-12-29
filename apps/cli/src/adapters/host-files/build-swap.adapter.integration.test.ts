@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import type { DatabaseState } from "../../upgrade/database-guard.policy.ts";
-import { buildScript, makeInstalled, pictureOf } from "./_install-tree.ts";
+import { buildScript, leftovers, makeInstalled, pictureOf } from "./_install-tree.ts";
 import { A_OPENS, at, B_OPENS, cleanUpSwaps, cutOff, NAMES, preparedSwap } from "./_prepared-swap.ts";
 import { completeSwap } from "./build-swap.adapter.ts";
 import { sweepStaging } from "./install-folder.adapter.ts";
@@ -22,11 +22,6 @@ const GONE_UNCHANGED = /is gone, .*; nothing was changed$/u;
 const NO_DATABASE: DatabaseState = { kind: "absent" };
 
 afterAll(cleanUpSwaps);
-
-/** What a folder holds of the swap's own files, which must all be gone once it is settled. */
-function leftovers(folder: string): readonly string[] {
-  return readdirSync(folder).filter((name) => name.startsWith(".seatd-upgrade"));
-}
 
 describe("a swap cut off while placing names, over a database the old build opens", () => {
   test("every cut restores the original install and removes all staging", async () => {
@@ -130,7 +125,7 @@ describe("a swap cut off while keeping the old build", () => {
     });
     moveJournal(swap, "placing");
     for (const entry of swap.journal.names) {
-      placeName(swap, entry.name);
+      placeName(swap, entry);
     }
     moveJournal(swap, "keeping");
     renameSync(`${folder}/.seatd-previous`, `${staging}/discarded-cut`);

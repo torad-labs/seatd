@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { readFleetReply } from "@seatd/protocol/fleet";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { createCleanups } from "./_cleanups.ts";
+import { callFleet } from "./_fleet-verb.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
 
 /*
@@ -13,10 +13,6 @@ import { type BootedDaemon, unwrap } from "./_harness.ts";
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const SEAT = "builder";
-
-async function call(daemon: BootedDaemon, args: JsonObject): Promise<JsonObject> {
-  return unwrap(await daemon.host.call("fleet", { args, read: readFleetReply }));
-}
 
 function rowsOf(value: JsonValue | undefined): readonly JsonObject[] {
   if (!Array.isArray(value)) {
@@ -36,22 +32,23 @@ function cursorOf(reply: JsonObject): string {
 
 /** The id the fleet's snapshot reads a seat by: its episode, once one is open. */
 async function snapshotIdOf(daemon: BootedDaemon, seat: string): Promise<JsonValue | undefined> {
-  return rowsOf((await call(daemon, { action: "snapshot" })).seats).find((row) => row.seat === seat)?.id;
+  return rowsOf((await callFleet(daemon.host, { action: "snapshot" })).seats).find((row) => row.seat === seat)
+    ?.id;
 }
 
 test("fleet watches announce a single live event and then killing under the same snapshot episode", async () => {
   const daemon = await cleanups.startDaemon();
-  const before = cursorOf(await call(daemon, { action: "snapshot" }));
+  const before = cursorOf(await callFleet(daemon.host, { action: "snapshot" }));
   unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
   const id = await snapshotIdOf(daemon, SEAT);
   expect(id).not.toBe(SEAT);
-  const changes = await call(daemon, { action: "watch", after: before, timeoutMs: 0 });
+  const changes = await callFleet(daemon.host, { action: "watch", after: before, timeoutMs: 0 });
   const live = rowsOf(changes.events).filter((event) => event.kind === "live");
   expect(live.map((event) => event.id)).toEqual([id]);
 
   const after = cursorOf(changes);
   unwrap(await daemon.host.kill(SEAT));
-  const stopped = await call(daemon, { action: "watch", after, timeoutMs: 0 });
+  const stopped = await callFleet(daemon.host, { action: "watch", after, timeoutMs: 0 });
   const events = rowsOf(stopped.events);
   expect(events.map((event) => event.id)).toEqual(events.map(() => id));
   expect(events.map((event) => event.kind)).toContain("killing");

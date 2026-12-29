@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import {
-  envOf,
-  hasEscape,
-  hasSgr,
-  linesOf,
-  type RichWorld,
-  richWorld,
-  stripEscapes,
-  widestCells,
-} from "./_rich-cli.ts";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { hasEscape, hasSgr, linesOf, type RichWorld, richWorld, widestCells } from "./_rich-cli.ts";
 
 /*
  * The workspace commands as a person reads them: list with each window and its panes, show with each window's
@@ -37,7 +29,16 @@ const BOTTOM_EDGE = /^└─+┘$/u;
 let world: RichWorld;
 let ids: { workspace: string; left: string; right: string; down: string; split: string };
 
-async function workspace(args: readonly string[]): Promise<Record<string, unknown>> {
+/** What is read here of a workspace: its first window's root, split once `pane-split` has run, and the second window. */
+interface ShownWorkspace {
+  readonly id: string;
+  readonly windows: readonly [
+    { readonly root: { readonly id: string; readonly second: { readonly id: string } } },
+    { readonly root: { readonly id: string } },
+  ];
+}
+
+async function workspace(args: readonly string[]): Promise<ShownWorkspace> {
   const run = await world.pipe(["workspace", ...args, "--json"]);
   if (run.code !== EXIT.ok) {
     throw new Error(`workspace ${args.join(" ")} failed (${run.code}): ${run.out} ${run.err}`);
@@ -62,15 +63,20 @@ beforeAll(async () => {
   for (const seat of ["left", "right", "down", "spare"]) {
     await world.spawnSh(seat, BUSY);
   }
-  let shown = JSON.parse(JSON.stringify(await workspace(["create", "main", "left", "--window", "code"])));
-  const left = String(shown.windows[0].root.id);
-  shown = JSON.parse(
-    JSON.stringify(
-      await workspace(["pane-split", "main", left, "right", "--axis", "horizontal", "--ratio", "0.6"]),
-    ),
-  );
-  const split = shown.windows[0].root;
-  shown = JSON.parse(JSON.stringify(await workspace(["window-new", "main", "logs", "down"])));
+  const created = await workspace(["create", "main", "left", "--window", "code"]);
+  const left = created.windows[0].root.id;
+  const divided = await workspace([
+    "pane-split",
+    "main",
+    left,
+    "right",
+    "--axis",
+    "horizontal",
+    "--ratio",
+    "0.6",
+  ]);
+  const split = divided.windows[0].root;
+  const shown = await workspace(["window-new", "main", "logs", "down"]);
   await workspace(["layout-save", "main", "two"]);
   ids = {
     workspace: shown.id,
@@ -88,7 +94,7 @@ afterAll(async () => {
 
 /** The lines of the diagram: those drawn with box borders. */
 function boxLines(text: string): string[] {
-  return linesOf(stripEscapes(text)).filter((line) => BOX.test(line));
+  return linesOf(Bun.stripANSI(text)).filter((line) => BOX.test(line));
 }
 
 describe("workspace list", () => {
@@ -102,7 +108,7 @@ describe("workspace list", () => {
     ]);
     const termed = await world.pty(["workspace", "list"]);
     expect(hasSgr(termed.raw)).toBe(true);
-    expect(stripEscapes(termed.out)).toBe(run.out);
+    expect(Bun.stripANSI(termed.out)).toBe(run.out);
   });
 });
 
@@ -153,7 +159,7 @@ describe("workspace show fits where it is drawn", () => {
     await workspace(["create", "long", "left", "--window", LONG_WINDOW]);
     const termed = await world.pty(["workspace", "show", "long"], { cols: WIDTH.narrow });
     expect(widestCells(termed.out)).toBeLessThanOrEqual(WIDTH.narrow);
-    const cut = linesOf(stripEscapes(termed.out)).find((line) =>
+    const cut = linesOf(Bun.stripANSI(termed.out)).find((line) =>
       line.startsWith(`  window ${LONG_WINDOW.slice(0, SHORT_ID)}`),
     );
     expect(cut).toEndWith("…");

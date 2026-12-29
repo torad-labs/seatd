@@ -1,9 +1,21 @@
-import type { JsonRecord, TurnUsage, WakeupToolCall, WakeupTranscriptStep } from "./acp.types.ts";
-import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
+import type {
+  JsonRecord,
+  ToolResultStep,
+  TurnUsage,
+  WakeupToolCall,
+  WakeupTranscriptStep,
+} from "./acp.types.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  numberField,
+  parseJsonRecordLine,
+  stringField,
+} from "./acp-json.policy.ts";
 import { resultTextOf } from "./acp-result-text.policy.ts";
-import { normalizeTranscriptArgs, subagentConversationIdFromText } from "./acp-subagent-transcript.policy.ts";
-import { fullStepContentOf } from "./acp-transcript-full.policy.ts";
+import { rawInputFromToolCall, subagentConversationIdFromText } from "./acp-subagent-transcript.policy.ts";
 import { parseSystemMessage } from "./acp-wakeup-message.policy.ts";
+import { parseIsoTimestampMs } from "./agy-mirror-metadata.policy.ts";
 
 /*
  * Pure parser for `agy` session transcripts (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`)
@@ -16,25 +28,6 @@ const BACKGROUND_TASK_ID_PATTERN = /Tool is running as a background task with ta
 /** The label before the command, on a line of its own after the task's id; the command keeps its own leading blanks. */
 const TASK_DESCRIPTION = /(?:^|\n)[ \t]*Task Description:[ \t]?/u;
 const TASK_LOGS_PREFIX = "Task logs are available at:";
-
-function parseJsonLine(rawLine: string): JsonRecord | undefined {
-  const trimmed = rawLine.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isJsonRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  return undefined;
-}
 
 function usageFromPlannerRecord(record: JsonRecord): TurnUsage | undefined {
   const inputTokens = numberField(record, "input_tokens") ?? 0;
@@ -52,13 +45,7 @@ function toolCallsFromPlannerRecord(record: JsonRecord): readonly WakeupToolCall
   for (const entry of arrayField(record, "tool_calls").filter(isJsonRecord)) {
     const name = stringField(entry, "name");
     if (name !== undefined && name.length > 0) {
-      const rawArgs =
-        recordField(entry, "args") ?? recordField(entry, "arguments") ?? recordField(entry, "input");
-      let input: JsonRecord = {};
-      if (rawArgs !== undefined) {
-        input = normalizeTranscriptArgs(rawArgs);
-      }
-      calls.push({ name, input });
+      calls.push({ name, input: rawInputFromToolCall(entry) });
     }
   }
   return calls;
@@ -123,14 +110,6 @@ function parsePlanner(record: JsonRecord): WakeupTranscriptStep {
   return { ...step, ...(isDiscarded && { isDiscarded }), ...(isTruncated && { isTruncated }) };
 }
 
-function timeOf(isoTime: string | undefined): number | undefined {
-  const parsed = Date.parse(isoTime ?? "");
-  if (Number.isNaN(parsed)) {
-    return undefined;
-  }
-  return parsed;
-}
-
 function parseCheckpoint(record: JsonRecord): WakeupTranscriptStep | undefined {
   const summary = stringField(record, "content") ?? "";
   if (summary.trim().length === 0) {
@@ -141,7 +120,7 @@ function parseCheckpoint(record: JsonRecord): WakeupTranscriptStep | undefined {
     summary,
     isTruncated: arrayField(record, "truncated_fields").includes("content"),
     preTokens: (numberField(record, "input_tokens") ?? 0) + (numberField(record, "cache_read_tokens") ?? 0),
-    createdAtMs: timeOf(stringField(record, "created_at")),
+    createdAtMs: parseIsoTimestampMs(stringField(record, "created_at")),
   };
 }
 
@@ -190,7 +169,7 @@ function parseRecord(record: JsonRecord): WakeupTranscriptStep | undefined {
 function parseWakeupStepsFromChunk(jsonlChunk: string): readonly WakeupTranscriptStep[] {
   const steps: WakeupTranscriptStep[] = [];
   for (const rawLine of jsonlChunk.split("\n")) {
-    const record = parseJsonLine(rawLine);
+    const record = parseJsonRecordLine(rawLine);
     if (record !== undefined) {
       const step = parseRecord(record);
       if (step !== undefined) {
@@ -199,11 +178,6 @@ function parseWakeupStepsFromChunk(jsonlChunk: string): readonly WakeupTranscrip
     }
   }
   return steps;
-}
-
-/** The whole summary of the compaction at `stepIndex`, read from the end of `agy`'s `transcript_full.jsonl`. */
-function fullCheckpointSummaryOf(jsonlTail: string, stepIndex: number): string | undefined {
-  return fullStepContentOf(jsonlTail, { kind: "CHECKPOINT", stepIndex });
 }
 
 /** The command is literal argv text, including all lines before agy's task log footer. */
@@ -241,10 +215,7 @@ const TOOL_RESULT_STATUS: ReadonlyMap<string, "completed" | "failed" | "cancelle
 ]);
 
 /** Projects a transcript `GENERIC` tool result into a synthetic `tool_call_update` frame. */
-function toolResultUpdateOf(
-  toolCallId: string,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
-): JsonRecord {
+function toolResultUpdateOf(toolCallId: string, step: ToolResultStep): JsonRecord {
   return {
     sessionUpdate: "tool_call_update",
     toolCallId,
@@ -265,7 +236,7 @@ function isChatQuestionStep(step: WakeupTranscriptStep): boolean {
  * a `USER_INPUT` step, reconstructs the `<USER_REQUEST>` envelope so `withRead` matches the exact prompt text.
  */
 function chatQuestionReadOf(
-  step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
+  step: ToolResultStep,
 ): { readonly content: string; readonly isTruncated: false } | undefined {
   if (!isChatQuestionStep(step) || step.isTruncated === true) {
     return undefined;
@@ -281,9 +252,10 @@ function chatQuestionReadOf(
 export {
   backgroundTaskFromText,
   chatQuestionReadOf,
-  fullCheckpointSummaryOf,
   isChatQuestionStep,
   parseWakeupStepsFromChunk,
   stepStatusOf,
+  toolCallsFromPlannerRecord,
   toolResultUpdateOf,
+  usageFromPlannerRecord,
 };

@@ -6,12 +6,12 @@ import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
-import { canonicalEnvironmentId } from "../run/workspace-target.service.ts";
+import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { binding, objective, rules, run } from "./_inspection.ts";
 import { causalInspection, outcome, showEndpoint } from "./causal-inspection.ts";
 import { retireDeferredOnce } from "./deferred-retirement.ts";
@@ -21,7 +21,7 @@ const cleanupMs = 1000;
 
 function context(store: WorkflowStore, root: string): SettlementContext {
   const rows = new Endpoints(store);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   return {
     root,
     store,
@@ -49,7 +49,7 @@ function bind(store: WorkflowStore, root: string): { ctx: SettlementContext; row
   });
   const row: Lifetime = { run, key: "worker", subject: "record", started: 1, plan };
   const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
-  rows.acquireWorkspaceLock(canonicalEnvironmentId(root), root, run, "worker");
+  rows.acquireWorkspaceLock(canonicalWorkspace(root).environmentId, root, run, "worker");
   rows.bind(row, live, journal);
   return { ctx, row };
 }
@@ -79,7 +79,7 @@ test("a successful inspection stays provisional until retirement succeeds", asyn
   expect(causalInspection(store, run)).toMatchObject({ cleanup: "pending", disposition: "settling" });
   await settleRun(ctx, row, Date.now());
   expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
-  expect(ctx.rows.resetWorkspaceLock(canonicalEnvironmentId(dir.path))).toBe(false);
+  expect(ctx.rows.resetWorkspaceLock(canonicalWorkspace(dir.path).environmentId)).toBe(false);
 });
 
 test("retirement failure survives reopening, late success and repeated settlement", async () => {
@@ -102,10 +102,10 @@ test("retirement failure survives reopening, late success and repeated settlemen
     const cut = { cleanup: "failed", disposition: "failure" };
     expect(outcome(ctx, latest)).toMatchObject({ cut });
     expect(showEndpoint(ctx, latest)).toMatchObject({ cut });
-    expect(ctx.rows.resetWorkspaceLock(canonicalEnvironmentId(dir.path))).toBe(true);
+    expect(ctx.rows.resetWorkspaceLock(canonicalWorkspace(dir.path).environmentId)).toBe(true);
   }
   using store = new WorkflowStore(path);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const { revision } = journal.read(run);
   expect(() =>
     journal.commit(run, revision, { at: Date.now(), input: { kind: "settleCleanup", result: "proven" } }),
@@ -181,7 +181,7 @@ test("a live fault retires even with no draining finalizer and an unbounded dead
   ctx.rows.save({ ...latest, fault: "lost ownership" });
   await settleRun(ctx, row, Number.MAX_SAFE_INTEGER);
   expect(ctx.rows.read(run)).toMatchObject({ settled: true, fault: "lost ownership" });
-  expect(ctx.rows.resetWorkspaceLock(canonicalEnvironmentId(dir.path))).toBe(true);
+  expect(ctx.rows.resetWorkspaceLock(canonicalWorkspace(dir.path).environmentId)).toBe(true);
   expect(replay(ctx.journal.history(run))).toMatchObject({ phase: "closed", disposition: "invalidated" });
 });
 

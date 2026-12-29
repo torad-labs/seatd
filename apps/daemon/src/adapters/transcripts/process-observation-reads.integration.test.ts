@@ -3,10 +3,10 @@ import { afterAll, expect, test } from "@seatd/host/_linux-tests";
 import { markOwnTable } from "@seatd/host/linux/_own-proc";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
-import { seatNamed } from "./_transcript-locator-fixtures.ts";
+import type { SeatObservedProcess } from "#features/seats/seat-process-inspection.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { createProcessObserver } from "./process-observation.adapter.ts";
 import type {
-  ObservedProcess,
   OwnedEnvironment,
   OwnedHarnessEvidence,
   ProcessObserver,
@@ -156,7 +156,7 @@ function configDirOf(answer: OwnedEnvironment): string | undefined {
   return answer.values.get("CLAUDE_CONFIG_DIR");
 }
 
-function childrenByProcess(processes: readonly ObservedProcess[]): Record<number, readonly number[]> {
+function childrenByProcess(processes: readonly SeatObservedProcess[]): Record<number, readonly number[]> {
   return Object.fromEntries(processes.map((process) => [process.pid, process.children]));
 }
 
@@ -261,7 +261,7 @@ test("a harness child that ended while its scope was read is not named, so the o
   // The leader holds no evidence, so the harness is looked for among the children it names.
   const evidence: OwnedHarnessEvidence = {
     isCandidate: (): boolean => true,
-    matches: (process: ObservedProcess): boolean => process.pid === FIRST_CHILD,
+    matches: (process: SeatObservedProcess): boolean => process.pid === FIRST_CHILD,
   };
   const answer = observer.resolveOwnedEnvironment?.(owner, {
     requested: ["CLAUDE_CONFIG_DIR"],

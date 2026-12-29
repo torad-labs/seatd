@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
-import { createRecording, lastSpecOf, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { lastSpecOf, putExecutable, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 const cleanups = createCleanups();
 afterAll(cleanups.runAll);
@@ -14,9 +15,7 @@ test("local and shell are literal PATH commands, and openclaw needs no declared 
   const commands = ["local", "shell", "openclaw"];
   const args = ["first line\nsecond line", "$(cat brief.md); > < & `", '{"setting":"value"}'];
   for (const command of commands) {
-    const path = `${home.providerBinDir}/${command}`;
-    await Bun.write(path, "");
-    await Bun.spawn(["chmod", "755", path]).exited;
+    await putExecutable(`${home.providerBinDir}/${command}`);
   }
   for (const command of commands) {
     const seat = `literal-${command}`;

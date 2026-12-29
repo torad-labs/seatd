@@ -1,7 +1,7 @@
 import type { SeatEventMessage } from "@seatd/protocol/messages.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { WebSession } from "../control/web-access.types.ts";
 import { type BrowserInput, createBrowserInput } from "./browser-input.service.ts";
-import { failureText } from "./browser-labels.policy.ts";
 import {
   applyBrowserViewportSize,
   attachBrowserViewport,
@@ -52,7 +52,7 @@ export class BrowserPane {
         }
         void input.write(bytes, inputOptions).catch((error: unknown): void => {
           if (!this.#lifetime.isDisposed) {
-            this.#options.onNotice(`${this.seat}: ${failureText(error)}`);
+            this.#options.onNotice(`${this.seat}: ${messageOf(error)}`);
           }
         });
       },
@@ -113,7 +113,7 @@ export class BrowserPane {
         this.#stream = undefined;
         stream.close();
         this.#setState("Unavailable · Reconnect to retry", false);
-        this.#options.onNotice(`${this.seat}: ${failureText(error)}`);
+        this.#options.onNotice(`${this.seat}: ${messageOf(error)}`);
       }
     }
   }
@@ -129,7 +129,6 @@ export class BrowserPane {
       stream,
       { seat: this.seat, ...this.terminal.size() },
       {
-        isControl: this.#options.session.mode === "control",
         shouldResizeCanonical: this.#options.shouldResizeCanonical,
         terminal: this.terminal,
       },
@@ -159,10 +158,6 @@ export class BrowserPane {
       this.#setState("Stream ended", false);
       stream?.close();
     }
-    if (event.kind === "diverged") {
-      this.#options.onNotice(`${this.seat}: This pane fell behind. Reconnect for the current screen.`);
-      this.#stream?.close();
-    }
   }
 
   #scheduleResize(): void {
@@ -174,7 +169,6 @@ export class BrowserPane {
           stream,
           { seat: this.seat, ...this.terminal.size() },
           {
-            isControl: this.#options.session.mode === "control",
             shouldResizeCanonical: this.#options.shouldResizeCanonical,
             terminal: this.terminal,
           },

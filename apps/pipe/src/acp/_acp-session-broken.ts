@@ -7,12 +7,7 @@ import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * For the checker's own test (`acp-session-model-checks.service.test.ts`): the hand-built traces kept outside it, each
- * breaking one invariant and nothing else. The model picker's are in `_acp-session-config-broken.ts`; here too is a
- * message sent while a turn ran, with nothing holding it, that `agy` was given only after the turn's result, a
- * Send now answered `applied` whose message `agy` was given after one waiting before it, a message sent after a change
- * of effort that `agy` was given before the change, a steered message shown as taken in before `agy` read it, one given
- * a third time to the `agy` that let it go unread twice, one `agy` was stopped holding unread that was never given to it
- * again, and a turn's result with its reply still open.
+ * breaking one invariant and nothing else. The model picker's are in `_acp-session-config-broken.ts`.
  */
 
 const HELD_OUT: Trace = [

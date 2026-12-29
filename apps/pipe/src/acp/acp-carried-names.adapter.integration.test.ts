@@ -1,9 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER } from "./_acp-carried-fixtures.ts";
+import { ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, SERVE } from "./_acp-carried-scene.ts";
 import { CONVERSATION, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 import type { CarriedLaunches } from "./acp-session-deps.types.ts";
 
 /*
@@ -16,9 +15,7 @@ import type { CarriedLaunches } from "./acp-session-deps.types.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const ENDED = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 /** The task `agy` makes of the call once it leaves the command running. */
 const TASK = `${CONVERSATION}/task-${STEP}`;
 const NAMES: readonly string[] = ["call-a", TASK, "call-b", "call-c"];

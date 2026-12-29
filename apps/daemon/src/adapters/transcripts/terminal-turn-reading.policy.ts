@@ -5,11 +5,11 @@ import {
   isCopy,
   type JsonRecord,
   RunningTurn,
-  recordOf,
   type Said,
   saidIn,
   type TerminalTurn,
 } from "./terminal-turn.policy.ts";
+import { parseObject } from "./transcript.policy.ts";
 import { isNewTurn, matchLine, type TurnQuery, turnQuery } from "./transcript-match.policy.ts";
 import { extractAssistantText } from "./turn-extraction.policy.ts";
 
@@ -66,7 +66,7 @@ class TurnReading {
   }
 
   add(line: string): void {
-    const record = recordOf(line);
+    const record = parseObject(line);
     if (record === undefined || this.#end !== undefined || this.#isNote) {
       return;
     }

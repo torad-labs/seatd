@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { appendTo, ONE, openWatchScene, summaryOf, userLine } from "./_agy-mirror-watch-scene.ts";
+import { appendTo, ONE, openWatchScene, summaryOf } from "./_agy-mirror-watch-scene.ts";
+import { userLine } from "./_agy-mirror-world.ts";
 import { FULL_PASS_MS, SETTLE_LOOK_MS, UNWATCHED_LOOK_MS } from "./agy-mirror-watch.service.ts";
 
 /*
  * The watched mirror's passes over a world held in memory: what each watch tells of reaches the mirror on the next
- * pass, and where no watch holds, the mirror looks again within the old five seconds.
+ * pass, and where no watch holds, the mirror looks again within five seconds.
  */
 
 const TWO = "agy-two";
@@ -113,7 +114,6 @@ test("a full pass replaces silent watches, catches missed writes and ignores lat
   expect(scene.watch.sleepMs()).toBe(0);
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
   expect(scene.world.claudeLogs.get(ONE)).toContain("missed by the watch");
-  expect(scene.closed).toEqual([ONE]);
   expect(scene.watchLog).toEqual([`open ${ONE}`, `open ${ONE}`, `close ${ONE}`]);
   const current = scene.transcripts.get(ONE);
   expect(current).not.toBe(transcript);
@@ -157,9 +157,9 @@ test("a failed read of agy's list is tried again within five seconds, and forget
   expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);
   scene.clock = FULL_PASS_MS;
   await expect(scene.watch.runPass()).rejects.toThrow("the summaries cannot be read");
-  // A failing pass is followed on the old clock, never at once.
+  // A failing pass is followed five seconds later, never at once.
   expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);
-  expect(scene.closed).toEqual([]);
+  expect(scene.watchLog).toEqual([`open ${ONE}`]);
   scene.isListBroken = false;
   expect(await scene.watch.runPass()).toMatchObject({ scanned: 1, mirrored: 1 });
   expect(scene.world.claudeLogs.get(ONE)).toContain("written while the list was unreadable");
@@ -177,11 +177,11 @@ test("the full pass forgets a conversation agy no longer lists, and its watch", 
   scene.conversations.splice(0);
   scene.clock = FULL_PASS_MS;
   await scene.watch.runPass();
-  expect(scene.closed).toEqual([ONE]);
+  expect(scene.watchLog).toEqual([`open ${ONE}`, `close ${ONE}`]);
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
 });
 
-test("where watches do not tell of writes, every pass syncs everything every five seconds, as before", async () => {
+test("where watches do not tell of writes, every pass syncs everything every five seconds", async () => {
   const scene = openWatchScene({ canSeeWrites: false });
   expect(await scene.watch.runPass()).toMatchObject({ scanned: 1, mirrored: 1 });
   expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);

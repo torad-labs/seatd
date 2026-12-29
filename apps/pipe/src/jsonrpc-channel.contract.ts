@@ -13,10 +13,10 @@ import type { JsonRpcChild } from "./_jsonrpc-child.ts";
 import type { CodexAnswer, CodexRpc } from "./codex/codex-connection.types.ts";
 
 /*
- * What every JSON-RPC stdio channel of seatd-pipe promises the session above it, stated once and run against each:
- * ACP's and Codex's. Only the transport's lifecycle is held here, never a protocol's dialect: how a request, a
- * notification and the incoming stream live through a slow reader, a broken pipe, the child's exit, a close and a
- * flood. Each world runs the channel's real code over a child faked at the pipe.
+ * What a JSON-RPC stdio channel of seatd-pipe promises the session above it. Codex's is the one there is. Only the
+ * transport's lifecycle is held here, never a protocol's dialect: how a request, a notification and the incoming stream
+ * live through a slow reader, a broken pipe, the child's exit, a close and a flood. Each world runs the channel's real
+ * code over a child faked at the pipe.
  */
 
 /** A request's timeout when the case is not about timeouts: long enough never to fire. */
@@ -186,7 +186,7 @@ function closeTests(open: OpenChannel): void {
 }
 
 function replyTests(open: OpenChannel): void {
-  // JSON-RPC forbids a reply carrying both; both channels take its error, so a malformed reply is never a success.
+  // JSON-RPC forbids a reply carrying both; the channel takes its error, so a malformed reply is never a success.
   test("out-of-order replies reach their own caller; primitive results succeed and errors take precedence", async () => {
     const { connection, child } = opened(open);
     const primitive = [null, 1, true, "ok"];

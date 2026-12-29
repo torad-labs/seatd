@@ -1,10 +1,8 @@
-import { hostFolderLease } from "../composition/platform.ts";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
-import { type CarriedWorld, launchFileOf, namesUnder, SERVE } from "./_acp-carried-scene.ts";
-import { heard, isProcessRunning, type Launched, ownGroup } from "./_acp-launch-witness-scene.ts";
+import { OTHER_ROW, ROW, SESSION, SWEEPS, UNRELATED } from "./_acp-carried-fixtures.ts";
+import { type CarriedWorld, launchFileOf, namesUnder, SERVE, unheld } from "./_acp-carried-scene.ts";
+import { COUNTING, heard, isProcessRunning, type Launched, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { type Killer, waitFor } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderOrigin, FolderSession } from "./acp-carried-records.policy.ts";
+import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -15,15 +13,7 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
  * hook, shims, records, lease and process reads, and a real shell that says each stop signal it is sent.
  */
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
-const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
 const CALL = "call-a";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 
 /** A Linux machine's pid space, named after the machine's own id. */
 const MACHINE = "linux:0123456789abcdef0123456789abcdef:pid:[4026531836]";
@@ -61,24 +51,6 @@ interface Left {
   readonly launchPath: string;
   /** Ends the command, the test's own doing: whether it ran until then and was never sent a stop signal. */
   hasRunUnsignalled(): Promise<boolean>;
-}
-
-/**
- * Waits until nobody holds the folder: a lease just given back may be refused for a moment
- * (`_acp-carried-scene.ts`).
- */
-async function unheld(dir: string): Promise<void> {
-  await waitFor(
-    (): boolean => {
-      const lease = hostFolderLease()?.take(dir);
-      if (lease?.ok === true) {
-        lease.value.release();
-      }
-      return lease?.ok === true;
-    },
-    "the folder's lease given back",
-    (): boolean => false,
-  );
 }
 
 /** A translator on a host that says `by.origin` runs a command and ends while it runs. */
@@ -154,10 +126,7 @@ export {
   NOW,
   REBOOTED,
   RECORDED,
-  RESUMES,
-  ROW,
   runningBeside,
-  SESSION,
   sweptAway,
   sweptOn,
   UNVERIFIED,

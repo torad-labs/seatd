@@ -61,7 +61,7 @@ abstract class Session {
   notify(method: string, params: Fields): void {
     this.writes.push(framed({ jsonrpc: "2.0", method, params }));
   }
-  receive(output: ProgramOutput, isDriving: boolean): DriverResult {
+  receive(output: ProgramOutput): DriverResult {
     for (const line of this.lines.push(output.chunk, output.isFinal)) {
       const frame = parseJsonRecordLine(line);
       if (frame !== undefined) {
@@ -75,16 +75,13 @@ abstract class Session {
         }
       }
     }
-    if (isDriving) {
-      this.pump();
-      return this.take();
-    }
-    return accepted([], this.events.facts.splice(0));
+    this.pump();
+    return this.take();
   }
   take(): DriverResult {
     return accepted(this.writes.splice(0), this.events.facts.splice(0));
   }
-  ready(session: string, settings: Fields = {}): void {
+  ready(session: string, settings: Fields): void {
     this.session = session;
     this.state.isBusy = false;
     this.events.emit("session", { status: "ready", session, ...settings });
@@ -211,7 +208,7 @@ abstract class Session {
     this.events.dispatch(next.input);
     this.send(next);
   }
-  usage(quantity: unknown, mode: "snapshot" | "incremental" | "cumulative", provenance: string): void {
+  usage(quantity: unknown, mode: "snapshot" | "incremental", provenance: string): void {
     if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity < 0) {
       return;
     }

@@ -1,7 +1,7 @@
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { isJsonRecord } from "#kernel/json-shape.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
+import { isFields, stringMapOf, stringsOf, type TagFields } from "./launch-tag-fields.policy.ts";
 import type { HeldTag } from "./seat.types.ts";
 import { readIsolatedTag, writeIsolatedTag } from "./seat-isolated-tag.policy.ts";
 import { readSeatLaunch, type SeatLaunch, writeSeatLaunch } from "./seat-launch-tag.policy.ts";
@@ -9,8 +9,8 @@ import type { SeatOwner, SeatTag } from "./seat-tag.types.ts";
 
 /*
  * A seat's tag: what the terminal holder keeps beside a seat's terminal so that the next daemon can
- * take the seat over (docs/architecture.md section 6.2). The holder never reads it. It is versioned
- * JSON, read under doc 19's compatibility rule: a field it does not know is ignored, and a tag it cannot
+ * take the seat over (docs/architecture.md). The holder never reads it. It is versioned
+ * JSON, read under this rule: a field it does not know is ignored, and a tag it cannot
  * read, such as one a newer release wrote, is reported and its terminal left as it is.
  *
  * The tag is written when the spawn is sent, before the seat's episode opens, so it cannot name the
@@ -20,14 +20,6 @@ import type { SeatOwner, SeatTag } from "./seat-tag.types.ts";
 
 const TAG_KIND = "seat";
 const TAG_VERSION = 1;
-
-interface TagFields {
-  readonly [field: string]: HeldTag;
-}
-
-function isFields(tag: HeldTag): tag is TagFields {
-  return isJsonRecord(tag);
-}
 
 function stringField(fields: TagFields, name: string): Result<string, string> {
   const value = fields[name];
@@ -47,21 +39,6 @@ function pathField(fields: TagFields, name: string): Result<AbsolutePath, string
     return err(`its ${name} is not an absolute path`);
   }
   return ok(path.value);
-}
-
-function argsField(fields: TagFields): Result<readonly string[], string> {
-  const { args } = fields;
-  if (!Array.isArray(args)) {
-    return err("its args are not a list");
-  }
-  const strings: string[] = [];
-  for (const arg of args) {
-    if (typeof arg !== "string") {
-      return err("its args are not all strings");
-    }
-    strings.push(arg);
-  }
-  return ok(strings);
 }
 
 function ownerOf(fields: TagFields): Result<SeatOwner, string> {
@@ -103,7 +80,7 @@ function launchOf(fields: TagFields, owner: SeatOwner): Result<SeatTag, string> 
   if (!executable.ok) {
     return executable;
   }
-  const args = argsField(fields);
+  const args = stringsOf(fields.args, "args");
   if (!args.ok) {
     return args;
   }
@@ -111,20 +88,13 @@ function launchOf(fields: TagFields, owner: SeatOwner): Result<SeatTag, string> 
   if (!cwd.ok) {
     return cwd;
   }
-  const { env } = fields;
   const environment: { env?: Readonly<Record<string, string>> } = {};
-  if (env !== undefined) {
-    if (!isFields(env)) {
-      return err("its env is not a string map");
+  if (fields.env !== undefined) {
+    const env = stringMapOf(fields.env, "env");
+    if (!env.ok) {
+      return env;
     }
-    const entries: [string, string][] = [];
-    for (const [key, value] of Object.entries(env)) {
-      if (typeof value !== "string") {
-        return err("its env is not a string map");
-      }
-      entries.push([key, value]);
-    }
-    environment.env = Object.fromEntries(entries);
+    environment.env = env.value;
   }
   return ok({ ...owner, executable: executable.value, args: args.value, cwd: cwd.value, ...environment });
 }

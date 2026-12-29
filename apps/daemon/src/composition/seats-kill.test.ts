@@ -5,15 +5,15 @@ import { createEpisodeRepositoryMemory } from "#features/seats/episode.repositor
 import type { StoredEpisode } from "#features/seats/episode.repository.ts";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { createSeatStorageMemory } from "#features/seats/seat-storage.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone } from "#kernel/seat-name.ts";
 import {
   createSeatWorld,
   exitReportsHeard,
   exitsHeard,
   type SeatWorldStores,
-  seatNamed,
   spawnRequest,
   until,
 } from "./_seat-world.ts";
@@ -26,12 +26,7 @@ import { KILL_EXIT, NATURAL_EXIT, runStopRetries } from "./_seats-fixtures.ts";
  */
 
 /** The answer to a kill or a write for a seat the service does not have. */
-interface SeatGone {
-  readonly ok: false;
-  readonly error: { readonly kind: "seatGone"; readonly seat: SeatName };
-}
-
-function goneSeat(raw: string): SeatGone {
+function goneSeat(raw: string): { readonly ok: false; readonly error: SeatGone } {
   return { ok: false, error: { kind: "seatGone", seat: seatNamed(raw) } };
 }
 
@@ -68,10 +63,7 @@ describe("kill", () => {
     expect(world.screens.readFrame(seat.seat).ok).toBe(false);
     expect(world.seats.list()).toEqual([]);
     expect(await world.seats.kill(seat.seat)).toEqual(goneSeat("lab-1"));
-    expect(await world.seats.kill(seatNamed("lab-9"))).toEqual({
-      ok: false,
-      error: { kind: "seatGone", seat: seatNamed("lab-9") },
-    });
+    expect(await world.seats.kill(seatNamed("lab-9"))).toEqual(goneSeat("lab-9"));
 
     const successor = await world.spawned(spawnRequest("lab-1"));
     expect(await world.seats.kill(successor.seat, "ep-1")).toEqual(goneSeat("lab-1"));

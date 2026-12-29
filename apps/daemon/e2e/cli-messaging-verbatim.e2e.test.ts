@@ -7,8 +7,8 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 /*
  * `seatd sendMessage --verbatim`: a person's own turn, by command, through a real daemon to a seat resumed into a
- * Claude session whose transcript is on disk (15-fleet-commands.md section 4.3). A person's words
- * from the app reach a session whole, as they were written, never half-typed (November 19, 2026).
+ * Claude session whose transcript is on disk. A person's words from the app reach a session whole, as they were
+ * written, never half-typed.
  */
 
 const HIS_WORDS = "hello\nbuilder";
@@ -39,14 +39,9 @@ test(
     const waiting = seatd(daemon, ["--json", "sendMessage", "builder-a", "--verbatim", "--wait"], {
       stdin: HIS_WORDS,
     });
-    const pasted = (): true | undefined => {
-      if (
-        daemon.recording.typedInto("builder-a").join("").includes(`${PASTE_START}${HIS_WORDS}${PASTE_END}`)
-      ) {
-        return true;
-      }
-      return undefined;
-    };
+    const paste = `${PASTE_START}${HIS_WORDS}${PASTE_END}`;
+    const pasted = (): true | undefined =>
+      daemon.recording.typedInto("builder-a").join("").includes(paste) || undefined;
     await awaitValue(daemon, pasted, { what: "his words pasted into the seat as one paste" });
     await appendTo(transcript, userTurn(HIS_WORDS));
     const sent = await drive(daemon.root, waiting);

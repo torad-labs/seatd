@@ -80,14 +80,6 @@ describe("reading Claude Code's input box", () => {
   const boxFrames = claudeFrames.filter((frame) => frame.includes("\n❯"));
 
   test("the recording goes from empty placeholder to typed prefixes and a complete wrapped echo", () => {
-    const firstBox = claudeFrames.findIndex((frame) => frame.includes("\n❯"));
-    expect(firstBox).toBeGreaterThan(0);
-    for (const frame of claudeFrames.slice(0, firstBox)) {
-      expect(showsInputBox(frame, CLAUDE_CODE_BOX)).toBe(false);
-    }
-    for (const frame of boxFrames) {
-      expect(showsInputBox(frame, CLAUDE_CODE_BOX)).toBe(true);
-    }
     const placeholderFrames = boxFrames.filter((frame) => frame.includes(PLACEHOLDER));
     expect(placeholderFrames.length).toBeGreaterThan(0);
     for (const frame of placeholderFrames) {

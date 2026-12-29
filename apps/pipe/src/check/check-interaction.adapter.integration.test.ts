@@ -86,22 +86,23 @@ test("a marked run's witness keeps the turn a judge needs, reads back the same o
   expect(isNameLeft).toBe(false);
   expect(kept).toEqual(seen);
   expect(seen.every((observation) => observation.source === "driver")).toBe(true);
-  const ended = seen
-    .map((observation) => readWitness(observation.record))
-    .find((each) => each?.status === "ended");
+  const record = seen.map((observation) => observation.record).find((each) => each.status === "ended") ?? {};
+  expect(record).toMatchObject({
+    contributors: [S],
+    reply: { length: REPLY.length, evidence: "protocol" },
+  });
+  const ended = readWitness(record);
   expect(ended).toMatchObject({
     trace: "session-1",
     generation: 1,
     turn: "turn-1",
     opener: A,
     evidence: "protocol",
-    contributors: [S],
     outcome: "succeeded",
-    reply: { length: REPLY.length, evidence: "protocol" },
   });
   const salt = ended?.salt ?? "";
-  expect(ended?.reply?.words).toEqual(expect.arrayContaining(wordDigestsOf(salt, "alpha")));
-  expect(ended?.reply?.words).not.toEqual(expect.arrayContaining(wordDigestsOf(salt, "omega")));
+  expect(ended?.replyWords).toEqual(expect.arrayContaining(wordDigestsOf(salt, "alpha")));
+  expect(ended?.replyWords).not.toEqual(expect.arrayContaining(wordDigestsOf(salt, "omega")));
   const seqs = seen.map((observation) => readWitness(observation.record)?.seq ?? 0);
   expect(seqs).toEqual([...new Set(seqs)].toSorted((one, other) => one - other));
   const text = (readTextSync(file) ?? "").toLowerCase();

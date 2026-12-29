@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { replayedEchoOf } from "./pipe-replayed-echo.policy.ts";
+import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
+import { replayedEchoOfFrame } from "./pipe-replayed-echo.policy.ts";
 
 /*
  * The identity an echo is remembered under is the one a JSON reader takes the whole line to give. A line that is not
@@ -22,7 +23,8 @@ test("a real replay takes the decoded last uuid and mark, regardless of order or
     '{"type":"user","uuid":"b-1","isReplay":false,"isReplay":true}',
     '{"type":"user","uuid":"b-1","isReplay":true,"parent_tool_use_id":null}',
   ]) {
-    expect(replayedEchoOf(line), line).toBe("b-1");
+    const frame = parseJsonRecordLine(line);
+    expect(frame && replayedEchoOfFrame(frame), line).toBe("b-1");
   }
 });
 
@@ -45,6 +47,7 @@ test("reject incomplete replay frames, invalid identities and replay marks outsi
     `{"type":"user","uuid":"b-1","isReplay":true,"${ESCAPED_SIDECHAIN}":true}`,
     `{"type":"user","uuid":"b-1","isReplay":true,"${ESCAPED_PARENT}":"t-1"}`,
   ]) {
-    expect(replayedEchoOf(line), line).toBeUndefined();
+    const frame = parseJsonRecordLine(line);
+    expect(frame && replayedEchoOfFrame(frame), line).toBeUndefined();
   }
 });

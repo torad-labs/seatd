@@ -1,14 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createSeatdClient } from "@seatd/client/seatd-client";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { Output } from "../cli/cli-environment.types.ts";
-import type { CommandContext } from "../cli/command-context.types.ts";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { parseCommandLine } from "../cli/command-line.policy.ts";
-import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
-import { startDaemon } from "./_inspect-daemon.ts";
-import { resizeCommand } from "./resize.handler.ts";
+import { EXIT, runCli } from "./_pipe-control-cli.ts";
 
 /**
  * `seatd resize` against a real client over a real unix socket: what the daemon receives is the canonical
@@ -16,63 +9,11 @@ import { resizeCommand } from "./resize.handler.ts";
  * stand-in, one for each run.
  */
 
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
-
-interface Run {
-  readonly code: number;
-  readonly out: readonly string[];
-  readonly err: readonly string[];
-  /** The arguments of each `resize` the daemon received, in order. */
-  readonly received: readonly JsonObject[];
-}
-
-/** Parses `argv` as a person would type it and runs the command it names against a daemon that answers `reply`. */
-async function run(argv: readonly string[], reply: JsonValue = { ok: true, result: {} }): Promise<Run> {
-  const line = parseCommandLine({ argv, cwd: "/" });
-  if (line.kind !== "run" || line.command.name !== "resize") {
-    throw new Error(`the line is not a resize: ${JSON.stringify(line)}`);
-  }
-  const { command } = line;
-  const received: JsonObject[] = [];
-  const daemon = startDaemon(
-    (request: JsonObject): JsonValue => {
-      if (isJsonObjectValue(request.args)) {
-        received.push(request.args);
-      }
-      return reply;
-    },
-    { verb: "resize" },
-  );
-  try {
-    const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
-    if (!opened.ok) {
-      throw new Error(`the client did not connect: ${opened.error.reason}`);
-    }
-    const client = opened.value;
-    const out: string[] = [];
-    const err: string[] = [];
-    const output: Output = {
-      out: (text: string): void => {
-        out.push(text);
-      },
-      err: (text: string): void => {
-        err.push(text);
-      },
-    };
-    const context: CommandContext = {
-      client,
-      report: { command: "resize", isJson: line.options.isJson, output, looks: PLAIN_LOOKS },
-      environment: { env: {}, cwd: "/", isStdinTty: false, output, readStdin: async () => "" },
-    };
-    try {
-      return { code: await resizeCommand(command, context), out, err, received };
-    } finally {
-      client.close();
-    }
-  } finally {
-    daemon.stop();
-  }
+function run(
+  argv: readonly string[],
+  reply: JsonValue = { ok: true, result: {} },
+): ReturnType<typeof runCli> {
+  return runCli(argv, { reply, verb: "resize", capabilities: [] });
 }
 
 describe("resize", () => {
@@ -80,13 +21,13 @@ describe("resize", () => {
     const args = ["resize", "builder-a", "200x60"];
     const size = { seat: "builder-a", cols: 200, rows: 60 };
     const human = await run(args);
-    expect(human.code).toBe(EXIT_CODE.ok);
-    expect(human.received).toEqual([size]);
-    expect(human.out).toEqual(["✓ resized builder-a to 200x60"]);
+    expect(human.code).toBe(EXIT.ok);
+    expect(human.asked).toEqual([{ verb: "resize", args: size }]);
+    expect(human.out).toEqual(["+ resized builder-a to 200x60"]);
     expect(human.err).toEqual([]);
     const wire = await run([...args, "--json"]);
     expect(wire.code).toBe(human.code);
-    expect(wire.received).toEqual(human.received);
+    expect(wire.asked).toEqual(human.asked);
     expect(wire.out.map((line) => JSON.parse(line))).toEqual([{ ok: true, command: "resize", result: size }]);
     expect(wire.err).toEqual([]);
   });
@@ -97,11 +38,11 @@ describe("resize", () => {
       error: "MALFORMED",
       reason: "cols must be between 2 and 1000",
     });
-    expect(refused.code).toBe(EXIT_CODE.refused);
+    expect(refused.code).toBe(EXIT.refused);
     expect(refused.out).toEqual([]);
     expect(refused.err[0]).toContain("cols must be between 2 and 1000");
-    expect(refused.err[1]).toBe("  MALFORMED · exit 4");
-    expect(refused.received).toEqual([{ seat: "builder-a", cols: 5000, rows: 24 }]);
+    expect(refused.err[1]).toBe("  MALFORMED - exit 4");
+    expect(refused.asked).toEqual([{ verb: "resize", args: { seat: "builder-a", cols: 5000, rows: 24 } }]);
   });
 });
 

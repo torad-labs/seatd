@@ -1,8 +1,9 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
-import { type SeatFixture, seatNamed, withHomeResult } from "./_transcript-locator-fixtures.ts";
+import { type SeatFixture, withHomeResult } from "./_transcript-locator-fixtures.ts";
 import { PROCESS_START_MS, SECOND_MS } from "./_transcript-moments.ts";
 import { writeRollout } from "./_transcript-rollouts.ts";
 import {

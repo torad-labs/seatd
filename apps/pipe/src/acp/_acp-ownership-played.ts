@@ -2,7 +2,6 @@ import { isRunning } from "./_acp-launch-witness-scene.ts";
 import type { Killer } from "./_acp-owned-processes.ts";
 import type { Violation } from "./_acp-ownership-accepted.ts";
 import { startRun } from "./_acp-ownership-agent-ops.ts";
-import { isFolder } from "./_acp-ownership-evidence.ts";
 import { applyOp } from "./_acp-ownership-model.ts";
 import { checked, type Found, foldersOf } from "./_acp-ownership-model-checks.ts";
 import type { ModelOp } from "./_acp-ownership-model-ops.ts";
@@ -10,6 +9,7 @@ import type { Answer, Run } from "./_acp-ownership-run.ts";
 import { onStage } from "./_acp-ownership-stage.ts";
 import { settled } from "./_acp-ownership-waits.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
+import { isFolder } from "./acp-work-folders.adapter.ts";
 
 /*
  * One whole run of the ownership model: its operations played on a stage of their own (`_acp-ownership-model.ts`),

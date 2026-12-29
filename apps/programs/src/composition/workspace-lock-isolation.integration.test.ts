@@ -7,14 +7,10 @@ import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { fenceDrainedInPlace } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
-import {
-  canonicalEnvironmentId,
-  canonicalWorkspace,
-  resolveCapWorkspace,
-} from "../run/workspace-target.service.ts";
+import { canonicalWorkspace, resolveCapWorkspace } from "../run/workspace-target.service.ts";
 import { programHost } from "./_interruptible-host.ts";
 import { driveSingle, settleSingle } from "./run-single.ts";
 
@@ -121,13 +117,13 @@ test("workspace: isolated allocates disjoint per-run locks for concurrent slots"
 test("workspace: shared blocks concurrent driveSingle runs and quarantines on dirty settleSingle", async () => {
   using store = new WorkflowStore(":memory:");
   const rows = new Endpoints(store);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   using dir = replayDirectory();
 
   const sharedCap = makeWorldCap(dir.path, "shared");
   const sharedTarget = resolveCapWorkspace(sharedCap, "run-a");
   expect(sharedTarget.isIsolated).toBe(false);
-  expect(sharedTarget.environmentId).toBe(canonicalEnvironmentId(dir.path));
+  expect(sharedTarget.environmentId).toBe(canonicalWorkspace(dir.path).environmentId);
   rows.acquireWorkspaceLock(sharedTarget.environmentId, sharedTarget.workspacePath, "run-a", "world");
 
   const singleRow = {
@@ -177,7 +173,7 @@ test("programHost rejects unbound cap.service at live admission before opening s
       throw error;
     },
   });
-  const wf = connectPrograms(`${dir.path}/workflows.sock`, { token: HOST_TOKEN }, { transport: "dedicated" });
+  const wf = connectPrograms(`${dir.path}/workflows.sock`, { token: HOST_TOKEN });
   await expect(
     wf.run({
       id: "unbound-run",

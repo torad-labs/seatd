@@ -25,8 +25,7 @@ import { JournalFrames, type ScannedJournal } from "./pipe-journal-frames.adapte
 
 interface ReadOnlyFileJournal {
   readonly reader: PipeJournalReadOnly;
-  readonly recovery: { readonly validBytes: number; readonly truncatedBytes: number };
-  readonly paths: JournalPaths;
+  readonly recovery: { readonly truncatedBytes: number };
 }
 
 function stateFromJournalFrames(
@@ -39,21 +38,13 @@ function stateFromJournalFrames(
   } = frames;
   if (last?.kind === "closed") {
     if (last.isSealed) {
-      return { kind: "sealed", exitCode: last.code, hasGap, closedSeq: last.seq };
+      return { kind: "sealed", hasGap };
     }
-    return {
-      kind: "closedUnsealed",
-      exitCode: last.code,
-      reason: "journal closed unsealed",
-      hasGap: true,
-      closedSeq: last.seq,
-    };
-  }
-  if (receipt?.health === "unhealthy") {
-    return { kind: "unhealthy", openDescriptors: 0, reason: "recorded unhealthy", hasGap: true };
+    return { kind: "closedUnsealed", hasGap: true };
   }
   if (last !== undefined || receipt !== undefined) {
-    return { kind: "unhealthy", openDescriptors: 0, reason: "recovered unclosed journal", hasGap: true };
+    // It never closed, so its launcher is gone and nobody knows what it did not record.
+    return { kind: "unhealthy", openDescriptors: 0, hasGap: true };
   }
   return { ...INITIAL_JOURNAL_STATE, hasGap };
 }
@@ -98,14 +89,11 @@ function openPipeJournalReader(directory: string): ReadOnlyFileJournal {
   const reader: PipeJournalReadOnly = {
     identity: (): PipeIdentityMapping => identity,
     health: (): PipeJournalState => state,
-    range: (fromSeq: number, toSeq: number) => frames.range(fromSeq, toSeq),
-    after: (cursorSeq: number, readOptions?: { readonly limit?: number }) =>
-      frames.after(cursorSeq, readOptions?.limit),
+    after: (cursorSeq: number) => frames.after(cursorSeq),
     from: (seq: number) => frames.from(seq),
     snapshotAt: (seq?: number) => journalSnapshot(frames, seq, { identity, health: state.kind, watermarks }),
-    watermarkOf: (consumer: string): PipeConsumerWatermark | undefined => watermarks[consumer],
   };
-  return { reader, recovery: scanned, paths };
+  return { reader, recovery: scanned };
 }
 
 interface LoadedJournalDisk {
@@ -132,7 +120,7 @@ function loadJournalDiskState(directory: string, isExisting: boolean): LoadedJou
     paths: createPrivateJournalDir(directory),
     receipt: undefined,
     frames,
-    scanned: { validBytes: 0, truncatedBytes: 0, hasUnknownLine: false },
+    scanned: { truncatedBytes: 0, hasUnknownLine: false },
     watermarks: {},
   };
 }

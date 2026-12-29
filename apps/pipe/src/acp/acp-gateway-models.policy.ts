@@ -90,15 +90,10 @@ function gatewayModelsNoteOf(modelIds: readonly string[]): string | undefined {
   }
   const groups = new Map<string, string[]>();
   for (const id of modelIds) {
-    if (SAFE_MODEL_ID_PATTERN.test(id)) {
-      const key = groupKeyOf(id);
-      const list = groups.get(key) ?? [];
-      list.push(id);
-      groups.set(key, list);
-    }
-  }
-  if (groups.size === 0) {
-    return undefined;
+    const key = groupKeyOf(id);
+    const list = groups.get(key) ?? [];
+    list.push(id);
+    groups.set(key, list);
   }
   const lines: string[] = [
     "## Live Gateway Model IDs",

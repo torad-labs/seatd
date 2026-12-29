@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { ARGON, loseAgy, NEON } from "./_acp-adopt-helpers.ts";
+import { callsOf, promptTextOf } from "./_acp-brief-scene.ts";
 import { askedOf } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { countedWakeup } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpMcpServer, AcpSessionDeps, AgentAnswer, SdkMessageForwarder } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -122,7 +123,11 @@ test("an agy lost with a message has it given again, with the same instructions,
 
   expect(findControlReply(harness.emitted, "effort-pre")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject({ response: { subtype: "success" } });
-  expect([first, retry, replacement].map(wordsGiven)).toEqual([["Hello"], ["Hello"], ["Go on"]]);
+  expect([first, retry, replacement].map((agy) => callsOf(agy, "prompt").map(promptTextOf))).toEqual([
+    ["Hello"],
+    ["Hello"],
+    ["Go on"],
+  ]);
   for (const agy of [first, retry, replacement]) {
     expect(agy.briefs.at(-1)).toContain("Keep calm.");
     expect(askedOf(agy, "effort").at(-1)).toBe("high");
@@ -132,18 +137,6 @@ test("an agy lost with a message has it given again, with the same instructions,
   const results = harness.emitted.filter((line) => line.type === "result");
   expect(results.map((line) => line.is_error)).toEqual([false, false]);
 });
-
-/** What the person said, message by message, as `agy` was given it. */
-function wordsGiven(agy: FakeAgy): readonly string[] {
-  return agy.calls
-    .filter((call) => call.method === "prompt")
-    .map((call) =>
-      arrayField(call.params, "prompt")
-        .filter(isJsonRecord)
-        .map((block) => stringField(block, "text") ?? "")
-        .join(""),
-    );
-}
 
 test.each(["mcp_reconnect", "mcp_set_servers"])(
   "with agy lost and none to replace it, %s is answered as an error that says why",

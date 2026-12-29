@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
-import { pipeInboxOf, WORDS, withRig } from "./_pipe-inbox-rig.ts";
+import { lineIn, pipeInboxOf, WORDS, withRig } from "./_pipe-inbox-rig.ts";
 import {
   askLauncher,
   FIRST_REPLACED_PID,
@@ -28,7 +29,7 @@ test("a message whose generation named B is refused rather than reaching a later
     const { inputs } = rig.again.next.seats.pipes;
     const inbox = pipeInboxOf(rig);
     const caller = listenerOf();
-    const askA = inputs.take(SEAT, { token: rig.token, written: undefined, ...TARGET_A });
+    const askA = takeLine(inputs, { seat: SEAT, token: rig.token, written: undefined, ...TARGET_A });
     reportReplacing(rig, 1);
     expect(await askA).toEqual({ ok: true, value: undefined });
     inbox.queue.receive(message("m1", WORDS), caller);
@@ -64,18 +65,15 @@ test("a pending message waits through a delayed targetless poll for its generati
     await inbox.settle();
     expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
 
-    const latePoll = inputs.take(SEAT, { token: rig.token, written: undefined, replacement: 1 });
+    const latePoll = takeLine(inputs, { seat: SEAT, token: rig.token, written: undefined, replacement: 1 });
     expect(inputs.isTargetPending(SEAT)).toBe(true);
     expect(await latePoll).toEqual({ ok: true, value: undefined });
     expect(inputs.isTargetPending(SEAT)).toBe(true);
     const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
     const sending = inbox.tick();
-    const taken = await asking;
-    if (!taken.ok || taken.value === undefined) {
-      throw new Error("the launcher was handed no line");
-    }
-    expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
-    const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
+    const taken = lineIn(await asking);
+    expect(taken).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+    const acking = askLauncher(rig, TARGET_B, { written: taken.id, replacement: 1 });
     await sending;
     rig.again.next.clock.advance(PIPE_HOLD_MS);
     expect(await acking).toEqual({ ok: true, value: undefined });
@@ -114,7 +112,13 @@ test("a message not handed over yet follows its conversation through each model 
       const { inputs } = rig.again.next.seats.pipes;
       const inbox = pipeInboxOf(rig);
       const caller = listenerOf();
-      const askA = inputs.take(SEAT, { token: rig.token, written: undefined, ...TARGET_A, replacement: 0 });
+      const askA = takeLine(inputs, {
+        seat: SEAT,
+        token: rig.token,
+        written: undefined,
+        ...TARGET_A,
+        replacement: 0,
+      });
       if (sentTo === "a program being replaced") {
         reportReplacing(rig, 1, KEEPS);
         inbox.queue.receive(message("m1", WORDS), caller);
@@ -153,7 +157,13 @@ test("a clear between a message and the program that runs now refuses it, whatev
       const { inputs } = rig.again.next.seats.pipes;
       const inbox = pipeInboxOf(rig);
       const caller = listenerOf();
-      const askA = inputs.take(SEAT, { token: rig.token, written: undefined, ...TARGET_A, replacement: 0 });
+      const askA = takeLine(inputs, {
+        seat: SEAT,
+        token: rig.token,
+        written: undefined,
+        ...TARGET_A,
+        replacement: 0,
+      });
       reportReplacing(rig, 1, KEEPS);
       await askA;
       inbox.queue.receive(message("m1", WORDS), caller);

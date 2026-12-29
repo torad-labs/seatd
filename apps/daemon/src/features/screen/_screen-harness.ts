@@ -1,6 +1,6 @@
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { LogFields } from "#kernel/logger.port.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createScreenService, type ScreenService } from "./screen.service.ts";
 import type { ScreenHash } from "./screen.types.ts";
 import { createMemoryScreenEngineFactory } from "./screen-engine-factory.memory.ts";
@@ -106,11 +106,3 @@ export const encoder = new TextEncoder();
 
 /** The window the memory engine reports for a buffered synchronized update, in ms. */
 export const SYNC_DEADLINE_MS = 150;
-
-export function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}

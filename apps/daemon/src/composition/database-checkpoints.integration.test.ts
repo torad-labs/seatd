@@ -10,7 +10,8 @@ import { createDatabaseCheckpoints } from "#adapters/sqlite/database-checkpoints
 import { createJournalRepositorySqlite } from "#adapters/sqlite/journal.sqlite.ts";
 import { openSeatdDatabase, type SeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ChildLaunch } from "#kernel/child-launch.ts";
 import { databaseCheckpointLaunch } from "./own-build.ts";
 
@@ -40,11 +41,7 @@ afterAll(() => {
 function newDatabasePath(): AbsolutePath {
   const path = ownDatabasePath("checkpoints");
   paths.push(path);
-  const parsed = parseAbsolutePath(path);
-  if (!parsed.ok) {
-    throw new Error(`${path} is not an absolute path`);
-  }
-  return parsed.value;
+  return absolute(path);
 }
 
 async function until(isSo: () => boolean, everyMs = POLL_MS): Promise<void> {

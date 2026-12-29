@@ -1,6 +1,6 @@
 import {
   type EncodedFrame,
-  encodeHolderMessage,
+  encodeOutputGap,
   encodeStopping,
   encodeSuperseded,
   encodeWelcome,
@@ -29,7 +29,7 @@ import {
 import type { ConnectionHooks, Transport } from "./socket-listener.port.ts";
 
 /*
- * The holder's side of its socket (doc 20 section 4): one controller at a time, lazy hand-over before live
+ * The holder's side of its socket: one controller at a time, lazy hand-over before live
  * frames, high-priority control queue, and per-terminal bounded live queues drained in fair round-robin turns.
  */
 
@@ -93,7 +93,7 @@ function _markGap(state: ServerState, connection: HolderConnection, id: number):
   }
   connection.incomplete.add(id);
   if (connection.canReportGap) {
-    _sendControl(state, connection, encodeHolderMessage({ kind: "outputGap", id }));
+    _sendControl(state, connection, encodeOutputGap({ id }));
   }
 }
 

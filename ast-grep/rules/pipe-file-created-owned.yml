@@ -119,8 +119,8 @@ note: >-
   `finally`, was left behind when a signal ended the run by exiting, for the next run to take over as a dead
   holder's. A signal stops the run; the run then ends, records and returns 130, and the command's entry exits with it.
   So `process.exit`, `reallyExit` and `abort` are refused however they are reached: by name, by a computed member of
-  `process`, through `process` bound to another name or taken apart (`const { exit } = process`), through
-  `globalThis.process`, or imported from `node:process`.
+  `process`, through `process` bound to another name or taken apart (`const { exit } = process`), or imported from
+  `node:process`. `no-runtime-load` refuses `globalThis`, so nothing reaches `process` through it.
 files: ["apps/pipe/src/check/**/*.ts"]
 ignores:
   - "**/*.test.ts"
@@ -130,7 +130,6 @@ rule:
     - pattern: process.exit
     - pattern: process.reallyExit
     - pattern: process.abort
-    - pattern: globalThis.process
     - kind: subscript_expression
       has: { field: object, regex: ^process$ }
     - kind: variable_declarator

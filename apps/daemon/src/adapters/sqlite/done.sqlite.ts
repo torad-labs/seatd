@@ -41,10 +41,7 @@ type WorkStore = Omit<DoneRepository, "record" | "get">;
 
 interface WorkQueries {
   readonly putWork: Statement<Record<string, never>, [number, string, number, string]>;
-  readonly putMessageWork: Statement<
-    Record<string, never>,
-    [string, number, string, string | null, string | null]
-  >;
+  readonly putMessageWork: Statement<Record<string, never>, [string, number, string]>;
   readonly nextKeyOrder: Statement<{ readonly nextOrder: number }, []>;
   readonly putMessageKey: Statement<Record<string, never>, [number, number, string, string, string]>;
   readonly markCleared: Statement<Record<string, never>, [number]>;
@@ -61,11 +58,8 @@ function prepareWorkQueries(database: Database): WorkQueries {
     putWork: database.query<Record<string, never>, [number, string, number, string]>(
       "INSERT OR REPLACE INTO seat_work (episode_id, work_id, set_at, message_id, is_cleared) VALUES (?, ?, ?, ?, 0)",
     ),
-    putMessageWork: database.query<
-      Record<string, never>,
-      [string, number, string, string | null, string | null]
-    >(
-      "INSERT OR REPLACE INTO message_work (message_id, episode_id, work_id, recipient, idempotency_key) VALUES (?, ?, ?, ?, ?)",
+    putMessageWork: database.query<Record<string, never>, [string, number, string]>(
+      "INSERT OR REPLACE INTO message_work (message_id, episode_id, work_id) VALUES (?, ?, ?)",
     ),
     nextKeyOrder: database.query<{ readonly nextOrder: number }, []>(
       "SELECT COALESCE(MAX(accepted_order), 0) + 1 AS nextOrder FROM message_keys",
@@ -121,32 +115,20 @@ function workStoreOf(database: Database, get: DoneRepository["get"]): WorkStore 
     return revision;
   };
   const workOf = (episode: EpisodeId): RunWork | undefined => workRowOf(sql.selectWork.get(episode));
-  const recordKeyInTx = (entry: RecordedMessageKey): void => {
-    const order = sql.nextKeyOrder.get()?.nextOrder ?? 1;
-    for (const recipient of entry.recipients) {
-      sql.putMessageKey.run(order, entry.episode, recipient, entry.idempotencyKey, entry.messageId);
-    }
-  };
   return {
-    setWork: (work: RunWork, key?: WorkMessageKey): void => {
+    setWork: (work: RunWork): void => {
       database.transaction(() => {
         sql.putWork.run(work.episode, work.workId, work.setAt, work.messageId);
-        const { recipient = null, idempotencyKey = null } = key ?? {};
-        sql.putMessageWork.run(work.messageId, work.episode, work.workId, recipient, idempotencyKey);
-        if (key !== undefined) {
-          recordKeyInTx({
-            episode: work.episode,
-            recipients: [key.recipient],
-            idempotencyKey: key.idempotencyKey,
-            messageId: work.messageId,
-          });
-        }
+        sql.putMessageWork.run(work.messageId, work.episode, work.workId);
       })();
       bump(work.episode);
     },
     recordKey: (entry: RecordedMessageKey): void => {
       database.transaction(() => {
-        recordKeyInTx(entry);
+        const order = sql.nextKeyOrder.get()?.nextOrder ?? 1;
+        for (const recipient of entry.recipients) {
+          sql.putMessageKey.run(order, entry.episode, recipient, entry.idempotencyKey, entry.messageId);
+        }
       })();
     },
     clearWork: (episode: EpisodeId): ClearedWork | undefined =>

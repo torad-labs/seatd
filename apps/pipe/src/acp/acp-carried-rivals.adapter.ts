@@ -14,7 +14,6 @@ import { namedBy } from "./acp-carried-names.policy.ts";
 import { ownerIn } from "./acp-carried-reads.adapter.ts";
 import type { FolderOwner } from "./acp-carried-records.policy.ts";
 import { emptyRootWhy } from "./acp-carried-rivals.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 
 /*
  * Whether a row this translator holds is the one row of its id, asked of the folders it does not hold
@@ -178,16 +177,12 @@ function rivalUnder(runtime: Runtime, root: string, rowId: string): Rival {
  */
 function rivalOn(runtime: Runtime, rowId: string): Rival {
   let found: Rival = NO_RIVAL;
-  try {
-    const roots = runtime.roots.map((place) => place.lookup).filter((root) => root !== undefined);
-    for (const root of roots) {
-      found = weightier(found, rivalUnder(runtime, root, rowId));
-      if (found.kind === "claimed") {
-        return found;
-      }
+  const roots = runtime.roots.map((place) => place.lookup).filter((root) => root !== undefined);
+  for (const root of roots) {
+    found = weightier(found, rivalUnder(runtime, root, rowId));
+    if (found.kind === "claimed") {
+      return found;
     }
-  } catch (error: unknown) {
-    return { kind: "unknown", why: `the runtime folders could not be searched (${describeError(error)})` };
   }
   return found;
 }

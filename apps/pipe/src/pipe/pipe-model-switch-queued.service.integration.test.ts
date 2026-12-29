@@ -18,7 +18,6 @@ import { SCOPE, until } from "./_pipe-scene.ts";
 import {
   askToSwitch,
   echoOf,
-  failNewPrograms,
   LATER,
   MESSAGE,
   oldProgramAnswers,
@@ -247,30 +246,5 @@ test("a switch requested between results waits for both messages left in the que
       expect(await running).toBe(0);
     },
     { firstLines: [BRIEF] },
-  );
-});
-
-test("when neither replacement nor rollback starts, Desktop keeps M's success and gets one failed switch answer", async () => {
-  await onSession(
-    launchArgsOn(GEMINI),
-    async (scene) => {
-      const { first, seen, running } = scene;
-      await queueMessage(scene);
-      await askToSwitch(scene);
-      first?.say(resultFor("brief-1"));
-      first?.say(echoOf(MESSAGE));
-      first?.say(resultFor(MESSAGE));
-      await answerDrain(first);
-      expect(await running).not.toBe(0);
-      expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
-        resultFor("brief-1"),
-        resultFor(MESSAGE),
-      ]);
-      const answers = seen().filter((line) => line.includes('"r-fable"'));
-      expect(answers).toHaveLength(1);
-      expect(answers[0]).toContain('"subtype":"error"');
-      expect(seen().at(-1)).toBe(answers[0]);
-    },
-    { firstLines: [BRIEF], onStart: failNewPrograms },
   );
 });

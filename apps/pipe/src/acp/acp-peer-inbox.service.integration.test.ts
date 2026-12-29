@@ -1,13 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
-import {
-  holdNextMessages,
-  type SceneOptions,
-  startPeerSession,
-  TURN_END,
-} from "./_acp-peer-session-scene.ts";
+import { holdNextMessages, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
@@ -17,22 +13,10 @@ const WORKING_LEAD_PREFIX = /^Another Claude session sent a message while you we
 const NAMED_IDLE_ENVELOPE =
   /^Another Claude session sent a message:\n<cross-session-message\b.*from-name="coordinator">\ncheck status\n<\/cross-session-message>$/u;
 
-const roots: string[] = [];
-afterAll(async () => {
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
-
-function startSession(options: SceneOptions = {}): ReturnType<typeof startPeerSession> {
-  return startPeerSession(process.pid, {
-    ...options,
-    trackRoot: (root: string): void => {
-      roots.push(root);
-    },
-  });
-}
+afterAll(endOwned);
 
 test("a daemonless inbox advertises before opening and replays slash commands literally, unlike typed skills", async () => {
-  const world = await startSession({ hasLocalSkills: true });
+  const world = await startPeerSession(process.pid, { hasLocalSkills: true });
   const sender = await receivePeerReceipt(world.root);
   const invocation = "/budget-review this quarter";
   const expanded = "Review the budget for this quarter";
@@ -93,7 +77,7 @@ test("a daemonless inbox advertises before opening and replays slash commands li
 });
 
 test("an unusable agent returns dropped rather than acknowledging a queued turn", async () => {
-  const world = await startSession({ isUnusable: true });
+  const world = await startPeerSession(process.pid, { isUnusable: true });
   const sender = await receivePeerReceipt(world.root);
   try {
     await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "m6", "hello"), ""]);
@@ -108,7 +92,7 @@ test("an unusable agent returns dropped rather than acknowledging a queued turn"
 
 test("a socket stays up during blocked cleanup, but new messages get dropped without starting an agent", async () => {
   const blockedRemoval = Promise.withResolvers<void>();
-  const world = await startSession({ blockedRemoval: blockedRemoval.promise });
+  const world = await startPeerSession(process.pid, { blockedRemoval: blockedRemoval.promise });
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.end();
@@ -129,7 +113,7 @@ test("a socket stays up during blocked cleanup, but new messages get dropped wit
 });
 
 test("a failed transcript append drops the peer message before submitting it to agy", async () => {
-  const world = await startSession({ isTranscriptBroken: true });
+  const world = await startPeerSession(process.pid, { isTranscriptBroken: true });
   const sender = await receivePeerReceipt(world.root);
   try {
     await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "m9", "not durable"), ""]);
@@ -147,7 +131,7 @@ test("a failed transcript append drops the peer message before submitting it to 
 
 test("an input failure cleans up both the key and the Unix socket", async () => {
   const failedInput = Promise.withResolvers<void>();
-  const world = await startSession({ failedInput: failedInput.promise });
+  const world = await startPeerSession(process.pid, { failedInput: failedInput.promise });
   failedInput.reject(new Error("input failed"));
   // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
   const failure = await world.running.then(
@@ -162,7 +146,7 @@ test("an input failure cleans up both the key and the Unix socket", async () => 
 
 test("a peer entry waiting behind a message sent for later can be cancelled by Desktop before it reaches agy", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const world = await startSession({ firstPrompt: firstPrompt.promise });
+  const world = await startPeerSession(process.pid, { firstPrompt: firstPrompt.promise });
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "local", message: { role: "user", content: "hold" } });
@@ -208,7 +192,7 @@ test("a peer entry waiting behind a message sent for later can be cancelled by D
 
 test("an idle step on a running turn can steer an authenticated peer message, shown once agy has it, without a second replay", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const world = await startSession({ firstPrompt: firstPrompt.promise });
+  const world = await startPeerSession(process.pid, { firstPrompt: firstPrompt.promise });
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "local", message: { role: "user", content: "hold" } });
@@ -246,7 +230,7 @@ test("an idle step on a running turn can steer an authenticated peer message, sh
 });
 
 test("replays and persists peer sender name, body, isMeta, and idle lead-in on cc-socks delivery", async () => {
-  const world = await startSession();
+  const world = await startPeerSession(process.pid);
   const sender = await receivePeerReceipt(world.root);
   const content = peerEnvelope({ kind: "message", name: "coordinator", text: "check status" });
   try {

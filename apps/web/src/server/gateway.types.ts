@@ -1,4 +1,4 @@
-import type { WebAccessStore } from "../control/web-access.memory.ts";
+import type { WebAccessMemory } from "../control/web-access.memory.ts";
 import type { WebGrant } from "../control/web-access.types.ts";
 
 export type { GatewayOptions } from "./gateway-options.adapter.ts";
@@ -12,7 +12,7 @@ export interface BrowserPeer {
   readonly credential: string;
   readonly grant: WebGrant;
   readonly rootDir: string;
-  readonly access: WebAccessStore;
+  readonly access: WebAccessMemory;
   bridge: BrowserBridge | undefined;
 }
 

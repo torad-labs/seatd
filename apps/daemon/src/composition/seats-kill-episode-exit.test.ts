@@ -1,14 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { EXIT_EVIDENCE_WAIT_MS } from "#features/seats/seat-control.service.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
+import { settle } from "./_pipe-seat-world.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { episodeOf } from "./_seats-fixtures.ts";
 
 /*
  * What a Stop by episode says of how the process ended. The exit is the process's own, as its handle reported it by
@@ -16,23 +13,12 @@ import {
  * saw the process end. A scope's acknowledgement says the scope stopped, and claims no exit of its leader.
  */
 
-const SETTLE_TURNS = 20;
-
-async function turns(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
-}
-
 async function childOf(world: SeatWorld): Promise<{
-  readonly episode: NonNullable<Awaited<ReturnType<SeatWorld["spawned"]>>["episode"]>;
+  readonly episode: EpisodeId;
   readonly held: ReturnType<SeatWorld["processOf"]>;
 }> {
   const spawned = await world.spawned(spawnRequest("child"));
-  if (spawned.episode === undefined) {
-    throw new Error("the child has no episode");
-  }
-  return { episode: spawned.episode, held: world.processOf(spawned) };
+  return { episode: episodeOf(spawned), held: world.processOf(spawned) };
 }
 
 describe("a Stop by episode of a process held by its own handle", () => {
@@ -46,7 +32,7 @@ describe("a Stop by episode of a process held by its own handle", () => {
       const { episode, held } = await childOf(world);
       held.stopExact = (): Promise<boolean> => Promise.resolve(true);
       const stopping = world.seats.killEpisode(episode);
-      await turns();
+      await settle();
       held.exit(report);
       expect(await stopping, label).toEqual({ isStopped: true, exit: evidence });
       expect(await world.seats.killEpisode(episode), label).toEqual({ isStopped: false, exit: undefined });
@@ -62,7 +48,7 @@ describe("a Stop by episode whose exit nobody saw, or that was not delivered", (
 
     const stopping = world.seats.killEpisode(episode);
     const watched = world.watch(seatNamed("child"));
-    await turns();
+    await settle();
     await until(() => world.stampOf(episode) !== undefined);
     expect(world.stampOf(episode)?.reason).toBe("killed");
     world.clock.advance(EXIT_EVIDENCE_WAIT_MS);

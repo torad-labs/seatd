@@ -1,4 +1,5 @@
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { StartOfProcess } from "./rollout-search.ts";
 import { resolveTranscriptLayout } from "./transcript-layout.adapter.ts";
 import {
   createFolderMatcher,
@@ -6,7 +7,6 @@ import {
   type DayFoldersLayout,
   SESSION_START_REACH_MS,
   type SeatProcess,
-  type StartOfProcess,
 } from "./transcript-locator.adapter.ts";
 import type {
   KnownSeatProcess,
@@ -146,14 +146,6 @@ function isInReach(own: SeatProcess | undefined, other: KnownSeatProcess): boole
   return own === undefined || Math.abs(other.process.startedAtMs - own.startedAtMs) <= SESSION_START_REACH_MS;
 }
 
-/** When the daemon saw the process exit; undefined while it runs, or when its exit was never seen. */
-function exitOf(other: KnownSeatProcess): number | undefined {
-  if (other.isRunning) {
-    return undefined;
-  }
-  return other.exitedAtMs;
-}
-
 /** The start another process could have begun a rollout from where the seat's process looks; undefined when it could not. */
 function startOfContender(
   state: RolloutState,
@@ -172,7 +164,7 @@ function startOfContender(
     layout: place.layout,
     process: other.process,
     workDir: workDirOf(place, undefined),
-    exitedAtMs: exitOf(other),
+    exitedAtMs: other.exitedAtMs,
   };
 }
 
@@ -193,10 +185,7 @@ function sessionOfContender(
   }
   return {
     lookup: { homeDir: state.deps.homeDir, workDir: frame.workDir, sessionId },
-    layout: foldersOfBoth(
-      frame.lookedIn.layout,
-      dayFoldersOf(state.deps, other.place) ?? frame.lookedIn.layout,
-    ),
+    layout: foldersOfBoth(frame.lookedIn.layout, its ?? frame.lookedIn.layout),
     isRunning: other.isRunning,
   };
 }

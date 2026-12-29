@@ -13,7 +13,6 @@ function rejectingFeedOf(engine: ScreenEngine, isBroken: () => boolean): ScreenE
       }
       return engine.feed(bytes);
     },
-    [Symbol.dispose]: (): void => engine[Symbol.dispose](),
   };
 }
 

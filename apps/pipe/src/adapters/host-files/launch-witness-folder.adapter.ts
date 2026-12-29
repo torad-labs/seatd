@@ -1,20 +1,18 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import {
   type PrivateFileFailure,
   type PrivateFileWritten,
-  replacePrivateFile,
   writePrivateFile,
 } from "@seatd/host/files/private-file";
 import type { Result } from "@seatd/host/result";
-import { type AnnouncedCall, removeLaunchWitnessDirSync } from "./launch-witness-files.adapter.ts";
+import { removeLaunchWitnessDirSync } from "./launch-witness-files.adapter.ts";
 import { noteWritten, replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
  * What a launch witness folder holds whole, written through the one whole-file write every app uses
- * (`@seatd/host/files/private-file`): the hook, its shims and the folder's owner record when the folder is made, and
- * what an older translator's still-running shim reads of a launch. Nothing is written through a link found at its
- * name, and a reader sees a record whole or not at all. The records the hook appends are
- * `launch-witness-files.adapter.ts`'s.
+ * (`@seatd/host/files/private-file`): the hook, its shims and the folder's owner record when the folder is made.
+ * Nothing is written through a link found at its name, and a reader sees a record whole or not at all. The records the
+ * hook appends are `launch-witness-files.adapter.ts`'s.
  */
 const PRIVATE_FOLDER = 0o700;
 const PRIVATE_FILE = 0o600;
@@ -64,31 +62,4 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
   return dir;
 }
 
-/**
- * Publish the record before allowing the command; a reader never sees a partially written descriptor. `isHidden`
- * keeps the record's temporary name out of a folder an older shim lists by name.
- */
-function publish(path: string, contents: string, isHidden: boolean): void {
-  const replace = { mode: PRIVATE_FILE, unique: crypto.randomUUID(), isHidden };
-  mustStand(path, replacePrivateFile(path, encoder.encode(contents), replace));
-}
-
-/**
- * An already-running translator calls the same installed executable pathname after a manual upgrade. Its hook
- * has no format flag. Write what its still-running shim reads, not the new event format. The single-announcement
- * layout has a doubt/ directory; its shims scan calls/ by prefix, so its staging name must remain hidden.
- */
-function announceLegacyLaunchSync(dir: string, call: AnnouncedCall): void {
-  const name = `${call.conversationId}.${call.callId}`;
-  const path = `${dir}/calls/${name}`;
-  const legacyNames = call.names.map((alias) => alias.replace("/", "-"));
-  if (existsSync(`${dir}/doubt`)) {
-    publish(path, `${legacyNames.join(" ")}\n${call.command}`, true);
-  } else {
-    publish(`${path}.cmd`, call.command, false);
-    publish(`${path}.id`, `${legacyNames.join("\n")}\n`, false);
-  }
-}
-
-export type { LaunchWitnessFiles };
-export { announceLegacyLaunchSync, createLaunchWitnessDirSync };
+export { createLaunchWitnessDirSync };

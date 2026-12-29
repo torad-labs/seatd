@@ -75,7 +75,7 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
    */
   presentCallAwaitingLeave(toolCallId: string, card: ToolCard): string;
   completeSyntheticToolUse(toolCallId: string, text: string, options?: { isError: boolean }): void;
-  flushOpenMessage(stopReason: "pause_turn" | "tool_use"): void;
+  flushOpenMessage(): void;
   /** `agy` compacted its context: the transcript ends there too, between two steps. */
   compact(compaction: Compaction): void;
   endTurn(end: TurnEnd): void;
@@ -94,7 +94,8 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
   lifecycleOfRow(rowId: string): TaskLifecycle | undefined;
   /**
    * A stop found the command's launch gone and signalled nothing: ends the row of a command not seen to end since
-   * its turn ended from under it, and says whether it did. Any other row is left to what `agy` reports of it.
+   * its turn ended from under it, and says whether it did. The row of a command `agy` left running is not ended here:
+   * `agy` is left a moment to report its end, and the row ends without a report after that. No other row is touched.
    */
   endUnconfirmedTask(taskId: string): boolean;
 }
@@ -270,7 +271,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     lifecycleOfRow: (rowId: string): TaskLifecycle | undefined => lifecycleOfRow(state, rowId),
     endUnconfirmedTask: (taskId: string): boolean => endUnconfirmedCommand(state, taskId, "stop"),
     // A message is open only in a turn that is active and drawn: nothing opens one otherwise.
-    flushOpenMessage: (stopReason: "pause_turn" | "tool_use"): void => flushOpenMessage(state, stopReason),
+    flushOpenMessage: (): void => flushOpenMessage(state),
     compact: (compaction: Compaction): void => compactTranscript(state, compaction),
     endTurn: (end: TurnEnd): void => finishTurn(state, end),
     breakOff: (how: { readonly isLost: boolean }): void => breakOff(state, how),

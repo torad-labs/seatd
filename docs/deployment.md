@@ -603,8 +603,8 @@ Eligible plain programs restart fresh. Automatic recovery of resumable or wake-e
 default; with `SEATD_RESUME_AFTER_DRAIN=on`, a resumable seat needs a stored or declared session ID, and a wake-only
 seat starts fresh. Otherwise use `seatd resume NAME` or `seatd start NAME`, as above.
 
-Leave `SEATD_EXTENSIONS` unset. Fleet supervision, attempt leases and task signals are compiled in, not selected by
-environment. Verify that the CLI and daemon both offer `fleet-v1` before using `seatd fleet attention`.
+Fleet supervision, attempt leases and task signals are compiled in, not selected by environment. Verify that the CLI
+and daemon both offer `fleet-v1` before using `seatd fleet attention`.
 A daemon restart does not upgrade a running pipe launcher. Existing seats can keep running, but only
 launchers started with the new build can supply the new usage and prompt counters.
 
@@ -632,19 +632,11 @@ Where no folder can be made at all, `agy` is not started, and the session says w
   and that pid's start in the host's own form (`ticks`, clock ticks since boot, on Linux; `micros`, microseconds,
   on macOS), where it held the pid and a second. The shim does not write that line. It has `seatd-pipe` itself
   record it (`seatd-pipe --acp-launch-start`), which reads the start from the host; where that cannot be done the
-  launch's record names no process, and the command runs all the same. One line is still the shim's to write:
-  where the file at the translator's path was replaced by a build without that helper, the shim appends the
-  earlier `<pid> <seconds>` itself, as that build's shim did. A Stop takes such a line only on the connection that
-  witnessed the launch, by parentage and age (the pid is a process under this translator that leads its own group
-  and did not begin after the recorded second), which is weaker than the start a `v1` line names. It is never
-  taken beside a `v1` line, where the two together are ambiguous, and never by a later translator, which answers
-  as for any older build's record. A start to the second (`ctime`), as an
-  earlier build's shim could write, is still read. It is never grounds for a signal, nor for calling a command
-  gone, after a reboot either. The hook's records and the
+  launch's record names no process, and the command runs all the same. The hook's records and the
   shell's arrival are written under the same private-file rule they are read under, and what cannot be written
   under it is written nowhere else. A command call the hook could not record is denied: `agy` is told nothing was
-  started. An arrival that could not be recorded leaves the launch unidentified, and Stop on that command is
-  refused.
+  started. An arrival that could not be recorded leaves the launch unidentified: a Stop on that command
+  signals nothing and asks the person who is to end it.
 - New: `owner.json` (the connection the folder was made for, where its launches were recorded (the pid space,
   which on Linux names the machine by its `/etc/machine-id`, and the boot), and, where each is
   known, the session whose commands these are now and the launcher that ran it, as a pid and its exact start), one
@@ -699,8 +691,8 @@ Where no folder can be made at all, `agy` is not started, and the session says w
   an earlier boot under this machine's id. A boot counts only when it is named as the system names one, a UUID, in
   the folder's record and on the host alike: a boot given empty, cut short or in any other words is not another
   boot, proves no reboot, and keeps the folder. After such a reboot a command is said to have ended only when its
-  launch was recorded as a Linux machine records one (`v1 <pid> ticks <start>`): a `ctime` line, which gives the
-  start to the second, and a `micros` line, which a Mac writes, stay "State unknown" and keep the folder. So does
+  launch was recorded as a Linux machine records one (`v1 <pid> ticks <start>`): a `micros` line, which a
+  Mac writes, stays "State unknown" and keeps the folder. So does
   a command whose launch record is no longer there. On macOS the pid space has one name on every Mac, so a folder
   from another boot cannot be told from another Mac's (a runtime folder that is shared, or was moved): it is not
   removed, and its commands are not said to have ended. Such folders stay until you remove them (see "Removing a
@@ -1018,7 +1010,6 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_TERMINAL_HOLDER` | `on` | `on` keeps PTYs in `seatd-holder`. `off` keeps them in the daemon, so a daemon stop ends every terminal seat. |
 | `SEATD_RESUME_AFTER_DRAIN` | `off` | `on` turns on automatic recovery of resumable (with a stored or declared session ID) and wake-enabled declarations that a graceful stop or reboot ended. See [Restart, crash and reboot behavior](#restart-crash-and-reboot-behavior). |
 | `SEATD_SCREEN_ENGINE_LIBRARY` | beside `seatd-daemon` | Path to `libseatd_screen.so` / `.dylib`. When set, it is the only place looked. |
-| `SEATD_EXTENSIONS` | unset | Leave unset. Nonblank values are refused; built-in extensions need no setting. |
 
 ### Daemon: launching programs
 
@@ -1067,7 +1058,6 @@ both set to different values, the daemon refuses to start (the CLI reports `NAME
 | `SEATD_SCROLLBACK_LINES` | `10000` | History rows kept per seat (minimum 0). |
 | `SEATD_CHECKPOINT_INTERVAL_MS` | `30000` | How often screens are checkpointed to the holder. |
 | `SEATD_ACTIVITY_HISTORY_ENTRIES` | `1440` | Activity changes kept per seat. |
-| `SEATD_SUBMIT_MAX_ATTEMPTS` | `3` | Attempts to submit a message. |
 | `SEATD_SUBMIT_WAIT_MS` | `2000` | Each wait for the input box to change. |
 | `SEATD_SUBMIT_POLL_MS` | `5` | How often the input box is checked. |
 | `SEATD_PASTE_CONFIRM_WINDOW_MS` | `180000` | Time to confirm a message in the program's transcript. |
@@ -1145,7 +1135,6 @@ These older names are still read. Use the current name in new configuration.
 | `SEATD_MAX_SEATS` | `TORAD_SEATD_MAX_SEATS` |
 | `SEATD_LOG_LEVEL` | `TORAD_SEATD_LOG_LEVEL` |
 | `SEATD_ROLES` | `TORAD_SEATD_ROLES` |
-| `SEATD_EXTENSIONS` | `TORAD_SEATD_EXTENSIONS` |
 | `SEATD_HARNESS_PROFILES` | `TORAD_SEATD_HARNESS_PROFILES` |
 | `SEATD_LOCAL_HARNESS_BIN` | `TORAD_SEATD_LOCAL_HARNESS_BIN` |
 | `SEATD_PROVIDER_BIN_DIR` | `TORAD_SEATD_PROVIDER_BIN_DIR` |

@@ -161,14 +161,6 @@ function createInteractionTrace(options: {
   };
 }
 
-/** The trace of a session that started as `source`, its facts handed to the session's observer if it has one. */
-function sessionInteractionTrace(
-  deps: { readonly observeInteraction?: InteractionObserver | undefined },
-  source: string,
-): InteractionTrace {
-  return createInteractionTrace({ source, observe: deps.observeInteraction });
-}
-
 export type { TurnEnding } from "./acp-interaction-state.types.ts";
 export type { InteractionTrace };
-export { createInteractionTrace, sessionInteractionTrace };
+export { createInteractionTrace };

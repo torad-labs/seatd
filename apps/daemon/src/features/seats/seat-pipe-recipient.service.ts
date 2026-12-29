@@ -8,7 +8,7 @@ import type { PipeInputsDeps, PipeNotTaken, PipeRunning, SentLineOptions } from 
 
 interface RecipientLanes {
   readonly runningOf: PipeInputsDeps["runningOf"];
-  readonly waiters: Pick<AskWaiters, "livenessRefusal" | "isTargetPending" | "targetOf">;
+  readonly waiters: Pick<AskWaiters, "livenessRefusal" | "targets">;
   /** How long a launcher that has stopped asking still counts as there. */
   readonly goneAfterMs: number;
   /** Whether another line is in the seat's one slot. */
@@ -47,12 +47,12 @@ function recipientOf(
   if (silence !== undefined) {
     return err({ kind: "notTaken", reason: silence.reason, wait: silence.failureKind });
   }
-  if (lanes.waiters.isTargetPending(seat, running.token)) {
+  if (lanes.waiters.targets.isPending(seat, running.token)) {
     return err({ kind: "notTaken", reason: "the seat's program is being replaced", wait: "launcher-busy" });
   }
   if (
     sent.target !== undefined &&
-    !samePipeTarget(lanes.waiters.targetOf(seat, running.token), sent.target)
+    !samePipeTarget(lanes.waiters.targets.targetOf(seat, running.token), sent.target)
   ) {
     return err({ kind: "notTaken", reason: "the original pipe program was replaced" });
   }

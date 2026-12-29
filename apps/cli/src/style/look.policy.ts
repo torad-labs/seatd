@@ -93,16 +93,6 @@ export interface Looks {
   readonly err: Look;
 }
 
-/** A look with no color, Unicode glyphs and no width: what a caller that knows nothing of its streams gets. */
-export const PLAIN_LOOK: Look = Object.freeze({
-  isColor: false,
-  isAscii: false,
-  width: undefined,
-  isLive: false,
-});
-
-export const PLAIN_LOOKS: Looks = Object.freeze({ out: PLAIN_LOOK, err: PLAIN_LOOK });
-
 /** How one stream is drawn, from the environment, the `--color` choice and what the stream is. */
 export function lookOf(input: {
   readonly env: Environment;

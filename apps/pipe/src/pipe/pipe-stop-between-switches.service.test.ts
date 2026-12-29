@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { CONTROL_PREFIXES, isInitializeControlLine } from "./pipe-model-switch.policy.ts";
 import {
   behindSwap,
@@ -7,7 +6,7 @@ import {
   stopHeldMessages,
   type WaitState,
 } from "./pipe-model-switch-wait.service.ts";
-import { createOpenTurnWatch, type OpenTurnWatch, USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
+import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { type ControlDecision, createRelay, type RelaySink } from "./pipe-relay.service.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -103,7 +102,7 @@ function makeScene(hooks?: SceneHooks): Scene {
   const stdoutRelay = createStdoutRelay((bytes: Uint8Array): void => {
     emitted.push(decoder.decode(bytes));
   });
-  const openTurn = createOpenTurnWatch(stdoutRelay, { frames: pipeBindings.process.desktop.frames });
+  const openTurn = createOpenTurnWatch(stdoutRelay);
   const sink = makeSink(written, mark);
   const state: WaitState = {
     openTurn,
@@ -115,12 +114,11 @@ function makeScene(hooks?: SceneHooks): Scene {
   const relay = createRelay(sink, {
     controlPrefixes: CONTROL_PREFIXES,
     isInitLine: isInitializeControlLine,
-    userPrefix: USER_LINE_PREFIX,
     decideUserLine: (line: string): ControlDecision => {
       mark(line);
       return behindSwap(state, line) ?? "pass";
     },
-    onUserLine: (text?: string): Uint8Array | undefined => openTurn.onUserLine(text, false),
+    onUserLine: (text: string): Uint8Array | undefined => openTurn.onUserLine(text, false),
     onControlLine: (line: string): ControlDecision =>
       decideControlFor(state, flags, { ...hooks, mark }, line),
   });

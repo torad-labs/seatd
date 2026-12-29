@@ -14,7 +14,8 @@ import {
   startSeat,
 } from "./_cli.ts";
 import { createFleetWorld, WAKE_TURN } from "./_fleet.ts";
-import { createRecording, lastSpecOf, pinnedSessionOf, scriptOf } from "./_harness.ts";
+import { lastSpecOf, pinnedSessionOf, scriptOf } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 /** Start, resume, restart and recover by `seatd` command. See `_cli.ts` for how the CLI is run. */
 
@@ -117,7 +118,7 @@ test(
     expect(await before.stop()).toBe(0);
 
     const after = await bootCli(world, home, options);
-    // The seat the graceful stop ended resumes on its own, on this host (15-fleet-commands.md section 2.5).
+    // The seat the graceful stop ended resumes on its own, on this host.
     await awaitAlive(after, "builder-a", { isAlive: true });
     const restarted = lastSpecOf(recording, "builder-a");
     expect(restarted.args).toEqual(["--effort", "low", "--resume", pinned, "--name", "builder-a"]);

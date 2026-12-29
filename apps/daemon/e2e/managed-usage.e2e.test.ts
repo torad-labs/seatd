@@ -1,29 +1,24 @@
 import { managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { FleetTask } from "@seatd/protocol/fleet";
 import { createCleanups } from "./_cleanups.ts";
+import { fleetTask } from "./_fleet-verb.ts";
 import { unwrap } from "./_harness.ts";
-import { applied, DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
+import { until } from "./_holder-activity-rig.ts";
+import { applied, DEADLINE, launchKey, managedFixture, type Ready, ready, settle } from "./_managed-pipe.ts";
 import { METER_PEER } from "./_meter-peer.ts";
-import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
+import type { PlainDaemon } from "./_plain-daemon.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-const launcher = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const settings: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: launcher,
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-};
+const { home, boot } = managedFixture(cleanups);
 const bundle = "measure";
 const original = { id: "original", attempt: 1 } as const;
 const assign = { op: "assign", launchKey, bundle, goal: "proof", criteria: "result" } as const;
 
 async function open(adapter: string, argv: readonly string[]): Promise<{ daemon: PlainDaemon; row: Ready }> {
-  const place = await plainPlace("private");
-  cleanups.add(() => removePlace(place));
-  const daemon = await bootPlainDaemon(place, settings);
-  cleanups.add(() => daemon.close());
+  const place = await home();
+  const daemon = await boot(place);
   const { host } = daemon;
   unwrap(await managed(host, { op: "reserve", bundle, ids: ["original", "next"] }));
   unwrap(
@@ -39,14 +34,8 @@ async function open(adapter: string, argv: readonly string[]): Promise<{ daemon:
   unwrap(await managed(host, { ...assign, id: original.id, episode: row.episode }));
   return { daemon, row };
 }
-async function show(host: SeatdClient, id: string): Promise<FleetTask> {
-  const reply: { task: FleetTask } | { tasks: readonly FleetTask[] } = unwrap(
-    await host.call("fleet", { args: { action: "show", id, attempt: 1 }, read: readFleetReply }),
-  );
-  if (!("task" in reply)) {
-    throw new Error("missing task");
-  }
-  return reply.task;
+function show(host: SeatdClient, id: string): Promise<FleetTask> {
+  return fleetTask(host, { action: "show", id, attempt: 1 });
 }
 async function send(host: SeatdClient, row: Ready): Promise<void> {
   unwrap(
@@ -69,18 +58,14 @@ async function send(host: SeatdClient, row: Ready): Promise<void> {
     }),
   );
 }
-const INTERVAL = 20;
 const BILLED_TOKENS = 37;
 async function waitForMeter(row: Ready): Promise<void> {
-  const deadline = Date.now() + DEADLINE;
-  while (Date.now() < deadline) {
-    const meter = Bun.file(`${row.directory}/usage.json`);
-    if ((await meter.exists()) && (await meter.text()).includes("session/prompt")) {
-      return;
-    }
-    await Bun.sleep(INTERVAL);
-  }
-  throw new Error("launcher did not publish its usage");
+  const meter = Bun.file(`${row.directory}/usage.json`);
+  await until(
+    async () => ((await meter.exists()) && (await meter.text()).includes("session/prompt")) || undefined,
+    "the launcher to publish its usage",
+    DEADLINE,
+  );
 }
 test(
   "Fleet charges the real ACP meter before report; context is not token burn",
@@ -162,7 +147,7 @@ async function publish(row: Ready): Promise<void> {
     },
   ];
   const path = `${row.directory}/usage.json`;
-  await Bun.write(path, JSON.stringify({ records, generation: 1, attempts: {}, rejections: [] }));
+  await Bun.write(path, JSON.stringify({ records, rejections: [] }));
   expect(await Bun.spawn(["chmod", "600", path]).exited).toBe(0);
 }
 test(
@@ -189,8 +174,7 @@ test(
     expect(await show(host, original.id)).toMatchObject(expected);
     expect((await show(host, "next")).tokens).toBeUndefined();
     await daemon.kill();
-    const second = await bootPlainDaemon(place, settings);
-    cleanups.add(() => second.close());
+    const second = await boot(place);
     const adopted = await ready(second.host);
     expect(await show(second.host, original.id)).toMatchObject(expected);
     expect((await show(second.host, "next")).costUsd).toBeUndefined();

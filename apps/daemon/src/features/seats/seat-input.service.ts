@@ -133,11 +133,6 @@ function writeToSeat(
   return ok();
 }
 
-/** Bytes to a live seat at once, outside the input turn. */
-function writeNowToSeat(core: SeatCore, target: SeatBytes): Result<void, SeatWriteFailure> {
-  return writeLive(core, target, "caller");
-}
-
 /** The screen's answers to the program's own queries: terminal replies, never input. */
 function replyToSeat(core: SeatCore, target: SeatBytes): Result<void, SeatWriteFailure> {
   if ((liveRuntime(core, target.seat)?.rawTerminals?.size ?? 0) > 0) {
@@ -155,7 +150,7 @@ function seatWrites(core: SeatCore): {
   return {
     write: (seat: SeatName, bytes: Uint8Array, options?: WriteOptions) =>
       writeToSeat(core, { seat, bytes }, options),
-    writeNow: (seat: SeatName, bytes: Uint8Array) => writeNowToSeat(core, { seat, bytes }),
+    writeNow: (seat: SeatName, bytes: Uint8Array) => writeLive(core, { seat, bytes }, "caller"),
     reply: (seat: SeatName, bytes: Uint8Array) => replyToSeat(core, { seat, bytes }),
   };
 }

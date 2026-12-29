@@ -40,10 +40,6 @@ const PIPE_SHAPE: JsonShape = {
     isOptional: true,
   },
   write: { oneOf: ["none", "handed", "written", "unconfirmed"] },
-  cancel: {
-    shape: { intent: { oneOf: ["cancel", "now"] }, isWritten: { type: "boolean" }, judgeAt: OPTIONAL_AT },
-    isOptional: true,
-  },
 };
 
 const ITEM_SHAPE: JsonShape = {

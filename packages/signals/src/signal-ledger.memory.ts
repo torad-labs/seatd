@@ -25,7 +25,6 @@ import type {
 } from "./signals.types.ts";
 
 interface AwardEntry {
-  readonly run: string;
   readonly basis: string;
   readonly award: string;
   isActive: boolean;
@@ -81,10 +80,10 @@ function recordAnnotation(view: ViewState, delta: AnnotationTapDelta): void {
 
 function claimAward(
   awards: Map<string, AwardEntry>,
-  scope: { readonly run: string; readonly id: string; readonly rule: SignalRule; readonly award: string },
+  scope: { readonly id: string; readonly rule: SignalRule; readonly award: string },
   record: SignalRecordValue,
 ): SignalRecordValue {
-  const { run, id, rule, award } = scope;
+  const { id, rule, award } = scope;
   const basis = awardBasis(rule);
   if (invalidatesAward(record)) {
     const prior = awards.get(id);
@@ -97,7 +96,7 @@ function claimAward(
   }
   const existing = awards.get(id);
   if (!existing) {
-    awards.set(id, { run, basis, award, isActive: true });
+    awards.set(id, { basis, award, isActive: true });
     return record;
   }
   if (existing.basis === basis && existing.award === award && existing.isActive) {
@@ -123,7 +122,7 @@ function updateLedger(
   const next = new Map<string, SignalRecordValue>();
   const award = claimValue(records, rule.units);
   for (const entry of records) {
-    const claimed = claimAward(ledger.awards, { run, id, rule, award }, entry);
+    const claimed = claimAward(ledger.awards, { id, rule, award }, entry);
     next.set(JSON.stringify({ id: recordId(id, claimed, rule), ...address, ...claimed }), claimed);
     if (claimed.kind === "allocation") {
       view.required.delete(requiredKey(rule.id, address.operation));

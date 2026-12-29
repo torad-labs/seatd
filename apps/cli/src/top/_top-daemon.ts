@@ -1,12 +1,6 @@
 import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import {
-  createOutbound,
-  createReplier,
-  type Outbound,
-  requestOf,
-  textOf,
-} from "../session/_stand-in-wire.ts";
+import { createOutbound, createReplier, fieldsOf, type Outbound, textOf } from "../session/_stand-in-wire.ts";
 
 /*
  * A stand-in daemon for `seatd top`, on a real unix socket in a root of the test's own. It answers the verbs a test
@@ -39,7 +33,7 @@ async function startTopDaemon(
       const result = {
         authenticated: true,
         protocolVersion: 1,
-        capabilities: ["fleet-status"],
+        capabilities: ["seat-status"],
         writeEnc: ["latin1"],
       };
       return { ok: true, result };
@@ -60,7 +54,7 @@ async function startTopDaemon(
       data(socket: Bun.Socket<Connection>, chunk: Uint8Array): void {
         for (const frame of socket.data.decoder.push(chunk).frames) {
           if (frame.kind === "payload") {
-            socket.data.reply(answerTo(requestOf(frame.payload)));
+            socket.data.reply(answerTo(fieldsOf(frame.payload)));
           }
         }
       },

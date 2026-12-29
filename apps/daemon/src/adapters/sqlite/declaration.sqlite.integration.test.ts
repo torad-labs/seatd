@@ -1,50 +1,17 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { runDeclarationRepositoryContract } from "#features/declarations/declaration.repository.contract.ts";
 import type { CorruptDeclaration, DeclarationRead } from "#features/declarations/declaration.types.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { memoryDatabases } from "./_memory-database.ts";
 import { createDeclarationRepositorySqlite, selectMarks } from "./declaration.sqlite.ts";
-import { DECLARATIONS_MIGRATION_SQL } from "./declaration-schema.sqlite.ts";
-import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
-// The sqlite contract needs the seat_declarations table, which lives in the
-// declarations migration appended to SEATD_MIGRATIONS by the lead. Until that
-// lands, we apply DECLARATIONS_MIGRATION_SQL manually on the in-memory database
-// (wiringNeeds lists the migrations.ts append).
-
-// Each test opens a database of its own, and they all stay open until the file's tests are done.
-const openDatabases = new DisposableStack();
-
-afterAll(() => {
-  openDatabases.dispose();
-});
-
-function openMemoryDatabase(): Database {
-  return openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database;
-}
-
-function openDeclarationsDatabase(): Database {
-  const database = openMemoryDatabase();
-  // Apply declarations table if migrations.ts does not yet contain it.
-  const hasDeclarations = SEATD_MIGRATIONS.some((sql) => sql.includes("seat_declarations"));
-  if (!hasDeclarations) {
-    database.run(DECLARATIONS_MIGRATION_SQL);
-  }
-  return database;
-}
+const memoryDatabase = memoryDatabases();
 
 runDeclarationRepositoryContract("the SQLite declaration repository", () =>
-  createDeclarationRepositorySqlite({ database: openDeclarationsDatabase() }),
+  createDeclarationRepositorySqlite({ database: memoryDatabase() }),
 );
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** A row as an operator's hand edit of `seatd.db` could leave it. */
 function insertRow(database: Database, seat: string, cell: string): void {
@@ -73,7 +40,7 @@ function extraArgsCell(database: Database, seat: string): string | undefined {
 
 describe("the SQLite declaration repository preserves damaged rows", () => {
   test("a malformed environment is a failed read without exposing its values", () => {
-    const database = openDeclarationsDatabase();
+    const database = memoryDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
     insertRow(database, "builder-a", "[]");
     database.query("UPDATE seat_declarations SET env = ? WHERE seat = ?").run('{"SECRET":7}', "builder-a");
@@ -89,7 +56,7 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
   });
 
   test("a mixed scan reports each bad argument cell like a direct lookup and leaves its neighbors intact", () => {
-    const database = openDeclarationsDatabase();
+    const database = memoryDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
     insertRow(database, "builder-a", '["--a"]');
     insertRow(database, "broken-json", "{not json");
@@ -114,7 +81,7 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
   });
 
   test("a damaged row is marked with its folder and last change, as the healthy rows around it are", () => {
-    const database = openDeclarationsDatabase();
+    const database = memoryDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
     insertRow(database, "builder-a", '["--a"]');
     insertRow(database, "builder-b", "{not json");
@@ -147,7 +114,7 @@ test("the marks are read from the index that holds them and from none of the row
 
 describe("create-only declarations", () => {
   test("a damaged row remains occupied until explicitly removed, and its neighbors outlive it", () => {
-    const database = openDeclarationsDatabase();
+    const database = memoryDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
     insertRow(database, "before", '["--before"]');
     insertRow(database, "builder-a", "{not json");

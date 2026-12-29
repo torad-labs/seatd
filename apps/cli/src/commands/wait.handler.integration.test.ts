@@ -8,7 +8,7 @@ import {
   settledWithin,
   startWaitDaemon,
   untilBlocked,
-  type WaitRig,
+  untilRead,
 } from "./_wait-daemon.ts";
 
 const EVENT_DELAY_MS = 25;
@@ -16,13 +16,6 @@ const TIMEOUT_TEST_MS = 35;
 const QUIET_RECHECKS = 3;
 const BURST_EVENTS = 200;
 const BURST_ARRIVAL_MS = 50;
-
-/** Until the daemon has received a status read, for a wait that may hold no timer. */
-async function untilRead(rig: WaitRig): Promise<void> {
-  while (rig.statusReads() === 0) {
-    await Bun.sleep(1);
-  }
-}
 
 describe("seatd wait event-driven blocking", () => {
   test("wakes on a seat event and returns the newly matched state and assistant reply", async () => {

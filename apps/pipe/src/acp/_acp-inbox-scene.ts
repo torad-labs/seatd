@@ -1,13 +1,7 @@
-import {
-  createSteerableAgy,
-  promptCalls,
-  type SteerWorld,
-  startTurn,
-  transcriptRecords,
-} from "./_acp-steer-scene.ts";
+import { removalReasonsIn } from "./_acp-fake.ts";
+import { createSteerableAgy, promptCalls, type SteerWorld, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
 
 /*
  * The scene the seatd-message intake tests share: a message seatd sent to an `agy` seat starting a turn of its own,
@@ -22,22 +16,26 @@ const SECOND = 2;
 const THIRD = 3;
 const REPLY_SETTLE_MS = 5;
 
-function submit(world: SteerWorld, message: { readonly uuid?: string; readonly words?: string } = {}): void {
+interface Submitted {
+  readonly uuid?: string;
+  readonly words?: string;
+  /** What else its line says of it, as its priority or its author. */
+  readonly marks?: JsonRecord;
+}
+
+function submit(world: SteerWorld, message: Submitted = {}): void {
   world.stdin.push({
     type: "user",
     uuid: message.uuid ?? A,
     seatdInbox: true,
+    ...message.marks,
     message: { role: "user", content: message.words ?? WORDS },
   });
 }
 
 /** The verdicts the bridge recorded for the message, in order: what its sender is told. */
 function removals(world: SteerWorld, uuid = A): readonly (string | undefined)[] {
-  return transcriptRecords(world)
-    .filter(
-      (line) => line.type === "queue-operation" && line.operation === "remove" && line.commandUuid === uuid,
-    )
-    .map((line: JsonRecord) => stringField(line, "reason"));
+  return removalReasonsIn(world.harness.transcriptLines, uuid);
 }
 
 function desktopResults(world: SteerWorld): number {
@@ -79,6 +77,7 @@ async function standaloneInbox(options: SceneOptions = {}): Promise<{
 }
 
 export {
+  A,
   B,
   close,
   desktopResults,

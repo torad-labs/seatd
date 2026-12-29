@@ -112,6 +112,7 @@ interface Summary extends JsonObject {
   revision: number;
   children: string;
   childNames: string;
+  totals: string;
 }
 
 function summaries(db: Database): string {
@@ -176,19 +177,14 @@ function summaryRow(db: Database, { children, childNames, totals: _totals, ...ro
   };
 }
 
-function statement(db: Database, hasOverview: boolean): string {
-  const source = summaries(db);
-  const columns =
-    "id,name,phase,revision,started,batch,disposition,role,decision,policyMode,callback,parent,children";
-  const boundary = `${order} LIMIT ${runPageSize + 1} OFFSET ?`;
-  if (!hasOverview) {
-    return `${source} SELECT ${columns},'[]' AS childNames FROM matching ${boundary}`;
-  }
+function statement(db: Database): string {
   // The left join retains the totals even when the offset falls beyond the last match.
-  return `${source},
+  return `${summaries(db)},
     classified AS MATERIALIZED (SELECT ${category} AS category FROM matching),
-    page AS (SELECT *,count(*) OVER (PARTITION BY batch,name) AS groupTotal FROM matching ${boundary})
-    SELECT totals,${columns},slot,parentName,childNames,groupTotal
+    page AS (SELECT *,count(*) OVER (PARTITION BY batch,name) AS groupTotal FROM matching
+      ${order} LIMIT ${runPageSize + 1} OFFSET ?)
+    SELECT totals,id,name,phase,revision,started,batch,disposition,role,decision,policyMode,callback,parent,children,
+      slot,parentName,childNames,groupTotal
     FROM (${counts}) LEFT JOIN page ON 1 ${order}`;
 }
 
@@ -196,17 +192,17 @@ function list(db: Database, query: URLSearchParams): JsonObject {
   const phase = query.get("phase") ?? "";
   const offset = cursor(query, "offset");
   const rows = db
-    .query<Summary, [string, string, string, string, number]>(statement(db, query.get("overview") === "1"))
+    .query<Summary, [string, string, string, string, number]>(statement(db))
     .all(JSON.stringify(answerable(db)), phase, phase, query.get("q") ?? "", offset);
   const page = rows
     .slice(0, runPageSize)
     .filter((row) => row.id !== null)
     .map((row) => summaryRow(db, row));
-  const totals = rows[0]?.totals;
   return {
     runs: page,
     more: rows.length > runPageSize,
-    ...(typeof totals === "string" && { overview: JSON.parse(totals), offset }),
+    overview: JSON.parse(String(rows[0]?.totals)),
+    offset,
   };
 }
 

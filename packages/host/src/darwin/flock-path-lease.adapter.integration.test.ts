@@ -1,10 +1,8 @@
 import { describe, expect, test } from "../_darwin-tests.ts";
 import { testsOn } from "../_platform-tests.ts";
-import { pathLeaseContract } from "../path-lease.contract.ts";
-import type { HeldPathLease, PathLeaseRefused } from "../path-lease.port.ts";
+import { pathLeaseContract, reasonOf } from "../path-lease.contract.ts";
 import { pathLeaseWorld } from "../posix/_path-lease-world.ts";
 import { hasFileAt, run, testFolder } from "../posix/_socket-files.ts";
-import type { Result } from "../result.ts";
 import { createFlockPathLease } from "./flock-path-lease.adapter.ts";
 
 /*
@@ -15,13 +13,6 @@ import { createFlockPathLease } from "./flock-path-lease.adapter.ts";
 testsOn("darwin", () => {
   pathLeaseContract("macOS, over a lock file", () => pathLeaseWorld({ platform: "darwin", prefix: "" }));
 });
-
-function reasonOf(acquired: Result<HeldPathLease, PathLeaseRefused>): PathLeaseRefused["reason"] | "taken" {
-  if (acquired.ok) {
-    return "taken";
-  }
-  return acquired.error.reason;
-}
 
 describe("the lock-file path lease: the lock file", () => {
   test.serial(

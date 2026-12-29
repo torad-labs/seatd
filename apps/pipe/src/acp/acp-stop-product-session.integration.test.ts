@@ -6,7 +6,6 @@ import { isSuccess, refusalIn, replyTo, resultsIn } from "./_acp-stop-frames.ts"
 import { deafCommand, finishingCommand, plainCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
-  closeSession,
   control,
   held,
   heldPromptsOf,
@@ -79,7 +78,7 @@ test("Stop of a subagent whose conversation is not known yet waits for it, ends 
     await answer(session, "The reviewer was stopped.");
     await turn(session, "What is still running?");
     expect(toldOf(session, neighbour.row)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, row)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -107,7 +106,7 @@ test("Stop of one schedule cancels that one alone, the other still fires, and ag
     await answer(session, "The deploy is fine.");
 
     await turn(session, "Anything else set?");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, cancelled)).toEqual(["stopped"]);
     expect(toldOf(session, kept)).not.toContain("stopped");
     expect(toldOf(session, kept).length).toBeLessThanOrEqual(1);
@@ -136,7 +135,7 @@ test("with a command, a schedule, a subagent and a tool in flight, Stop of the o
     expect(resultsIn(session.world.frames)).toBe(1);
     expect([neighbour.row, wakeup, reviewer.row].flatMap((row) => toldOf(session, row))).toEqual([]);
     await turn(session, "What is still running?");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, target.row)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -178,7 +177,7 @@ test("after a Stop that did not end its command, permissions, a failure's and an
     expect(refusalIn(await stop(session, plain.row))).toBe("");
     await gone(session, plain.job);
     await turn(session, "And now?");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, plain.row)).toEqual(["stopped"]);
     expect([toldOf(session, failing.row), toldOf(session, ending.row)]).toEqual([["failed"], ["completed"]]);
     expect(falseEnds(session)).toEqual([]);

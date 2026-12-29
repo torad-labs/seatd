@@ -1,17 +1,15 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import type { Page, Response } from "playwright";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
 import {
   delayAuthentication,
   observeConnections,
   overflowOutcome,
   remainsSignedOut,
 } from "./_browser-reconnect.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const OVERLAPPING_ATTEMPTS = 8;
@@ -20,18 +18,7 @@ const CHUNKS_IN_WINDOW = 16;
 const OVERFLOW_ROUNDS = 6;
 const IN_FLIGHT_ROUNDS = 3;
 const LIVE_ACTIVITY = /idle|working|waiting|running|unknown/u;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  JOURNEY_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 async function openViewer(page: Page, invitation: string): Promise<Response> {
   const response = await page.goto(invitation);
@@ -65,16 +52,13 @@ async function overlapReconnects(
 test(
   "eight overlapping delayed reconnects recover a usable terminal without orphan sockets",
   async () => {
-    if (world === undefined) {
-      throw new Error("The isolated browser fixture did not start.");
-    }
     const context = await newBrowserContext();
     try {
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const connections = await observeConnections(page);
-      expect((await openViewer(page, world.invitations.control)).status()).toBe(HTTP_OK);
+      expect((await openViewer(page, startedWorld().invitations.control)).status()).toBe(HTTP_OK);
       await connections.disconnect();
       const openedBefore = connections.opened();
       const delayed = await delayAuthentication(page);
@@ -103,15 +87,13 @@ test(
 test(
   "signout cancels delayed session restoration and a catalog waiting for its handshake",
   async () => {
-    if (world === undefined || world.invitations.controlPeer === undefined) {
-      throw new Error("The isolated browser fixture needs a second control invitation.");
-    }
+    const { invitations } = startedWorld();
     const restoredContext = await newBrowserContext();
     const handshakingContext = await newBrowserContext();
     try {
       const restored = await restoredContext.newPage();
       const first = await observeConnections(restored);
-      expect((await openViewer(restored, world.invitations.controlPeer)).status()).toBe(HTTP_OK);
+      expect((await openViewer(restored, invitations.controlPeer)).status()).toBe(HTTP_OK);
       await first.disconnect();
       const delayed = await delayAuthentication(restored);
       const openedBefore = first.opened();
@@ -131,7 +113,7 @@ test(
       }
       const handshaking = await handshakingContext.newPage();
       const second = await observeConnections(handshaking);
-      expect((await openViewer(handshaking, world.invitations.watch)).status()).toBe(HTTP_OK);
+      expect((await openViewer(handshaking, invitations.watch)).status()).toBe(HTTP_OK);
       await second.disconnect();
       second.holdNextHandshake();
       await handshaking.getByRole("button", { name: "Reconnect", exact: true }).click();

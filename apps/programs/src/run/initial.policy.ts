@@ -1,12 +1,9 @@
 import { initialMonitors } from "@seatd/program/monitor";
 import { verifyHistoricalPrefix, verifyReactions } from "@seatd/program/reactions";
+import { positive } from "@seatd/program/schema";
 import { idleWindow } from "./program-status.policy.ts";
 import type { Admission, Cut, KeyedScopeState } from "./reactions.types.ts";
 import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
-
-function positive(value: number): boolean {
-  return Number.isSafeInteger(value) && value > 0;
-}
 
 function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState> | undefined {
   const keyedEntries = (plan.scopes ?? []).filter((entry) => entry.kind === "keyed");
@@ -97,4 +94,4 @@ function replayStart(history: {
   return historicalStart(admission, started);
 }
 
-export { initial, positive, replayStart };
+export { initial, replayStart };

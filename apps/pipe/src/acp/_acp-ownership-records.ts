@@ -26,50 +26,20 @@ import {
  * by the connection's own witness, as any row is.
  */
 
-/** The faults each kind of record can have. */
-const FAULTS_OF: Readonly<Record<Target["record"], ReadonlySet<FaultKind>>> = {
-  owner: new Set([
-    "refused",
-    "session",
-    "sessionEmpty",
-    "sessionBlank",
-    "sessionNull",
-    "bootEmpty",
-    "bootNil",
-    "bootOnes",
-  ]),
-  name: new Set(["refused", "truncated", "ambiguous", "hidden"]),
-  rowName: new Set(["refused", "truncated", "ambiguous"]),
-  row: new Set(["refused"]),
-  arrival: new Set(["refused"]),
-  mark: new Set(["refused", "hidden", "lost"]),
-};
-
-/** The record a fault is to be made of, and the fault this kind of record can have. */
-async function targetOf(
-  run: Run,
-  op: Extract<ModelOp, { kind: "damage" }>,
-): Promise<{ readonly path: string; readonly how: FaultKind } | undefined> {
-  const { target } = op;
-  let path: string | undefined;
+/** The path of the record a fault is to be made of; none when the run has no such record. */
+async function targetOf(run: Run, target: Target): Promise<string | undefined> {
   if (target.record === "owner") {
-    path = folderTargetOf(run, target.folder, (): string => "owner.json");
-  } else if (target.record === "name") {
-    path = folderTargetOf(run, target.folder, (dir: string): string =>
+    return folderTargetOf(run, target.folder, (): string => "owner.json");
+  }
+  if (target.record === "name") {
+    return folderTargetOf(run, target.folder, (dir: string): string =>
       nameRecordOf(dir, nameOf(target)).slice(dir.length + 1),
     );
-  } else if (target.record === "row" || target.record === "rowName") {
-    path = await rowTargetOf(run, target);
-  } else {
-    path = shellTargetOf(run, target);
   }
-  if (path === undefined) {
-    return undefined;
+  if (target.record === "row" || target.record === "rowName") {
+    return await rowTargetOf(run, target);
   }
-  if (FAULTS_OF[target.record].has(op.how)) {
-    return { path, how: op.how };
-  }
-  return { path, how: "refused" };
+  return shellTargetOf(run, target);
 }
 
 /** Makes the fault of the record: moved aside where the fault is that it is not there, changed where it lies otherwise. */
@@ -131,12 +101,12 @@ function shellTargetOf(
 }
 
 async function damageRecord(run: Run, op: Extract<ModelOp, { kind: "damage" }>): Promise<void> {
-  const target = await targetOf(run, op);
-  if (target === undefined || run.faults.some((made) => made.fault.path === target.path)) {
+  const path = await targetOf(run, op.target);
+  if (path === undefined || run.faults.some((made) => made.fault.path === path)) {
     skipped(run, "there is no such record, or it is damaged already");
     return;
   }
-  const fault = await faultOf(run, target.path, target.how);
+  const fault = await faultOf(run, path, op.how);
   if (fault === undefined) {
     skipped(run, "the record is not there, or cannot have this fault");
     return;
@@ -254,4 +224,4 @@ function duplicateRow(run: Run, op: Extract<ModelOp, { kind: "duplicate" }>): vo
   run.contested.add(row.id);
 }
 
-export { claimLaunch, damageFile, damageRecord, duplicateRow, faultOf, repairRecord };
+export { claimLaunch, damageFile, damageRecord, duplicateRow, repairRecord };

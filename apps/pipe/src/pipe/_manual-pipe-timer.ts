@@ -28,7 +28,6 @@ function manualPipeTimer(startAt = 0): ManualPipeTimer {
   let due: Due[] = [];
   return {
     now: (): number => now,
-    monotonicNow: (): number => now,
     after: (milliseconds: number, fire: () => void): (() => void) => {
       order += 1;
       const entry: Due = { at: now + milliseconds, order, fire };
@@ -53,5 +52,14 @@ function manualPipeTimer(startAt = 0): ManualPipeTimer {
   };
 }
 
+/** A clock on which every wait is over at once, a microtask after it is set. */
+const AT_ONCE: PipeTimer = {
+  now: () => 0,
+  after: (_milliseconds: number, fire: () => void): (() => void) => {
+    queueMicrotask(fire);
+    return (): void => undefined;
+  },
+};
+
 export type { ManualPipeTimer };
-export { manualPipeTimer };
+export { AT_ONCE, manualPipeTimer };

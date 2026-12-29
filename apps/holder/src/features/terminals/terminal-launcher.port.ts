@@ -1,4 +1,4 @@
-import type { Result } from "#kernel/result.ts";
+import type { Result } from "@seatd/host/result";
 import type {
   GridSize,
   TerminalExit,
@@ -28,11 +28,11 @@ export interface LaunchedTerminal {
   signal(signal: TerminalSignal): void;
   /**
    * Kills the very process this terminal started, through the handle that started it, and never through its pid, which
-   * another process may hold by now. Ok only when the process was seen to end by SIGKILL after the request: a kill that returns
-   * nothing, as Bun's does, proves nothing. Otherwise the refusal says why: it had ended, the system refused the kill,
-   * or no end was seen. Absent when the launcher cannot kill by handle.
+   * another process may hold by now. Ok only when the process was seen to end by SIGKILL after the request: a kill
+   * that returns nothing, as Bun's does, proves nothing. Otherwise the refusal says why: it had ended, the system
+   * refused the kill, or no end was seen. Never throws or rejects.
    */
-  stopExact?(): Promise<Result<void, TerminalRefusal>>;
+  stopExact(): Promise<Result<void, TerminalRefusal>>;
   /** Closes the pseudo-terminal, which hangs it up: its process gets SIGHUP, as from a real terminal's close. */
   close(): void;
   /** Settles once the process has ended. Never rejects. */

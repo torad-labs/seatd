@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { err, type Result } from "#kernel/result.ts";
 import type { ConnectionHooks, ListenRefusal } from "#server/socket-listener.port.ts";
 import { createUnixSocketListener } from "./socket-listener.adapter.ts";
@@ -35,6 +36,8 @@ interface HookCounts {
   drained: number;
   closed: number;
 }
+
+const SOCKET_PATH: AbsolutePath = absolute("/tmp/seatd-test-late-callback.sock");
 
 /** The bytes of a chunk do not matter to these tests, only that one arrives. */
 const UNOPENED_PEER_CHUNK = new TextEncoder().encode("from a peer never opened");
@@ -83,14 +86,6 @@ function useFakeListen(): void {
   });
 }
 
-function absoluteSocketPath(): AbsolutePath {
-  const parsed = parseAbsolutePath("/tmp/seatd-test-late-callback.sock");
-  if (!parsed.ok) {
-    throw new Error("bad path");
-  }
-  return parsed.value;
-}
-
 function fakePeer(terminate: () => void = (): void => undefined): FakePeer {
   return {
     write: (chunk: Uint8Array): number => chunk.length,
@@ -130,7 +125,7 @@ function requiredHandlers(handlers: PeerHandlers | undefined): CapturedSocket {
 /** Starts the listener under test, whose server side answers with these hooks, and returns what Bun was given. */
 async function listenWith(hooks: ConnectionHooks): Promise<CapturedSocket> {
   await createUnixSocketListener().listen({
-    socketPath: absoluteSocketPath(),
+    socketPath: SOCKET_PATH,
     handler: { opened: (): ConnectionHooks => hooks },
   });
   return requiredHandlers(captured);
@@ -195,7 +190,7 @@ describe("unix socket listener refused seal", () => {
     stopFailure = new Error("the unsealed socket would not stop");
     const refusingSeal = (): Result<void, ListenRefusal> => err({ reason: "cannot seal the socket" });
     const refused = await createUnixSocketListener({ seal: refusingSeal }).listen({
-      socketPath: absoluteSocketPath(),
+      socketPath: SOCKET_PATH,
       handler: { opened: (): ConnectionHooks => countingHooks({ received: 0, drained: 0, closed: 0 }) },
     });
     expect(refused.ok).toBe(false);

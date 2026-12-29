@@ -1,13 +1,13 @@
 // Integration test: a busy screen's scrollback survives a checkpoint, with the bit that says a capture was cut.
 // It loads the real libseatd_screen.so through bun:ffi, so build it first with `bun scripts/build-native.ts`.
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "@seatd/host/logger.memory";
-import { createManualClock } from "@seatd/host/manual-clock.memory";
-import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
-import { createScreenService, type ScreenService } from "#features/screen/screen.service.ts";
-import { DEFAULT_CAPTURE_LINES, MAX_CAPTURE_LINES } from "#features/screen/screen-capture.policy.ts";
+import { DEFAULT_CAPTURE_LINES } from "@seatd/protocol/verb-capture";
+import type { ScreenService } from "#features/screen/screen.service.ts";
+import { MAX_CAPTURE_LINES } from "#features/screen/screen-capture.policy.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { createScreens } from "./_rio-screens.ts";
 
 const encoder = new TextEncoder();
 const CSI = "\u001b[";
@@ -15,26 +15,8 @@ const SMALL: GridSize = { cols: 8, rows: 3 };
 const WIDE: GridSize = { cols: 200, rows: 3 };
 const ROW_NUMBER_DIGITS = 4;
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
 const live = seatNamed("live");
 const rebuilt = seatNamed("rebuilt");
-
-function createScreens(): ScreenService {
-  return createScreenService({
-    engines: createRioScreenEngineFactory({ libraryPath: undefined, scrollback: undefined }),
-    events: { output: (): void => undefined, hashChanged: (): void => undefined },
-    replies: { send: (): void => undefined },
-    clock: createManualClock(),
-    logger: createMemoryLogger(),
-  });
-}
 
 /** The text of every capture a client can ask for, and whether the engine says it was cut. */
 function capturesOf(

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "./_acp-wait.ts";
-import { openDetachHarness, throwingWakeupPort } from "./_acp-wakeup-detach-harness.ts";
+import { countingWakeupPort, openDetachHarness } from "./_acp-wakeup-detach-harness.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
@@ -14,7 +14,7 @@ import { lastUuidOfTranscript } from "./acp-transcript.policy.ts";
 
 test("detachLive throwing (the watcher's stop) is logged, state.live still clears, and teardown still runs", async () => {
   const failure = new Error("watcher stop exploded");
-  const counter = throwingWakeupPort(failure);
+  const counter = countingWakeupPort(failure);
   const existingTranscript = [
     JSON.stringify({
       type: "assistant",
@@ -22,7 +22,7 @@ test("detachLive throwing (the watcher's stop) is logged, state.live still clear
       message: { role: "assistant", content: [{ type: "text", text: "Prior answer" }] },
     }),
   ].join("\n");
-  const { harness, state, wakeup, logs, live } = await openDetachHarness({
+  const { harness, state, wakeup, live } = await openDetachHarness({
     resume: "claude-sess-prior",
     existingTranscript,
     port: counter.port,
@@ -40,7 +40,7 @@ test("detachLive throwing (the watcher's stop) is logged, state.live still clear
   // The watcher's stop was attempted and threw; the detach-step failure was logged, not rethrown.
   expect(counter.stops).toHaveLength(1);
   expect(
-    logs.lines.some(
+    harness.logs.some(
       (line) => line.includes("detach step (detach wakeup) failed") && line.includes("watcher stop exploded"),
     ),
   ).toBe(true);

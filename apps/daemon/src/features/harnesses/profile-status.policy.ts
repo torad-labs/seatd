@@ -1,5 +1,6 @@
 import { optional, readFields } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { readCount } from "./configured-profile-fields.policy.ts";
 import { readPattern } from "./configured-profile-sections.policy.ts";
 import type { HarnessProfile } from "./harness.types.ts";
 import { readActivityRecords } from "./profile-activity-records.policy.ts";
@@ -50,9 +51,12 @@ export function readStatus(raw: unknown): Result<NonNullable<HarnessProfile["sta
   if (!idle.ok) {
     return idle;
   }
-  const idleAfterMs = status.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS;
-  if (typeof idleAfterMs !== "number" || !Number.isSafeInteger(idleAfterMs) || idleAfterMs < 0) {
-    return err("status.idleAfterMs must be a non-negative safe integer");
+  const idleAfterMs = readCount(status.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS, {
+    at: "status.idleAfterMs",
+    least: 0,
+  });
+  if (!idleAfterMs.ok) {
+    return idleAfterMs;
   }
   const transcript = optional(status.transcript, (present) =>
     readActivityRecords(present, "status.transcript"),
@@ -69,7 +73,7 @@ export function readStatus(raw: unknown): Result<NonNullable<HarnessProfile["sta
     working: working.value,
     waiting: waiting.value,
     idle: idle.value,
-    idleAfterMs,
+    idleAfterMs: idleAfterMs.value,
     transcript: transcript.value,
   });
 }

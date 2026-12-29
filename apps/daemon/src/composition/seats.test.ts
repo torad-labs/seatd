@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { createSeatWorld, exitsHeard, outputHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, exitsHeard, outputHeard, spawnRequest, until } from "./_seat-world.ts";
 import { SCOPE_VARIABLE } from "./_seat-world-scopes.ts";
 import { bytes, CANONICAL_COLS, CANONICAL_ROWS, episodeOf, LABELS, screenSize } from "./_seats-fixtures.ts";
 
 /*
  * The seat service over the real access, events and screen services, wired as the daemon root wires
  * them (`_seat-world.ts`). A token's life is what access answers, an exit is what an attached observer
- * of events receives, a screen is what the screen service reads back, and an extension's reply fields
- * are what the episode extensions a test hands in answer. This file holds how a spawn starts, is
- * refused and fails before it is live.
+ * of events receives, and a screen is what the screen service reads back. This file holds how a spawn
+ * starts, is refused and fails before it is live.
  */
 
 /** At 64 UTF-8 bytes, a four-byte surrogate pair leaves room for 30 two-byte letters. */
@@ -48,7 +48,6 @@ describe("spawning a seat", () => {
     });
     expect(screenSize(world, seat.seat)).toEqual([CANONICAL_COLS, CANONICAL_ROWS]);
     expect(world.seats.isAlive(seat.seat)).toBe(true);
-    expect(seat.extensionFields).toEqual([]);
     // No labels: the episode carries an empty map and no labels line is journaled.
     expect(world.episodes.get(episodeOf(seat))?.labels).toEqual({});
     expect(world.journalKinds()).toEqual([]);
@@ -153,9 +152,8 @@ describe("an episode label", () => {
     const world = createSeatWorld();
     const first = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1", labels: LABELS }));
     expect(world.seats.liveEpisode(first.seat)).toEqual({ episode: episodeOf(first), label: "ep-1" });
-    expect(first.extensionFields).toEqual([]);
     expect(world.episodes.get(episodeOf(first))?.labels).toEqual(LABELS);
-    expect(world.episodes.listOpen()).toEqual([
+    expect(world.episodes.listOpenEpisodes()).toMatchObject([
       { id: episodeOf(first), seat: first.seat, label: "ep-1", startedAt: 1_000_000 },
     ]);
     expect(world.journalKinds()).toEqual(["episode_labels_stamped"]);

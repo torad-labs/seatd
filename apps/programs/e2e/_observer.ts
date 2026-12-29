@@ -1,17 +1,10 @@
 import { on, program, reduce } from "@seatd/program/program";
 import { type CheckObjective, compileProgram } from "@seatd/program/reactions";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import {
-  bootTransportDaemon,
-  type PlainDaemon,
-  plainPlace,
-  removePlace,
-} from "../../daemon/e2e/_plain-daemon.ts";
-import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { programHost } from "../src/composition/_interruptible-host.ts";
-import { exchangeDedicated as exchange } from "../src/control/_socket.ts";
-import { client } from "../src/control/client.adapter.ts";
+import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
+import { exchange } from "../src/control/_socket.ts";
 import type { History, Request } from "../src/run/reactions.policy.ts";
+import { fixture as programDaemon } from "./_batch.ts";
 
 const CYLINDER_SERIAL = "private-cylinder-serial";
 const LIMIT_MS = 30_000;
@@ -46,25 +39,8 @@ const plan = compileProgram(
 );
 const START: Command = { action: "run", plan, objective, subject: CYLINDER_SERIAL };
 
-async function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
-  const place = await plainPlace("private");
-  resources.defer(() => removePlace(place));
-  const daemon = await bootTransportDaemon(place, { [SEATD_VARIABLE.roles.current]: "analyst,clerk" });
-  resources.defer(() => daemon.close());
-  await client(["init", "--program-root", place.root]);
-  return daemon;
-}
-
-function open({ place: { root } }: PlainDaemon): Disposable {
-  using resources = new DisposableStack();
-  resources.use(
-    programHost(resources.use(new WorkflowStore(`${root}/workflows.sqlite`)), root, {
-      failed(error: unknown): never {
-        throw error;
-      },
-    }),
-  );
-  return resources.move();
+function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
+  return programDaemon(resources, { [SEATD_VARIABLE.roles.current]: "analyst,clerk" });
 }
 
 interface Command {
@@ -125,4 +101,4 @@ async function finish(daemon: PlainDaemon, id: string, first: Request): Promise<
   return history;
 }
 
-export { accepted, CYLINDER_SERIAL, finish, fixture, LIMIT_MS, open, START, send };
+export { accepted, CYLINDER_SERIAL, finish, fixture, LIMIT_MS, START, send };

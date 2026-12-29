@@ -1,6 +1,6 @@
 /*
- * The terminal holder's own process, as the held terminals name it and read it (docs/architecture.md section 6.4,
- * `holder-presence.service.ts`).
+ * The terminal holder's own process, as the held terminals name it and read it
+ * (`holder-presence.service.ts`).
  */
 
 /** One life of the holder's pid: the pid, and its start exactly as the host wrote it when the holder answered. */

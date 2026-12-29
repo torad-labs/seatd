@@ -1,7 +1,8 @@
+import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { type Host, hostDeps } from "./_pipe-host.ts";
 import { type Script, type StandIn, standIn } from "./_pipe-stand-in.ts";
-import type { PipeRunDeps } from "./pipe-run.types.ts";
+import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 
 /*
  * One scene of `seatd-pipe`'s integration tests (docs/architecture.md section 2): a stand-in daemon of its own
@@ -78,13 +79,41 @@ function argvFor(root: string): readonly string[] {
   return ["--root", root, "--name", SEAT, "--group", GROUP, "--", PROGRAM, ...PROGRAM_ARGS];
 }
 
+/** A running seat registered with the daemon at `root`, on a connection it has not made yet. */
+function localRegistration(root: string): Registration {
+  return {
+    plan: { seat: SEAT, token: "tok", argv: [], env: {}, scope: undefined },
+    executable: "/opt/claude",
+    args: [],
+    group: undefined,
+    root,
+    hostSession: undefined,
+    client: undefined,
+    pid: 1,
+    isDone: false,
+    isOutageSaid: false,
+    hasReplaced: false,
+  };
+}
+
+/** A connection to the daemon at `root`. */
+async function connected(deps: PipeRunDeps, root: string): Promise<SeatdClient> {
+  const made = await deps.connect(root);
+  if (!made.ok) {
+    throw new Error("the stand-in daemon refused a connection");
+  }
+  return made.value;
+}
+
 export type { Scene };
 export {
   argvFor,
   CALLER_ENV,
   CALLER_SECRET,
+  connected,
   GROUP,
   inScene,
+  localRegistration,
   PLAN,
   PROGRAM,
   PROGRAM_ARGS,

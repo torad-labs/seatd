@@ -1,3 +1,5 @@
+import { MAX_ENVIRONMENT_BYTES, variablesOf } from "../environment-variables.ts";
+
 /*
  * The environment in a macOS process's argument area, as `sysctl {CTL_KERN, KERN_PROCARGS2, pid}` copies it
  * (xnu's sysctl_procargsx): a 32-bit argc, the executable's path with NUL padding, argc NUL-terminated arguments,
@@ -5,8 +7,6 @@
  * (`ptr_munge=`, `executable_file=`, …), which are not the environment. Nothing here does I/O.
  */
 
-/** An environment longer than this is never read whole (the ProcessFacts contract's bound). */
-const MAX_ENVIRONMENT_BYTES = 65_536;
 const ARGC_BYTES = 4;
 const NUL = 0;
 
@@ -48,24 +48,6 @@ function environmentStart(area: Uint8Array): number | undefined {
   return at;
 }
 
-/** The first value of each name among `NAME=value` entries, `undefined` for a name they lack, and no other name. */
-function variablesOf(
-  entries: readonly string[],
-  names: readonly string[],
-): ReadonlyMap<string, string | undefined> {
-  const values = new Map<string, string | undefined>(names.map((name) => [name, undefined]));
-  const found = new Set<string>();
-  for (const entry of entries) {
-    const separator = entry.indexOf("=");
-    const name = entry.slice(0, separator);
-    if (separator > 0 && values.has(name) && !found.has(name)) {
-      values.set(name, entry.slice(separator + 1));
-      found.add(name);
-    }
-  }
-  return values;
-}
-
 /**
  * The named variables of the environment in `area`. An area that ends at the last argument holds no environment,
  * which is what the kernel returns for a restricted binary as well as for one started with an empty environment, so
@@ -95,4 +77,4 @@ function environmentIn(area: Uint8Array, names: readonly string[]): EnvironmentR
   return { kind: "variables", variables: variablesOf(entries, names) };
 }
 
-export { environmentIn, MAX_ENVIRONMENT_BYTES };
+export { environmentIn };

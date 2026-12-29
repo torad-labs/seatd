@@ -1,6 +1,6 @@
 import type { Fields } from "@seatd/program/reactions";
 import type { Admission, Entry, Receipt } from "../../run/reactions.types.ts";
-import { type Decision, issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
+import { admissionFor, type Decision, issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
 import { project, select, type TapProfile } from "./tap-fields.sqlite.ts";
 import { disputes, observationEntry } from "./tap-verdict.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -26,17 +26,6 @@ function withPath(choice: Decision, index: number): Decision & { path: "subject"
   return { ...choice, path: "contributor" };
 }
 
-function admissionFor(db: WorkflowStore["db"], run: string): Admission {
-  const row = db
-    .query<{ admission: string }, [string]>("SELECT admission FROM reaction_runs WHERE run=?")
-    .get(run);
-  if (!row) {
-    throw new Error("Missing observation admission");
-  }
-  const admission: Admission = JSON.parse(row.admission);
-  return admission;
-}
-
 function channelsFor(
   grant: TapProfile,
   owner: string | undefined,
@@ -60,7 +49,7 @@ function comparison(
   entry: Entry,
   report: Report & { run: string; admission: Admission },
 ): { origin: string | undefined; affectedLabels: string[] } {
-  const { run, admission, path, owner, channels, fields } = report;
+  const { run, admission, path, owner, channels } = report;
   const restricted = path !== undefined && "restriction" in path;
   let origin: string | undefined;
   if (restricted && path.restriction !== "restricted-effect") {
@@ -69,14 +58,7 @@ function comparison(
     origin = path.operation;
   }
   let affectedLabels: string[] = [];
-  if (
-    origin !== undefined &&
-    origin !== "" &&
-    owner !== undefined &&
-    owner !== "" &&
-    channels &&
-    typeof fields.subject === "string"
-  ) {
+  if (origin !== undefined && owner !== undefined && channels) {
     affectedLabels = disputes(db, entry, { run, admission, owner, origin, isRestricted: restricted });
   }
   return { origin, affectedLabels };

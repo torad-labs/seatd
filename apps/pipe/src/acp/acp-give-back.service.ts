@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { warnPerson } from "./acp-person-notice.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
@@ -105,9 +105,9 @@ function settleUnread(state: AcpSessionState, turn: GiveBackTurn, entry: QueuedU
     return false;
   }
   // As a steered message is shown: what `agy` said before it is committed first.
-  turn.live.drawer.flushOpenMessage("pause_turn");
+  turn.live.drawer.flushOpenMessage();
   presentUserEntry(state, turn.live, entry).catch((error: unknown): void =>
-    state.deps.log(`seatd-pipe: could not write an unread message's line: ${describeError(error)}`),
+    state.deps.log(`seatd-pipe: could not write an unread message's line: ${messageOf(error)}`),
   );
   warnPerson(state, NOT_READ_NOTICE);
   return true;

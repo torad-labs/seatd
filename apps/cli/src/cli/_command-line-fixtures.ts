@@ -23,11 +23,3 @@ export function reasonOf(...argv: string[]): string {
   }
   return line.reason;
 }
-
-/** The reason of a usage failure, and an empty text for any other line. */
-export function reasonText(line: CommandLine): string {
-  if (line.kind === "usage") {
-    return line.reason;
-  }
-  return "";
-}

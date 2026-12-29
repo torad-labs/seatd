@@ -4,8 +4,10 @@ import {
   recordLaunchArrivalSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { run } from "./_acp-carried-scene.ts";
+import { witnessOfItsOwn } from "./_acp-launch-witness-scene.ts";
+import { nameRecordOf } from "./_acp-ownership-evidence.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
-import { createLaunchWitness, type LaunchWitness } from "./acp-launch-witness.adapter.ts";
+import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 import type { LaunchBindings } from "./acp-task-lifecycle.types.ts";
 
 /*
@@ -17,15 +19,6 @@ import type { LaunchBindings } from "./acp-task-lifecycle.types.ts";
 
 /** Readable beyond its owner: such a record is another's as far as anything shows, and is not read. */
 const OPEN_TO_OTHERS = "644";
-
-/** The record a witness's folder keeps of the launches announced under a name. */
-function recordOf(dir: string, name: string): string {
-  const digest = new Bun.CryptoHasher("sha256").update(name).digest("hex");
-  if (name.includes("/")) {
-    return `${dir}/names/task.${digest}`;
-  }
-  return `${dir}/names/call.${digest}`;
-}
 
 /** The steps of the conversation the launches were made at: each names its launch's task. */
 const STEP = 4;
@@ -40,10 +33,7 @@ afterAll((): void => {
 
 /** A witness's folder of its own, as a connection is given one. */
 function witnessDir(): string {
-  const witness = createLaunchWitness({ env: Bun.env, isScheduleDenied: false, log: (): void => undefined });
-  if (witness === undefined) {
-    throw new Error("no launch witness could be made");
-  }
+  const witness = witnessOfItsOwn({ isScheduleDenied: false });
   made.push(witness);
   return witness.dir;
 }
@@ -61,7 +51,7 @@ test("a task binding survives damage and permission repairs and expires with its
     logs.push(line);
   });
   const task = announce(dir, "call-a", STEP);
-  const record = recordOf(dir, task);
+  const record = nameRecordOf(dir, task);
   const whole = await Bun.file(record).text();
   const token = tokenUnder(bindings, "call-a");
   const launch = { token, callId: "call-a", task };
@@ -128,7 +118,7 @@ test("losing the call record or its entire index is unreadable, even across shel
   const token = tokenUnder(bindings, "call-a");
   const launch = { callId: "call-a", token, task };
 
-  const own = recordOf(dir, "call-a");
+  const own = nameRecordOf(dir, "call-a");
   run("mv", own, `${own}.away`);
   expect(bindings.bindingOf?.("call-a")).toBeUndefined();
   expect(bindings.callBindingOf?.("call-a")).toBe("unreadable");

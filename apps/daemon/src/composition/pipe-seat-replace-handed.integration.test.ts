@@ -4,7 +4,7 @@ import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { PIPE_REPLACE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
-import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
+import { lineIn, pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
 import {
   askLauncher,
   FIRST_REPLACED_PID,
@@ -32,11 +32,8 @@ async function handedTo(
 ): Promise<{ readonly id: string; readonly sending: Promise<void> }> {
   const asking = askLauncher(rig, target, { replacement });
   const sending = tick();
-  const taken = await asking;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  return { id: taken.value.id, sending };
+  const { id } = lineIn(await asking);
+  return { id, sending };
 }
 
 /** Message m1 is in the launcher, for child A, when the program is replaced; child B's ask says it was not written. */
@@ -99,11 +96,8 @@ test("a message handed back behind a clear goes in after it, though another line
     await sending;
     const other = inputs.offer(SEAT, "{}", { session: inputs.sessionOf(SEAT) });
     await inbox.tick();
-    const taken = await askLauncher(rig, TARGET_A, { replacement: 0 });
-    if (!taken.ok || taken.value === undefined) {
-      throw new Error("the launcher was handed no line");
-    }
-    const askA = askLauncher(rig, TARGET_A, { written: taken.value.id, replacement: 0 });
+    const taken = lineIn(await askLauncher(rig, TARGET_A, { replacement: 0 }));
+    const askA = askLauncher(rig, TARGET_A, { written: taken.id, replacement: 0 });
     expect(await other).toEqual({ kind: "written" });
     reportReplacing(rig, 1);
     await askA;

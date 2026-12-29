@@ -1,6 +1,10 @@
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import type { CardCall } from "../acp/acp-card-decision.policy.ts";
-import { MIN_OPTIONS_PER_QUESTION, questionBatchesOf } from "../acp/acp-elicitation.policy.ts";
+import {
+  MIN_OPTIONS_PER_QUESTION,
+  questionBatchesOf,
+  questionCardOf,
+} from "../acp/acp-elicitation.policy.ts";
 import type {
   AnsweredQuestionSummary,
   ElicitationBatch,
@@ -79,16 +83,7 @@ const NO_ANSWERS: JsonRecord = { answers: {} };
 /** Questions with choices, as the card Claude Code itself asks with. */
 function choiceAskOf(questions: readonly AskedQuestion[], batch: ElicitationBatch): CodexAsk {
   return {
-    shown: {
-      kind: "card",
-      card: {
-        name: "AskUserQuestion",
-        input: batch.cardInput,
-        title: "AskUserQuestion",
-        trackedTask: undefined,
-      },
-      isDrawnHere: true,
-    },
+    shown: { kind: "card", card: questionCardOf(batch), isDrawnHere: true },
     accepted: undefined,
     unanswered: NO_ANSWERS,
     answerOf: (response: JsonRecord, call: CardCall): AskAnswer => {

@@ -35,7 +35,7 @@ export type ReplayStep =
 
 /**
  * What rebuilds a terminal's screen: the last checkpoint, which is the first output step when there is
- * one, then everything after it (docs/architecture.md section 5).
+ * one, then everything after it.
  */
 export interface TerminalReplay {
   /** The size the screen opens at before the first step. */

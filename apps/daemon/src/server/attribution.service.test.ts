@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { EpisodeId } from "#kernel/episode-id.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { type EpisodeId, episodeIdOf } from "#kernel/episode-id.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { AttributionRequest } from "./attribution.port.ts";
 import { createServerAttribution } from "./attribution.service.ts";
 
@@ -9,26 +9,6 @@ const EPISODE_ROW = 7;
 const OTHER_EPISODE_ROW = 8;
 const COALESCED_WRITE_BYTES = 5;
 const LIVE_PRINCIPALS = 2000;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
-/** An episode's row id is a whole number from 1, as the database's rowid is. */
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isInteger(value) && value >= 1;
-}
-
-function episodeIdOf(value: number): EpisodeId {
-  if (!isEpisodeId(value)) {
-    throw new Error(`${value} is not an episode id`);
-  }
-  return value;
-}
 
 const seat = seatNamed("builder-a");
 const episode = episodeIdOf(EPISODE_ROW);

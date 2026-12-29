@@ -13,19 +13,12 @@ import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.
  * meets a daemon on its way out, or none at all, is sent again until a daemon answers it.
  */
 
-/** How long the stop waits for a daemon, and how its tries are paced. */
-interface StopWaitTiming {
-  readonly deadlineMs: number;
-  readonly firstDelayMs: number;
-  readonly maxDelayMs: number;
-}
-
 /**
  * How long a stop waits for a daemon to answer: the old daemon's drain, up to 15 s, and the next one's start, which
  * the service manager begins after its restart spacing (2 s in both seatd.service and the launchd plist) and lets run
  * up to 45 s on systemd. The tries are paced as an attach paces its reconnects.
  */
-const STOP_WAIT: StopWaitTiming = Object.freeze({ deadlineMs: 60_000, firstDelayMs: 250, maxDelayMs: 1000 });
+const STOP_WAIT = { deadlineMs: 60_000, firstDelayMs: 250, maxDelayMs: 1000 } as const;
 
 /**
  * One try: the daemon's answer, which ends the stop, or a failure that passes once the next daemon serves.
@@ -37,7 +30,7 @@ type Try =
 
 /**
  * A daemon that cannot be reached, as between two daemons, or that refuses the token, as the next one does
- * until it has taken its seats over and written this run's host token (06-state-machines.md section 2).
+ * until it has taken its seats over and written this run's host token.
  */
 function isPassingConnectFailure(failure: CliFailure): boolean {
   return (

@@ -84,9 +84,9 @@ async function runSwapDecision(
       return;
     }
     const { sink, isRolledBack, replayable, askedAgain } = unwrapSwap(swapped);
-    host.sink = sink;
+    host.state.sink = sink;
     await replayable;
-    await sendEach(host, collectReplayLines(host, options), 0);
+    await sendEach(host, collectReplayLines(host.state, options), 0);
     const again = (await askedAgain) ?? [];
     await sendEach(
       host,
@@ -101,8 +101,9 @@ async function runSwapDecision(
     decision.onFailed?.();
     throw error;
   }
-  host.isAtBoundary = true;
-  host.hasFirstLine = true;
+  host.state.isAtBoundary = true;
+  host.state.hasFirstLine = true;
+  host.noteFirstLine();
   await host.putWaiting();
 }
 

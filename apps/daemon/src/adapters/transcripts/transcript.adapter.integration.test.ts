@@ -1,20 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   adapterFor,
   assistantLine,
-  claudePathFor,
   pinnedIdOf,
-  seatNamed,
   setModifiedAt,
   sizeOf,
   userLine,
   WRITTEN_FIRST_S,
   WRITTEN_LAST_S,
   WRITTEN_THIRD_S,
-  withHome,
   writeTranscript,
 } from "./_transcript-adapter-fixtures.ts";
+import { claudeTranscriptPath, withHome } from "./_transcript-locator-fixtures.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 
 describe("transcript adapter text and path rules", () => {
@@ -51,8 +50,8 @@ describe("transcript adapter locating a pinned claude session", () => {
       const workDir = "/home/m/shared-checkout";
       const idA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
       const idB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-      const transcriptA = claudePathFor(homeDir, { workDir, sessionId: idA });
-      const transcriptB = claudePathFor(homeDir, { workDir, sessionId: idB });
+      const transcriptA = claudeTranscriptPath(homeDir, workDir, idA);
+      const transcriptB = claudeTranscriptPath(homeDir, workDir, idB);
       const stamped = "host: restart the build";
       const normalized = normalizeTranscriptText(stamped);
       writeTranscript(transcriptB, [userLine(stamped), assistantLine("neighbour reply")]);
@@ -86,10 +85,7 @@ describe("transcript adapter never takes a neighbour's claude session for a seat
   test("an absent or blank pin never borrows a neighbour's file, and a new pin has its own path", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/.cache/work";
-      const neighbour = claudePathFor(homeDir, {
-        workDir,
-        sessionId: "22222222-2222-4222-8222-222222222222",
-      });
+      const neighbour = claudeTranscriptPath(homeDir, workDir, "22222222-2222-4222-8222-222222222222");
       writeTranscript(neighbour, [userLine("another seat's session")]);
       setModifiedAt(neighbour, WRITTEN_THIRD_S);
       let pin: string | undefined;
@@ -103,7 +99,7 @@ describe("transcript adapter never takes a neighbour's claude session for a seat
       pin = "  ";
       expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
       pin = "pinned-session";
-      const pinned = claudePathFor(homeDir, { workDir, sessionId: pin });
+      const pinned = claudeTranscriptPath(homeDir, workDir, pin);
       const before = adapter.locate(seatNamed("builder-a"));
       expect(before?.path).toBe(pinned);
       expect(adapter.size(pinned)).toBeUndefined();

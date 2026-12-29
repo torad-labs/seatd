@@ -99,36 +99,24 @@ function cursorAddress(
   return `${CSI}${row + 1};${col + 1}H${CURSOR_HIDE}`;
 }
 
+/** How many of a row's cells come before its trailing blanks. */
+export function nonblankEnd(row: readonly SnapshotCell[]): number {
+  return row.findLastIndex((cell) => !isErasableBlank(cell)) + 1;
+}
+
 /**
  * A cropped row's text in its style runs, each run opened by one absolute SGR, with its trailing
  * blanks left to the erase that follows it, or to a terminal that never wrote them.
  */
-function nonblankEnd(cropped: readonly SnapshotCell[]): number {
-  let last = cropped.length;
-  while (last > 0) {
-    const cell = cropped[last - 1];
-    if (cell !== undefined && isErasableBlank(cell)) {
-      last -= 1;
-    } else {
-      break;
-    }
-  }
-  return last;
-}
-
 export function paintCells(cropped: readonly SnapshotCell[]): string {
-  const last = nonblankEnd(cropped);
   let painted = "";
   let current: CellStyle | undefined;
-  for (let index = 0; index < last; index += 1) {
-    const cell = cropped[index];
-    if (cell !== undefined) {
-      if (current === undefined || !isSameStyle(current, cell.style)) {
-        painted += sgrFor(cell.style);
-        current = cell.style;
-      }
-      painted += cell.chars;
+  for (const cell of cropped.slice(0, nonblankEnd(cropped))) {
+    if (current === undefined || !isSameStyle(current, cell.style)) {
+      painted += sgrFor(cell.style);
+      current = cell.style;
     }
+    painted += cell.chars;
   }
   return painted;
 }
@@ -161,21 +149,13 @@ export function cropRow(
   let col = crop.originCol;
   while (col < end) {
     const cell = row[col] ?? MISSING_CELL;
-    if (cell.width === 0) {
-      cropped.push({ chars: " ", width: 1, style: cell.style });
-      col += 1;
-    } else if (cell.width === 2 && col + 1 < end) {
-      cropped.push(cell);
-      col += 2;
-    } else if (cell.width === 2) {
-      cropped.push({ chars: " ", width: 1, style: cell.style });
-      col += 1;
-    } else if (cell.chars === "") {
+    const isCutGlyph = cell.width === 0 || (cell.width === 2 && col + 1 >= end);
+    if (isCutGlyph || (cell.width === 1 && cell.chars === "")) {
       cropped.push({ chars: " ", width: 1, style: cell.style });
       col += 1;
     } else {
       cropped.push(cell);
-      col += 1;
+      col += cell.width;
     }
   }
   return cropped;

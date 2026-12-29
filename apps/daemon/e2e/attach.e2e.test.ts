@@ -1,31 +1,19 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
-import { readCaptureResult } from "@seatd/protocol/verb-capture";
-import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import {
   type AttachChild,
   cleanUpAttach,
   driveResize,
   finishAttach,
-  OUTPUT_WAIT_MS,
-  runAttachAlone,
   spawnAttach,
   waitForSubstring,
   writeToChild,
 } from "./_attach-child.ts";
 import { createCleanups } from "./_cleanups.ts";
-import {
-  type BootedDaemon,
-  createRecording,
-  type Recording,
-  recordingLauncher,
-  scriptOf,
-  unwrap,
-} from "./_harness.ts";
+import { type BootedDaemon, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 
 const ATTACH_FLOW_TIMEOUT_MS = 30_000;
-const ATTACH_REFUSAL_TIMEOUT_MS = 10_000;
-const CAPTURE_TEST_ROWS = 100;
 
 async function sharedOutput(client: SeatdClient): Promise<string> {
   for await (const event of client.events()) {
@@ -69,148 +57,67 @@ async function startAttachedSeat(options: {
   return { daemon, recording, attachHandle };
 }
 
-describe("seatd-attach e2e: a seat attached raw", () => {
-  test(
-    "raw mode types, sees output, resizes and detaches with exit 0",
-    async () => {
-      const { daemon, recording, attachHandle } = await startAttachedSeat({
-        seat: "attach-raw",
-        mode: "raw",
-        script: ["raw-seen-1\r\n", "raw-after-resize\r\n"],
-      });
+/** The two modes, which follow different code, and the size each one's terminal is resized to. */
+const MODES = [
+  // A raw attach sets the seat's PTY to the terminal's size.
+  { mode: "raw", flag: "--raw", resized: { cols: 100, rows: 30 } },
+  // A terminal larger than the canonical 80x24 grows the seat's grid, and its PTY with it.
+  { mode: "viewport", flag: "--safe", resized: { cols: 120, rows: 40 } },
+] as const;
 
-      // The child's stdin is a pipe, which holds what is written until the child reads it.
-      await writeToChild(attachHandle, "hello raw\n");
-      const sawFirst = await waitForSubstring(() => attachHandle.stdoutText, "raw-seen-1", {
-        timeoutMs: OUTPUT_WAIT_MS,
-        daemon,
-      });
-      expect(sawFirst, attachHandle.stderrText).toBe(true);
+describe("a seat attached by seatd-attach", () => {
+  for (const { mode, flag, resized } of MODES) {
+    test(
+      `${mode} mode (${flag}) types, sees output, resizes and detaches with exit 0`,
+      async () => {
+        const seat = `attach-${mode}`;
+        const { daemon, recording, attachHandle } = await startAttachedSeat({
+          seat,
+          mode,
+          script: [`${mode}-seen-1\r\n`, `${mode}-after-resize\r\n`],
+        });
 
-      // A raw attach sets the seat's PTY to the terminal's size.
-      const resized = { cols: 100, rows: 30 };
-      await driveResize({ attach: attachHandle, size: resized, seat: "attach-raw", recording, daemon });
-      expect(recording.resizesOf("attach-raw")).toContainEqual(resized);
+        // The child's stdin is a pipe, which holds what is written until the child reads it.
+        await writeToChild(attachHandle, `hello ${mode}\n`);
+        const sawFirst = await waitForSubstring(() => attachHandle.stdoutText, `${mode}-seen-1`, { daemon });
+        expect(sawFirst, attachHandle.stderrText).toBe(true);
 
-      await writeToChild(attachHandle, "again\n");
-      const sawAfterResize = await waitForSubstring(() => attachHandle.stdoutText, "raw-after-resize", {
-        timeoutMs: OUTPUT_WAIT_MS,
-        daemon,
-      });
-      expect(sawAfterResize).toBe(true);
-      // Raw mode hands the keys on as typed.
-      expect(recording.typedInto("attach-raw").join("")).toBe("hello raw\nagain\n");
+        await driveResize({ attach: attachHandle, size: resized, seat, recording, daemon });
+        expect(recording.resizesOf(seat)).toContainEqual(resized);
 
-      expect(await finishAttach(attachHandle)).toBe(0);
-    },
-    ATTACH_FLOW_TIMEOUT_MS,
-  );
-});
+        await writeToChild(attachHandle, "again\n");
+        const sawAfterResize = await waitForSubstring(() => attachHandle.stdoutText, `${mode}-after-resize`, {
+          daemon,
+        });
+        expect(sawAfterResize).toBe(true);
+        // The keys reach the seat as typed.
+        expect(recording.typedInto(seat).join("")).toBe(`hello ${mode}\nagain\n`);
 
-describe("seatd-attach e2e: a seat attached as a viewport", () => {
-  test(
-    "viewport mode (--safe) types, sees output, resizes and detaches with exit 0",
-    async () => {
-      const { daemon, recording, attachHandle } = await startAttachedSeat({
-        seat: "attach-viewport",
-        mode: "viewport",
-        script: ["viewport-seen-1\r\n", "viewport-after-resize\r\n"],
-      });
-
-      await writeToChild(attachHandle, "hello viewport\n");
-      const sawFirst = await waitForSubstring(() => attachHandle.stdoutText, "viewport-seen-1", {
-        timeoutMs: OUTPUT_WAIT_MS,
-        daemon,
-      });
-      expect(sawFirst, attachHandle.stderrText).toBe(true);
-
-      // A terminal larger than the canonical 80x24 grows the seat's grid, and its PTY with it.
-      const resized = { cols: 120, rows: 40 };
-      await driveResize({ attach: attachHandle, size: resized, seat: "attach-viewport", recording, daemon });
-      expect(recording.resizesOf("attach-viewport")).toContainEqual(resized);
-
-      await writeToChild(attachHandle, "again viewport\n");
-      const sawAfterResize = await waitForSubstring(() => attachHandle.stdoutText, "viewport-after-resize", {
-        timeoutMs: OUTPUT_WAIT_MS,
-        daemon,
-      });
-      expect(sawAfterResize).toBe(true);
-      expect(recording.typedInto("attach-viewport").join("")).toBe("hello viewport\nagain viewport\n");
-
-      expect(await finishAttach(attachHandle)).toBe(0);
-    },
-    ATTACH_FLOW_TIMEOUT_MS,
-  );
-});
-
-describe("seatd-attach e2e: a refused attach", () => {
-  test(
-    "missing credential exits 1",
-    async () => {
-      const { exitCode, stderr } = await runAttachAlone(["ghost"], "/tmp/seatd-missing-cred-root");
-      expect(exitCode).toBe(1);
-      expect(stderr).toContain("attach:");
-    },
-    ATTACH_REFUSAL_TIMEOUT_MS,
-  );
-});
-
-describe("live viewers and scrollback capture", () => {
-  test("two viewers see one write; after detach the same output survives scrolling only in capture", async () => {
-    const recording = createRecording();
-    const rows = Array.from({ length: CAPTURE_TEST_ROWS }, (_, index) => `history-${index}`).join("\r\n");
-    const daemon = await cleanups.startDaemon({
-      launcher: recordingLauncher(recording, { scriptFor: scriptOf(["shared-live\r\n", rows]) }),
-    });
-    const seat = "many-viewers";
-    unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
-    const first = await daemon.connect(daemon.hostToken);
-    const second = await daemon.connect(daemon.hostToken);
-    try {
-      unwrap(await first.attach({ seat }));
-      unwrap(await second.attach({ seat }));
-      const observed = Promise.all([sharedOutput(first), sharedOutput(second)]);
-      unwrap(await daemon.host.write({ seat, bytes: "typed once" }));
-      expect(await observed).toEqual(["shared-live\r\n", "shared-live\r\n"]);
-      expect(recording.typedInto(seat)).toEqual(["typed once"]);
-    } finally {
-      first.close();
-      second.close();
-    }
-
-    unwrap(await daemon.host.write({ seat, bytes: "produce" }));
-    const captured = unwrap(await daemon.host.call("capture", { args: { seat }, read: readCaptureResult }));
-    expect(captured.text).toContain("shared-live\n");
-    expect(captured.text).toContain("history-0\n");
-    expect(captured.text).toContain(`history-${CAPTURE_TEST_ROWS - 1}\n`);
-    const frame = unwrap(await daemon.host.readScreen(seat));
-    expect("frame" in frame && frame.frame.includes("history-0\n")).toBe(false);
-    const out: string[] = [];
-    const code = await runSeatd({
-      argv: ["--json", "capture", seat, "--lines", "8"],
-      environment: {
-        env: Object.fromEntries([
-          ["SEATD_ROOT", daemon.home.rootDir],
-          ["HOME", daemon.home.rootDir],
-        ]),
-        cwd: daemon.home.rootDir,
-        isStdinTty: false,
-        output: {
-          out: (line: string): void => {
-            out.push(line);
-          },
-          err: (line: string): void => {
-            throw new Error(line);
-          },
-        },
-        readStdin: async () => "",
+        expect(await finishAttach(attachHandle)).toBe(0);
       },
-    });
-    expect(code).toBe(0);
-    expect(JSON.parse(out.join(""))).toMatchObject({
-      ok: true,
-      command: "capture",
-      result: { isTruncated: true },
-    });
+      ATTACH_FLOW_TIMEOUT_MS,
+    );
+  }
+});
+
+test("two viewers of one seat both see the output of one write", async () => {
+  const recording = createRecording();
+  const daemon = await cleanups.startDaemon({
+    launcher: recordingLauncher(recording, { scriptFor: scriptOf(["shared-live\r\n"]) }),
   });
+  const seat = "many-viewers";
+  unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
+  const first = await daemon.connect(daemon.hostToken);
+  const second = await daemon.connect(daemon.hostToken);
+  try {
+    unwrap(await first.attach({ seat }));
+    unwrap(await second.attach({ seat }));
+    const observed = Promise.all([sharedOutput(first), sharedOutput(second)]);
+    unwrap(await daemon.host.write({ seat, bytes: "typed once" }));
+    expect(await observed).toEqual(["shared-live\r\n", "shared-live\r\n"]);
+    expect(recording.typedInto(seat)).toEqual(["typed once"]);
+  } finally {
+    first.close();
+    second.close();
+  }
 });

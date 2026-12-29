@@ -33,7 +33,7 @@ interface PendingLine extends PipeLineOut {
 interface PendingLines {
   readonly deps: { readonly clock: Pick<Clock, "monotonicMs" | "setTimer" | "clearTimer"> };
   readonly pending: Map<SeatName, PendingLine>;
-  readonly waiters: Pick<AskWaiters, "isTargetPending">;
+  readonly waiters: Pick<AskWaiters, "targets">;
 }
 
 function settlePending(lines: PendingLines, seat: SeatName, outcome: PipeOffer): void {
@@ -58,7 +58,7 @@ function awaitWritten(
   const { pending, until } = options;
   const { clock } = lines.deps;
   pending.timer = clock.setTimer(PIPE_WRITE_WINDOW_MS, () => {
-    if (clock.monotonicMs() < until && lines.waiters.isTargetPending(seat, pending.token)) {
+    if (clock.monotonicMs() < until && lines.waiters.targets.isPending(seat, pending.token)) {
       awaitWritten(lines, seat, options);
     } else {
       settlePending(lines, seat, { kind: "takenUnconfirmed" });

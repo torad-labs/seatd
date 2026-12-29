@@ -1,6 +1,6 @@
 import type { InputRefusal, SeatInputRefused } from "#kernel/input-refusal.ts";
 import type { Result } from "#kernel/result.ts";
-import type { SeatGone } from "./seat.types.ts";
+import type { SeatGone } from "#kernel/seat-name.ts";
 
 /*
  * What a terminal answers a write with: it took the bytes, or it did not and says why (docs/architecture.md).

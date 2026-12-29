@@ -1,3 +1,4 @@
+import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { readTextSync } from "../adapters/host-files/check-files.adapter.ts";
 import { type AgentChecks, readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
@@ -8,11 +9,9 @@ import builtInChecks from "./check-defaults.json" with { type: "json" };
  * `harness-profiles.json`, read afresh each time, so an edit to the file needs no reload.
  */
 
-const PROFILES_FILE = "harness-profiles.json";
-
 /** Where the seatd root keeps the profiles file the checks' overrides are read from. */
 function profilesFileIn(root: string): string {
-  return `${root}/${PROFILES_FILE}`;
+  return pathInRoot(root, ROOT_FILE.harnessProfiles);
 }
 
 /** The checks, and the problems of the profiles file and the check data, said once each. */
@@ -24,7 +23,7 @@ function loadChecks(root: string): AgentChecks {
     try {
       profiles = JSON.parse(text);
     } catch (error: unknown) {
-      problems.push(`${root}/${PROFILES_FILE} is not JSON, so its overrides are not used: ${String(error)}`);
+      problems.push(`${profilesFileIn(root)} is not JSON, so its overrides are not used: ${String(error)}`);
     }
   }
   const read = readAgentChecks({ builtIn: builtInChecks, profiles });

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { createFakeRpc } from "../codex/_codex-fake-rpc.ts";
-import { BRIEF, CODEX, INITIALIZE, inputOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
+import { BRIEF, CODEX, inputOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
 import { attachCodex } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 type Scene = Parameters<Parameters<typeof onSession>[1]>[0];
 const SECOND = 2;

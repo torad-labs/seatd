@@ -14,13 +14,7 @@ export function channelRoute(
   state: MessagingState,
   request: { readonly recipient: SeatName; readonly delivery?: "terminal" },
 ): "terminal" | "channel" {
-  if (request.delivery === "terminal") {
-    return "terminal";
-  }
-  if (
-    state.submit.isPipeSeat?.(request.recipient) === true ||
-    state.channels?.supports(request.recipient) === true
-  ) {
+  if (request.delivery !== "terminal" && state.submit.isPipeSeat?.(request.recipient) === true) {
     return "channel";
   }
   return "terminal";
@@ -32,7 +26,6 @@ export function prepareChannel(state: MessagingState, row: StoredDelivery): Prep
   return state.channels?.prepare(
     {
       recipient: row.recipient,
-      sender: row.sender,
       messageId: row.messageId,
       text: row.text,
       session: row.recipientSession,
@@ -69,15 +62,12 @@ export async function deliverOverChannel(
   options: {
     readonly failures: unknown[];
     readonly heldSince: number | undefined;
-    readonly send: (() => Promise<MessageChannelOutcome>) | undefined;
+    send(): Promise<MessageChannelOutcome>;
   },
 ): Promise<"waiting" | "passed"> {
   const { failures } = options;
   let outcome: MessageChannelOutcome;
   try {
-    if (options.send === undefined) {
-      throw new Error("prepared native message disappeared after intent");
-    }
     outcome = await options.send();
   } catch (error) {
     failures.push(error);
@@ -106,7 +96,7 @@ export async function deliverOverChannel(
       refuse(state, ready, { reason: outcome.reason });
     } else {
       advance(state, ready, {
-        to: transitionDelivery({ kind: ready.state }, { kind: "actuationUncertain" }).state,
+        to: transitionDelivery({ kind: ready.state }, { kind: "actuationUncertain" }),
         changes: { attempts: 0, screenHash: undefined, actuatedAt: state.clock.now() },
       });
     }

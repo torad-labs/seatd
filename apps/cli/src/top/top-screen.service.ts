@@ -1,9 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { createProcessEndAdapter } from "../adapters/process-end/process-end.adapter.ts";
 import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
 import { isClosedIoError } from "../cli/closed-io.policy.ts";
 import { installTerminalGuard } from "../commands/attach.handler.ts";
-import { detailOf } from "../session/attach-end.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { paint } from "../style/paint.policy.ts";
 import type { Block } from "../style/rich-line.types.ts";
@@ -49,14 +49,14 @@ function createTopScreen(tty: TtyPort, output: Output): TopScreen {
       tty.exitRawMode();
     } catch (error: unknown) {
       if (!isClosedIoError(error)) {
-        output.err(`top: failed to exit raw mode: ${detailOf(error)}`);
+        output.err(`top: failed to exit raw mode: ${messageOf(error)}`);
       }
     }
     try {
       tty.writeBeforeExit(CLOSE);
     } catch (error: unknown) {
       if (!isClosedIoError(error)) {
-        output.err(`top: failed to restore terminal screen: ${detailOf(error)}`);
+        output.err(`top: failed to restore terminal screen: ${messageOf(error)}`);
       }
     }
   };

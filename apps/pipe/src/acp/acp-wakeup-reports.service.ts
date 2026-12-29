@@ -1,5 +1,5 @@
 import type { LiveSession } from "./acp-open.service.ts";
-import type { ExternalTaskCompletion } from "./acp-turn-tasks.service.ts";
+import type { ExternalTaskCompletion } from "./acp-task-end.service.ts";
 import {
   isOneShotTimer,
   type WakeupMessageStep,
@@ -55,7 +55,7 @@ interface ReportEdges {
    * Whether what is said of a task name is set aside (`acp-wakeup-quarantine.service.ts`): the name identifies no
    * one invocation of the connection, so the report changes no row and is kept for no task.
    */
-  readonly isSetAside?: ((name: string) => boolean) | undefined;
+  isSetAside(name: string): boolean;
   log(line: string): void;
 }
 
@@ -118,7 +118,7 @@ function applyReport(
   if (report.kind === "unrecognized") {
     return "unrecognized";
   }
-  if (edges.isSetAside?.(report.name) === true) {
+  if (edges.isSetAside(report.name)) {
     // Whose the report is comes first: one that identifies no invocation here draws nothing and is not kept.
     return "quarantined";
   }

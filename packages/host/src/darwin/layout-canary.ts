@@ -3,10 +3,9 @@ import { procPidInfo, sysctlMib, type Timebase } from "./libsystem.ts";
 import { factOf, layoutRefusal, PROC_PIDTASKALLINFO, taskAllInfoOf } from "./proc-info.ts";
 
 /*
- * The layout canary of macOS's process reads (.dev/plans/macos-support, milestones 09 and 13): before an adapter
- * answers anything, both reads must name its pid and parent and agree on its kernel start to the microsecond.
- * Runtime uptime starts after exec or translation, not when the kernel creates the process, so it cannot check
- * that timestamp. Apple calls both structures subject to change.
+ * The layout canary of macOS's process reads: before an adapter answers anything, both reads must name its pid and
+ * parent and agree on its kernel start to the microsecond. Runtime uptime starts after exec or translation, not when
+ * the kernel creates the process, so it cannot check that timestamp. Apple calls both structures subject to change.
  */
 
 /** What the canary reads into: room for a `proc_taskallinfo` and for a `kinfo_proc`. */

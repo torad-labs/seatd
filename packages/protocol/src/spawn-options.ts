@@ -1,19 +1,10 @@
-import { rawField, strictOptionalStringArrayField } from "./field-readers.ts";
+import { strictOptionalBooleanField, strictOptionalStringArrayField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { parseOutputLogLimit, parseOutputLogPath } from "./output-log-path.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 /** An environment variable's name, as a shell would take it. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-
-/** The options as they are built, before they are handed over read-only. */
-interface SpawnOptionsDraft {
-  initialGrid?: RawInitialGrid;
-  unsetEnv?: readonly string[];
-  shouldRemainOnExit?: boolean;
-  outputLog?: string;
-  outputLogMaxBytes?: number;
-}
 
 function parseUnsetEnv(args: JsonObject): ParseResult<readonly string[] | undefined> {
   const names = strictOptionalStringArrayField(args, "unsetEnv");
@@ -28,17 +19,6 @@ function parseUnsetEnv(args: JsonObject): ParseResult<readonly string[] | undefi
     return malformed(`unsetEnv holds ${JSON.stringify(invalid)}, which is not a variable name`);
   }
   return ok(names.value);
-}
-
-function parseFlag(args: JsonObject, name: string): ParseResult<boolean | undefined> {
-  const value = rawField(args, name);
-  if (value === undefined || value === null) {
-    return ok(undefined);
-  }
-  if (typeof value !== "boolean") {
-    return malformed(`${name} must be a boolean`);
-  }
-  return ok(value);
 }
 
 /** Wire-supplied dimensions pass through the daemon's canonical grid validator before admission. */
@@ -88,26 +68,25 @@ export function parseSpawnOptions(args: JsonObject): ParseResult<SpawnOptions> {
   if (!unsetEnv.ok) {
     return unsetEnv;
   }
-  const remainOnExit = parseFlag(args, "remainOnExit");
+  const remainOnExit = strictOptionalBooleanField(args, "remainOnExit");
   if (!remainOnExit.ok) {
     return remainOnExit;
   }
   // Accepted for compatibility and kept nowhere: every seat outlives the connection that spawned it.
-  const detached = parseFlag(args, "detached");
+  const detached = strictOptionalBooleanField(args, "detached");
   if (!detached.ok) {
     return detached;
   }
-  const outputLog = parseOutputLogPath(rawField(args, "outputLog"));
+  const outputLog = parseOutputLogPath(args.outputLog);
   if (!outputLog.ok) {
     return outputLog;
   }
-  const limit = parseOutputLogLimit(rawField(args, "outputLogMaxBytes"), outputLog.value);
+  const limit = parseOutputLogLimit(args.outputLogMaxBytes, outputLog.value);
   if (!limit.ok) {
     return limit;
   }
-  const options: SpawnOptionsDraft = {};
-  const cols = rawField(args, "cols");
-  const rows = rawField(args, "rows");
+  const options: { -readonly [Field in keyof SpawnOptions]: SpawnOptions[Field] } = {};
+  const { cols, rows } = args;
   if (cols !== undefined || rows !== undefined) {
     options.initialGrid = { cols, rows };
   }

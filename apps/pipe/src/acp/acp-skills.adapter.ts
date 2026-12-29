@@ -1,12 +1,12 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import { logicalPathOf } from "./acp-memory.policy.ts";
 import { skillIndexOf } from "./acp-skill-index.policy.ts";
 import {
   DESKTOP_SKILL_MANIFEST_MAX_BYTES,
   disabledNamesOfManifestBytes,
 } from "./acp-skill-manifest.policy.ts";
 import {
-  absolutePathOf,
   ancestorDirsOf,
   commandDirsOf,
   namedDirOf,
@@ -30,19 +30,16 @@ import { commandOfLocalSkill, winningSkillsOf } from "./acp-skills.policy.ts";
 import type { DiscoveredSkills } from "./acp-skills.types.ts";
 
 /*
- * Finds the Claude skills and slash commands on disk that Desktop offers in autocomplete, in the places and
- * precedence Splice's Kotlin `ClaudeSkillCatalog` searches: the person's own folders first (the config folder's
- * `skills`, `~/.agents/skills`, then the Desktop skills plugin's, its manifest disabling some), then each workspace
- * folder's `.claude/skills` and `.agents/skills` from the session's folder up to the repository root, which belong
- * to the project, and `.claude/commands/*.md` along the same walk. The startup index is computed with the catalog,
- * leaving out the workspace `.agents/skills` that `agy` reads itself. Missing folders contribute nothing, and so
- * does any the catalog's resolver refuses (everything in `agy`'s tree, a configured plugin there included, or one a
- * link leads into).
+ * Finds the Claude skills and slash commands on disk that Desktop offers in autocomplete: the person's own folders
+ * first (the config folder's `skills`, `~/.agents/skills`, then the Desktop skills plugin's, its manifest disabling
+ * some), then each workspace folder's `.claude/skills` and `.agents/skills` from the session's folder up to the
+ * repository root, which belong to the project, and `.claude/commands/*.md` along the same walk. The startup index is
+ * computed with the catalog, leaving out the workspace `.agents/skills` that `agy` reads itself. Missing folders
+ * contribute nothing, and so does any the catalog's resolver refuses (everything in `agy`'s tree, a configured plugin
+ * there included, or one a link leads into).
  */
 
 const MANIFEST_FILE = "manifest.json";
-const TRANSIENT_MANIFEST_CODES = new Set(["EINTR", "EBUSY", "EAGAIN"]);
-const MANIFEST_RETRY_MS = 25;
 
 type ManifestReadResult =
   | { readonly kind: "ok"; readonly disabled: ReadonlySet<string> }
@@ -59,113 +56,69 @@ interface SkillCatalogOptions {
   log?(line: string): void;
   /** How a path the catalog would read resolves: its real path, or none when it may not be read; else every path. */
   realPathOf?(path: string): Promise<string | undefined>;
-  readManifestBytes?(file: string): Promise<Uint8Array>;
 }
 
 interface SkillCatalog {
   load(): Promise<DiscoveredSkills>;
 }
 
-async function canonicalOf(path: string, baseDir: string): Promise<string> {
-  return (await realPathOf(path)) ?? absolutePathOf(path, baseDir);
+async function canonicalOf(path: string): Promise<string> {
+  return (await realPathOf(path)) ?? logicalPathOf(path);
 }
 
-function canonicalNamedDirOf(value: string | undefined, baseDir: string): Promise<string | undefined> {
+function canonicalNamedDirOf(value: string | undefined): Promise<string | undefined> {
   const named = namedDirOf(value);
   if (named === undefined) {
     return Promise.resolve(undefined);
   }
-  return canonicalOf(named, baseDir);
+  return canonicalOf(named);
 }
 
-function defaultReadManifestBytes(file: string): Promise<Uint8Array> {
-  return Bun.file(file)
-    .slice(0, DESKTOP_SKILL_MANIFEST_MAX_BYTES + 1)
-    .bytes();
-}
-
-async function readManifestBytesWithRetry(
-  file: string,
-  readBytes: (path: string) => Promise<Uint8Array>,
-): Promise<
-  | { readonly kind: "bytes"; readonly bytes: Uint8Array }
-  | { readonly kind: "absent" }
-  | { readonly kind: "unreadable"; readonly error: unknown }
-> {
-  try {
-    return { kind: "bytes", bytes: await readBytes(file) };
-  } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code === "ENOENT") {
-      return { kind: "absent" };
-    }
-    if (code !== undefined && TRANSIENT_MANIFEST_CODES.has(code)) {
-      await Bun.sleep(MANIFEST_RETRY_MS);
-      try {
-        return { kind: "bytes", bytes: await readBytes(file) };
-      } catch (retryError: unknown) {
-        if (errorCode(retryError) === "ENOENT") {
-          return { kind: "absent" };
-        }
-        return { kind: "unreadable", error: retryError };
-      }
-    }
-    return { kind: "unreadable", error };
-  }
-}
-
-async function manifestDisabledOf(
-  path: string,
-  scan: SkillScanState,
-  readBytes: (file: string) => Promise<Uint8Array>,
-): Promise<ManifestReadResult> {
+async function manifestDisabledOf(path: string, scan: SkillScanState): Promise<ManifestReadResult> {
   const file = await realFileOf(path, scan);
   if (file === undefined) {
     return { kind: "absent" };
   }
-  const outcome = await readManifestBytesWithRetry(file, readBytes);
-  if (outcome.kind !== "bytes") {
-    return outcome;
+  let bytes: Uint8Array;
+  try {
+    bytes = await Bun.file(file)
+      .slice(0, DESKTOP_SKILL_MANIFEST_MAX_BYTES + 1)
+      .bytes();
+  } catch (error: unknown) {
+    if (codeOf(error) === "ENOENT") {
+      return { kind: "absent" };
+    }
+    return { kind: "unreadable", error };
   }
-  const disabled = disabledNamesOfManifestBytes(outcome.bytes);
+  const disabled = disabledNamesOfManifestBytes(bytes);
   if (disabled === undefined) {
     return { kind: "malformed" };
   }
   return { kind: "ok", disabled };
 }
 
-/** The plugin skill names its manifest turns off; an absent manifest turns none off and says nothing. */
+/** The plugin skill names its manifest turns off; an absent or refused manifest turns none off and says nothing. */
 async function disabledInPlugin(
   pluginDir: string,
   scan: SkillScanState,
-  options: {
-    readonly lastDisabled: Map<string, ReadonlySet<string>>;
-    readManifestBytes(file: string): Promise<Uint8Array>;
-  },
+  lastDisabled: Map<string, ReadonlySet<string>>,
 ): Promise<ReadonlySet<string>> {
-  // The resolver runs before anything touches the manifest, so one it refuses is never even statted.
-  const manifestPath = await scan.realPathOf(`${pluginDir}/${MANIFEST_FILE}`);
-  if (manifestPath === undefined) {
-    options.lastDisabled.delete(pluginDir);
-    return NO_DISABLED;
-  }
-  const result = await manifestDisabledOf(manifestPath, scan, options.readManifestBytes);
+  const manifestPath = `${pluginDir}/${MANIFEST_FILE}`;
+  const result = await manifestDisabledOf(manifestPath, scan);
   if (result.kind === "ok") {
-    options.lastDisabled.set(pluginDir, result.disabled);
+    lastDisabled.set(pluginDir, result.disabled);
     return result.disabled;
   }
   if (result.kind === "absent") {
-    options.lastDisabled.delete(pluginDir);
+    lastDisabled.delete(pluginDir);
     return NO_DISABLED;
   }
   if (result.kind === "malformed") {
     scan.log("seatd-pipe: malformed Desktop skills manifest; using all plugin skills");
     return NO_DISABLED;
   }
-  scan.log(
-    `seatd-pipe: could not read Desktop skills manifest ${manifestPath}: ${describeError(result.error)}`,
-  );
-  return options.lastDisabled.get(pluginDir) ?? NO_DISABLED;
+  scan.log(`seatd-pipe: could not read Desktop skills manifest ${manifestPath}: ${messageOf(result.error)}`);
+  return lastDisabled.get(pluginDir) ?? NO_DISABLED;
 }
 
 async function loadCatalog(
@@ -173,19 +126,13 @@ async function loadCatalog(
   scan: SkillScanState,
   lastDisabled: Map<string, ReadonlySet<string>>,
 ): Promise<DiscoveredSkills> {
-  scan.retainedBodyBytes = 0;
-  const cwd = await canonicalOf(options.cwd, "/");
-  const configDir = await canonicalNamedDirOf(options.configDir, cwd);
-  const homeDir = await canonicalNamedDirOf(options.homeDir, cwd);
-  const pluginDir = await canonicalNamedDirOf(options.pluginDir, cwd);
+  const cwd = await canonicalOf(options.cwd);
+  const configDir = await canonicalNamedDirOf(options.configDir);
+  const homeDir = await canonicalNamedDirOf(options.homeDir);
+  const pluginDir = await canonicalNamedDirOf(options.pluginDir);
   const ancestors = ancestorDirsOf(cwd);
   const gitFlags = await Promise.all(ancestors.map(hasGitMarker));
-  const gitRoots = new Set<string>();
-  for (const [at, dir] of ancestors.entries()) {
-    if (gitFlags[at] === true) {
-      gitRoots.add(dir);
-    }
-  }
+  const gitRoots = new Set(ancestors.filter((_, at) => gitFlags[at] === true));
   const workspace = workspaceDirsOf({ ancestors, gitRoots, homeDir });
   const skillRoots: SkillRoot[] = ownSkillDirsOf({ configDir, homeDir }).map((path) => ({
     path,
@@ -196,10 +143,7 @@ async function loadCatalog(
     skillRoots.push({
       path: `${pluginDir}/${SKILLS_DIR}`,
       project: undefined,
-      disabled: await disabledInPlugin(pluginDir, scan, {
-        lastDisabled,
-        readManifestBytes: options.readManifestBytes ?? defaultReadManifestBytes,
-      }),
+      disabled: await disabledInPlugin(pluginDir, scan, lastDisabled),
     });
   }
   for (const dir of projectSkillDirsOf({ workspace, gitRoots })) {
@@ -210,12 +154,7 @@ async function loadCatalog(
   const all = winningSkillsOf([...skills, ...commands]);
   const nativeDeclared = workspace.map(nativeSkillDirOf);
   const nativeChecks = await Promise.all(nativeDeclared.map((path) => realDirectoryOf(path, scan)));
-  const nativeRoots: string[] = [];
-  for (const [at, path] of nativeDeclared.entries()) {
-    if (nativeChecks[at] !== undefined) {
-      nativeRoots.push(path);
-    }
-  }
+  const nativeRoots = nativeDeclared.filter((_, at) => nativeChecks[at] !== undefined);
   // Compared by folder and name alone, so the bodies read here take nothing from the catalog's cap.
   scan.retainedBodyBytes = 0;
   const nativeSkills = await scanSkills(
@@ -261,10 +200,5 @@ function createSkillCatalog(options: SkillCatalogOptions): SkillCatalog {
   };
 }
 
-/** One discovery pass, for a caller that keeps no catalog of its own. */
-function discoverClaudeSkills(options: SkillCatalogOptions): Promise<DiscoveredSkills> {
-  return createSkillCatalog(options).load();
-}
-
-export type { SkillCatalog, SkillCatalogOptions };
-export { createSkillCatalog, discoverClaudeSkills };
+export type { SkillCatalog };
+export { createSkillCatalog };

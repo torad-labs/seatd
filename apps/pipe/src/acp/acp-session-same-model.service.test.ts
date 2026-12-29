@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { callsOf, promptTextOf } from "./_acp-brief-scene.ts";
 import { askedOf } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -32,19 +33,8 @@ function turnResults(run: SwitchRun): JsonRecord[] {
   return run.emitted.filter((line) => line.type === "result");
 }
 
-function callsOf(agy: FakeAgy, method: string): JsonRecord[] {
-  return agy.calls.filter((call) => call.method === method).map((call) => call.params);
-}
-
-function promptText(params: JsonRecord | undefined): string {
-  return arrayField(params, "prompt")
-    .filter(isJsonRecord)
-    .map((block) => stringField(block, "text") ?? "")
-    .join("");
-}
-
 /** Runs the brief's turn on a fake `agy` and sends `set_model` at the given moment of it. */
-async function runWithSetModel(timing: Timing, model: string): Promise<SwitchRun> {
+async function runWithSetModel(timing: Timing): Promise<SwitchRun> {
   const turn = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
     if (method === "open") {
@@ -64,7 +54,7 @@ async function runWithSetModel(timing: Timing, model: string): Promise<SwitchRun
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "the initialize reply");
   const switchModel = async (): Promise<boolean> => {
-    stdin.push(controlLine("model-1", { subtype: "set_model", model }));
+    stdin.push(controlLine("model-1", { subtype: "set_model", model: TAGGED_MODEL }));
     await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the set_model reply");
     return harness.emitted.some((line) => line.type === "result");
   };
@@ -114,7 +104,7 @@ function outcomeOf(run: SwitchRun): {
   return {
     isSwitchAnswered: stringField(recordField(run.reply, "response"), "subtype") === "success",
     promptsSent: prompts.length,
-    isBriefInPrompt: prompts.length > 0 && promptText(prompts[0]).includes(BRIEF),
+    isBriefInPrompt: prompts.length > 0 && promptTextOf(prompts[0]).includes(BRIEF),
     sessionsOpened: callsOf(run.agy, "open").length,
     cancelsSent: callsOf(run.agy, "stop").length,
     resultErrors: turnResults(run).map((line) => line.is_error),
@@ -135,7 +125,7 @@ const INTACT = {
 
 test("reapplying a model with a window tag never restarts or interrupts the brief's turn", async () => {
   for (const when of ["before the turn", "during the turn", "after the turn"] as const) {
-    const run = await runWithSetModel(when, TAGGED_MODEL);
+    const run = await runWithSetModel(when);
     expect(outcomeOf(run), when).toEqual({ ...INTACT, isTurnOverAtReply: when === "after the turn" });
   }
 });

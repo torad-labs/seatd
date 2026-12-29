@@ -6,7 +6,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
-import { exchangeDedicated as exchange } from "./_socket.ts";
+import { exchange } from "./_socket.ts";
 import { client } from "./client.adapter.ts";
 
 function echo(request: JsonValue): Promise<JsonValue> {
@@ -152,30 +152,6 @@ test("the program socket receives the selected slot and the exact abandoned run"
     ...slot,
     action: "abandon",
     originalRun,
-  });
-  const receiptFile = `${dir.path}/receipt.json`;
-  const sampleReceipt = {
-    request: { operation: "op-1", action: "work", arguments: {} },
-    application: "app-1",
-    outcome: "done",
-    fields: {},
-  };
-  await Bun.write(receiptFile, JSON.stringify(sampleReceipt));
-  expect(await client(["receipt", "lot", receiptFile, ...root])).toMatchObject({
-    id: "lot",
-    action: "receipt",
-    operation: "op-1",
-    receipt: { application: "app-1", outcome: "done", fields: {} },
-  });
-  expect(await client(["reconcile", "lot", receiptFile, ...root])).toMatchObject({
-    id: "lot",
-    action: "reconcile",
-    operation: "op-1",
-    receipt: { application: "app-1", outcome: "done", fields: {} },
-  });
-  expect(await client(["reconcile", "lot", ...root])).toMatchObject({
-    id: "lot",
-    action: "reconcile",
   });
   await expect(client(["abandon", "lot", "0", ...root])).rejects.toThrow("abandon ID SLOT RUN");
   await expect(client(["cancel", "lot", ...selected])).rejects.toThrow();

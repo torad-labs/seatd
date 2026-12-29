@@ -136,5 +136,5 @@ class ConnectedTerminal implements TerminalDaemon {
   }
 }
 
-export type { Connect, TerminalProgram };
+export type { Connect };
 export { ConnectedTerminal };

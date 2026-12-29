@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { refusal } from "./_verb-argument-rows.ts";
+import { refusal } from "./_verb-result-rows.ts";
 import {
   type PipeReportArguments,
   type PipeSpawnArguments,
@@ -11,8 +11,8 @@ import {
 import { readPipeSpawnResult } from "./verb-pipe-seat-results.ts";
 
 /*
- * `pipeSpawn` and `pipeReport` on the wire (32-pipe-seats.md): what a launcher sends reads back as it was meant,
- * and what the daemon cannot run from is refused before it reaches a seat.
+ * `pipeSpawn` and `pipeReport` on the wire: what a launcher sends reads back as it was meant, and what the daemon
+ * cannot run from is refused before it reaches a seat.
  */
 
 const LAUNCH: PipeSpawnArguments = {

@@ -1,5 +1,5 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
-import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
+import type { PlannerStep, WakeupTranscriptStep } from "./acp.types.ts";
+import { numberField, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
@@ -73,20 +73,11 @@ function createReplyLawTally(): ReplyLawTally {
 
 /** The step index and status of one line, read as `agy` wrote them; an unreadable line has neither. */
 function rawFieldsOf(line: string): { readonly index: number | undefined; readonly status: string } {
-  try {
-    const record: unknown = JSON.parse(line);
-    if (isJsonRecord(record)) {
-      return {
-        index: numberField(record, "step_index"),
-        status: stringField(record, "status")?.toUpperCase() ?? "",
-      };
-    }
-  } catch (error: unknown) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-  return { index: undefined, status: "" };
+  const record = parseJsonRecordLine(line);
+  return {
+    index: numberField(record, "step_index"),
+    status: stringField(record, "status")?.toUpperCase() ?? "",
+  };
 }
 
 /** Step indexes skipped before `index`: steps `agy`'s file lacks, each of which may have been a result. */
@@ -105,11 +96,7 @@ function fillHoles(walk: LawWalk, index: number | undefined): void {
   walk.tally.resultsInHoles += taken;
 }
 
-function readModelStep(
-  walk: LawWalk,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-  status: string,
-): void {
+function readModelStep(walk: LawWalk, step: PlannerStep, status: string): void {
   const { tally } = walk;
   if (CANCELLED_STATUSES.has(status)) {
     tally.cancellations += 1;

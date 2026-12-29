@@ -7,9 +7,9 @@ import {
   runCommand,
   say,
   startTurn,
-  transcriptRecords,
 } from "./_acp-compaction-world.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
+import { transcriptRecords } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";

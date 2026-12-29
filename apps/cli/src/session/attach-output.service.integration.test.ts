@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createRioScreenEngineFactory } from "../../../daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
-import type { ViewportPaint } from "../../../daemon/src/features/screen/screen.types.ts";
-import type { ScreenEngine } from "../../../daemon/src/features/screen/screen-engine-factory.port.ts";
-import { paintViewport } from "../../../daemon/src/features/screen/viewport.policy.ts";
 import { inSession } from "./_attach-fixture.ts";
 import { createFakeTerminal, until } from "./_fake-terminal.ts";
+import { paintOf } from "./_native-paint.ts";
 import type { StandInDaemon } from "./_stand-in-daemon.ts";
 import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
 
@@ -17,21 +15,6 @@ import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
 const ESC = "\u001b";
 const CANONICAL = { cols: 100, rows: 30 };
 const VIEW = { cols: 80, rows: 24 };
-
-function paintOf(source: ScreenEngine): ViewportPaint {
-  return paintViewport(
-    {
-      grid: CANONICAL,
-      frame: source.frame(),
-      cells: source.cells(),
-      cursor: source.cursor(),
-      modes: source.modes(),
-      inputModes: source.inputModes(),
-    },
-    VIEW,
-    { shouldRestoreInputModes: true },
-  );
-}
 
 test(
   "a native crop accepted below high water keeps mouse input suppressed until the receiver gets the paint",
@@ -47,12 +30,12 @@ test(
     });
     const { daemon, ending } = await attach({ tty, isSafeRender: true });
     source.feed(encoder.encode(`${ESC}[?1000;1006hold`));
-    const first = paintOf(source);
+    const first = paintOf(source, { grid: CANONICAL, view: VIEW });
     daemon.output(first.bytes, undefined, { viewportPaint: "complete", viewportInput: first.viewportInput });
     await until(() => receiver.frame().includes("old"), "the initial native crop");
     tty.delayOutput();
     source.feed(encoder.encode(`${ESC}[30;99Hxy`));
-    const next = paintOf(source);
+    const next = paintOf(source, { grid: CANONICAL, view: VIEW });
     expect(next.viewportInput).toEqual({ col: 20, row: 6, mouseEncoding: "sgr" });
     daemon.output(next.bytes, undefined, { viewportPaint: "complete", viewportInput: next.viewportInput });
     await until(() => tty.written.length >= 2, "the accepted but undelivered paint");

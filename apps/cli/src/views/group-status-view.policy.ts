@@ -15,11 +15,6 @@ const ROW_INDENT = "  ";
 /** Where a nested group's name goes on from its parent's: group `a-b` nests inside `a`. */
 const NEST = "-";
 
-/** A cap as a bar draws against it: the amount, or none where the group holds no cap. */
-function capOf(amount: number | null): number | undefined {
-  return amount ?? undefined;
-}
-
 /** A cap's figure, where the group holds the cap. */
 function capFigure(amount: number | undefined, text: (amount: number) => string): string | undefined {
   if (amount === undefined) {
@@ -60,8 +55,8 @@ function meterRow(input: {
   readonly cells?: number | undefined;
 }): Piece[] {
   const { used, look, text } = input;
-  const soft = capOf(input.soft);
-  const hard = capOf(input.hard);
+  const soft = input.soft ?? undefined;
+  const hard = input.hard ?? undefined;
   const bar = meterPieces({ used, soft, hard, look, cells: input.cells });
   const figures = figurePieces({
     used: text(used),

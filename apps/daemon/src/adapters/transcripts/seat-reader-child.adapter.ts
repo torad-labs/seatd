@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObserver } from "./process-observation.types.ts";
 import type { ReaderAnswer, ReaderRequest, SeatOrder, SeatReaderContainment } from "./seat-reader.types.ts";
@@ -12,13 +13,6 @@ import { createSeatReadingWork, type SeatReadingWork } from "./seat-reading.adap
 
 /** The flag the daemon's own executable is started with to run as its seat reader. */
 const SEAT_READER_FLAG = "--seat-reader";
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 /** The reader's end of its channel to the daemon: the IPC channel Bun gives a child, or a test's in its place. */
 interface ReaderChannel {

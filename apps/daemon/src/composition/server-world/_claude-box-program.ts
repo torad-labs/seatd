@@ -52,8 +52,6 @@ interface ClaudeBox {
   setBox(text: string): void;
   /** Claude Code moves every queued message back into the box, joined by newlines in front of what is there. */
   moveQueuedBack(): void;
-  /** The running turn ends and the queued messages run. */
-  finishTurn(): void;
   /** A leading `!` is a mode switch the box does not show, as Claude Code's is. */
   enableShellMode(): void;
   /** The next Enter opens the idle-return dialog instead of taking the message. */
@@ -219,12 +217,6 @@ function controlsOf(program: Program): Omit<ClaudeBox, "input"> {
     },
     moveQueuedBack: (): void => {
       program.buffer = [...program.queue, program.buffer].filter((part) => part !== "").join("\n");
-      program.queue = [];
-      draw(program);
-    },
-    finishTurn: (): void => {
-      program.isWorking = false;
-      program.turns.push(...program.queue);
       program.queue = [];
       draw(program);
     },

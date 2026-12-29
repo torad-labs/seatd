@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { askOwnQuestion } from "./acp-own-question.service.ts";
 import type { CommandStopResult, StopSignal } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -103,9 +103,7 @@ async function choiceOf(
     }
   };
   const unread = (error: unknown): void =>
-    state.deps.log(
-      `seatd-pipe: could not follow the end of a command being stopped: ${describeError(error)}`,
-    );
+    state.deps.log(`seatd-pipe: could not follow the end of a command being stopped: ${messageOf(error)}`);
   void stop.rowEnds?.then(note, unread);
   if ("ended" in result) {
     void result.ended.then(note, unread);

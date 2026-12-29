@@ -21,9 +21,6 @@ import {
  * rows is told with the conversation and connection it was read for (`observeStepRead`).
  */
 
-/** The connection each coordinator's transcript is watched for, by its own name (`AgyConnection.generation`). */
-const watchedGenerations = new WeakMap<WakeupState, string | undefined>();
-
 /** The `agy` connection each coordinator's transcript is watched for. */
 const watchedConnections = new WeakMap<WakeupState, LiveSession["connection"]>();
 
@@ -47,7 +44,6 @@ function watchConversation(
     state.watchedConversation = live.agySessionId;
     state.session.steer.isAgyWatched = false;
   }
-  watchedGenerations.set(state, live.connection.generation);
   state.watcher = state.session.deps.wakeupWatch?.watch({ agySessionId: live.agySessionId, onStep });
 }
 
@@ -101,7 +97,7 @@ function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string
     if (step.subagentConversationId !== undefined) {
       state.session.live?.drawer.bindTranscriptSubagent({
         parentConversationId: state.watchedConversation,
-        generation: watchedGenerations.get(state),
+        generation: watchedConnections.get(state)?.generation,
         stepIndex: step.stepIndex,
         conversationId: step.subagentConversationId,
       });

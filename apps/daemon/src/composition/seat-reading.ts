@@ -1,10 +1,6 @@
 import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import type { ProcessReads } from "#adapters/transcripts/process-activity.adapter.ts";
-import type {
-  ProcessObservation,
-  ProcessObserver,
-  ProcessOwner,
-} from "#adapters/transcripts/process-observation.types.ts";
+import type { ProcessObserver, ProcessOwner } from "#adapters/transcripts/process-observation.types.ts";
 import { createSeatReader } from "#adapters/transcripts/seat-reader.adapter.ts";
 import type {
   ReaderHandlers,
@@ -17,6 +13,7 @@ import type {
 import { launchSeatReader } from "#adapters/transcripts/seat-reader-launch.adapter.ts";
 import type { TranscriptAdapterDeps } from "#adapters/transcripts/transcript-seats.types.ts";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { deferStep } from "./disposal-steps.ts";
@@ -40,21 +37,12 @@ function rowOf(deps: TranscriptAdapterDeps, seat: SeatName): SeatTableRow {
   };
 }
 
-function setOwnProperty<Value>(target: Record<string, Value>, key: string, value: Value): void {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
-
 /** The seat table as the lookup's deps read it now. A provider no profile describes has a null layout. */
 function seatTableOf(deps: TranscriptAdapterDeps, seats: SeatsOfTable): SeatTable {
   const rows: Record<string, SeatTableRow> = {};
   Object.setPrototypeOf(rows, null);
   for (const seat of new Set(seats())) {
-    setOwnProperty(rows, seat, rowOf(deps, seat));
+    rows[seat] = rowOf(deps, seat);
   }
   const seatProcesses = deps.listSeatProcesses?.() ?? [];
   const providers = new Set<string>();
@@ -71,7 +59,7 @@ function seatTableOf(deps: TranscriptAdapterDeps, seats: SeatsOfTable): SeatTabl
   const layouts: Record<string, TranscriptLayout | null> = {};
   Object.setPrototypeOf(layouts, null);
   for (const provider of providers) {
-    setOwnProperty(layouts, provider, deps.layoutOf(provider) ?? null);
+    layouts[provider] = deps.layoutOf(provider) ?? null;
   }
   return { seats: rows, seatProcesses, layouts };
 }
@@ -125,7 +113,7 @@ function processReadsOf(observer: ProcessObserver | undefined, reader: SeatReade
     processes: (
       _seat: SeatName,
       request: { readonly owner: ProcessOwner; readonly isFresh: boolean },
-    ): Promise<ProcessObservation> =>
+    ): Promise<SeatProcessObservation> =>
       Promise.resolve(observer.observe(request.owner, { isFresh: request.isFresh })),
   };
 }

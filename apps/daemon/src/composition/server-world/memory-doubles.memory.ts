@@ -24,9 +24,8 @@ import {
 } from "#features/messaging/messaging-edges.memory.ts";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
-import type { ExecutableLookup } from "#features/seats/executable-lookup.port.ts";
 import { createPidControlMemory, type PidControlMemory } from "#features/seats/pid-control.memory.ts";
-import type { ProviderTrustSettings } from "#features/seats/provider-trust.policy.ts";
+import type { ProviderFileFacts, ProviderTrustSettings } from "#features/seats/provider-trust.types.ts";
 import { createSeatLauncherMemory } from "#features/seats/seat-launcher.memory.ts";
 import { createSeatStorageMemory, type MemoryCheckpoints } from "#features/seats/seat-storage.memory.ts";
 import type { SeatStorage } from "#features/seats/seat-storage.port.ts";
@@ -96,27 +95,11 @@ interface MemoryMachine {
   /** The host's processes by pid, where a pipe seat's program runs. */
   readonly pids: PidControlMemory;
   readonly harnesses: HarnessCatalog;
-  readonly machineFiles: ReadonlySet<string>;
   /** The machine's files as trust and a declared start look them up. */
-  readonly executables: ExecutableLookup;
+  readonly executables: ProviderFileFacts;
   readonly trustSettings: ProviderTrustSettings;
   /** The daemon's own environment, which a declared seat inherits. */
   readonly seatEnv: Readonly<Record<string, string>>;
-}
-
-/** Randomness at the edge: a counter, so every token, mint id and session id drawn is distinct. */
-function createCountingIdSource(): IdSource {
-  let drawn = 0;
-  return {
-    uuid(): string {
-      drawn += 1;
-      return `00000000-0000-4000-8000-${drawn.toString(HEX_RADIX).padStart(UUID_LAST_GROUP_DIGITS, "0")}`;
-    },
-    token(bytes: TokenBytes): string {
-      drawn += 1;
-      return drawn.toString(HEX_RADIX).padStart(bytes * HEX_DIGITS_PER_BYTE, "0");
-    },
-  };
 }
 
 function createMemoryStores(options: MemoryDoublesOptions | undefined): MemoryStores {
@@ -170,10 +153,24 @@ function createMemoryMachine(options: MemoryDoublesOptions | undefined): MemoryM
     scopes,
     pids,
     harnesses,
-    machineFiles,
     executables: machineLookupOf(machineFiles),
     trustSettings: trustSettingsOf(harnesses),
     seatEnv: SEAT_ENV,
+  };
+}
+
+/** Randomness at the edge: a counter, so every token, mint id and session id drawn is distinct. */
+export function createCountingIdSource(): IdSource {
+  let drawn = 0;
+  return {
+    uuid(): string {
+      drawn += 1;
+      return `00000000-0000-4000-8000-${drawn.toString(HEX_RADIX).padStart(UUID_LAST_GROUP_DIGITS, "0")}`;
+    },
+    token(bytes: TokenBytes): string {
+      drawn += 1;
+      return drawn.toString(HEX_RADIX).padStart(bytes * HEX_DIGITS_PER_BYTE, "0");
+    },
   };
 }
 

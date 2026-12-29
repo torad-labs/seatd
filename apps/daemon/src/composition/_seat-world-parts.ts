@@ -14,10 +14,10 @@ import {
   createMemoryObserver,
   type MemoryObserver,
 } from "#features/events/seat-observer.memory.ts";
+import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { ScreenEngineFactory } from "#features/screen/screen-engine-factory.port.ts";
 import type { EpisodeRepository, TerminalStamp } from "#features/seats/episode.repository.ts";
-import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
 import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memory.ts";
 import {
   createSeatService,
@@ -35,25 +35,25 @@ import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { SeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { SeatStorage } from "#features/seats/seat-storage.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
+import type { IdSource } from "#kernel/id-source.port.ts";
 import type { JournalRepository, StoredJournalEntry } from "#kernel/journal.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { seatCapCeilingsOf } from "./cap-ceilings.ts";
+import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import {
-  createReplySlot,
   createSeatChangeFeed,
   createSeatScreenService,
+  type ReplySlot,
   type SeatChangeFeed,
-  seatNoticesOf,
-  seatScreensOf,
 } from "./seat-bridges.ts";
 
 /*
- * The parts of the seat world that need nothing of its own types: the counting ids, the trust and
+ * The parts of the seat world that need nothing of its own types: the trust and
  * limits a test daemon runs with, and the real access, events, screen and seat services wired the way
  * the daemon root wires them (`daemon-root.ts`).
  */
@@ -63,18 +63,6 @@ const MACHINE_FILES: ReadonlySet<string> = new Set(["/usr/bin/claude", "/bin/bas
 
 /** How many seats a world holds unless its test says otherwise. */
 const DEFAULT_MAX_SEATS = 3;
-
-/** The radix a counter is written in, and how many digits the last group of a uuid has. */
-const HEX_RADIX = 16;
-const UUID_TAIL_DIGITS = 12;
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path ${raw} is not absolute`);
-  }
-  return parsed.value;
-}
 
 /** What the services are wired over: the edges, which are fakes, and the stores the seat service writes. */
 interface SeatServiceWiring {
@@ -90,8 +78,8 @@ interface SeatServiceWiring {
   readonly scopes: SeatScopes & Pick<SeatScopesMemory, "membership">;
   readonly engines: ScreenEngineFactory;
   readonly limits: SeatLimits;
-  readonly extensions: EpisodeExtensions | undefined;
-  /** The optional deps a world adds: renames, host process control, the daemon's pid, pipe seats' model switches. */
+  readonly pids: SeatServiceDeps["pids"];
+  /** The optional deps a world adds: renames, its processes' lives, the daemon's pid, pipe seats' model switches. */
   readonly names?: Partial<SeatServiceDeps>;
 }
 
@@ -168,6 +156,7 @@ export const PROVIDER_TRUST: ProviderTrust = {
   },
   files: {
     isRegularFile: (path: AbsolutePath): boolean => MACHINE_FILES.has(path),
+    isExecutableFile: (path: AbsolutePath): boolean => MACHINE_FILES.has(path),
     isDirectory: (): boolean => false,
     realPathOf: (path: AbsolutePath): AbsolutePath | undefined => {
       if (MACHINE_FILES.has(path)) {
@@ -177,7 +166,7 @@ export const PROVIDER_TRUST: ProviderTrust = {
   },
 };
 
-/** The seat limits a test daemon runs with: the legacy's defaults, at the seat count the test asks for. */
+/** The seat limits a test daemon runs with, at the seat count the test asks for. */
 export function seatLimitsOf(maxSeats: number | undefined): SeatLimits {
   return {
     maxSeats: maxSeats ?? DEFAULT_MAX_SEATS,
@@ -187,21 +176,6 @@ export function seatLimitsOf(maxSeats: number | undefined): SeatLimits {
     survivorScanTimeoutMs: 1200,
     checkpointIntervalMs: 30_000,
     defaultWorkDir: absolute("/srv/seatd"),
-  };
-}
-
-/** Randomness at the edge: a counter, so every token and window id drawn is distinct. */
-export function createCountingIds(): IdSource {
-  let drawn = 0;
-  return {
-    uuid: (): string => {
-      drawn += 1;
-      return `00000000-0000-4000-8000-${drawn.toString(HEX_RADIX).padStart(UUID_TAIL_DIGITS, "0")}`;
-    },
-    token: (bytes: TokenBytes): string => {
-      drawn += 1;
-      return drawn.toString(HEX_RADIX).padStart(bytes * 2, "0");
-    },
   };
 }
 
@@ -215,7 +189,7 @@ export interface SeatServices {
   readonly seatChanges: SeatChangeFeed;
 }
 
-/** The real services over the edges, wired as the root wires them, with no extension unless one is handed in. */
+/** The real services over the edges, wired as the root wires them. */
 export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
   const { clock, logger } = wiring;
   const access = createWorldAccess(wiring);
@@ -224,7 +198,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
     createEventService({ limits: DEFAULT_EVENT_LIMITS, logger }),
     () => seatsOrUndefined,
   );
-  const replies = createReplySlot();
+  const replies: ReplySlot = { sink: undefined };
   const screens = createSeatScreenService({ engines: wiring.engines, events, replies, clock, logger });
   const seatInput = createSeatInputGate();
   const seatChanges = createSeatChangeFeed(logger);
@@ -239,15 +213,15 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
     journal: wiring.journal,
     storage: wiring.storage,
     credentials: credentialsOf(access),
-    screens: seatScreensOf(screens),
+    screens,
     facts: seatChanges,
-    extensions: wiring.extensions ?? NO_EPISODE_EXTENSIONS,
-    notices: seatNoticesOf(events),
+    notices: events,
     trust: PROVIDER_TRUST,
     clock,
     logger,
     limits: wiring.limits,
     seatInput,
+    pids: wiring.pids,
     ...wiring.names,
   });
   replies.sink = seats;
@@ -301,4 +275,13 @@ export function createWorldProbes(deps: WorldProbeDeps): WorldProbes {
     },
     journalKinds: (): readonly string[] => journal.lines().map((line) => line.kind),
   };
+}
+
+/** The harnesses the daemon ships with, and no profiles of an operator's. */
+export function builtInHarnesses(): HarnessCatalog {
+  const catalog = harnessCatalogFrom(undefined);
+  if (!catalog.ok) {
+    throw new Error(catalog.error);
+  }
+  return catalog.value;
 }

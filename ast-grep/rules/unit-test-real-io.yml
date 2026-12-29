@@ -1,7 +1,7 @@
 id: unit-test-real-io
 language: TypeScript
 severity: error
-message: A *.test.ts uses in-memory ports and a manual clock. Real I/O is for *.integration.test.ts and *.e2e.test.ts (12-tooling-and-conventions.md).
+message: A *.test.ts uses in-memory ports and a manual clock. Real I/O is for *.integration.test.ts and *.e2e.test.ts.
 note: dependency-cruiser's unit-test-touches-real-io rule holds the runtime modules a unit test imports. Bun's I/O is also reached through the Bun global, which no module graph sees, so this rule holds that half. Bun may be named only as the object of a member read, so it is never aliased, destructured, passed along or indexed by a computed name. An I/O member of Bun (Bun.spawn, Bun.write, Bun.file, Bun.$, Bun.stdout.write and the rest) may be used only where an edge fake takes its place, which is as the target of an assignment, in a typeof type, or saved to a variable that the same file assigns back and uses for nothing else. A call, an argument, a return or a stored copy is refused, and a cast or parentheses around one change nothing. The rule holds names and not data flow, so it does not see Bun reached under another name (globalThis.Bun) or an assignment used as a value.
 files: ["apps/**/*.test.ts", "packages/**/*.test.ts", "scripts/**/*.test.ts"]
 ignores: ["**/*.integration.test.ts", "**/*.e2e.test.ts"]

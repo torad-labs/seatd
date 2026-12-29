@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OutWrite } from "../cli/cli-environment.types.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
+import { makeRoot, removeRoot } from "./_pipe-control-cli.ts";
 import { type SubscribeDaemon, type SubscribeScenario, startSubscribeDaemon } from "./_subscribe-daemon.ts";
 
 /**
@@ -29,21 +30,6 @@ interface Run {
 
 /** What a scenario does while the command runs: it is handed each line as it is printed, and the daemon. */
 type OnLine = (line: string, daemon: SubscribeDaemon) => void;
-
-function makeRoot(): string {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-subscribe-cli.XXXXXX"]);
-  if (made.exitCode !== 0) {
-    throw new Error(made.stderr.toString());
-  }
-  return made.stdout.toString().trim();
-}
-
-function removeRoot(root: string): void {
-  const removed = Bun.spawnSync(["rm", "-rf", "--", root]);
-  if (removed.exitCode !== 0) {
-    throw new Error(removed.stderr.toString());
-  }
-}
 
 /**
  * Runs `seatd subscribe builder-a` against a daemon that follows `scenario`. Every result line goes through

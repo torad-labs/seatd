@@ -5,7 +5,7 @@ import type { WorkLabel } from "#kernel/work-label.ts";
 
 /**
  * The warning a verb answers with when it was given a session id it does not use: a fresh `start`
- * never resumes, so the id it was given is dropped and the caller is told (docs/cli-reference.md §3.3).
+ * never resumes, so the id it was given is dropped and the caller is told (docs/cli-reference.md).
  */
 export const DISCARDED_SESSION_ID_WARNING = "discardedSessionIdWarning";
 
@@ -15,7 +15,7 @@ export const DISCARDED_SESSION_ID_WARNING = "discardedSessionIdWarning";
  */
 export const SESSION_NOT_RECORDED_WARNING = "sessionNotRecordedWarning";
 
-/** A stored seat declaration, one row of `seat_declarations` (§2.1). */
+/** A stored seat declaration, one row of `seat_declarations`. */
 export interface StoredDeclaration {
   readonly seat: SeatName;
   readonly provider: string;
@@ -25,7 +25,7 @@ export interface StoredDeclaration {
   readonly extraArgs: readonly string[];
   /** Launch environment overrides, retained across daemon restarts and reboot recovery. */
   readonly env?: Readonly<Record<string, string>> | undefined;
-  /** The group the seat runs in at each start (28-seat-groups.md); absent runs it with no group. */
+  /** The group the seat runs in at each start; absent runs it with no group. */
   readonly group?: SeatGroup | undefined;
   /** The work the seat is part of, shown at every start; absent when no caller labelled it. */
   readonly work?: WorkLabel | undefined;
@@ -37,7 +37,7 @@ export interface StoredDeclaration {
   readonly harnessSessionId: string | undefined;
   /**
    * Only for a provider whose harness takes one, and required there: the loopback or `unix:` model
-   * endpoint the harness is given in its profile's variable (docs/cli-reference.md section 2.2).
+   * endpoint the harness is given in its profile's variable (docs/cli-reference.md).
    * Absent for every other provider.
    */
   readonly endpoint: string | undefined;

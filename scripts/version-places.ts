@@ -132,5 +132,4 @@ async function bumpVersion(root: string, version: string): Promise<readonly stri
   return [];
 }
 
-export type { PlaceReading, VersionPlace };
 export { bumpVersion, disagreements, readVersions, VERSION_PLACES };

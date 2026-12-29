@@ -52,7 +52,7 @@ export interface RunningListener {
 
 /**
  * The socket boundary, in the server's own words (docs/architecture.md, unix-socket). Implemented once
- * by the unix-socket adapter, which is the only file that calls `Bun.listen`. Everything else,
+ * by the unix-socket adapter, over the listener in @seatd/host that both apps share. Everything else,
  * tests included, uses the memory listener beside this port.
  */
 export interface SocketListener {

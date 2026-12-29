@@ -1,10 +1,10 @@
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import type { IdSource } from "@seatd/host/id-source.port";
 import type { Logger } from "@seatd/host/logger.port";
-import { err, ok, type Result } from "#kernel/result.ts";
+import { err, ok, type Result } from "@seatd/host/result";
 
 /*
- * `holder.token` (doc 20 section 3), written at each start as `host.token` is, through the one whole-file write every
+ * `holder.token`, written at each start as `host.token` is, through the one whole-file write every
  * app uses (`@seatd/host/files/private-file`): to a sibling only this call can have made, at 0600 whatever the umask,
  * synced, then renamed over the real file and the folder synced. A reader never sees an empty or partial token, or
  * one anyone else may read, a power cut included.

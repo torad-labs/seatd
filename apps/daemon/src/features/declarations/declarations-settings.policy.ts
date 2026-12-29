@@ -3,7 +3,7 @@ import { type Setting, settingNamed } from "#kernel/setting.ts";
 
 /**
  * The variable the declarations block reads: whether the seats a graceful drain stopped resume in their own
- * sessions once the daemon can start them again (docs/cli-reference.md section 2.5). New with that resume,
+ * sessions once the daemon can start them again (docs/cli-reference.md). New with that resume,
  * so it has no old name. Read at start, so a change takes a restart. It is off unless the host turns it on: a
  * resume continues a seat's conversation with nobody asked, and the daemon can't read what that costs.
  */

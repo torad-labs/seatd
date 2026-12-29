@@ -1,5 +1,4 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { TokenParts } from "@seatd/protocol/pipe-interfaces.types";
+import type { Fields, TokenParts } from "@seatd/protocol/pipe-interfaces.types";
 
 /**
  * Typed action payloads and protocol facts for the `seatd/agent-turn@1` managed interface.
@@ -11,12 +10,12 @@ type AgentTurnOutcome = "completed" | "cancelled" | "failed";
 
 type AgentTurnActionKind = "prompt" | "steer" | "cancelTurn";
 
-type AgentTurnActionClassification = AgentTurnActionKind | "launcher_control" | "unsupported";
+type AgentTurnActionClassification = AgentTurnActionKind | "unsupported";
 
 interface AgentTurnPromptPayload {
   readonly brief: string;
-  readonly context?: JsonObject;
-  readonly expectedSchema?: JsonObject;
+  readonly context?: Fields;
+  readonly expectedSchema?: Fields;
 }
 
 interface AgentTurnSteerPayload {
@@ -44,13 +43,10 @@ interface AgentTurnUsage {
   readonly parts?: TokenParts;
 }
 
-interface AgentTurnStartedPayload {
+interface AgentTurnStartedPayload extends AgentTurnProvenance {
   readonly id: string;
   readonly turnId: string;
   readonly generation: number;
-  readonly model?: string;
-  readonly checkpoint?: string;
-  readonly session?: string;
 }
 
 interface AgentTurnToolPayload {
@@ -69,34 +65,20 @@ interface AgentTurnOutputPayload {
   readonly kind: "text" | "thinking";
 }
 
-interface AgentTurnCompletedPayload {
+interface AgentTurnCompletedPayload extends AgentTurnProvenance {
   readonly id: string;
   readonly turnId: string;
   readonly outcome: AgentTurnOutcome;
   readonly lastSteer?: { readonly action: string; readonly actor: string };
   readonly generation: number;
-  readonly model?: string;
-  readonly checkpoint?: string;
-  readonly session?: string;
-  readonly result?: JsonObject;
+  readonly result?: Fields;
   readonly summary?: string;
   readonly detail?: string;
   readonly usage?: AgentTurnUsage;
 }
 
-interface AgentTurnApplicationReceipt {
+interface AgentTurnApplicationReceipt extends Omit<AgentTurnCompletedPayload, "id"> {
   readonly application: string;
-  readonly outcome: AgentTurnOutcome;
-  readonly lastSteer?: { readonly action: string; readonly actor: string };
-  readonly turnId: string;
-  readonly generation: number;
-  readonly model?: string;
-  readonly checkpoint?: string;
-  readonly session?: string;
-  readonly result?: JsonObject;
-  readonly summary?: string;
-  readonly detail?: string;
-  readonly usage?: AgentTurnUsage;
 }
 
 interface AgentTurnApplicationPayload {
@@ -106,7 +88,6 @@ interface AgentTurnApplicationPayload {
 
 export type {
   AgentTurnActionClassification,
-  AgentTurnActionKind,
   AgentTurnApplicationPayload,
   AgentTurnApplicationReceipt,
   AgentTurnCancelPayload,

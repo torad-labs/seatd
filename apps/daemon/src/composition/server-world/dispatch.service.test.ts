@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { JournalBody } from "#kernel/journal.repository.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { DispatchOutcome } from "#server/dispatch.service.ts";
@@ -13,7 +14,6 @@ import {
   harness,
   refusalOf,
   replyOf,
-  seatNamed,
   settle,
   typedInto,
 } from "./_dispatch-world.ts";
@@ -25,9 +25,7 @@ interface StampedLabels {
 
 /** The labels each open episode is stamped with, and the bodies of the labels lines journaled. */
 function stampedLabels(world: Harness): StampedLabels {
-  const episodes = world.features.episodes
-    .listOpen()
-    .map((open) => world.features.episodes.get(open.id)?.labels);
+  const episodes = world.features.episodes.listOpenEpisodes().map((episode) => episode.labels);
   const journaled = world.features.journal
     .all()
     .filter((entry) => entry.kind === "episode_labels_stamped")

@@ -1,7 +1,8 @@
 import { restartTranslator } from "./_acp-ownership-agent-ops.ts";
-import { type Fault, faulted, isFolder } from "./_acp-ownership-evidence.ts";
+import { type Fault, faulted } from "./_acp-ownership-evidence.ts";
 import type { Amid, ModelOp } from "./_acp-ownership-model-ops.ts";
 import { deskOf, type Run, skipped } from "./_acp-ownership-run.ts";
+import { isFolder } from "./acp-work-folders.adapter.ts";
 
 /*
  * A folder's owner record changed under a start that is at work on the folder, for the ownership oracle

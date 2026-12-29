@@ -4,7 +4,7 @@ import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { createSeatReader } from "#adapters/transcripts/seat-reader.adapter.ts";
 import type { ReaderAnswer, ReaderHandlers, SeatTable } from "#adapters/transcripts/seat-reader.types.ts";
 import { launchSeatReader } from "#adapters/transcripts/seat-reader-launch.adapter.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { seatReaderLaunch } from "./own-build.ts";
 
 /*
@@ -19,14 +19,6 @@ const TEST_MS = 30_000;
 const SLEEP_S = "600";
 /** The orders of the one read the real reader is sent. */
 const ORDERS = 2;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
 
 test(
   "the daemon's own build, started as the daemon starts it, answers a seat's processes and a seat's transcript",

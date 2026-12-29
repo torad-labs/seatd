@@ -1,47 +1,31 @@
 import type { Database } from "bun:sqlite";
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { runTurnInboxRepositoryContract } from "#features/messaging/turn-inbox.repository.contract.ts";
 import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { memoryDatabases } from "./_memory-database.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 import { createTurnInboxRepositorySqlite } from "./turn-inbox.sqlite.ts";
 
+const SEAT = seatNamed("builder-a");
 const ADMITTED_AT = 1000;
 const FINAL_AT = 5000;
 
-// The contract opens a database for each of its tests, and they all stay open until the file's tests are done.
-const openDatabases = new DisposableStack();
-
-afterAll(() => {
-  openDatabases.dispose();
-});
-
-function openMemoryDatabase(): Database {
-  return openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database;
-}
+const memoryDatabase = memoryDatabases();
 
 function repositoryOf(database: Database): ReturnType<typeof createTurnInboxRepositorySqlite> {
   return createTurnInboxRepositorySqlite({ database, logger: createMemoryLogger() });
 }
 
-runTurnInboxRepositoryContract("the SQLite turn inbox repository", () => repositoryOf(openMemoryDatabase()));
-
-function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`${raw} is not a canonical seat name`);
-  }
-  return parsed.value;
-}
+runTurnInboxRepositoryContract("the SQLite turn inbox repository", () => repositoryOf(memoryDatabase()));
 
 function waitingMessage(messageId: string): StoredTurnMessage {
   return {
     messageId,
-    seat: seatName("builder-a"),
+    seat: SEAT,
     id: `key-${messageId}`,
-    origin: "verb",
     sender: "host",
     text: "host: deploy the branch",
     sent: { text: "deploy the branch", attachments: [] },
@@ -85,11 +69,11 @@ describe("the SQLite turn inbox's cells", () => {
       sentCell: '{"text":"deploy the branch","attachments":[]}',
     });
     expect(answersCellOf(seatd.database)).toBe(answersCell);
-    expect(repository.findByMessageId("m-1")?.answers).toEqual(answers);
+    expect(repository.find(SEAT, message.id)?.answers).toEqual(answers);
     repository.update({ ...message, answers, stage: "final", finalAt: FINAL_AT, updatedAt: FINAL_AT });
     expect(wordsCellsOf(seatd.database, "m-1")).toEqual({ text: "", sentCell: "{}" });
     expect(answersCellOf(seatd.database)).toBe(answersCell);
-    expect(repository.findByMessageId("m-1")?.answers).toEqual(answers);
+    expect(repository.find(SEAT, message.id)?.answers).toEqual(answers);
   });
 });
 
@@ -157,35 +141,27 @@ test("open scans preserve healthy neighbors in order and identify each damaged c
 
   // A single lookup must fail, not pretend the message is absent or deliver a partial answer list.
   for (const { id, reason } of DAMAGED_ROWS) {
-    expect(() => repository.findByMessageId(id), id).toThrow(`turn message ${id} has ${reason}`);
+    expect(() => repository.find(SEAT, `key-${id}`), id).toThrow(`turn message ${id} has ${reason}`);
   }
 });
 
 describe("the SQLite turn inbox's checks", () => {
-  test("the schema and reader both reject invalid enums without hiding an intact sibling", () => {
+  test("the schema and reader both reject an unknown stage without hiding an intact sibling", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
     const repository = repositoryOf(seatd.database);
     const intact = waitingMessage("intact");
     repository.insert(intact);
-    const invalid = [
-      ["stage", "typing"],
-      ["origin", "phone"],
-    ] as const;
-    for (const [column, value] of invalid) {
-      repository.insert(waitingMessage(column));
-      expect(
-        () => seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [value, column]),
-        column,
-      ).toThrow("CHECK constraint failed");
-    }
+    repository.insert(waitingMessage("broken"));
+    const breakStage = (): void => {
+      seatd.database.run("UPDATE turn_inbox SET stage = 'typing' WHERE message_id = 'broken'");
+    };
+    expect(breakStage).toThrow("CHECK constraint failed");
     seatd.database.run("PRAGMA ignore_check_constraints = ON");
-    for (const [column, value] of invalid) {
-      seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [value, column]);
-      expect(() => repository.findByMessageId(column), column).toThrow(
-        `turn message ${column} has an unknown ${column}: ${value}`,
-      );
-    }
-    expect(repository.findByMessageId("intact")).toEqual(intact);
+    breakStage();
+    expect(() => repository.find(SEAT, "key-broken")).toThrow(
+      "turn message broken has an unknown stage: typing",
+    );
+    expect(repository.find(SEAT, intact.id)).toEqual(intact);
     expect(repository.listOpen()).toEqual([intact]);
   });
 
@@ -200,8 +176,8 @@ describe("the SQLite turn inbox's checks", () => {
     seatd.database.run("PRAGMA ignore_check_constraints = ON");
     seatd.database.run("UPDATE turn_inbox SET final_at = ?, text = ''", [FINAL_AT]);
     seatd.database.run("PRAGMA ignore_check_constraints = OFF");
-    expect(() => repository.findByMessageId("m-1")).toThrow("is over and still holds its item");
-    // Settled: over at stage entered, its words gone (35-durable-turn-inbox.md section 5.2, T16).
+    expect(() => repository.find(SEAT, "key-m-1")).toThrow("is over and still holds its item");
+    // Settled: over at stage entered, its words gone.
     seatd.database.run("UPDATE turn_inbox SET stage = 'entered', final_at = 5000, text = '', item = '{}'");
     seatd.database.run("UPDATE turn_inbox SET stage = 'final'");
     expect(

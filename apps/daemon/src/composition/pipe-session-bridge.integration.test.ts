@@ -4,16 +4,17 @@ import { jsonLines, withAsyncHome, writeFile } from "#adapters/transcripts/_tran
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import type { PipeMessageLine, PipeSession, PipeWrite } from "#features/messaging/pipe-session.port.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
+import { lineIn } from "./_pipe-inbox-rig.ts";
 import { HOLDING, SEAT, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
 
 /*
- * A pipe seat's inbox at the program's edge (34-seat-inbox.md section 14): the lines handed to the seat's launcher
- * are the profile's, and what the bridge says of the session is read from its transcript on disk, by the profile's
- * rules. The records are the shapes Claude Code 2.1.328 writes, read from real transcripts under ~/.claude/projects on
- * November 21, 2026, with their values replaced. The seat service and its launcher lane are the daemon's own; the
- * launcher's asks are the test's.
+ * A pipe seat's inbox at the program's edge: the lines handed to the seat's launcher are the profile's, and what the
+ * bridge says of the session is read from its transcript on disk, by the profile's rules. The records are the shapes
+ * Claude Code 2.1.328 writes, read from real transcripts under ~/.claude/projects, with their values replaced. The
+ * seat service and its launcher lane are the daemon's own; the launcher's asks are the test's.
  */
 
 const CLAUDE = builtInProfileOf("claude");
@@ -92,16 +93,11 @@ async function launcherWrites(
   write: () => Promise<PipeWrite>,
 ): Promise<{ readonly line: string; readonly written: PipeWrite }> {
   const { inputs } = rig.world.seats.pipes;
-  const asking = inputs.take(SEAT, { token: rig.token, written: undefined });
+  const asking = takeLine(inputs, { seat: SEAT, token: rig.token, written: undefined });
   const writing = write();
-  const taken = await asking;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  void inputs.take(SEAT, { token: rig.token, written: taken.value.id }).catch((error: unknown) => {
-    reportError(error);
-  });
-  return { line: taken.value.line, written: await writing };
+  const { id, line } = lineIn(await asking);
+  void takeLine(inputs, { seat: SEAT, token: rig.token, written: id }).catch(reportError);
+  return { line, written: await writing };
 }
 
 test("a program's message goes in under a person's line with what the profile adds, and a person's holds none of it", async () => {

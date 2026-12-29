@@ -32,8 +32,8 @@ import {
 
 /*
  * The readers: one frame in, one message out. A kind the reader does not know, or one only the other end sends,
- * reads as undefined and is passed over, and a field a message does not know is ignored (doc 19's rule for
- * change). A frame of a known kind that breaks its shape is a failure the caller logs. Bad input never throws.
+ * reads as undefined and is passed over, and a field a message does not know is ignored. A frame of a known
+ * kind that breaks its shape is a failure the caller logs. Bad input never throws.
  */
 
 type KindReaders<M extends { readonly kind: string }> = {

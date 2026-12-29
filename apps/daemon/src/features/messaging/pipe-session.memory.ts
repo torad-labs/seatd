@@ -1,7 +1,6 @@
-import type { PipeTarget } from "#kernel/pipe-target.ts";
+import type { PipeTarget, PipeTargetLookup, PipeTargetSnapshot } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
-  PipeMark,
   PipeMessageLine,
   PipeRead,
   PipeSession,
@@ -16,6 +15,7 @@ import type {
   SessionState,
   WrittenLine,
 } from "./pipe-session-memory.types.ts";
+import type { TranscriptMark } from "./turn-inbox.types.ts";
 
 /*
  * A Claude Code session at the seam's edge, in memory, for the pipe inbox's tests: it keeps a queue as Claude Code
@@ -30,6 +30,8 @@ import type {
 type PipeSessionMemory = PipeSession & PipeSessionMemoryControls;
 
 const MEMORY_PATH = "memory-transcript";
+/** The one replacement generation of a memory session: a target it is given later is that generation's too. */
+const MEMORY_GENERATION = 0;
 
 function startOn(state: SessionState, message: Queued): void {
   if (state.isDequeueShown) {
@@ -146,6 +148,18 @@ function read(state: SessionState, watch: PipeWatch): PipeRead {
   };
 }
 
+function targetSnapshot(state: SessionState): PipeTargetSnapshot {
+  const { target, isTargetPending: isPending } = state;
+  return { target, generation: MEMORY_GENERATION, isPending };
+}
+
+function targetForGeneration(state: SessionState): PipeTargetLookup {
+  if (state.isTargetPending) {
+    return { kind: "waiting" };
+  }
+  return { kind: "target", target: state.target, generation: MEMORY_GENERATION };
+}
+
 function interrupt(state: SessionState): PipeWrite {
   const refusal = wrote(state);
   if (refusal !== undefined) {
@@ -172,6 +186,8 @@ function portOf(state: SessionState): PipeSession {
     },
     target: (): PipeTarget | undefined => state.target,
     isTargetPending: (): boolean => state.isTargetPending,
+    targetSnapshot: (): PipeTargetSnapshot => targetSnapshot(state),
+    targetForGeneration: (): PipeTargetLookup => targetForGeneration(state),
     isReady: (): boolean => state.hasLauncherAsked,
     launcherRefusal: () => launcherRefusalOf(state),
     interrupt: (): Promise<PipeWrite> => Promise.resolve(interrupt(state)),
@@ -182,7 +198,7 @@ function portOf(state: SessionState): PipeSession {
       return Promise.resolve({ kind: "stopped" });
     },
     hasBegun: (_seat: SeatName, uuid: string): boolean => state.delayedStart?.uuid === uuid,
-    mark: (): PipeMark => ({ path: MEMORY_PATH, offset: state.facts.length }),
+    mark: (): TranscriptMark => ({ path: MEMORY_PATH, offset: state.facts.length }),
     read: (_seat: SeatName, watch: PipeWatch): PipeRead => read(state, watch),
   };
 }

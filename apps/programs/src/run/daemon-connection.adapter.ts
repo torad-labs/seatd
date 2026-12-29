@@ -9,7 +9,6 @@ type Operation<T> = (client: SeatdClient) => Promise<T>;
 async function connected<T>(root: string, run: Operation<T>, limit?: Limit): Promise<T> {
   let deadlineMs: number | undefined;
   if (limit) {
-    checkTime(limit);
     deadlineMs = performance.now() + (limit.deadline - Date.now());
   }
   const link = await connectToDaemon({

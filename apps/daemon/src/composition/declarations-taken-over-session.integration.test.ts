@@ -17,22 +17,21 @@ import {
   type DeclarationsService,
 } from "#features/declarations/declarations.service.ts";
 import { createRunningSessionMemory } from "#features/declarations/running-session.memory.ts";
-import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { episodeStartOf, HOLDING, RESTART, registerAgain, SEAT, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, until } from "./_seat-world.ts";
-import { createCountingIds, PROVIDER_TRUST } from "./_seat-world-parts.ts";
+import { builtInHarnesses, PROVIDER_TRUST } from "./_seat-world-parts.ts";
 import { createSeatProcessReader, declaredHarnessesOf } from "./fleet-bridges.ts";
-import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { createSeatControlBridge } from "./seat-control-bridge.ts";
+import { createCountingIdSource } from "./server-world/memory-doubles.memory.ts";
 
 /*
  * A Claude seat whose process the daemon took over after a restart: its declaration, as the earlier daemon left it,
- * names the session its launch resumed, while Claude Code runs another, which only the process's own record names
- * (15-fleet-commands.md section 8). The taken-over process is the seat's own, so the session its record names is
- * recorded onto the seat's declaration as for a process this daemon started, and a resume after it exits continues it.
- * The seat service, the pipe seat registered again, the declarations service and the transcript lookup are the
- * daemon's own, wired as the root wires them; the record and the transcripts are files on disk.
+ * names the session its launch resumed, while Claude Code runs another, which only the process's own record names.
+ * The taken-over process is the seat's own, so the session its record names is recorded onto the seat's declaration
+ * as for a process this daemon started, and a resume after it exits continues it. The seat service, the pipe seat
+ * registered again, the declarations service and the transcript lookup are the daemon's own, wired as the root wires
+ * them; the record and the transcripts are files on disk.
  */
 
 const WORK_DIR = "/home/m/lab";
@@ -52,14 +51,6 @@ interface Rig {
   readonly transcripts: ReturnType<typeof createTranscriptAdapter>;
   readonly process: SeatProcess;
   storedSession(): string | undefined;
-}
-
-function harnesses(): HarnessCatalog {
-  const catalog = harnessCatalogFrom(undefined);
-  if (!catalog.ok) {
-    throw new Error(catalog.error);
-  }
-  return catalog.value;
 }
 
 /** The row the earlier daemon left: claude in the seat's folder, resuming the session its launch named. */
@@ -89,18 +80,18 @@ async function rigged(homeDir: string): Promise<Rig> {
   rows.put(rowLeft(SEAT, first.clock.now()));
   const launchedAt = episodeStartOf(first, seat.spawned);
   const { next } = await registerAgain(first, seat, RESTART);
-  const catalog = harnesses();
+  const catalog = builtInHarnesses();
   const declarations = createDeclarationsService({
     repository: rows,
     seats: createSeatControlBridge({
       seats: next.seats,
       config: { harnesses: catalog, trustSettings: PROVIDER_TRUST.settings, seatEnv: {} },
-      files: PROVIDER_TRUST.files,
     }),
     clock: next.clock,
-    ids: createCountingIds(),
+    ids: createCountingIdSource(),
     runningSessions: createRunningSessionMemory(),
     harnesses: declaredHarnessesOf(catalog),
+    sessionRegistry: { holderOf: (): undefined => undefined },
     logger: next.logger,
   });
   const storedSession = (): string | undefined => {
@@ -115,13 +106,7 @@ async function rigged(homeDir: string): Promise<Rig> {
     processObserver: hostObserver(),
     homeDir,
     layoutOf,
-    getDeclaration: () => {
-      const harnessSessionId = storedSession();
-      if (harnessSessionId === undefined) {
-        return { provider: "claude", workDir: WORK_DIR };
-      }
-      return { provider: "claude", workDir: WORK_DIR, harnessSessionId };
-    },
+    getDeclaration: () => ({ provider: "claude", workDir: WORK_DIR, harnessSessionId: storedSession() }),
     getProcess,
     recordRunningSession: (recorded: SeatName, sessionId: string, process: SeatProcess): void => {
       declarations.recordRunningSession(recorded, sessionId, process);

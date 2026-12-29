@@ -1,13 +1,7 @@
 import { type DecodedFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type ClientFailure, transportFailure } from "./client-failure.ts";
-
-function reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 /** What the socket's handlers and the transport's own methods share. */
 interface TransportState {
@@ -45,11 +39,8 @@ function writeHead(
  * the socket's write as a function, so the queue needs to know nothing about the socket.
  */
 function drainOutbound(outbound: Uint8Array[], writeBytes: (bytes: Uint8Array) => number): void {
-  while (outbound.length > 0) {
-    const [head] = outbound;
-    if (head === undefined) {
-      outbound.shift();
-    } else if (!writeHead(outbound, head, writeBytes)) {
+  for (let [head] = outbound; head !== undefined; [head] = outbound) {
+    if (!writeHead(outbound, head, writeBytes)) {
       return;
     }
   }
@@ -146,16 +137,16 @@ export async function openSocketTransport(
           noteClosed(state, options, "the daemon closed the connection");
         },
         error(_connection: ConnectedSocket, error: Error): void {
-          noteClosed(state, options, reasonOf(error));
+          noteClosed(state, options, messageOf(error));
         },
         connectError(_connection: ConnectedSocket, error: Error): void {
-          noteClosed(state, options, reasonOf(error));
+          noteClosed(state, options, messageOf(error));
         },
       },
     });
     return ok(transportOver(socket, state));
   } catch (error) {
-    return err(transportFailure(reasonOf(error)));
+    return err(transportFailure(messageOf(error)));
   }
 }
 

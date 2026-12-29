@@ -5,7 +5,7 @@ export interface TimerId {
 
 /**
  * Time and scheduling. Features never read `Date` or call `setTimeout`; they ask this port, and
- * tests drive it by hand (04-dependency-injection.md).
+ * tests drive it by hand.
  */
 export interface Clock {
   /** Wall time in ms since the epoch, for records. */

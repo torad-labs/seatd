@@ -11,14 +11,13 @@ import { createCleanups } from "./_cleanups.ts";
 import {
   type BootedDaemon,
   bootDaemon,
-  createRecording,
   makeHome,
-  type Recording,
   recordingLauncher,
   refusalOf,
   scriptOf,
   unwrap,
 } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);

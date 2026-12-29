@@ -1,6 +1,6 @@
 import type { AdapterCatalog, AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { acceptsPayload } from "@seatd/protocol/pipe-interfaces-catalog";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Match } from "./declarative-adapter.policy.ts";
 import { Processes } from "./launched-processes.service.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
@@ -49,7 +49,7 @@ class LaunchedProgram {
 
   started(process: string, at: number): readonly AdapterFact[] {
     this.#start = { process, at };
-    return this.#tell([{ kind: "start", process, parent: null }]);
+    return this.#tell([{ kind: "start", process }]);
   }
 
   ended(end: ProgramEnd): readonly AdapterFact[] {
@@ -91,7 +91,7 @@ class LaunchedProgram {
       try {
         facts.push(this.#source.fact(name, payload, { evidence, parents }));
       } catch (error) {
-        wrong.push(describeError(error));
+        wrong.push(messageOf(error));
       }
     }
     return { facts, unread: wrong.join("; ") || undefined };

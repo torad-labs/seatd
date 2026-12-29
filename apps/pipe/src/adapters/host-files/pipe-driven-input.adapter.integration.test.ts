@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { CATALOG, inFolder, ofKind, pipe, RUNNER } from "./_driven-scene.ts";
-import { framesOf } from "./_managed-launch.ts";
+import { framesOf, PEER } from "./_managed-launch.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 /* What a client sends a program goes in, in order and in full, or the client hears why it did not. */
 
-const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
 const EXIT = 5;
 const MESSAGE_CHARS = 30_000;
 const MESSAGES = 60;

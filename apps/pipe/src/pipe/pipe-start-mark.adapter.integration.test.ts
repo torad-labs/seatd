@@ -10,9 +10,9 @@ import { createPipeProcessDeps } from "./pipe-process.adapter.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * The start mark over real systemd scopes (32-pipe-seats.md section 2): a program that exits 1 as soon as it runs,
- * and a `systemd-run` that exits 1 because it could not make the scope. The launcher is kept from ever seeing the
- * program in its scope, as when it ends between two looks, so each launch comes to the choice between the two.
+ * The start mark over real systemd scopes: a program that exits 1 as soon as it runs, and a `systemd-run` that
+ * exits 1 because it could not make the scope. The launcher is kept from ever seeing the program in its scope, as
+ * when it ends between two looks, so each launch comes to the choice between the two.
  */
 
 const FAILED = 1;

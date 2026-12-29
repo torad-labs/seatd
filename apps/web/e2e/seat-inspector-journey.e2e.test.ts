@@ -1,22 +1,16 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { objectOf } from "@seatd/protocol/result-field-readers";
 import { readListResult } from "@seatd/protocol/verb-results-roster";
 import type { Page } from "playwright";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
-import { callGateway, createInspectorWriter } from "./_inspector-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
+import { credentialOf } from "./_browser-navigation.adapter.ts";
+import { createInspectorWriter, type GatewayCall, gatewayFor } from "./_inspector-world.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const LIVE_ACTIVITY = /idle|working|waiting|running|unknown/u;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-
-type GatewayCall = (verb: string, args: JsonObject) => Promise<JsonValue>;
-
 async function exerciseSessionChoice(
   page: Page,
   request: GatewayCall,
@@ -63,25 +57,12 @@ async function exerciseSessionChoice(
   return { boundText, isBindingDisabledAfterStale, isClearEnabledAfterInvalidation, clearedText };
 }
 
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  JOURNEY_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 test(
   "live session selection recovers an invalidated saved choice and refuses stale candidates without restarting",
   async () => {
-    const fixture = world;
-    const command = fixture?.command;
-    if (fixture?.controlInvitation === undefined || command === undefined) {
-      throw new Error("Session selection requires its own isolated browser fixture.");
-    }
+    const fixture = startedWorld();
     const seat = `inspect-${Date.now()}`;
     const writer = await createInspectorWriter(seat);
     const context = await newBrowserContext();
@@ -94,18 +75,7 @@ test(
         throw new Error("Session selection navigation returned no response.");
       }
       expect(navigation.status()).toBe(HTTP_OK);
-      const grant: unknown = await (await pairing).json();
-      if (
-        typeof grant !== "object" ||
-        grant === null ||
-        !("credential" in grant) ||
-        typeof grant.credential !== "string"
-      ) {
-        throw new Error("The public pairing response contained no credential.");
-      }
-      const { credential } = grant;
-      const request = (verb: string, args: JsonObject): Promise<JsonValue> =>
-        callGateway({ origin: fixture.origin, credential, verb, args });
+      const request = gatewayFor(fixture.origin, credentialOf(await (await pairing).json()));
       await request("declare", writer.declaration);
       hasDeclaration = true;
       const started = objectOf(await request("start", { seat }));
@@ -125,8 +95,8 @@ test(
       await context.close();
       try {
         if (hasDeclaration) {
-          await command(["stop", seat]);
-          await command(["undeclare", seat]);
+          await fixture.command(["stop", seat]);
+          await fixture.command(["undeclare", seat]);
         }
       } finally {
         await writer.remove();
@@ -139,12 +109,10 @@ test(
 test(
   "Control and Watch inspect real activity and leave a plain terminal unlinked",
   async () => {
-    if (world === undefined) {
-      throw new Error("The inspector fixture did not start.");
-    }
+    const { invitations } = startedWorld();
     for (const { invitation, notice } of [
-      { invitation: world.invitations.control, notice: "Select a live candidate" },
-      { invitation: world.invitations.watch, notice: "Watch access" },
+      { invitation: invitations.control, notice: "Select a live candidate" },
+      { invitation: invitations.watch, notice: "Watch access" },
     ]) {
       const context = await newBrowserContext();
       try {
@@ -156,7 +124,7 @@ test(
         expect(response.status()).toBe(HTTP_OK);
         await page.locator("#activity").filter({ hasText: LIVE_ACTIVITY }).waitFor();
         await page.getByRole("button", { name: "Inspect", exact: true }).click();
-        await page.getByRole("heading", { name: `Inspect ${world.invitations.seat}`, exact: true }).waitFor();
+        await page.getByRole("heading", { name: `Inspect ${invitations.seat}`, exact: true }).waitFor();
         await page.locator("#inspector-session").filter({ hasText: "Not identified" }).waitFor();
         expect(await page.locator("#inspector-activity").textContent()).toMatch(LIVE_ACTIVITY);
         expect(await page.locator("#inspector-candidates").isDisabled()).toBe(true);

@@ -3,10 +3,10 @@ import type { PipeEvent } from "@seatd/protocol/pipe-events";
 import { launchJournal } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
 import { boundIdentity } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { pipeHost } from "../composition/platform.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { hostDeps } from "./_pipe-host.ts";
+import { firstChunk } from "./_pipe-launcher-scene.adapter.ts";
 import { CALLER_ENV, GROUP, SCOPE, SEAT, SEAT_TOKEN, until } from "./_pipe-scene.ts";
 import { type StandIn, standIn } from "./_pipe-stand-in.ts";
 import { ownStateHome, type StateHome } from "./_pipe-state-home.ts";
@@ -28,16 +28,6 @@ async function writeScript(path: string, body: string): Promise<string> {
   await Bun.write(path, `#!/bin/sh\n${body}\n`);
   runShell('chmod 755 "$1"', path);
   return path;
-}
-
-async function firstChunk(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const first = await reader.read();
-  reader.releaseLock();
-  if (first.done) {
-    throw new Error("subscriber ended before the first event");
-  }
-  return first.value;
 }
 
 interface SwitchFixture {
@@ -127,7 +117,7 @@ function makeRunDeps(
       return "inside";
     },
   };
-  const desktop = asDesktop(scopedDeps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+  const desktop = asDesktop(scopedDeps, { session: DESKTOP_SESSION });
   return { host, seenPids, runDeps: desktop.deps, seen: desktop.seen };
 }
 

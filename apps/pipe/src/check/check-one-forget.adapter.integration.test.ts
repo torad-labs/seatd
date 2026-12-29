@@ -2,23 +2,23 @@ import { expect, test } from "bun:test";
 import { isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readTextSync } from "../adapters/host-files/check-files.adapter.ts";
-import type { DeleteWay } from "./_check-agy-scene.ts";
+import type { DeleteWay } from "./_check-agy-scene.adapter.ts";
 import {
   conversationOf,
+  endHolder,
   exitWithin,
-  type ForgetScene,
+  forgetScene,
   inFolder,
   linesOf,
   lockOf,
-  forgetScene as sceneOf,
   startCheck,
   storeOf,
   until,
-} from "./_check-run-scene.ts";
+} from "./_check-run-scene.adapter.ts";
 
 /*
  * A check run that is not kept, started from source, against a scripted agy that opens a conversation in a store of
- * its own (`_check-run-scene.ts`). The scripted agent is the edge; the translator, the recorder and the check are this build's own. This
+ * its own (`_check-run-scene.adapter.ts`). The scripted agent is the edge; the translator, the recorder and the check are this build's own. This
  * protects that the check writes nothing in the agent's store, asks the agent's own delete for the one conversation
  * it created, by its id, and records it, the delete given none of seatd's variables of a seat the check was run from;
  * that a stop signal while the delete runs still writes the record and gives the lock back; that a second one ends
@@ -39,14 +39,6 @@ const ENDS_WITHIN_MS = 10_000;
 const WAIT_MS = 60_000;
 
 const QUICK: DeleteWay = { deleteMs: QUICK_DELETE_MS, isHanging: false };
-
-/** The scene of a run whose agent deletes `way`, on this Bun. */
-function forgetScene(
-  folder: string,
-  input: { readonly way: DeleteWay; readonly forgetMs: number | undefined },
-): Promise<ForgetScene> {
-  return sceneOf(folder, { ...input, bun: process.execPath });
-}
 
 test(
   "from a seat, only the agent's own delete changes its store and no seatd variables reach the agent",
@@ -146,15 +138,3 @@ test(
     }),
   TEST_MS,
 );
-
-/** Ends the process the hanging delete left holding its output, if it started one. */
-function endHolder(file: string): void {
-  const pid = Number(readTextSync(file));
-  if (Number.isSafeInteger(pid) && pid > 0) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch (error: unknown) {
-      process.stderr.write(`the holder ${String(pid)} was already gone: ${String(error)}\n`);
-    }
-  }
-}

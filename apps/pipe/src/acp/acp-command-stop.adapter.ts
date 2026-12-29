@@ -1,10 +1,11 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { Delivery } from "@seatd/host/process-signals.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readLaunchArrivalsSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import { hostSignals, hostStartForm, signalsOver } from "../composition/platform.ts";
+import { hostStartForm, signalsOver } from "../composition/platform.ts";
 import { originScopeOf } from "./acp-carried-launches.policy.ts";
-import { afterSignal, type SignalDelivery } from "./acp-command-signal.policy.ts";
+import { afterSignal } from "./acp-command-signal.policy.ts";
 import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
-import { isEarlierLaunchWitnessed } from "./acp-command-stop-earlier.adapter.ts";
 import {
   forgetIntent,
   markOf,
@@ -24,8 +25,7 @@ import {
   unsignalledAnswer,
   watch,
 } from "./acp-command-watch.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
-import { type ArrivalForm, earlierArrivalOf, launchIdentityOf } from "./acp-launch-identity.policy.ts";
+import { type ArrivalForm, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 /*
@@ -56,11 +56,6 @@ import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from ".
  * A group the witnessed shell no longer leads is named by a number alone (`acp-command-stop.policy.ts`). With no
  * process left in it the command is no longer running; with any left, whose they are cannot be verified, and nothing
  * is signalled. What runs in a group is read in `acp-command-group.adapter.ts`.
- *
- * One launch is verified otherwise: one whose only arrival is the build before this one's, written by a shim that
- * could not reach this build's helper. It is stopped by that build's proof (`acp-command-stop-earlier.adapter.ts`),
- * on the host it was recorded on, signalled once and watched as any launch is. Where that proof does not hold it is
- * what any older record is, of no known process (`unversioned`), and it is not watched for an interrupt.
  */
 
 interface RecordedLaunch {
@@ -70,21 +65,10 @@ interface RecordedLaunch {
   readonly form: ArrivalForm;
 }
 
-/** A launch whose one arrival is the build before this one's: its pid and when it arrived, and no start. */
-interface EarlierRecorded {
-  readonly token: string;
-  readonly pid: number;
-  readonly atMs: number;
-  readonly form: "earlier";
-}
-
 /** The launch the connection witnessed under the target's token, or the refusal reading its record produced. */
-function recordedLaunchOf(
-  place: StopPlace,
-  target: CommandStopTarget,
-): CommandStopResult | RecordedLaunch | EarlierRecorded {
+function recordedLaunchOf(place: StopPlace, target: CommandStopTarget): CommandStopResult | RecordedLaunch {
   const { token } = target;
-  if (token === undefined || place.witnessDir === undefined) {
+  if (token === undefined) {
     return { outcome: "unidentified" };
   }
   let arrivals: string | undefined;
@@ -93,7 +77,7 @@ function recordedLaunchOf(
   } catch (error: unknown) {
     // A record that is not there to be read as this user's private record tells of no launch: nothing is signalled.
     place.log?.(
-      `seatd-pipe: stop_task ${target.taskId}: its launch record could not be read (${describeError(error)})`,
+      `seatd-pipe: stop_task ${target.taskId}: its launch record could not be read (${messageOf(error)})`,
     );
     return { outcome: "unidentified" };
   }
@@ -101,14 +85,10 @@ function recordedLaunchOf(
     return { outcome: "unidentified" };
   }
   const identity = launchIdentityOf(arrivals);
-  if (identity.kind === "one") {
-    return { token, pid: identity.pid, start: identity.start, form: identity.form };
-  }
-  const earlier = earlierArrivalOf(arrivals);
-  if (identity.kind !== "unversioned" || earlier === undefined) {
+  if (identity.kind !== "one") {
     return { outcome: identity.kind };
   }
-  return { token, ...earlier, form: "earlier" };
+  return { token, pid: identity.pid, start: identity.start, form: identity.form };
 }
 
 /** Why a group the witnessed shell does not lead is not signalled. */
@@ -146,7 +126,7 @@ function signalWitnessed(
     readonly scope: RecordScope;
     readonly signal: string;
   },
-): SignalDelivery | Exclude<WitnessedGroup, { readonly kind: "live" }> {
+): Delivery | Exclude<WitnessedGroup, { readonly kind: "live" }> {
   const { ownForm, scope } = how;
   const fact = how.facts.fact(launch.pid);
   const group = witnessedGroupOf(launch, { fact, ownForm, scope });
@@ -158,15 +138,6 @@ function signalWitnessed(
   }
   const leader = { kind: "life", start: fact.value.start } as const;
   return signalsOver(how.facts).signalGroup({ pgid: group.pgid, leader }, how.signal);
-}
-
-/**
- * Signals the group of a launch the earlier build's proof holds of, through any process still in it: the proof says
- * the group is the launch's, and the recorded shell, whose start no record of that build holds, may have exited,
- * reaped or not, leaving its children in the group.
- */
-function signalEarlier(pgid: number, signal: string): SignalDelivery {
-  return hostSignals().signalGroup({ pgid, leader: { kind: "unread" } }, signal);
 }
 
 /** Signals a launch verified live, with what is done written before and after it. `before` is what it had been sent. */
@@ -204,19 +175,10 @@ async function signalMarked(
 /** What sends the launch the signal the target asks for, once it was verified; or why nothing may be sent. */
 async function signalOf(
   stops: Stops,
-  launch: RecordedLaunch | EarlierRecorded,
+  launch: RecordedLaunch,
   target: CommandStopTarget,
 ): Promise<CommandStopResult | (() => ReturnType<typeof signalWitnessed>)> {
   const { taskId, again: signal = STOP_SIGNAL } = target;
-  if (launch.form === "earlier") {
-    // On the host that recorded it, and by that build's proof: otherwise it is what any older record is, unknown.
-    const isOurs =
-      stops.scope === "same" && (await isEarlierLaunchWitnessed({ rootPid: process.pid, ...launch }));
-    if (!isOurs) {
-      return { outcome: "unversioned" };
-    }
-    return (): SignalDelivery => signalEarlier(launch.pid, signal);
-  }
   const facts = processReadsOf(stops.place, taskId);
   if (facts === undefined) {
     return { outcome: "unverified" };
@@ -273,7 +235,7 @@ async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promis
  */
 function watchCommandUnder(stops: Stops, target: CommandStopTarget): Promise<boolean> | undefined {
   const launch = recordedLaunchOf(stops.place, target);
-  if (stops.isClosed || "outcome" in launch || launch.form === "earlier") {
+  if (stops.isClosed || "outcome" in launch) {
     return undefined;
   }
   const watched = stops.watched.get(launch.token);
@@ -329,7 +291,7 @@ interface WitnessLaunches extends ConnectionLaunches {
 function witnessLaunchesOf(place: StopPlace): WitnessLaunches {
   const stops: Stops = {
     place,
-    ownForm: place.ownForm ?? hostStartForm(),
+    ownForm: hostStartForm(),
     scope: originScopeOf(place.origin, place.host),
     watched: new Map(),
     isClosed: false,

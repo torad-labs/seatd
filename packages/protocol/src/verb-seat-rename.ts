@@ -3,7 +3,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireBoolean, requireString } from "./result-field-readers.ts";
 import type { VerbShape as SeatRenameVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -16,7 +16,7 @@ const CAPABILITY_PLACE = 36;
 /**
  * The verbs whose target names a declaration, or a seat to make from one. A seat renamed while it runs answers to its
  * new name through them only while its process runs; once it ended, its declaration is under the new name, and the
- * verb takes the name as it is (docs/architecture.md section 5).
+ * verb takes the name as it is.
  */
 const DECLARED_TARGET_VERBS: ReadonlySet<string> = new Set([
   "declare",
@@ -35,9 +35,8 @@ const PIPE_SEAT_RENAME_PLACE = 50;
 const PIPE_SEAT_RENAME_CAPABILITY = "pipe-seat-rename";
 
 /**
- * `seatRename`, a running seat called by a new name while its process runs, as `tmux rename-window` renames a window
- * (docs/architecture.md section 5). The seat is named by any name it answers to; a declared seat that is not running
- * is renamed in its declaration.
+ * `seatRename`, a running seat called by a new name while its process runs, as `tmux rename-window` renames a window.
+ * The seat is named by any name it answers to; a declared seat that is not running is renamed in its declaration.
  */
 interface SeatRenameArguments {
   readonly seat: string;
@@ -50,7 +49,7 @@ interface SeatRenameResult {
   readonly from: string;
   /** The name the seat's process carries in `SEATD_SEAT`, which reaches the seat for the process's life. */
   readonly launchedAs: string;
-  /** Whether the seat's harness session was given the new name too (docs/architecture.md section 3). */
+  /** Whether the seat's harness session was given the new name too. */
   readonly isSessionNamed: boolean;
 }
 
@@ -97,19 +96,13 @@ function readSeatRenameResult(result: JsonValue): ParseResult<SeatRenameResult> 
 }
 
 const SEAT_RENAME_VERB: VerbSpec<SeatRenameArguments, SeatRenameResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveSelf,
   waits: false,
   targetArgument: "seat",
   capability: SEAT_RENAME_CAPABILITY,
   addedCapabilities: [
-    { capability: SEAT_RENAME_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-    { capability: PIPE_SEAT_RENAME_CAPABILITY, place: PIPE_SEAT_RENAME_PLACE, optIn: undefined },
+    { capability: SEAT_RENAME_CAPABILITY, place: CAPABILITY_PLACE },
+    { capability: PIPE_SEAT_RENAME_CAPABILITY, place: PIPE_SEAT_RENAME_PLACE },
   ],
   parseArguments: parseSeatRename,
   readResult: readSeatRenameResult,

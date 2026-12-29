@@ -17,8 +17,7 @@ const START_MS = 1_795_125_845_000;
 const MAX_SEATS = 8;
 const WAIT_MS = 2000;
 const POLL_MS = 5;
-const MAX_ATTEMPTS = 3;
-const LIMITS: SubmitLimits = { maxAttempts: MAX_ATTEMPTS, waitMs: WAIT_MS, pollMs: POLL_MS };
+const LIMITS: SubmitLimits = { waitMs: WAIT_MS, pollMs: POLL_MS };
 
 interface BridgeWorld {
   readonly features: MemoryFeatures;

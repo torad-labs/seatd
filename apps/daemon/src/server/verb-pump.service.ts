@@ -146,23 +146,18 @@ function buildPending(ctx: ConnectionContext, payload: JsonValue): PendingEntry 
     return {
       kind: "verb",
       verb: verbTextOf(payload),
-      verbName: undefined,
       args: undefined,
       failure: guardFailure(guarded.error, verbTextOf(payload)),
     };
   }
-  if (guarded.value.kind === "response") {
-    return { kind: "malformed", reason: "unexpected response frame" };
-  }
   const { verb, args } = guarded.value;
   const self = ctx.principal;
   if (self === undefined) {
-    return { kind: "verb", verb, verbName: verb, args, failure: tokenRefusalFailure("invalidToken") };
+    return { kind: "verb", verb, args, failure: tokenRefusalFailure("invalidToken") };
   }
   return {
     kind: "verb",
     verb,
-    verbName: verb,
     args,
     failure: precheckVerb({
       features: ctx.features,
@@ -199,7 +194,7 @@ function stepPump(ctx: ConnectionContext): void {
     pump(ctx);
     return;
   }
-  if (next.failure !== undefined || next.verbName === undefined) {
+  if (next.failure !== undefined) {
     ctx.activeEntry = next;
     ctx.steer.feed({ kind: "verbFrame", verb: next.verb, isAuthorized: false });
     ctx.activeEntry = undefined;
@@ -251,7 +246,6 @@ export function queueVerbFrame(ctx: ConnectionContext, payload: JsonValue): void
     entry = {
       kind: "verb",
       verb: verbTextOf(payload),
-      verbName: undefined,
       args: undefined,
       failure: infrastructureFailure(),
     };
@@ -261,9 +255,9 @@ export function queueVerbFrame(ctx: ConnectionContext, payload: JsonValue): void
 }
 
 /**
- * Runs the next queued frame when no verb is running. A malformed frame and a client reply answer
- * `MALFORMED` in their turn, a refused verb is answered through the machine, and an authorized
- * verb holds the pump until it settles.
+ * Runs the next queued frame when no verb is running. A malformed frame answers `MALFORMED` in its
+ * turn, a refused frame is answered through the machine, and an authorized verb holds the pump until
+ * it settles.
  */
 export function pump(ctx: ConnectionContext): void {
   if (ctx.isPumping || ctx.hasReleased || ctx.isEnded) {
@@ -287,7 +281,7 @@ export function pump(ctx: ConnectionContext): void {
 export async function runActiveVerb(ctx: ConnectionContext, isStreamVerb: boolean): Promise<void> {
   const entry = ctx.activeEntry;
   const self = ctx.principal;
-  if (entry === undefined || entry.verbName === undefined || self === undefined) {
+  if (entry === undefined || self === undefined) {
     settleActiveVerb(ctx);
     return;
   }
@@ -296,7 +290,7 @@ export async function runActiveVerb(ctx: ConnectionContext, isStreamVerb: boolea
     outcome = await dispatchWithLauncher(ctx, {
       principal: self,
       realm: ctx.realm,
-      verb: entry.verbName,
+      verb: entry.verb,
       args: entry.args,
       connectionLost: ctx.lifetime.signal,
     });

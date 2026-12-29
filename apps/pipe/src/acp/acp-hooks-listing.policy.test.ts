@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { jsonObjectOf, type SettingsScope, type SettingsSource } from "./acp-hook-settings.policy.ts";
+import type { SettingsScope, SettingsSource } from "./acp-hook-settings.policy.ts";
 import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
+import { parseJsonRecordLine } from "./acp-json.policy.ts";
 
 /*
  * The hooks Desktop is told a session has are the ones it runs, as Claude Code 2.1.358 lists its own: where each came
@@ -8,7 +9,7 @@ import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
  */
 
 function source(scope: SettingsScope, text: string): SettingsSource {
-  return { origin: scope, isManaged: scope === "managed", scope, settings: jsonObjectOf(text) };
+  return { origin: scope, scope, settings: parseJsonRecordLine(text) };
 }
 
 function stopHook(command: string, extra = ""): string {

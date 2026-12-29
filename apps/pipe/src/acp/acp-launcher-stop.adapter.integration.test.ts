@@ -2,9 +2,9 @@ import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { hasAgyDone, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
+import { isRunning } from "./_acp-launch-witness-scene.ts";
 import {
   holdingHook,
-  isEnded,
   leaseOf,
   stopAsLauncher,
   type Translator,
@@ -33,6 +33,30 @@ const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const HOOK_TIMEOUT_S = 30;
 const TEST_TIMEOUT_MS = 20_000;
 
+/** A translator started in `root` with `flags` as a launcher starts one, asked to initialize and ended with `ends`. */
+function translatorWith(
+  flags: readonly string[],
+  { root, ends }: { readonly root: string; readonly ends: End[] },
+): Translator {
+  const child = Bun.spawn({
+    // The translator's own flags first: what follows `--stands-in-for` is the stood-in program's, as the launcher lays it.
+    cmd: [process.execPath, PIPE, "--agy", ...flags, "--stands-in-for=/usr/bin/claude"],
+    cwd: `${root}/project`,
+    env: Object.fromEntries([
+      ["HOME", root],
+      ["XDG_RUNTIME_DIR", root],
+      ["TMPDIR", root],
+      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
+    ]),
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  ends.push(ownChild(child));
+  child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
+  return child;
+}
+
 /** A launched translator (it stands in for a program, as only a launcher starts one) whose SessionEnd hook sleeps. */
 async function launchedTranslator(root: string, ends: End[]): Promise<Translator> {
   const hook = {
@@ -44,26 +68,7 @@ async function launchedTranslator(root: string, ends: End[]): Promise<Translator
   await Bun.write(leaseOf(root), "");
   const agy = await layFakeAgy(root, {});
   await Bun.write(`${root}/hooks.json`, `{"hooks": {"SessionEnd": [{"hooks": [${JSON.stringify(hook)}]}]}}`);
-  const flags = [
-    `--agy-bin=${agy}`,
-    `--extra-settings=${root}/hooks.json`,
-    "--stands-in-for=/usr/bin/claude",
-  ];
-  const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--agy", ...flags],
-    cwd: `${root}/project`,
-    env: Object.fromEntries([
-      ["HOME", root],
-      ["XDG_RUNTIME_DIR", root],
-      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
-    ]),
-    stdin: "pipe",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  ends.push(ownChild(child));
-  child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
-  return child;
+  return translatorWith([`--agy-bin=${agy}`, `--extra-settings=${root}/hooks.json`], { root, ends });
 }
 
 test(
@@ -79,19 +84,19 @@ test(
       await waitFor(
         async () => peerPathExists(key) && (await hasAgyDone(root, "opened")),
         "agy open and the key",
-        () => isEnded(child),
+        () => !isRunning(child),
       );
       // The launcher's own stop runs while the SessionEnd hook it asks for starts and is killed.
       const stopping = stopAsLauncher(child);
       await waitFor(
         () => peerPathExists(`${root}/hook-pid`),
         "the SessionEnd hook start",
-        () => isEnded(child),
+        () => !isRunning(child),
       );
       const pid = Number.parseInt(await Bun.file(`${root}/hook-pid`).text(), 10);
       expect(await stopping).toMatchObject({ said: [] });
       // The lease is held until the folder goes, after this test: only the translator's kill can end the hook before.
-      await waitHookGone(process, pid);
+      await waitHookGone(pid);
       expect([socket, key, record].filter(peerPathExists)).toEqual([]);
     } finally {
       endEach(ends);
@@ -103,17 +108,15 @@ test(
 /** Where startup is held when the launcher stops the translator, and what is laid to hold it there. */
 type StartupStall = "mcp share" | "agy open" | "SessionStart";
 
-type StalledChild = Translator;
-
 interface StalledTranslator {
-  readonly child: StalledChild;
+  readonly child: Translator;
   /** Written as the stall is reached, by whoever holds the startup there: a hook writes its pid. */
   readonly entered: string;
   isEntered(): Promise<boolean>;
 }
 
 /** Open a write end, mark the reader's arrival, then hold the pipe open without supplying any bytes. */
-function holdShareRead(root: string, entered: string): StalledChild {
+function holdShareRead(root: string, entered: string): Translator {
   return Bun.spawn({
     cmd: [
       "/bin/sh",
@@ -131,7 +134,6 @@ function holdShareRead(root: string, entered: string): StalledChild {
 
 async function stalledAt(root: string, stall: StartupStall, ends: End[]): Promise<StalledTranslator> {
   const entered = `${root}/startup-entered`;
-  // The translator's own flags first: what follows `--stands-in-for` is the stood-in program's, as the launcher lays it.
   const flags = [`--agy-bin=${await layFakeAgy(root, { isMute: stall === "agy open" })}`];
   await Bun.$`mkdir -p ${root}/project`.quiet();
   await Bun.write(leaseOf(root), "");
@@ -146,22 +148,7 @@ async function stalledAt(root: string, stall: StartupStall, ends: End[]): Promis
     );
     flags.push(`--extra-settings=${root}/hooks.json`);
   }
-  flags.push("--stands-in-for=/usr/bin/claude");
-  const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--agy", ...flags],
-    cwd: `${root}/project`,
-    env: Object.fromEntries([
-      ["HOME", root],
-      ["XDG_RUNTIME_DIR", root],
-      ["TMPDIR", root],
-      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
-    ]),
-    stdin: "pipe",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  ends.push(ownChild(child));
-  child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
+  const child = translatorWith(flags, { root, ends });
   if (stall === "mcp share") {
     ends.push(ownChild(holdShareRead(root, entered)));
   }
@@ -184,7 +171,7 @@ test.each(["mcp share", "agy open", "SessionStart"] as const)(
     const ends: End[] = [ownFolder(root)];
     try {
       const { child, entered, isEntered } = await stalledAt(root, stall, ends);
-      await waitFor(isEntered, `startup at ${stall}`, () => isEnded(child));
+      await waitFor(isEntered, `startup at ${stall}`, () => !isRunning(child));
       let pid = 0;
       if (stall === "SessionStart") {
         pid = Number.parseInt(await Bun.file(entered).text(), 10);
@@ -202,7 +189,7 @@ test.each(["mcp share", "agy open", "SessionStart"] as const)(
       expect(await Bun.$`ls ${root}`.text()).not.toContain("seatd-hook-env-");
       // A step held before any hook ran has no group to look at.
       if (pid > 0) {
-        await waitHookGone(process, pid);
+        await waitHookGone(pid);
       }
     } finally {
       endEach(ends);

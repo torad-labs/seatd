@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { PRIVATE_FOLDER, pipeAt, record, removeAll, scratchIn } from "./_private-record-scene.ts";
 import {
   ensureRecoveryRootSync,
   listRowIdsSync,
@@ -20,8 +21,6 @@ import {
  * file past the bound are each refused and never read, and what is not there is told apart from what was refused.
  */
 
-const PRIVATE_FILE = 0o600;
-const PRIVATE_FOLDER = 0o700;
 const GROUP_ENTERS = 0o750;
 const ANYBODY_ENTERS = 0o755;
 const BOUND = 64;
@@ -32,30 +31,10 @@ const MANY_ROWS = 300;
 const scratchDirs: string[] = [];
 
 // Integration tests run concurrently, so folders are removed once every test is done.
-afterAll(() => {
-  for (const dir of scratchDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+afterAll(() => removeAll(scratchDirs));
 
 function scratch(): string {
-  const dir = `/tmp/seatd-private-record-test-${crypto.randomUUID()}`;
-  mkdirSync(dir, { mode: PRIVATE_FOLDER });
-  scratchDirs.push(dir);
-  return dir;
-}
-
-function record(path: string, text: string, mode: number = PRIVATE_FILE): void {
-  writeFileSync(path, text, { mode });
-  // The mode asked for, whatever the process's mask would have left.
-  chmodSync(path, mode);
-}
-
-function pipeAt(path: string): void {
-  const made = Bun.spawnSync(["mkfifo", "-m", "600", path], { stdout: "ignore", stderr: "pipe" });
-  if (made.exitCode !== 0) {
-    throw new Error(`mkfifo ${path}: ${made.stderr.toString().trim()}`);
-  }
+  return scratchIn(scratchDirs);
 }
 
 test("a private record is read whole, and a path with nothing at it is absent, not refused", () => {

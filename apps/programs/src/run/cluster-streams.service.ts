@@ -1,4 +1,4 @@
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { ClusterRuntimeContext } from "./cluster-service.service.ts";
 import type { Lifetime } from "./lifetime.types.ts";
 import { pollDaemonStreamBatch } from "./stream-observer.adapter.ts";
@@ -6,7 +6,7 @@ import { pollDaemonStreamBatch } from "./stream-observer.adapter.ts";
 async function pollClusterStreams(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
-  journal: ReturnType<typeof reactions>,
+  journal: ReactionStore,
 ): Promise<number> {
   const streams = (row.plan.caps ?? []).filter((cap) => cap.kind === "daemon-stream");
   if (streams.length === 0) {
@@ -20,7 +20,6 @@ async function pollClusterStreams(
         capability: cap,
         store: ctx.rows,
         limit: { deadline, signal: ctx.signal },
-        shouldAutoSaveCursor: false,
       }),
     ),
   );

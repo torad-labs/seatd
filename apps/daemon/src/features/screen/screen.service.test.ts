@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { CANONICAL, createHarness, decoder, encoder, type Harness, seatNamed } from "./_screen-harness.ts";
+import { DEFAULT_CAPTURE_LINES } from "@seatd/protocol/verb-capture";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { CANONICAL, createHarness, decoder, encoder, type Harness } from "./_screen-harness.ts";
 
 const ACTIVITY_TEST_STEP_MS = 100;
 const seat = seatNamed("builder-a");
@@ -64,7 +66,7 @@ describe("reading a screen", () => {
     expect(harness.warnings.map((line) => line.message)).toEqual(["resize for a seat with no screen"]);
     expect(harness.screens.sizeOf(seat)).toEqual(CANONICAL);
     harness.screens.freeze(unknown);
-    expect(harness.screens.capture(unknown).ok).toBe(false);
+    expect(harness.screens.capture(unknown, DEFAULT_CAPTURE_LINES).ok).toBe(false);
   });
 
   test("cells and frame follow the resized grid immediately, its hash only on the next turn", () => {

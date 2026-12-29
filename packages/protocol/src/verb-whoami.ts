@@ -1,4 +1,4 @@
-import { argumentsOf, rawField } from "./field-readers.ts";
+import { argumentsOf } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type OrUnknown, objectOf, requireMember, requireString } from "./result-field-readers.ts";
@@ -6,8 +6,7 @@ import type { VerbSpec } from "./verb-spec.ts";
 
 /**
  * `whoami`, whole: what it takes, what it answers, its line in the verb set's types and its spec, which
- * the protocol's table names in one line (docs/agent-integration.md section 4.1). A change to `whoami` is written
- * here.
+ * the protocol's table names in one line. A change to `whoami` is written here.
  */
 
 declare module "./verb-set.types.ts" {
@@ -18,7 +17,7 @@ declare module "./verb-set.types.ts" {
 
 /**
  * Offered with `kind: true`, the reply names the kind of principal the caller is, so a seat named `host`
- * is told from the host. The first capability added after the port's list.
+ * is told from the host.
  */
 const WHOAMI_KIND = "whoami-kind";
 const WHOAMI_KIND_PLACE = 14;
@@ -39,14 +38,14 @@ export interface WhoamiResult {
   readonly seat: string;
   /**
    * Behind `whoami-kind`, and only when the call asked: which kind of principal the caller is. A kind
-   * this build does not know reads as `unknown` (docs/agent-integration.md section 3.3).
+   * this build does not know reads as `unknown`.
    */
   readonly kind?: OrUnknown<WhoamiKind>;
 }
 
 /** `kind` is a boolean when present, and `null` is not one, as `subscribe`'s `exitDetail` is read. */
 export function parseWhoami(args: JsonObject | undefined): ParseResult<WhoamiArguments> {
-  const kind = rawField(argumentsOf(args), "kind");
+  const { kind } = argumentsOf(args);
   if (kind !== undefined && typeof kind !== "boolean") {
     return malformed("whoami kind must be a boolean");
   }

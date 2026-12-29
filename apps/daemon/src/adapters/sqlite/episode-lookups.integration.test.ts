@@ -1,6 +1,8 @@
 import { Database, type Statement } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { migrate } from "./_older-schema.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite, episodeStatements } from "./episode.sqlite.ts";
 import { recoveryQueries } from "./episode-recovery.sqlite.ts";
@@ -18,14 +20,6 @@ const SCHEMA_BEFORE_INDEXES = SEATD_MIGRATIONS.indexOf(OPEN_EPISODES_BY_SEAT_MIG
 const ALPHA_BEFORE = 101;
 const BETA = 102;
 const ALPHA_NOW = 103;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`invalid seat name: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** A line of a plan that goes through a table, which it calls by its alias in a statement that gives it one. */
 const READS_A_TABLE = /^(?:SCAN|SEARCH) /u;
@@ -60,20 +54,11 @@ test("a seat's open episodes are found among the open ones, not among all it eve
   ]);
 });
 
-function migrate(database: Database, migrations: readonly string[], version: number): void {
-  database.transaction(() => {
-    for (const migration of migrations) {
-      database.run(migration);
-    }
-    database.run(`PRAGMA user_version = ${version}`);
-  })();
-}
-
 /** A schema-31 file with two seats: one with an ended and an open episode, one with an open episode. */
 function schema31Database(): Database {
   const database = new Database(":memory:", { strict: true });
   database.run("PRAGMA foreign_keys = ON");
-  migrate(database, SEATD_MIGRATIONS.slice(0, SCHEMA_BEFORE_INDEXES), SCHEMA_BEFORE_INDEXES);
+  migrate(database, { to: SCHEMA_BEFORE_INDEXES });
   database.run("INSERT INTO daemon_runs (id, pid, started_at) VALUES (1, 100, 1000)");
   database.run(
     `INSERT INTO episodes (daemon_run_id, seat, label, provider, pid, started_at, ended_at, end_reason) VALUES (1, 'alpha', 'first', '/bin/sh', ${ALPHA_BEFORE}, 1000, 1500, 'natural')`,
@@ -87,7 +72,7 @@ function schema31Database(): Database {
 
 test("the episodes a daemon from before the indexes wrote are found by seat and by label, open and ended", () => {
   using database = schema31Database();
-  migrate(database, SEATD_MIGRATIONS.slice(SCHEMA_BEFORE_INDEXES), SEATD_MIGRATIONS.length);
+  migrate(database, { from: SCHEMA_BEFORE_INDEXES, to: SEATD_MIGRATIONS.length });
   const run = createDaemonRunRepositorySqlite({ database }).previous();
   if (run === undefined) {
     throw new Error("expected the seeded daemon run");

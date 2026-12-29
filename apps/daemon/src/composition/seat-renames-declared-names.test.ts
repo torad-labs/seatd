@@ -2,16 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { createDeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
 import type { StoredDeclaration } from "#features/declarations/declaration.types.ts";
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { NATURAL_EXIT } from "./_seats-fixtures.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 
 /*
- * A running seat renamed through the daemon's renaming (33-session-names.md sections 3 to 5), against the names the
- * daemon has declared: a name a declared seat holds is taken even while that seat does not run, and a seat may always
- * be called by the name it was launched under, whose declaration stays until its process ends. A declared seat whose
- * process exited is renamed in its declaration, and one still starting once it runs.
+ * A running seat renamed through the daemon's renaming, against the names the daemon has declared: a name a declared
+ * seat holds is taken even while that seat does not run, and a seat may always be called by the name it was launched
+ * under, whose declaration stays until its process ends. A declared seat whose process exited is renamed in its
+ * declaration, and one still starting once it runs.
  */
 
 const LAUNCHED = seatNamed("lab-1");

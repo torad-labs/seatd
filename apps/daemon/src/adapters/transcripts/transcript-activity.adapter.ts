@@ -16,16 +16,11 @@ class MalformedActivityRecordError extends Error {
 const MAX_TAIL_BYTES = 262_144;
 const utf8 = new TextDecoder();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return isJsonRecord(value);
-}
-
 function recordOf(line: string, rules: ActivityRecordRules): ActivityRecord | undefined {
-  const value: unknown = JSON.parse(line);
-  if (!isRecord(value)) {
+  const record: unknown = JSON.parse(line);
+  if (!isJsonRecord(record)) {
     throw new MalformedActivityRecordError("not a transcript object");
   }
-  const record: Record<string, unknown> = value;
   const rule = rules.rules.find((candidate) =>
     Object.entries(candidate.match).every(
       ([key, wanted]) => Object.hasOwn(record, key) && record[key] === wanted,

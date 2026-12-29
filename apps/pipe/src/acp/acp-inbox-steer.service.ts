@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer } from "./acp.types.ts";
 import { hasBlockingCard } from "./acp-card-close.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks, isUndecidedByHooks } from "./acp-hook-admission.policy.ts";
 import { finishInboxPrompt, isInboxEntry, readSettled, stillAdmitted } from "./acp-inbox-cancel.service.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -8,11 +8,11 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { isStoppedMessage, requeueUntaken } from "./acp-requeue.service.ts";
 import {
+  admitToQueue,
   isHeldInPlace,
-  putBackInQueue,
+  removeFromQueue,
   reorderQueue,
   reviseQueued,
-  withdrawFromQueue,
 } from "./acp-scheduler.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, type QueuedAction, trackImmediate } from "./acp-session-mcp.service.ts";
@@ -118,7 +118,7 @@ function yieldToWaitingNow(
     ...upToNow.filter(isYielding),
     ...state.queuedActions.slice(upToNow.length),
   ]);
-  putBackInQueue(state, entry, { at: staying.length });
+  admitToQueue(state, entry, { at: staying.length });
   return true;
 }
 
@@ -166,7 +166,7 @@ function observeQueuedPeerDrop(
       (action) => action === entry || (action.kind === "user" && action.uuid === entry.uuid),
     );
     if (queued !== undefined) {
-      withdrawFromQueue(state, queued);
+      removeFromQueue(state, queued);
     }
     state.interaction.settleInput(entry.uuid, { status: "dropped", reason: "peer_delivery_dropped" });
     live?.drawer.recordQueueOperation({
@@ -190,7 +190,7 @@ async function waitForCancellingPrompt(state: AcpSessionState): Promise<void> {
     cancelling.then(
       (): "settled" => "settled",
       (error: unknown): "settled" => {
-        state.deps.log(`seatd-pipe: cancelling prompt rejected: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe: cancelling prompt rejected: ${messageOf(error)}`);
         return "settled";
       },
     ),
@@ -257,7 +257,7 @@ function retireSteer(
   state.wakeup
     ?.reconcileNow()
     .catch((error: unknown): void =>
-      state.deps.log(`seatd-pipe: could not look for an unread message's read: ${describeError(error)}`),
+      state.deps.log(`seatd-pipe: could not look for an unread message's read: ${messageOf(error)}`),
     );
 }
 
@@ -267,7 +267,7 @@ function withdrawReadSteer(state: AcpSessionState, uuid: string): void {
   if (queued?.kind !== "user" || isInboxEntry(queued)) {
     return;
   }
-  withdrawFromQueue(state, queued);
+  removeFromQueue(state, queued);
   if (queued.isReplayed !== true) {
     state.steer.unshown.push(queued);
     showSteered(state);

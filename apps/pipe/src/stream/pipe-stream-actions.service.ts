@@ -38,8 +38,6 @@ interface OpenManagedActionsOptions {
   readonly isDriven?: boolean;
   readonly isManaged?: boolean;
   readonly isScoped?: boolean;
-  readonly launchKey?: string;
-  readonly session?: string;
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly pathLease: PathLease;
@@ -91,8 +89,7 @@ function record(options: OpenManagedActionsOptions, receipt: ActionReceipt, admi
   mustKeep(result);
 }
 
-// This launcher already owns the child. Register its actual start without
-// invoking the external managedLaunch supervisor or claiming a daemon scope.
+// This launcher already owns the child. Register its actual start, claiming no daemon scope.
 class StreamV2ManagedActions {
   readonly driver = new StreamActionDriver();
   readonly options: OpenManagedActionsOptions;
@@ -121,8 +118,8 @@ class StreamV2ManagedActions {
     }
     launches.commit(0, {
       request: {
-        launchKey: options.launchKey ?? source,
-        session: options.session ?? source,
+        launchKey: source,
+        session: source,
         declaration: journal.identity().seat ?? "stream-v2",
         cwd,
         // Registration is a binding, never a restart recipe. Arguments may

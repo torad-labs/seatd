@@ -4,8 +4,7 @@ import { isNameTaken, releaseSeatName } from "./seat-names.service.ts";
 import { isSeatAlive } from "./seat-queries.service.ts";
 
 /*
- * The renames a daemon before this one stored, taken up once the terminal holder's seats are adopted
- * (docs/architecture.md section 5).
+ * The renames a daemon before this one stored, taken up once the terminal holder's seats are adopted.
  */
 
 /**

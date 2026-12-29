@@ -1,6 +1,7 @@
-import type { JsonRecord, JsonValue, TurnUsage } from "./acp.types.ts";
+import type { JsonRecord, TurnUsage } from "./acp.types.ts";
 import type { AgyTranscriptHead } from "./acp-context.types.ts";
-import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
+import { isJsonRecord, numberField, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import { usageFromPlannerRecord } from "./acp-wakeup.policy.ts";
 
 /*
  * Claude-format JSONL transcript helpers for `seatd-pipe --agy`: formats user, assistant, tool_result, and
@@ -56,25 +57,6 @@ function transcriptLineOf(input: TranscriptLineInput): string {
   });
 }
 
-function parseJsonRecordLine(raw: string): JsonRecord | undefined {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isJsonRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  return undefined;
-}
-
 function lastUuidOfTranscript(jsonl: string | undefined): string | null {
   if (jsonl === undefined || jsonl.length === 0) {
     return null;
@@ -123,25 +105,17 @@ function messageTextOf(message: JsonRecord | undefined): string | undefined {
 }
 
 function queueOperationLineOf(input: QueueOperationInput): string {
-  const record: Record<string, JsonValue> = {
+  const { commandUuid, content, reason } = input;
+  return JSON.stringify({
     type: "queue-operation",
     operation: input.operation,
     timestamp: input.timestamp,
     sessionId: input.sessionId,
-  };
-  if (input.commandUuid !== undefined && input.commandUuid.length > 0) {
-    record.commandUuid = input.commandUuid;
-  }
-  if (input.content !== undefined && input.content.length > 0) {
-    record.content = input.content;
-  }
-  if (input.reason !== undefined && input.reason.length > 0) {
-    record.reason = input.reason;
-  }
-  if (input.origin !== undefined) {
-    record.origin = input.origin;
-  }
-  return JSON.stringify(record);
+    ...(commandUuid !== undefined && commandUuid !== "" && { commandUuid }),
+    ...(content !== undefined && content !== "" && { content }),
+    ...(reason !== undefined && reason !== "" && { reason }),
+    origin: input.origin,
+  });
 }
 
 /**
@@ -155,17 +129,10 @@ function parseAgyTranscriptUsage(jsonlTail: string): TurnUsage | undefined {
     if (stringField(record, "type") === "CHECKPOINT") {
       return undefined;
     }
-    if (stringField(record, "type") === "PLANNER_RESPONSE") {
-      const inputTokens = numberField(record, "input_tokens") ?? 0;
-      const cacheReadInputTokens = numberField(record, "cache_read_tokens") ?? 0;
-      const outputTokens = numberField(record, "output_tokens") ?? 0;
-      if (inputTokens > 0 || cacheReadInputTokens > 0 || outputTokens > 0) {
-        return {
-          inputTokens,
-          outputTokens,
-          cacheCreationInputTokens: 0,
-          cacheReadInputTokens,
-        };
+    if (record !== undefined && stringField(record, "type") === "PLANNER_RESPONSE") {
+      const usage = usageFromPlannerRecord(record);
+      if (usage !== undefined) {
+        return usage;
       }
     }
   }

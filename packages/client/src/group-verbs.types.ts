@@ -3,7 +3,7 @@ import type { Result } from "@seatd/protocol/protocol-result";
 import type { GroupSetResult, GroupStatusResult } from "@seatd/protocol/verb-group";
 import type { ClientFailure } from "./client-failure.ts";
 
-/** `groupSet` and `groupStatus`, behind `seat-groups` (28-seat-groups.md). */
+/** `groupSet` and `groupStatus`, behind `seat-groups`. */
 export interface GroupClientVerbs {
   /**
    * Sets the caps given on the group's slice, each as the daemon reads one: a size such as `8G` or bytes for memory,

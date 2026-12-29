@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { OWN_SERVER } from "./_acp-conformance-helpers.ts";
 import { asksThePerson, playHook } from "./_acp-desktop-hook.ts";
@@ -25,7 +26,6 @@ import { createModelReads } from "./_acp-model-reads.ts";
 import { noteServed } from "./_acp-model-served.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpSessionDeps, AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { PressQueue } from "./acp-send-now.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -44,19 +44,16 @@ const QUIET_TURNS = 3;
 const MAX_SETTLE_TURNS = 5000;
 
 /**
- * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
- * reply settles, how long quiet takes to end a turn `agy` began itself, Desktop's SDK bridge, the Send now
- * table, and who the session's record is told to, as its own test gives it.
+ * What a run may add to the session: `agy`'s transcript, the clock its turns wait on, how long a reply settles, how
+ * long quiet takes to end a turn `agy` began itself, Desktop's SDK bridge, the Send now table, and who the
+ * session's record is told to.
  */
 type SessionExtras = Partial<
   Pick<
     AcpSessionDeps,
     | "wakeupWatch"
-    | "now"
     | "replySettleMs"
     | "unsolicitedIdleMs"
-    | "stopSettleMs"
-    | "stopConfirmMs"
     | "startSdkBridge"
     | "sendNowRows"
     | "observeInteraction"
@@ -90,12 +87,11 @@ function sessionEndOf(
   };
   const session = running.then(
     (): void => settled(undefined),
-    (error: unknown): void => settled(describeError(error)),
+    (error: unknown): void => settled(messageOf(error)),
   );
   return { end, session };
 }
 
-/** A session Desktop launched with `flags`, with `extras` added to what the session is given. */
 function observePress(trace: TraceEvent[]): NonNullable<AcpSessionDeps["observeSendNow"]> {
   return (id: string, snapshot: PressQueue): void => {
     const press = trace.findLast((event) => event.kind === "control" && event.id === id);
@@ -105,6 +101,7 @@ function observePress(trace: TraceEvent[]): NonNullable<AcpSessionDeps["observeS
   };
 }
 
+/** A session Desktop launched with `flags`, with `extras` added to what the session is given. */
 function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionExtras = {}): ModelWorld {
   const core: LaunchWorld = {
     launches: [],
@@ -148,7 +145,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       stopConfirmMs: MODEL_WAIT_MS,
       ...extras,
       turnTimer: timer,
-      now: extras.now ?? timer.now,
+      now: timer.now,
     },
     stdin.iterable,
   );

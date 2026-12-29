@@ -5,32 +5,13 @@ import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import { alterableFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
-import { activityScope, blockedActivityServer } from "./_activity-scope.ts";
+import { activityScope, blockedActivityServer, statusWhen } from "./_activity-scope.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { type BootedDaemon, type BootOptions, bootDaemon, makeHome, unwrap } from "./_harness.ts";
+import { type BootedDaemon, type BootOptions, unwrap } from "./_harness.ts";
 
-const DEADLINE_MS = 5000;
-const POLL_MS = 10;
 const QUIET_MS = 3000;
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-
-async function statusWhen(
-  daemon: BootedDaemon,
-  seat: string,
-  options: { accepts(status: StatusResult): boolean },
-): Promise<StatusResult> {
-  const deadline = Date.now() + DEADLINE_MS;
-  let latest: StatusResult | undefined;
-  while (Date.now() < deadline) {
-    latest = unwrap(await daemon.host.status(seat));
-    if (options.accepts(latest)) {
-      return latest;
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  throw new Error(`activity never settled: ${JSON.stringify(latest?.activity)}`);
-}
 
 function realDaemon(options: BootOptions = {}): Promise<BootedDaemon> {
   return cleanups.startDaemon({ ...options, launcher: createBunTerminalAdapter, clockStartMs: Date.now() });
@@ -170,18 +151,13 @@ describe("quiet I/O work", () => {
 
 describe("uncertain process observations on public status", () => {
   test("a process edge that answers nothing stays explicit instead of interpreting silence as idle", async () => {
-    const home = await makeHome();
-    cleanups.add(home.remove);
-    const daemon = await bootDaemon(home, {
-      launcher: createBunTerminalAdapter,
+    const daemon = await realDaemon({
       // A table that holds no process: the seat's leader is never there to read.
       processObserver: createProcessObserver({
         facts: createProcessFactsMemory(),
         membership: createContainmentMembershipMemory(),
       }),
-      clockStartMs: Date.now(),
     });
-    cleanups.add(() => daemon.stop().then(() => undefined));
     unwrap(await daemon.host.spawn({ seat: "unreadable", provider: "/bin/sleep", extraArgs: ["60"] }));
     daemon.root.clock.advance(QUIET_MS);
     const status = unwrap(await daemon.host.status("unreadable"));
@@ -193,15 +169,10 @@ describe("uncertain process observations on public status", () => {
   });
 
   test("a changed PID start identity cannot become idle or be blessed by a later poll", async () => {
-    const home = await makeHome();
-    cleanups.add(home.remove);
     const facts = alterableFacts();
-    const daemon = await bootDaemon(home, {
-      launcher: createBunTerminalAdapter,
+    const daemon = await realDaemon({
       processObserver: createProcessObserver({ facts, membership: createContainmentMembershipMemory() }),
-      clockStartMs: Date.now(),
     });
-    cleanups.add(() => daemon.stop().then(() => undefined));
     const { pid } = unwrap(
       await daemon.host.spawn({ seat: "identity", provider: "/bin/sleep", extraArgs: ["60"] }),
     );
@@ -223,15 +194,12 @@ describe("uncertain process observations on public status", () => {
 });
 
 test("a scoped leader waiting on a network response cannot turn a retained prompt into idle", async () => {
-  const home = await makeHome();
-  cleanups.add(home.remove);
   const scope = activityScope();
-  const daemon = await bootDaemon(home, {
+  const daemon = await cleanups.startDaemon({
     ...scope.options,
     clockStartMs: Date.now(),
     harnessProfiles: JSON.stringify([{ provider: "sh", executable: "sh", status: { idle: ["ready"] } }]),
   });
-  cleanups.add(() => daemon.stop().then(() => undefined));
   const server = blockedActivityServer();
   cleanups.add(server.close);
   const { pid } = unwrap(
@@ -259,15 +227,12 @@ test("a scoped leader waiting on a network response cannot turn a retained promp
 });
 
 test("a holder-off scoped terminal read cannot certify a retained idle prompt", async () => {
-  const home = await makeHome();
-  cleanups.add(home.remove);
   const scope = activityScope();
-  const daemon = await bootDaemon(home, {
+  const daemon = await cleanups.startDaemon({
     ...scope.options,
     clockStartMs: Date.now(),
     harnessProfiles: JSON.stringify([{ provider: "sh", executable: "sh", status: { idle: ["ready"] } }]),
   });
-  cleanups.add(() => daemon.stop().then(() => undefined));
   const { pid } = unwrap(
     await daemon.host.spawn({
       seat: "confirmed-idle",

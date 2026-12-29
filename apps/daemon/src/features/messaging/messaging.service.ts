@@ -4,7 +4,7 @@ import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import {
   DRAFT_WAIT_WINDOW_MS,
   INPUT_WAIT_WINDOW_MS,
@@ -27,22 +27,6 @@ import { withdraw } from "./messaging-withdraw.service.ts";
 import type { SubmitPort } from "./submit.port.ts";
 import type { TranscriptPort } from "./transcript.port.ts";
 
-function parseRecipient(raw: string): Result<SeatName, SendFailure> {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    return err({ kind: "malformed", reason: `recipient seat name is not canonical: ${raw}` });
-  }
-  return ok(parsed.value);
-}
-
-function resolveSender(sender: string | undefined): string {
-  const candidate = sender?.trim() ?? "";
-  if (candidate.length === 0) {
-    return "host";
-  }
-  return candidate;
-}
-
 interface Placed {
   readonly kind: "created" | "existing";
   readonly delivery: StoredDelivery;
@@ -53,7 +37,7 @@ interface Placed {
 /** A pinned send whose key an old row holds for a worker the outbox cannot place: nothing is enqueued. */
 type Enqueued = Placed | { readonly kind: "uncertain"; readonly messageId: string };
 
-/** The row another writer already took for this message's idempotency key; undefined when it has no key or none took it. */
+/** The row that already holds this message's idempotency key; undefined when it has no key or none holds it. */
 function existingOf(state: MessagingState, input: EnqueueInput): StoredDelivery | undefined {
   if (input.idempotencyKey === undefined) {
     return undefined;
@@ -78,7 +62,7 @@ function baselineAtSend(
 
 /**
  * The dedup lookup, the baseline read and the insert, run inside one repository transaction
- * (docs/cli-reference.md §4.1). A key another writer took first answers with that writer's row.
+ * (docs/cli-reference.md). A key already taken answers with its row.
  */
 function enqueue(state: MessagingState, ids: IdSource, input: EnqueueInput): Enqueued {
   const existing = existingOf(state, input);
@@ -107,32 +91,20 @@ function enqueue(state: MessagingState, ids: IdSource, input: EnqueueInput): Enq
   // The session the message is sent to is fixed as the daemon takes it: its pinned episode's, or its recipient's.
   const session = state.submit.sessionOf?.(input.recipient, input.recipientEpisode);
   const delivery = queuedRow(input, { messageId, normalized, baseline, now: state.clock.now(), session });
-
-  try {
-    state.repository.insert(delivery);
-  } catch (error) {
-    const winner = existingOf(state, input);
-    if (winner === undefined) {
-      throw error;
-    }
-    return { kind: "existing", delivery: winner };
-  }
+  state.repository.insert(delivery);
   return { kind: "created", delivery, baselinePath: baseline?.path };
 }
 
-/** What the outbox keeps, pastes and matches: the person's words as written, or the stamped text (section 4.3). */
-function storedTextOf(sender: string, request: SendMessageRequest): string {
+/** What the outbox keeps, pastes and matches: the person's words as written, or the stamped text. */
+function storedTextOf(request: SendMessageRequest): string {
   if (request.verbatim === true) {
     return request.text;
   }
-  return stampMessage(sender, request.text);
+  return stampMessage(request.sender, request.text);
 }
 
 /** A person's own turn always goes through the terminal: a channel would make it another session's message. */
-function routeOf(
-  state: MessagingState,
-  request: SendMessageRequest & { readonly recipient: SeatName },
-): "terminal" | "channel" {
+function routeOf(state: MessagingState, request: SendMessageRequest): "terminal" | "channel" {
   if (request.verbatim === true) {
     return "terminal";
   }
@@ -153,11 +125,6 @@ function sendMessage(
   ids: IdSource,
   request: SendMessageRequest,
 ): Result<SendReceipt, SendFailure> {
-  const recipientResult = parseRecipient(request.recipient);
-  if (!recipientResult.ok) {
-    return err(recipientResult.error);
-  }
-
   if (request.text.trim().length === 0) {
     return err({ kind: "malformed", reason: "text must not be empty" });
   }
@@ -165,16 +132,15 @@ function sendMessage(
     return err({ kind: "malformed", reason: "idempotencyKey must not be blank when supplied" });
   }
 
-  const sender = resolveSender(request.sender);
   const enqueued = state.repository.transaction(() =>
     enqueue(state, ids, {
-      recipient: recipientResult.value,
+      recipient: request.recipient,
       recipientEpisode: request.recipientEpisode,
       isManaged: request.isManaged,
       isNamedKey: request.isNamedKey,
-      sender,
-      stamped: storedTextOf(sender, request),
-      delivery: routeOf(state, { ...request, recipient: recipientResult.value }),
+      sender: request.sender,
+      stamped: storedTextOf(request),
+      delivery: routeOf(state, request),
       idempotencyKey: request.idempotencyKey,
     }),
   );
@@ -233,14 +199,14 @@ export interface MessagingServiceDeps {
 }
 
 export interface SendMessageRequest extends DeliveryTargetOptions {
-  readonly recipient: string;
+  readonly recipient: SeatName;
   readonly text: string;
   readonly delivery?: "terminal";
   readonly idempotencyKey?: string;
-  readonly sender?: string;
+  readonly sender: string;
   /**
    * The text is a person's own turn: kept as it was written, newlines and all, with no sender stamp, and typed
-   * through the terminal whatever channel the seat has (docs/cli-reference.md section 4.3).
+   * through the terminal whatever channel the seat has (docs/cli-reference.md).
    */
   readonly verbatim?: true;
 }

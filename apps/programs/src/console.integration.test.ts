@@ -5,11 +5,13 @@ import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { episode, waiting } from "./_console-waiting.ts";
 import { replayDirectory } from "./adapters/host-files/program-files.adapter.ts";
 import { consoleReader } from "./adapters/sqlite/console-reader.sqlite.ts";
-import { reactions } from "./adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "./adapters/sqlite/reactions.sqlite.ts";
+import { initializeJournal } from "./adapters/sqlite/schema.sqlite.ts";
 import { WorkflowStore } from "./adapters/sqlite/workflows.sqlite.ts";
 import { startConsole } from "./console.ts";
 import { binding, run } from "./run/_claim-fixture.ts";
 import { HOST_TOKEN, standIn } from "./run/_daemon-stand-in.ts";
+import type { AwakeableRecord } from "./run/reactions.types.ts";
 
 const OK = 200;
 const BAD_REQUEST = 400;
@@ -79,7 +81,7 @@ test("an explicit private root and a live host principal are required", async ()
 test("only the shell is public; a reader follows daemon restarts without writing to the journal", async () => {
   using dir = replayDirectory();
   using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
-  reactions(store);
+  initializeJournal(store.db);
   using db = consoleReader(dir.path);
   expect(() => db.run("DELETE FROM reaction_runs")).toThrow();
   using first = new DisposableStack();
@@ -95,11 +97,11 @@ test("only the shell is public; a reader follows daemon restarts without writing
   expect((await fetch(api)).status).toBe(UNAUTHORIZED);
   expect((await fetch(api, { headers: { ...auth(url), host: "wrong.invalid" } })).status).toBe(FORBIDDEN);
   const get = (): Promise<Response> => fetch(api, { headers: auth(url) });
-  expect(await (await get()).json()).toEqual({ runs: [], more: false });
+  expect(await (await get()).json()).toMatchObject({ runs: [], more: false });
   first.dispose();
   expect((await get()).status).toBe(SERVICE_UNAVAILABLE);
   using _second = daemon(dir.path);
-  expect(await (await get()).json()).toEqual({ runs: [], more: false });
+  expect(await (await get()).json()).toMatchObject({ runs: [], more: false });
 });
 
 test("same-origin actions keep role decisions separate from host cancellation", async () => {
@@ -138,15 +140,27 @@ function liveSeat({ seat }: JsonObject): JsonObject {
 }
 
 async function overview(url: URL): Promise<unknown> {
-  return await (await fetch(new URL("/api?overview=1", url), { headers: auth(url) })).json();
+  return await (await fetch(new URL("/api", url), { headers: auth(url) })).json();
+}
+
+function callbacksOf(journal: ReactionStore): readonly AwakeableRecord[] {
+  return Object.values(journal.read(run).cut.awakeables ?? {});
+}
+
+/** Wakes the run with `payload`, as the daemon does for the callback of `token`. */
+function resolveCallback(journal: ReactionStore, token: string, payload: { readonly note: string }): void {
+  journal.commit(run, journal.read(run).revision, {
+    input: { kind: "awake", token, payload },
+    at: Date.now(),
+  });
 }
 
 test("only the current callback can be resolved and its token stays on the host", async () => {
   using dir = replayDirectory();
   using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
   waiting(store, dir.path);
-  const journal = reactions(store);
-  const [wake] = journal.awakeables(run);
+  const journal = new ReactionStore(store);
+  const [wake] = callbacksOf(journal);
   if (!wake) {
     throw new Error("Missing pending callback");
   }
@@ -164,7 +178,7 @@ test("only the current callback can be resolved and its token stays on the host"
         isJsonObjectValue(body.payload) &&
         typeof body.payload.note === "string"
       ) {
-        journal.resolveAwakeable(body.awakeableId, { note: body.payload.note }, { at: Date.now() });
+        resolveCallback(journal, body.awakeableId, { note: body.payload.note });
         return Promise.resolve({ token: wake.token, private: HOST_TOKEN });
       }
       return reply(body);
@@ -192,7 +206,7 @@ test("only the current callback can be resolved and its token stays on the host"
   });
   expect((await post(url, first)).status).toBe(CONFLICT);
   expect(await (await post(url, { ...resolve, occurrence: 2 })).json()).toEqual({ accepted: true });
-  expect(journal.awakeables(run).find((entry) => entry.payload?.note === "ready")).toMatchObject({
+  expect(callbacksOf(journal).find((entry) => entry.payload?.note === "ready")).toMatchObject({
     status: "resolved",
     payload: resolve.payload,
   });

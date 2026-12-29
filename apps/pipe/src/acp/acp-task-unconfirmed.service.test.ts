@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { toldGone } from "./_acp-stop-frames.ts";
 import {
   answerCall,
   beginCommand,
@@ -34,15 +35,6 @@ import { stringField } from "./acp-json.policy.ts";
  */
 
 afterAll(endOwned);
-
-const GONE = "No longer running; its outcome was not reported.";
-
-/** How often the row was told that it no longer runs, its outcome unreported. */
-function toldGone(scene: Scene, rowId: string): number {
-  return scene.frames.filter(
-    (frame) => frame.subtype === "task_progress" && frame.task_id === rowId && frame.summary === GONE,
-  ).length;
-}
 
 const SEEN_BY_STOP = "outcome=interrupted_exit_seen_by_stop";
 const RELEASED_SEEN_BY_STOP = "outcome=released_exit_seen_by_stop";
@@ -94,7 +86,7 @@ test("a turn ending without a command outcome lists the row until agy reports it
     expect(listedRows(scene), label).toEqual([]);
     expect(scene.drawer.endUnconfirmedTask("call-a"), label).toBe(false);
     expect(endsOf(scene, row), label).toEqual([reads]);
-    expect(toldGone(scene, row), label).toBe(0);
+    expect(toldGone(scene.frames, row), label).toBe(0);
   }
 });
 
@@ -107,7 +99,7 @@ test("a Stop that found a command gone retires it once; its first late outcome s
     const row = interrupted(scene, "call-a");
     expect(scene.drawer.endUnconfirmedTask("call-a"), said).toBe(true);
     expect(endsOf(scene, row), said).toEqual([]);
-    expect(toldGone(scene, row), said).toBe(1);
+    expect(toldGone(scene.frames, row), said).toBe(1);
     expect(listedRows(scene), said).toEqual([]);
     expect(
       scene.logs.filter((line) => line.includes(SEEN_BY_STOP)),
@@ -119,7 +111,7 @@ test("a Stop that found a command gone retires it once; its first late outcome s
     expect(endsOf(scene, row), said).toEqual([reads]);
     reportedLate(scene, "call-a", "completed");
     expect(endsOf(scene, row), said).toEqual([reads]);
-    expect(toldGone(scene, row), said).toBe(1);
+    expect(toldGone(scene.frames, row), said).toBe(1);
     expect(listedRows(scene), said).toEqual([]);
   }
 });
@@ -140,7 +132,7 @@ test("a stop that finds a command gone draws nothing once its drawer has closed,
   const drawnAtClose = settling.frames.length;
   await Bun.sleep(SETTLE_MS * 2);
   expect(settling.frames).toHaveLength(drawnAtClose);
-  expect(toldGone(settling, rows.released)).toBe(0);
+  expect(toldGone(settling.frames, rows.released)).toBe(0);
 });
 
 /** A command `agy` left running as a task, and one still in the foreground of the open turn: the task's row. */
@@ -158,17 +150,17 @@ test("a released command a stop found gone, of which agy reports nothing within 
 
   // Nothing ends at the stop itself: `agy` is left its moment to report the command's own outcome.
   expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
-  expect(toldGone(scene, rows.released)).toBe(0);
+  expect(toldGone(scene.frames, rows.released)).toBe(0);
   expect(listedRows(scene)).toEqual([rows.released]);
 
   await waitUntil(() => listedRows(scene).length === 0, "the released row's retirement");
   expect(endsOf(scene, rows.released)).toEqual([]);
-  expect(toldGone(scene, rows.released)).toBe(1);
+  expect(toldGone(scene.frames, rows.released)).toBe(1);
   expect(scene.logs.filter((line) => line.includes(RELEASED_SEEN_BY_STOP))).toHaveLength(1);
   // The command still in the foreground is no part of it.
   expect(scene.drawer.endUnconfirmedTask("call-b")).toBe(false);
   expect(endsOf(scene, rows.foreground)).toEqual([]);
-  expect(toldGone(scene, rows.foreground)).toBe(0);
+  expect(toldGone(scene.frames, rows.foreground)).toBe(0);
 
   // `agy`'s report that comes after is the command's own outcome: the row's one end, and no row comes back.
   const late = { status: "failed", summary: "exit 2" } as const;
@@ -178,7 +170,7 @@ test("a released command a stop found gone, of which agy reports nothing within 
   const again = { status: "completed", summary: "exit 0" } as const;
   expect(scene.drawer.completeExternalTask(taskName(STEP_A), again)).toBe(false);
   expect(endsOf(scene, rows.released)).toEqual(["failed"]);
-  expect(toldGone(scene, rows.released)).toBe(1);
+  expect(toldGone(scene.frames, rows.released)).toBe(1);
 });
 
 test("agy's own report within that moment is the released command's one end, and the row is told nothing else", async () => {
@@ -190,7 +182,7 @@ test("agy's own report within that moment is the released command's one end, and
 
   await Bun.sleep(SETTLE_MS * 2);
   expect(endsOf(scene, rows.released)).toEqual(["failed"]);
-  expect(toldGone(scene, rows.released)).toBe(0);
+  expect(toldGone(scene.frames, rows.released)).toBe(0);
   expect(scene.logs.some((line) => line.includes(RELEASED_SEEN_BY_STOP))).toBe(false);
 });
 
@@ -198,7 +190,7 @@ test("agy's late report of a task's name ends no row once a newer call's result 
   const scene = sceneOf({ stopSettleMs: SETTLE_MS });
   const rows = releasedBesideForeground(scene);
   expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
-  await waitUntil(() => toldGone(scene, rows.released) === 1, "the released row's retirement");
+  await waitUntil(() => toldGone(scene.frames, rows.released) === 1, "the released row's retirement");
   // A newer call's own result names the ended command's task: two calls were left under the name, and the newer one
   // gets a row of its own beside it.
   beginCommand(scene, { id: "call-c", step: STEP_LATER, command: SLEEP });
@@ -224,7 +216,7 @@ test("a released command a stop of this session signalled, then found gone, ends
   const late = { status: "failed", summary: "exit 143" } as const;
   expect(scene.drawer.completeExternalTask(taskName(STEP_A), late)).toBe(false);
   expect(endsOf(scene, rows.released)).toEqual(["stopped"]);
-  expect(toldGone(scene, rows.released)).toBe(0);
+  expect(toldGone(scene.frames, rows.released)).toBe(0);
 });
 
 test("a command retired with its outcome unreported is drawn nothing once its drawer has closed, whichever way agy reports it", async () => {
@@ -240,7 +232,7 @@ test("a command retired with its outcome unreported is drawn nothing once its dr
   const scene = sceneOf({ stopSettleMs: SETTLE_MS });
   const rows = releasedBesideForeground(scene);
   expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
-  await waitUntil(() => toldGone(scene, rows.released) === 1, "the released row's retirement");
+  await waitUntil(() => toldGone(scene.frames, rows.released) === 1, "the released row's retirement");
   scene.drawer.close();
   const drawn = scene.frames.length;
   const late = { status: "failed", summary: "exit 2" } as const;
@@ -263,7 +255,7 @@ test("a released command's row that passes to another invocation within that mom
   expect(scene.drawer.lifecycleOfRow(row)).toMatchObject({ callId: "call-a", phase: "released" });
 
   await Bun.sleep(SETTLE_MS * 2);
-  expect(toldGone(scene, row)).toBe(0);
+  expect(toldGone(scene.frames, row)).toBe(0);
   expect(endsOf(scene, row)).toEqual([]);
   expect(listedRows(scene)).toContain(row);
   expect(scene.logs.some((line) => line.includes(RELEASED_SEEN_BY_STOP))).toBe(false);
@@ -281,7 +273,7 @@ test("a released command whose launch is disputed within that moment is not reti
   expect(scene.drawer.lifecycleOfRow(rows.released)).toMatchObject({ launch: "conflict" });
 
   await Bun.sleep(SETTLE_MS * 2);
-  expect(toldGone(scene, rows.released)).toBe(0);
+  expect(toldGone(scene.frames, rows.released)).toBe(0);
   expect(endsOf(scene, rows.released)).toEqual([]);
   expect(listedRows(scene)).toEqual([rows.released]);
   expect(scene.logs.some((line) => line.includes(RELEASED_SEEN_BY_STOP))).toBe(false);

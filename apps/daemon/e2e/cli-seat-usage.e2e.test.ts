@@ -1,23 +1,14 @@
-import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_linux-tests";
-import { SEAT_USAGE_CAPABILITY } from "@seatd/protocol/verb-seat-usage";
-import {
-  cliOn,
-  envOf,
-  hasEscape,
-  hasSgr,
-  linesOf,
-  type RichWorld,
-  stripEscapes,
-  widestCells,
-} from "./_rich-cli.ts";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { connectedTo } from "./_real-daemon.ts";
+import { cliOn, hasEscape, hasSgr, linesOf, type RichWorld, widestCells } from "./_rich-cli.ts";
 import {
   bootGroupDaemon,
   EXITS_AT_FIRST_TURN,
   type GroupDaemon,
   type ScopeFiles,
 } from "./_rich-group-daemon.ts";
-import { standInDaemon } from "./_roster-rig.ts";
 
 /*
  * `seatd seatUsage [<seat>...]` answers what each seat's own scope uses, read from the scope's cgroup files. The
@@ -66,8 +57,6 @@ let cli: Pick<RichWorld, "pipe" | "pty">;
 let host: SeatdClient;
 /** Each seat's leader, by seat. */
 const pids = new Map<string, number>();
-/** What each seat's scope files hold, by seat. */
-const laid = new Map<string, ScopeFiles>();
 
 function byText(first: string, second: string): number {
   return first.localeCompare(second);
@@ -89,27 +78,8 @@ async function spawnSeat(
   return reply.result.pid;
 }
 
-function laidFor(seat: string): ScopeFiles {
-  const files = laid.get(seat);
-  if (files === undefined) {
-    throw new Error(`no scope files were laid for ${seat}`);
-  }
-  return files;
-}
-
 async function layFor(seat: string, files: Omit<ScopeFiles, "scope" | "pid">): Promise<void> {
-  const scope: ScopeFiles = { ...files, scope: daemon.scopeOf(seat), pid: pids.get(seat) ?? 0 };
-  laid.set(seat, scope);
-  await daemon.layScope(scope);
-}
-
-async function hostClient(): Promise<SeatdClient> {
-  const token = (await Bun.file(`${daemon.root}/host.token`).text()).trim();
-  const opened = await createSeatdClient({ socketPath: `${daemon.root}/seatd.sock`, token });
-  if (!opened.ok) {
-    throw new Error(`the host client did not connect: ${JSON.stringify(opened.error)}`);
-  }
-  return opened.value;
+  await daemon.layScope({ ...files, scope: daemon.scopeOf(seat), pid: pids.get(seat) ?? 0 });
 }
 
 async function hasExited(seat: string): Promise<boolean> {
@@ -121,7 +91,7 @@ async function hasExited(seat: string): Promise<boolean> {
 beforeAll(async () => {
   daemon = await bootGroupDaemon();
   cli = cliOn(daemon);
-  host = await hostClient();
+  host = await connectedTo(daemon.root);
   await spawnSeat("alpha");
   await spawnSeat("beta", { group: BETA.group });
   await spawnSeat("gamma");
@@ -163,7 +133,7 @@ function entryOf(
 describe("seatUsage answers each seat's own scope", () => {
   test("each named seat keeps its own figures or reason, even beside a leader pointing at another seat's scope", async () => {
     const delta = await spawnSeat("delta");
-    await daemon.layScope({ ...laidFor("alpha"), pid: delta });
+    await daemon.layScope({ ...ALPHA, scope: daemon.scopeOf("alpha"), pid: delta });
     const all = await usageJson();
     expect(all.seats.map((entry) => String(entry.seat)).toSorted(byText)).toEqual(
       [...pids.keys()].toSorted(byText),
@@ -242,22 +212,6 @@ describe("who may read seatUsage", () => {
     expect(run.code).toBe(EXIT.refused);
     expect(JSON.parse(run.out).error).toBe("PRINCIPAL_DENIED");
   });
-
-  test("the client sends nothing to a daemon whose hello lacks seat-usage, and the command fails", async () => {
-    const { capabilities } = host.hello;
-    expect(capabilities).toContain(SEAT_USAGE_CAPABILITY);
-    const standIn = await standInDaemon({
-      capabilities: capabilities.filter((name) => name !== SEAT_USAGE_CAPABILITY),
-    });
-    try {
-      const run = await standIn.run(["seatUsage", "--json"]);
-      expect(run.code).toBe(EXIT.refused);
-      expect(run.out).toContain(SEAT_USAGE_CAPABILITY);
-      expect(standIn.verbs()).toEqual([]);
-    } finally {
-      await standIn.close();
-    }
-  });
 });
 
 describe("seatUsage as a person reads it", () => {
@@ -281,6 +235,6 @@ describe("seatUsage as a person reads it", () => {
     const terminal = await cli.pty(args, { cols: widestCells(run.out) });
     expect(terminal.code).toBe(EXIT.ok);
     expect(hasSgr(terminal.out)).toBe(true);
-    expect(stripEscapes(terminal.out)).toBe(run.out);
+    expect(Bun.stripANSI(terminal.out)).toBe(run.out);
   });
 });

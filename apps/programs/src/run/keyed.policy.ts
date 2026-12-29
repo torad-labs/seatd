@@ -1,6 +1,6 @@
 import { validateContractPayload } from "./contract-evidence.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
-import { cancelScopeAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import { cancelAwakeables, drainFinalizers } from "./finalizer.policy.ts";
 import { missingPorts } from "./keyed-coverage.policy.ts";
 import { apply } from "./proposal.policy.ts";
 import type { Admission, AwakeableRecord, Cut, Entry, Input } from "./reactions.types.ts";
@@ -71,9 +71,6 @@ function expireAwakeable(
   if (!pending) {
     return undefined;
   }
-  const rule = Object.values(admission.plan.bank).find(
-    (candidate) => typeof candidate.intent !== "string" && candidate.id === pending.ruleId,
-  );
   const updated: AwakeableRecord = { ...pending, status: "expired" };
   const next: Cut & { values: NonNullable<Cut["values"]> } = {
     ...before,
@@ -81,31 +78,12 @@ function expireAwakeable(
     cause: options.seq,
     awakeables: { ...before.awakeables, [pending.token]: updated },
   };
-  let { onExpire: onExpireIntent } = pending;
-  if (
-    onExpireIntent === undefined &&
-    rule &&
-    typeof rule.intent !== "string" &&
-    rule.intent.kind === "awakeable"
-  ) {
-    onExpireIntent = rule.intent.onExpire;
-  }
-  if (onExpireIntent !== undefined) {
-    return apply(admission, next, {
-      seq: options.seq,
-      at: options.at,
-      id: pending.ruleId,
-      intent: onExpireIntent,
-    });
-  }
-  const finalizers = drainFinalizers(next.finalizers);
-  return {
-    ...next,
-    ...(finalizers !== undefined && { finalizers }),
-    phase: "closed",
-    disposition: "expired",
-    owner: admission.principal,
-  };
+  return apply(admission, next, {
+    seq: options.seq,
+    at: options.at,
+    id: pending.ruleId,
+    intent: pending.onExpire,
+  });
 }
 
 function replaceKeyedScope(
@@ -131,7 +109,7 @@ function replaceKeyedScope(
     },
   };
   const finalizers = drainFinalizers(before.finalizers, oldKey, scopeId);
-  const awakeables = cancelScopeAwakeables(before.awakeables, oldKey, scopeId);
+  const awakeables = cancelAwakeables(before.awakeables, oldKey, scopeId);
   const { request: _oldReq, receipt: _oldReceipt, choice: _oldChoice, ...clean } = before;
   return reduce(
     admission,

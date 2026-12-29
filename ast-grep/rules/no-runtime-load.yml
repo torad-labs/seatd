@@ -4,6 +4,16 @@ severity: error
 message: No runtime module loading or string execution in governed source. Every module edge must be one dependency-cruiser can see (docs/architecture.md).
 note: dependency-cruiser extracts only string-literal and placeholderless-template first arguments, so a nonliteral dynamic import or require produces no edge at all, and no module rule can reject what it loads. Rather than chase spellings, this rule removes every object that carries a loader or executes strings, in every statically named form. The banned surface was enumerated from Bun 1.4.3's own declarations (globals.d.ts and bun.d.ts, 2026-10-17) — the loader globals, the loader-bearing property names on any receiver, the native environments that run source text (ShadowRealm, Worker, ModuleGraph, WebView, Transpiler-by-name), and the bun module's loader exports. A Bun upgrade re-opens that enumeration; re-run the sweep then. Dynamic import is banned. import.meta and Bun may only appear as the object of a member read, so neither can escape into an alias, a destructure or reflection; import.meta's readable members are its data members (url, dir, path). Escaped literals are banned in every position these branches compare by name, because a regex sees raw text while the language decodes. The stated boundary — computed nonliteral access stays legal, as ordinary code — means the rule keeps honest code inside the extracted graph; it does not pretend to stop deliberately obfuscated loading, which no syntax rule can.
 files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts", "apps/*/e2e/**/*.ts", "scripts/**/*.ts"]
+utils:
+  quoted:
+    any: [{ kind: string }, { kind: template_string }]
+  # A key or an index that names a loader, bare or quoted.
+  loader-name:
+    any:
+      - kind: property_identifier
+      - kind: shorthand_property_identifier_pattern
+      - matches: quoted
+    regex: "^[\"'`]?(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)[\"'`]?$"
 rule:
   any:
     - pattern: import($A)
@@ -36,20 +46,11 @@ rule:
       regex: "^(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|importValue|ModuleGraph|import|Transpiler|WebView)$"
       inside: { kind: member_expression }
     - kind: pair_pattern
-      has:
-        field: key
-        any:
-          - { kind: property_identifier, regex: "^(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)$" }
-          - { kind: string, regex: "^[\"'](constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)[\"']$" }
-          - { kind: template_string, regex: "^`(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)`$" }
+      has: { field: key, matches: loader-name }
     - kind: shorthand_property_identifier_pattern
-      regex: "^(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)$"
+      matches: loader-name
     - kind: subscript_expression
-      has:
-        field: index
-        any:
-          - { kind: string, regex: "^[\"'](constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)[\"']$" }
-          - { kind: template_string, regex: "^`(constructor|require|getBuiltinModule|createRequire|dlopen|plugin|getOwnPropertyDescriptor|getOwnPropertyDescriptors|evaluate|importValue|ModuleGraph|import|Transpiler|WebView)`$" }
+      has: { field: index, matches: loader-name }
     # The plugin registrar and the module graph imported by name from the "bun" module, matched
     # on the specifier's name field so a quoted imported name is covered too (namespace and
     # default forms reach them only through a member read or destructure, banned above).
@@ -73,42 +74,14 @@ rule:
     - kind: string
       regex: "\\\\"
       inside: { kind: import_statement }
-    - kind: string
+    - matches: quoted
       regex: "\\\\"
       inside:
-        kind: pair_pattern
-        has:
-          field: key
-          any:
-            - { kind: string }
-            - { kind: template_string }
-    - kind: template_string
-      regex: "\\\\"
-      inside:
-        kind: pair_pattern
-        has:
-          field: key
-          any:
-            - { kind: string }
-            - { kind: template_string }
-    - kind: string
-      regex: "\\\\"
-      inside:
-        kind: subscript_expression
-        has:
-          field: index
-          any:
-            - { kind: string }
-            - { kind: template_string }
-    - kind: template_string
-      regex: "\\\\"
-      inside:
-        kind: subscript_expression
-        has:
-          field: index
-          any:
-            - { kind: string }
-            - { kind: template_string }
+        any:
+          - kind: pair_pattern
+            has: { field: key, matches: quoted }
+          - kind: subscript_expression
+            has: { field: index, matches: quoted }
 
 ---
 id: no-runtime-evaluate

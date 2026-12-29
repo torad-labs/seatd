@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
-import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { askSession } from "./_acp-desktop-side.ts";
+import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, AgentAnswer, JsonRecord } from "./acp.types.ts";
@@ -45,12 +46,9 @@ async function sessionWith(edges: Partial<AcpSessionDeps>): Promise<Shown> {
   const stdin = createLineStream();
   const running = runAgyDesktop({ ...harness.deps, home: "/home/u", ...edges }, stdin.iterable);
   let asked = 0;
-  const ask = async (request: JsonRecord): Promise<JsonRecord | undefined> => {
+  const ask = (request: JsonRecord): Promise<JsonRecord | undefined> => {
     asked += 1;
-    const id = `ask-${asked}`;
-    stdin.push(controlLine(id, request));
-    await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the answer to ${id}`);
-    return recordField(findControlReply(harness.emitted, id), "response");
+    return askSession({ stdin, emitted: harness.emitted }, `ask-${asked}`, request);
   };
   const say = async (text: string): Promise<void> => {
     const results = (): number => harness.emitted.filter((line) => line.type === "result").length;

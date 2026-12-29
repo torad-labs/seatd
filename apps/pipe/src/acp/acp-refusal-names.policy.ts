@@ -31,19 +31,9 @@ function plainNameOf(raw: string): string {
   return plain;
 }
 
-function compareText(left: string, right: string): -1 | 0 | 1 {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
-
 /** The names as one stable line: plain, sorted, at most `MAX_LISTED_NAMES`, and how many were left out. */
 function namesListOf(names: readonly string[]): string {
-  const plain = names.map(plainNameOf).sort(compareText);
+  const plain = names.map(plainNameOf).sort();
   const shown = plain.slice(0, MAX_LISTED_NAMES);
   const list = shown.join(", ");
   const leftOut = plain.length - shown.length;

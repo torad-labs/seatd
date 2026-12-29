@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { toldGone } from "./_acp-stop-frames.ts";
 import {
   answerCall,
   beginCommand,
@@ -28,8 +29,6 @@ import { waitUntil } from "./_acp-wait.ts";
  */
 
 afterAll(endOwned);
-
-const GONE = "No longer running; its outcome was not reported.";
 
 /** What `agy` 1.5.32 said on its stream of a command it left running, once that command exited by itself. */
 const AGY_EXITED = "Duration: 20s\nCommand exited with code 0.\n\nCommand output:\nprobe-done\n";
@@ -70,13 +69,6 @@ function reportedBy(scene: Scene, by: SaidBy, said: "failed" | "completed"): voi
     return;
   }
   scene.drawer.completeExternalTask(taskName(STEP_A), { status: said, summary: "exit" });
-}
-
-/** How often the row was told that it no longer runs, its outcome unreported. */
-function toldGone(scene: Scene, rowId: string): number {
-  return scene.frames.filter(
-    (frame) => frame.subtype === "task_progress" && frame.task_id === rowId && frame.summary === GONE,
-  ).length;
 }
 
 test("the first conclusive report during Stop fixes the row's one end across both channels", () => {
@@ -149,7 +141,7 @@ test("agy's word on a call id two shown commands used ends neither, and agy's no
 async function owedThenReused(scene: Scene): Promise<{ readonly owed: string; readonly shown: string }> {
   const owed = released(scene, "call-a", STEP_A);
   scene.drawer.endUnconfirmedTask(taskName(STEP_A));
-  await waitUntil(() => toldGone(scene, owed) === 1, "the released row's retirement");
+  await waitUntil(() => toldGone(scene.frames, owed) === 1, "the released row's retirement");
   scene.drawer.endTurn(TURN_END);
   scene.drawer.beginTurn({ model: "gem", isSilent: false });
   const shown = released(scene, "call-a", STEP_LATER);

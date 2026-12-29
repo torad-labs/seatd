@@ -1,6 +1,6 @@
 /*
- * The few facts the daemon reads about the machine it runs on (.dev/plans/macos-support, milestone 05), one contract
- * for every platform; its suite is host-facts.contract.ts. Each read answers undefined where the host does not say.
+ * The few facts the daemon reads about the machine it runs on, one contract for every platform; its suite is
+ * host-facts.contract.ts. Each read answers undefined where the host does not say.
  */
 
 export interface HostFacts {

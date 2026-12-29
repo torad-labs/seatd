@@ -2,17 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { FRAME_HEADER_BYTES, MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import { MAX_SEAT_TAGS_BYTES, seatTagsByteLength } from "@seatd/protocol/seat-classification";
-import {
-  arrayOf,
-  errorOf,
-  hostPeer,
-  objectOf,
-  okResult,
-  onlyResponse,
-  startedWorld,
-  stringOf,
-  untilUnread,
-} from "./_daemon-server-world.ts";
+import { errorOf, objectOf, okResult, onlyResponse, untilUnread } from "./_connection-peer.ts";
+import { arrayOf, hostPeer, startedWorld, stringOf } from "./_daemon-server-world.ts";
 
 const DEFAULT_MAX_SEATS = 64;
 const CEILING_MAX_SEATS = 256;
@@ -71,7 +62,6 @@ test("only tags within the serialized byte cap reach the roster, which fits one 
     expect(lastRow.kind, label).toBe("worker");
     expect(lastRow.ephemeral, label).toBe(true);
     expect(lastRow.tags, label).toEqual(MAX_MIXED_TAGS);
-    await world.server.close();
   }
 });
 

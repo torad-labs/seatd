@@ -4,9 +4,9 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { listInboxPending, runInboxAction, sendInboxTurn } from "./inbox-client.service.ts";
 
 /*
- * The inbox client against a stand-in daemon that, like the live one (34-seat-inbox.md section 4), keeps the
- * connection open after a refusal and after the client's half-close: every exchange must settle on the answer it
- * read, never on a close that does not come.
+ * The inbox client against a stand-in daemon that, like the live one, keeps the connection open after a refusal and
+ * after the client's half-close: every exchange must settle on the answer it read, never on a close that does not
+ * come.
  */
 
 const SHORT_ID_LEN = 8;

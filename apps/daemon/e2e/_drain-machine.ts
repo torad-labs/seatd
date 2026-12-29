@@ -1,19 +1,20 @@
 import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
+import { absolute } from "#kernel/_seat-names.ts";
 import { awaitValue } from "./_awaits.ts";
 import type { Cleanups } from "./_cleanups.ts";
-import { absolute } from "./_fleet.ts";
+import { advanceSlices } from "./_fleet.ts";
 import {
   type BootedDaemon,
   type BootOptions,
   bootDaemon,
-  createRecording,
   type DaemonHome,
   makeHome,
-  type Recording,
+  putExecutable,
   recordingLauncher,
   scriptOf,
   unwrap,
 } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 
 /**
  * One machine for the specs of the resume after a graceful drain (docs/cli-reference.md section 2.5): a daemon
@@ -25,10 +26,9 @@ import {
 const FIRST_SIM_PID = 940_000_000;
 /** How long a test waits, on the manual clock, to see that nothing was started. */
 const QUIET_SLICES = 50;
-const SLICE_MS = 20;
 
-/** What a test may ask of one boot: the resume setting, the clock's start and the harness profiles a host adds. */
-type MachineBoot = Pick<BootOptions, "resumeAfterDrain" | "clockStartMs" | "harnessProfiles">;
+/** What a test may ask of one boot: the resume setting and the harness profiles a host adds. */
+type MachineBoot = Pick<BootOptions, "resumeAfterDrain" | "harnessProfiles">;
 
 export const RESUMED = "resumed the seats the graceful stop ended";
 export const LEFT_OFF = "SEATD_RESUME_AFTER_DRAIN is off; the seats with a conversation stay stopped";
@@ -52,8 +52,7 @@ export async function newDrainMachine(cleanups: Cleanups): Promise<Machine> {
   const workDir = `${home.dir}/work`;
   const transcriptHomeDir = absolute(`${home.dir}/harness-home`);
   await Bun.spawn(["mkdir", "-p", workDir, transcriptHomeDir]).exited;
-  await Bun.write(`${home.providerBinDir}/codex`, "");
-  await Bun.spawn(["chmod", "755", `${home.providerBinDir}/codex`]).exited;
+  await putExecutable(`${home.providerBinDir}/codex`);
   const recording = createRecording();
   const logger = createMemoryLogger();
   const boot = async (options: MachineBoot = {}): Promise<BootedDaemon> => {
@@ -103,9 +102,6 @@ export function awaitLine(
 }
 
 /** Moves the manual clock on a while, yielding to real I/O, so a start that was going to happen would. */
-export async function waitQuietly(daemon: BootedDaemon): Promise<void> {
-  for (let slice = 0; slice < QUIET_SLICES; slice += 1) {
-    daemon.root.clock.advance(SLICE_MS);
-    await Bun.sleep(1);
-  }
+export function waitQuietly(daemon: BootedDaemon): Promise<void> {
+  return advanceSlices(daemon, QUIET_SLICES);
 }

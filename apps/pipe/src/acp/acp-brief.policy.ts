@@ -7,6 +7,7 @@ import {
   recordField,
   stringField,
 } from "./acp-json.policy.ts";
+import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 
 /*
  * The brief of a Desktop `agy` session: the one text that tells the agent what a Claude session in Claude Desktop
@@ -19,8 +20,6 @@ import {
  */
 
 const ALWAYS_LOAD = "anthropic/alwaysLoad";
-/** Every character Claude Desktop keeps of a server's name in a tool's name; each other one is `_`. */
-const NOT_IN_TOOL_NAME = /[^A-Za-z0-9_-]/gu;
 
 /** The model ids a session tool takes, or why there are none. */
 type BriefModelIds =
@@ -60,6 +59,7 @@ function instructionOf(part: string): string {
   return part.replace(ATTRIBUTION, "");
 }
 
+/** The strings of a prompt field of Desktop's `initialize`, one or a list, that hold more than blanks, each as sent. */
 function textPartsOf(value: unknown): readonly string[] {
   if (typeof value === "string") {
     if (value.trim().length > 0) {
@@ -139,7 +139,7 @@ function modelSectionOf(models: BriefModelIds): readonly string[] {
 }
 
 function toolSectionOf(serverName: string, name: string, tool: JsonRecord): string {
-  const desktopName = `mcp__${serverName.replace(NOT_IN_TOOL_NAME, "_")}__${name}`;
+  const desktopName = `mcp__${agyCatalogNameOf(serverName)}__${name}`;
   const lines = [`#### \`${serverName}\` tool \`${name}\` (Claude Desktop's \`${desktopName}\`)`];
   const description = stringField(tool, "description");
   if (description !== undefined && description.length > 0) {
@@ -233,4 +233,4 @@ function sessionBriefOf(input: BriefInput): string | undefined {
 }
 
 export type { BriefInput, BriefModelIds, BriefServer };
-export { desktopPromptOf, isAlwaysLoaded, sessionBriefOf, toolRecordsOf };
+export { desktopPromptOf, isAlwaysLoaded, sessionBriefOf, textPartsOf, toolRecordsOf };

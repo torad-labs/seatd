@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import type { SeatUsageResult } from "@seatd/protocol/verb-seat-usage";
-import type { Look } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { seatUsageBlock, seatUsageWire } from "./seat-usage-view.policy.ts";
 
-const PLAIN: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const FIGURES: SeatUsageResult["seats"][number] = {
   seat: "files",
   scope: "seatd-spawn-files-0001.scope",
@@ -33,7 +32,7 @@ test("seat usage formats bytes and CPU time without changing the figures or hidi
     },
   ];
   const summed = { seats, accounting: "summed" } as const;
-  const [header, files, empty, builder] = seatUsageBlock({ seats }, PLAIN).map(plainText);
+  const [header, files, empty, builder] = seatUsageBlock({ seats }, PLAIN_LOOK).map(plainText);
   expect(header).toContain("CPU");
   expect(header).not.toContain("CPU (LIVE)");
   expect(files).toContain("96M");
@@ -41,7 +40,7 @@ test("seat usage formats bytes and CPU time without changing the figures or hidi
   expect(empty).toContain("0B · max 512B");
   expect(builder).toContain("512M of 5.2G high · max 8G");
   expect(builder).toContain("2h05m user 2h03m · system 1m30s");
-  expect(plainText(seatUsageBlock(summed, PLAIN)[0] ?? [])).toContain("CPU (LIVE)");
+  expect(plainText(seatUsageBlock(summed, PLAIN_LOOK)[0] ?? [])).toContain("CPU (LIVE)");
   expect<unknown>(seatUsageWire(summed)).toStrictEqual(summed);
   expect<unknown>(seatUsageWire({ seats })).toStrictEqual({ seats });
 });

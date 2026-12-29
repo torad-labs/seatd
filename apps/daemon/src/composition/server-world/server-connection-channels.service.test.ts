@@ -6,6 +6,7 @@ import {
   okResult,
   onlyResponse,
   type Peer,
+  replyTo,
   settled,
   stallTransport,
   untilUnread,
@@ -15,12 +16,6 @@ import { hostPeer, startedWorld, type World } from "./_connection-world.ts";
 const CHANNEL = "deploy-done";
 /** Enough refused writes that the daemon writes nothing more to a client that stopped reading. */
 const STALLED_WRITES = 16;
-
-/** The one reply a peer gets to the verb it just sent. */
-async function replyOf(peer: Peer): Promise<ReturnType<typeof okResult>> {
-  await untilUnread(peer, 1);
-  return okResult(onlyResponse(peer.messages()));
-}
 
 /** A client waiting on the channel, its wait parked in the daemon. */
 async function waiting(world: World): Promise<Peer> {
@@ -41,7 +36,7 @@ async function silentWaiting(world: World): Promise<Peer> {
 async function signaled(world: World): Promise<ReturnType<typeof okResult>> {
   const signaler = await hostPeer(world);
   signaler.verb("signalChannel", { channel: CHANNEL });
-  return await replyOf(signaler);
+  return await replyTo(signaler);
 }
 
 /** What a client that starts waiting after the signal hears by its deadline, which it gives no time. */
@@ -50,7 +45,7 @@ async function laterWaitHears(world: World): Promise<ReturnType<typeof okResult>
   later.verb("waitFor", { channel: CHANNEL, timeoutMs: 0 });
   await settled();
   world.clock.advance(0);
-  return await replyOf(later);
+  return await replyTo(later);
 }
 
 const WOKE_ONE: JsonObject = { channel: CHANNEL, woken: 1 };
@@ -69,7 +64,7 @@ test("disconnect cancels the timer and leaves the signal for one later wait; a d
   expect(await laterWaitHears(world)).toEqual(UNSIGNALED);
   const waiter = await waiting(world);
   expect(await signaled(world)).toEqual(WOKE_ONE);
-  expect(await replyOf(waiter)).toEqual(SIGNALED);
+  expect(await replyTo(waiter)).toEqual(SIGNALED);
   expect(await laterWaitHears(world)).toEqual(UNSIGNALED);
   await world.server.close();
 });
@@ -112,7 +107,7 @@ describe("a signaler never waits on a woken waiter's connection", () => {
     const silent = await silentWaiting(world);
     const live = await waiting(world);
     expect(await signaled(world)).toEqual({ channel: CHANNEL, woken: 2 });
-    expect(await replyOf(live)).toEqual(SIGNALED);
+    expect(await replyTo(live)).toEqual(SIGNALED);
     silent.connection.hooks.closed();
     await settled();
     expect(await laterWaitHears(world)).toEqual(UNSIGNALED);

@@ -2,10 +2,10 @@ import { Terminal } from "@xterm/xterm";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import type { ViewportPaint } from "#features/screen/screen.types.ts";
 import type { ScreenEngine } from "#features/screen/screen-engine-factory.port.ts";
-import { paintViewport } from "#features/screen/viewport.policy.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Attached } from "../../../../cli/src/session/_attach-fixture.ts";
 import { createFakeTerminal, type FakeTerminal, until } from "../../../../cli/src/session/_fake-terminal.ts";
+import { paintOf } from "../../../../cli/src/session/_native-paint.ts";
 
 const CANONICAL = { cols: 80, rows: 24 };
 const PREFIX_COLUMNS = 60;
@@ -61,18 +61,7 @@ export class NativeResizeReceiver implements Disposable {
   }
 
   paint(viewport: { cols: number; rows: number }): ViewportPaint {
-    return paintViewport(
-      {
-        grid: this.#canonical,
-        frame: this.#source.frame(),
-        cells: this.#source.cells(),
-        cursor: this.#source.cursor(),
-        modes: this.#source.modes(),
-        inputModes: this.#source.inputModes(),
-      },
-      viewport,
-      { shouldRestoreInputModes: true },
-    );
+    return paintOf(this.#source, { grid: this.#canonical, view: viewport });
   }
 
   queuePaint(attached: Attached, viewport: { cols: number; rows: number }): void {

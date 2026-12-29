@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { until } from "../session/_fake-terminal.ts";
-import { startWorkspaceDaemon } from "./_workspace-daemon.ts";
+import { WorkspaceDaemon } from "./_workspace-daemon.ts";
 import { closeViewer, openViewer, requestsOf, shows, streamingDaemon } from "./_workspace-viewer.ts";
 
 /** Two of the one-second clock's ticks, and some slack: long enough for a polling viewer to read again. */
@@ -11,7 +11,7 @@ const TIMEOUT_MS = 30_000;
 test(
   "a pane shows the activity the daemon announces, and the viewer stops reading status every second",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | idle") && shows(viewer, "right | idle"), "first reads");
@@ -32,7 +32,7 @@ test(
 test(
   "a quiet seat the daemon assesses as unknown shows unknown, though the stream calls it working",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     daemon.activities.set("left", "unknown");
     const viewer = await openViewer(daemon);
     try {
@@ -52,7 +52,7 @@ test(
 test(
   "a seat that starts working while the stream still calls it working shows working within the slower clock",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     daemon.activities.set("left", "unknown");
     const viewer = await openViewer(daemon);
     try {
@@ -75,7 +75,7 @@ test(
 test(
   "a daemon without the activity stream still has each pane's status read every second",
   async () => {
-    using daemon = startWorkspaceDaemon();
+    using daemon = new WorkspaceDaemon();
     daemon.activities.set("left", "idle");
     const viewer = await openViewer(daemon);
     try {
@@ -95,7 +95,7 @@ test(
 test(
   "after the daemon reports dropped activity events, the viewer reads every pane's status again",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | idle") && shows(viewer, "right | idle"), "first reads");
@@ -114,7 +114,7 @@ test(
 test(
   "an activity event heard while a status read is in flight outlives that read's older answer",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     daemon.state.shouldHoldStatuses = true;
     const viewer = await openViewer(daemon);
     try {
@@ -134,7 +134,7 @@ test(
 test(
   "a busy pane whose status loses its activity stays unknown while the next read is awaited",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon(), "working");
+    using daemon = streamingDaemon(new WorkspaceDaemon(), "working");
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | working") && shows(viewer, "right | working"), "first reads");

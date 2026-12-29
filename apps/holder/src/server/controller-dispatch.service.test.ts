@@ -22,7 +22,7 @@ import {
   TOKEN,
 } from "./_holder-server-world.ts";
 
-/* Doc 20 section 4: what the holder does with each frame its controller sends. */
+/* What the holder does with each frame its controller sends. */
 
 const SECOND_REQUEST = 2;
 const UNHELD_ID = 7;

@@ -148,9 +148,6 @@ function intersectScoped(tokenRealm: ScopedRealm, peerRealm: ScopedRealm): Scope
  * (including `host.token` or another seat's token) from a scoped peer NEVER widens the peer's realm.
  */
 function intersectRealms(tokenRealm: CallerRealm, peerRealm: CallerRealm): CallerRealm {
-  if (tokenRealm.kind === "root" && peerRealm.kind === "root") {
-    return { kind: "root" };
-  }
   if (tokenRealm.kind === "root") {
     return peerRealm;
   }

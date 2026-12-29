@@ -40,7 +40,7 @@ function enqueueBytes(
   }
   if (ctx.outboundBytes + bytes.byteLength > MAX_OUTBOUND_BUFFER_BYTES) {
     handover?.returned();
-    destroyForLimit(ctx, "outboundBuffer");
+    destroyForLimit(ctx);
     return;
   }
   ctx.outbound.push({ bytes, offset: 0, owner, handover, uncounted });
@@ -55,8 +55,8 @@ function enqueueBytes(
 /**
  * Drops this stream's wholly unsent output. A frame the transport already started taking
  * keeps its prefix on the wire (`socket-listener.port.ts:13-18`), so dropping its remainder
- * would corrupt framing for everything after it (`docs/agent-integration.md:29`): a started frame
- * stays queued and finishes first, and only fully unsent bytes and frames leave the counters.
+ * would corrupt framing for everything after it: a started frame stays queued and finishes first,
+ * and only fully unsent bytes and frames leave the counters.
  * Scoped exit and diverged notices stay: a subscriber that is behind still hears that the seat
  * ended or that its view diverged before the fresh output resumes.
  */
@@ -198,7 +198,7 @@ export function enqueueFrame(ctx: ConnectionContext, payload: JsonValue): void {
   });
   const refusal = encodeFrame(buildErrorFrame(replyTooLargeFailure()));
   if (!refusal.ok) {
-    destroyForLimit(ctx, "frameSize");
+    destroyForLimit(ctx);
     return;
   }
   enqueueBytes(ctx, refusal.value, { owner: undefined });
@@ -219,6 +219,11 @@ export function enqueueHandedReply(ctx: ConnectionContext, reply: HandedReply<Js
   enqueueBytes(ctx, encoded.value, { owner: undefined, handover });
 }
 
+/** What `frames` take on the wire together. */
+export function totalBytes(frames: readonly Uint8Array[]): number {
+  return frames.reduce((total, frame) => total + frame.byteLength, 0);
+}
+
 /** Queues a whole paint without flushing; its caller commits viewer state before the drain can reenter. */
 export function enqueueStreamFrames(
   ctx: ConnectionContext,
@@ -228,12 +233,9 @@ export function enqueueStreamFrames(
   if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
     return false;
   }
-  let byteLength = 0;
-  for (const bytes of frames) {
-    byteLength += bytes.byteLength;
-  }
+  const byteLength = totalBytes(frames);
   if (ctx.outboundBytes + byteLength > MAX_OUTBOUND_BUFFER_BYTES) {
-    destroyForLimit(ctx, "outboundBuffer");
+    destroyForLimit(ctx);
     return false;
   }
   for (const bytes of frames) {
@@ -252,7 +254,7 @@ export function enqueueStreamFrames(
 export function enqueueUncounted(ctx: ConnectionContext, frame: StreamFrame): void {
   const encoded = encodeFrame(frame.payload);
   if (!encoded.ok) {
-    destroyForLimit(ctx, "frameSize");
+    destroyForLimit(ctx);
     return;
   }
   enqueueBytes(ctx, encoded.value, { owner: frame.stream, uncounted: true });
@@ -266,7 +268,7 @@ export function enqueueUncounted(ctx: ConnectionContext, frame: StreamFrame): vo
 export function enqueueCounted(ctx: ConnectionContext, frame: StreamFrame): DeliveryOutcome {
   const encoded = encodeFrame(frame.payload);
   if (!encoded.ok) {
-    destroyForLimit(ctx, "frameSize");
+    destroyForLimit(ctx);
     return "queued";
   }
   return enqueueCountedBytes(ctx, { stream: frame.stream, bytes: encoded.value });

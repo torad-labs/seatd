@@ -1,5 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
-import { type Answer, connectInbox, type InboxSocket } from "./_inbox-socket.ts";
+import type { Cleanups } from "./_cleanups.ts";
+import { unwrap } from "./_harness.ts";
+import type { Answer, InboxSocket } from "./_inbox-socket.ts";
 import { bootPlainDaemon, type PlainDaemon, type PlainPlace, removePlace } from "./_plain-daemon.ts";
 
 /*
@@ -16,12 +18,11 @@ const SECOND_MS = 1000;
 const WORKING_LINE = /^\S [^\n]+… \(\d+s\)$/mu;
 const TRUST_DIALOG = /trust this folder|Do you trust/iu;
 const PROMPT_GLYPH = /❯/u;
-const LOGIN_ENV: readonly (readonly [string, string])[] = [];
 
 interface Rig {
   readonly daemon: PlainDaemon;
   readonly workDir: string;
-  readonly seats: string[];
+  readonly cleanups: Cleanups;
 }
 
 function required(name: string): string {
@@ -49,45 +50,19 @@ async function until<Found>(
   throw new Error(`never saw ${options.what} within ${options.seconds} s`);
 }
 
-/** The candidate daemon on its private root, under the guest's own HOME so Claude Code finds its login. */
-async function startRig(): Promise<Rig> {
+/**
+ * The candidate daemon on its private root, under the guest's own HOME so Claude Code finds its login. The cleanups
+ * stop every seat the proof started, then the daemon, whatever failed.
+ */
+async function startRig(cleanups: Cleanups): Promise<Rig> {
   const home = required("HOME");
   const place: PlainPlace = { dir: PRIVATE_DIR, home, root: `${PRIVATE_DIR}/root`, isRootNamed: true };
   await removePlace(place);
+  cleanups.add(() => removePlace(place));
   await Bun.spawn(["mkdir", "-m", "700", "-p", place.root]).exited;
-  const daemon = await bootPlainDaemon(place, Object.fromEntries([...LOGIN_ENV, ["HOME", home]]));
-  return { daemon, workDir: required("TURN_INBOX_TRUSTED_DIR"), seats: [] };
-}
-
-/** Stops every seat this proof started, then the daemon, whatever failed. */
-async function stopRig(rig: Rig | undefined): Promise<void> {
-  if (rig === undefined) {
-    return;
-  }
-  const errors: unknown[] = [];
-  for (const seat of rig.seats) {
-    try {
-      await rig.daemon.host.kill(seat);
-    } catch (error: unknown) {
-      errors.push(new Error(`failed to kill seat ${seat} during teardown`, { cause: error }));
-    }
-  }
-  try {
-    await rig.daemon.close();
-  } catch (error: unknown) {
-    errors.push(new Error("failed to close daemon during teardown", { cause: error }));
-  }
-  try {
-    await removePlace({ dir: PRIVATE_DIR, home: "", root: "", isRootNamed: true });
-  } catch (error: unknown) {
-    errors.push(new Error("failed to remove rig directory during teardown", { cause: error }));
-  }
-  if (errors.length === 1) {
-    throw errors[0];
-  }
-  if (errors.length > 1) {
-    throw new AggregateError(errors, "real-claude rig teardown failed");
-  }
+  const daemon = await bootPlainDaemon(place);
+  cleanups.add(() => daemon.close());
+  return { daemon, workDir: required("TURN_INBOX_TRUSTED_DIR"), cleanups };
 }
 
 function screenOf(host: SeatdClient, seat: string): Promise<string> {
@@ -122,7 +97,9 @@ async function startSeat(
   if (!spawned.ok) {
     throw new Error(`the spawn of ${seat} was refused: ${spawned.error.reason}`);
   }
-  rig.seats.push(seat);
+  rig.cleanups.add(async () => {
+    unwrap(await rig.daemon.host.kill(seat));
+  });
   const inbox = await until(
     async () => {
       const listed = await rig.daemon.host.list();
@@ -146,10 +123,6 @@ async function startSeat(
     { seconds: 90, what: `${seat}'s prompt box` },
   );
   return { seat, inbox };
-}
-
-async function connect(inbox: string): Promise<InboxSocket> {
-  return await connectInbox(inbox);
 }
 
 /** Waits until the socket has heard a receipt for the message. */
@@ -180,7 +153,7 @@ async function clearBox(rig: Rig, seat: string, length: number): Promise<void> {
   await typeAtDesk(rig, seat, "\u007f".repeat(length));
 }
 
-/** The user turns of the newest transcript under the guest's Claude folder for the work folder, for assertions only. */
+/** The user turns of every transcript under the guest's Claude folder for the work folder, for assertions only. */
 async function userTurns(workDir: string): Promise<string[]> {
   const slug = workDir.replaceAll(/[^A-Za-z0-9]/gu, "-");
   const folder = `${required("HOME")}/.claude/projects/${slug}`;
@@ -224,13 +197,6 @@ function userTextOf(record: unknown): string[] {
   });
 }
 
-function describedState(isWorkingWanted: boolean): "working" | "stopped" {
-  if (isWorkingWanted) {
-    return "working";
-  }
-  return "stopped";
-}
-
 /** Waits until the seat's screen shows the program working (or, with `isNot`, no longer working). */
 function untilWorking(
   rig: Rig,
@@ -245,7 +211,7 @@ function untilWorking(
       }
       return undefined;
     },
-    { seconds: options.seconds, what: `the session ${describedState(wanted)}` },
+    { seconds: options.seconds, what: `the session working=${wanted}` },
   );
 }
 
@@ -260,12 +226,10 @@ function untilTurnHolds(rig: Rig, text: string, seconds: number): Promise<string
 export type { Rig };
 export {
   clearBox,
-  connect,
   isWorking,
   screenOf,
   startRig,
   startSeat,
-  stopRig,
   typeAtDesk,
   until,
   untilHeard,

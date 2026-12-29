@@ -1,8 +1,6 @@
 import { changedScopeFields } from "@seatd/protocol/changed-scope";
-import { withExtensionFields } from "@seatd/protocol/extension-fields";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { writeSeatClassificationFields } from "@seatd/protocol/seat-classification";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type { LogOutputArguments } from "@seatd/protocol/verb-output-log";
@@ -16,14 +14,12 @@ import {
   seatRunsDaemonFailure,
   seatUnknownFailure,
 } from "@seatd/protocol/wire-refusals";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { err, ok, type Result } from "#kernel/result.ts";
-import { launchedEpisodeField } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatService } from "./seat.service.ts";
-import { initialGridOf, spawnFailureOf } from "./seat-refusals.handler.ts";
+import { initialGridOf, optionalAbsolute, spawnFailureOf } from "./seat-refusals.handler.ts";
+import { spawnedReply } from "./seat-spawn-request.handler.ts";
 
 interface SeatToolsPorts {
   readonly seats: Pick<SeatService, "info" | "processCheck" | "respawn" | "logOutput" | "signalLeader">;
@@ -32,17 +28,6 @@ interface SeatToolsPorts {
   inboxOf?(name: SeatName): string | undefined;
 }
 type Context = VerbContext<SeatToolsPorts>;
-
-function absolutePath(path: string | undefined): Result<AbsolutePath | undefined, WireFailure> {
-  if (path === undefined) {
-    return ok(undefined);
-  }
-  const parsed = parseAbsolutePath(path);
-  if (!parsed.ok) {
-    return err({ code: "MALFORMED", reason: "A terminal path must be absolute." });
-  }
-  return parsed;
-}
 
 async function runSeatInfo(context: Context, args: SeatArguments): Promise<VerbReply> {
   const seat = parseSeatName(args.seat);
@@ -68,7 +53,7 @@ async function runSeatInfo(context: Context, args: SeatArguments): Promise<VerbR
     viewers: context.features.events.viewerCount(seat.value),
     remainsOnExit: seatFacts.isRetainedOnExit,
     outputLog: seatFacts.outputLog ?? null,
-    // After every field a client built before it reads (docs/agent-integration.md section 3.3).
+    // After every field a client built before it reads.
     ...isolationFields(seatFacts.launch?.isolation),
     launch: writeSeatLaunchSection(seatFacts.launch),
   };
@@ -134,7 +119,7 @@ function outputLogReply(context: Context, args: LogOutputArguments): VerbReply {
   if (!seat.ok) {
     return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
-  const path = absolutePath(args.path);
+  const path = optionalAbsolute(args.path);
   if (!path.ok) {
     return { kind: "refused", failure: path.error };
   }
@@ -157,8 +142,8 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Ver
   if (!seat.ok) {
     return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
-  const workDir = absolutePath(args.workDir);
-  const outputLog = absolutePath(args.outputLog);
+  const workDir = optionalAbsolute(args.workDir);
+  const outputLog = optionalAbsolute(args.outputLog);
   if (!workDir.ok) {
     return { kind: "refused", failure: workDir.error };
   }
@@ -205,18 +190,7 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Ver
     }
     return { kind: "refused", failure: spawnFailureOf(failure) };
   }
-  return {
-    kind: "reply",
-    result: withExtensionFields(
-      {
-        seat: spawned.value.seat,
-        pid: spawned.value.pid,
-        token: spawned.value.token,
-        ...launchedEpisodeField(spawned.value.episode),
-      },
-      spawned.value.extensionFields,
-    ),
-  };
+  return spawnedReply(spawned.value);
 }
 
 interface SeatToolsVerbs {

@@ -1,5 +1,5 @@
-import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { DEFAULT_FLAGS, type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import { type ModelOp, SLOW_OPEN, STOP, TO_UNOFFERED } from "./_acp-session-model-ops.ts";
 
 /*
  * Sequences that showed a defect the model's exceptions once excused, kept after the fix so the model runs each of
@@ -15,9 +15,7 @@ interface Regression {
   readonly flags?: LaunchFlags;
 }
 
-const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
-const ARGON_NAME: string = OFFERED_MODELS[1]?.desktop ?? UNOFFERED_MODEL;
-const TO_XENON: ModelOp = { kind: "set_model", isOffered: false, pick: 0 };
+const ARGON_NAME: string = OFFERED_MODELS[1].desktop;
 
 /** `agy` ends under an MCP reconnect, which starts the next `agy`; its open is held while Desktop sends a change. */
 const RECONNECT_OPENING: readonly ModelOp[] = [
@@ -37,9 +35,6 @@ const MODE_ENDED: readonly ModelOp[] = [
   { kind: "exit" },
 ];
 
-/** `agy` holds its opens and changes of settings until delivered (`OPENS`), and the person presses Stop. */
-const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
-const STOP: ModelOp = { kind: "interrupt" };
 const OPENS: ModelOp = { kind: "deliver" };
 
 const REGRESSIONS: readonly Regression[] = [
@@ -69,7 +64,7 @@ const REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       { kind: "set_model", isOffered: true, pick: 0 },
       { kind: "user" },
-      TO_XENON,
+      TO_UNOFFERED,
       { kind: "user" },
       { kind: "finish", end: "end_turn" },
       { kind: "finish", end: "end_turn" },
@@ -87,7 +82,6 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
       STOP,
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "#119: a message agy refused, requeued after its steer and stopped while agy was idle, answered as stopped",
@@ -95,12 +89,11 @@ const REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       { kind: "user" },
       { kind: "user" },
-      TO_XENON,
+      TO_UNOFFERED,
       { kind: "finish", end: "end_turn" },
       { kind: "finish", end: "failed" },
       STOP,
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "a Stop while agy, lost holding the turn's prompt, is reopened to be given it again ends the turn as stopped",
@@ -117,7 +110,6 @@ const REGRESSIONS: readonly Regression[] = [
       STOP,
       OPENS,
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "a steer agy refused after the person stopped the turn it was steered into is answered as stopped, never run",
@@ -125,7 +117,7 @@ const REGRESSIONS: readonly Regression[] = [
   },
   {
     name: "#104: a model sent while agy opens, which the agy that opens refuses, and the settings read after it",
-    ops: [...RECONNECT_OPENING, TO_XENON, { kind: "deliver" }, { kind: "get_settings" }],
+    ops: [...RECONNECT_OPENING, TO_UNOFFERED, { kind: "deliver" }, { kind: "get_settings" }],
   },
   {
     name: "#104: an effort sent while agy opens, which the agy that opens refuses, and the settings read after it",
@@ -138,7 +130,7 @@ const REGRESSIONS: readonly Regression[] = [
   },
   {
     name: "#104: a model sent after agy ended under a mode change, and the next turn's lines",
-    ops: [...MODE_ENDED, TO_XENON, { kind: "deliver" }, { kind: "get_settings" }, { kind: "user" }],
+    ops: [...MODE_ENDED, TO_UNOFFERED, { kind: "deliver" }, { kind: "get_settings" }, { kind: "user" }],
   },
   {
     name: "#104: an effort sent after agy ended under a mode change, and the settings read after it",
@@ -155,7 +147,7 @@ const REGRESSIONS: readonly Regression[] = [
     ops: [
       { kind: "user" },
       { kind: "slow_open", isSlow: true },
-      TO_XENON,
+      TO_UNOFFERED,
       { kind: "mode", mode: "default" },
       { kind: "slow_open", isSlow: false },
       { kind: "user" },
@@ -173,7 +165,7 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     name: "a steer agy failed with its turn, given again with the next message, opens the next turn: the ended turn's result never comes while agy holds them",
@@ -187,7 +179,7 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "user" },
       { kind: "finish", end: "failed" },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     name: "a steer agy refused in a stopped turn, withdrawn after the turn failed, is answered once as stopped",
@@ -203,7 +195,7 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "finish", end: "failed" },
       { kind: "cancel_message", pick: 1 },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     name: "#86: the launcher's drain, held by a turn agy began itself, is answered when Desktop's input closes",
@@ -244,7 +236,7 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "user", priority: "later" },
       { kind: "send_now", pick: 0 },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
 ];
 

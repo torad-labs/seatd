@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { compileProgram, compileReactions, type EvidencePort, type Source } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import { type Admission, replay } from "../run/reactions.policy.ts";
@@ -56,7 +56,7 @@ test("an inferred reading wakes verification with only the selected field and ca
   };
   expect(() => compileProgram(bypass, sensorGoal)).toThrow("missing independent proof");
   using db = new WorkflowStore(":memory:");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const plan = verifiedPlan(compileProgram(sensor, sensorGoal));
   journal.admit({ ...admission, plan, objective: plan.objective }, 1);
   const step = { at: 2, input: { kind: "reduce" } } as const;
@@ -145,7 +145,7 @@ test("capture ahead of the predecessor, reopen and release one request after exa
   const path = `${dir.path}/observations.sqlite`;
   {
     using db = new WorkflowStore(path);
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     journal.admit(program(requires), 1);
     journal.capture(run, observation("third", true));
     journal.capture(run, observation("second", false));
@@ -154,7 +154,7 @@ test("capture ahead of the predecessor, reopen and release one request after exa
     journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
   }
   using db = new WorkflowStore(path);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   for (const id of ["second", "third"]) {
     journal.commit(run, journal.read(run).revision, { input: { kind: "reduce" }, at: 2 });
     expect(journal.read(run).cut.frontier?.consumed.at(-1)?.fact.id).toBe(id);
@@ -198,7 +198,7 @@ test("capture ahead of the predecessor, reopen and release one request after exa
 
 test("foreign evidence does not move the cursor, and a gap expires without a request", () => {
   using db = new WorkflowStore(":memory:");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   journal.admit(program(requires), 1);
   const record = observation("first", true);
   expect(() =>

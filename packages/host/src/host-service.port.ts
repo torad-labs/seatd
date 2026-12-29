@@ -1,9 +1,9 @@
 import type { Result } from "./result.ts";
 
 /*
- * The service manager that runs this process, if one does (.dev/plans/macos-support, milestone 05): systemd on Linux,
- * launchd on macOS (milestone 12). The daemon and the holder tell it they are ready, that they are alive, and that
- * they are stopping, through one contract; its suite is host-service.contract.ts.
+ * The service manager that runs this process, if one does: systemd on Linux, launchd on macOS. The daemon and the
+ * holder tell it they are ready, that they are alive, and that they are stopping, through one contract; its suite is
+ * host-service.contract.ts.
  */
 
 /** A notification the manager did not take: its socket is unavailable, or its queue stayed full past the budget. */

@@ -98,14 +98,7 @@ async function respond(home: string, message: Message): Promise<Reply> {
     }
     return { outcome: "Ready", fields: { base } };
   }
-  if (
-    role === "writer" &&
-    name === "update" &&
-    input.base !== undefined &&
-    input.base !== "" &&
-    input.destination !== undefined &&
-    input.destination !== ""
-  ) {
+  if (role === "writer" && name === "update" && input.base !== undefined && input.destination !== undefined) {
     const subject = await update(repo, input.base, input.destination);
     return {
       outcome: "Edited",
@@ -116,7 +109,7 @@ async function respond(home: string, message: Message): Promise<Reply> {
   if (role === "audit" && subject !== undefined) {
     return await audit(repo, name, subject, input.contributor);
   }
-  if (subject === undefined || subject === "" || head(repo) !== subject) {
+  if (subject === undefined || head(repo) !== subject) {
     throw new Error("Foreign candidate");
   }
   return await evaluateCandidate(home, repo, message, subject);

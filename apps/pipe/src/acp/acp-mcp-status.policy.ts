@@ -1,7 +1,7 @@
 import type { JsonRecord, ParsedMcpServers, SdkMcpManifest } from "./acp.types.ts";
 import type { AgyCatalogServer } from "./acp-context.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { EMPTY_SHARE, shareOfServer } from "./acp-mcp-share.policy.ts";
+import { shareOfServer } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 import type {
   AppliedMcpServer,
@@ -50,7 +50,7 @@ function agyCatalogNameOf(serverName: string): string {
 }
 
 /** Desktop's servers as configured: off when the share keeps one from `agy`, with its transport alone. */
-function appliedListOf(parsed: ParsedMcpServers, share?: McpShare): readonly AppliedMcpServer[] {
+function appliedListOf(parsed: ParsedMcpServers, share: McpShare): readonly AppliedMcpServer[] {
   const sdk = new Set(parsed.sdkNames);
   const external = new Map(parsed.external.map((server) => [server.name, server]));
   return parsed.allNames.map((name): AppliedMcpServer => {
@@ -63,7 +63,7 @@ function appliedListOf(parsed: ParsedMcpServers, share?: McpShare): readonly App
       }
     }
     let status: McpServerStatus = "connected";
-    if (shareOfServer(share ?? EMPTY_SHARE, name).isOff) {
+    if (shareOfServer(share, name).isOff) {
       status = "disabled";
     }
     return { name, status, scope: "dynamic", transport };

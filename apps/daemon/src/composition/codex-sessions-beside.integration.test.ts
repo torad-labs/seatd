@@ -31,10 +31,9 @@ import {
 } from "./_codex-probes.ts";
 
 /*
- * Codex seats that share a checkout: one seat's session beside another's, which a rollout begun in
- * the window of both can be told apart by only while neither process could have begun it
- * (15-fleet-commands.md §8). Everything goes through the real socket, as in
- * `codex-sessions.integration.test.ts`.
+ * Codex seats that share a checkout: one seat's session beside another's, which a rollout begun in the window of
+ * both can be told apart by only while neither process could have begun it. Everything goes through the real socket,
+ * as in `codex-sessions.integration.test.ts`.
  */
 
 /** How one seat's launch and another's name the same session, each in a form the daemon never makes. */

@@ -38,19 +38,12 @@ import { stopScope } from "./scope-stop.ts";
 
 /** A random suffix per spawn, as systemd's scopes have, so two spawns of one seat never share an id. */
 const SCOPE_SUFFIX_BYTES = 4;
-/** The stop timeout when the daemon gives none: the setting systemd's scopes run under. */
-const DEFAULT_STOP_TIMEOUT_MS = 8000;
 const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/gu;
 
-/**
- * What a session holds: no cap, since the host has no grouping to hold one on, no cap for a group either, a process can
- * leave its seat, and use is added up over the processes seen.
- */
+/** What a session holds: no cap, since the host has no grouping to hold one on, and a process can leave its seat. */
 const SESSION_CAPABILITIES: ContainmentCapabilities = {
   enforcedCaps: [],
-  hasGroupCaps: false,
   canLeave: true,
-  usage: "summed",
 };
 
 /** What session scopes read the host through and are told by the daemon. */
@@ -65,7 +58,7 @@ interface SessionScopesDeps {
   /** The daemon and its terminal holder, which are no seat's even where they carry a seat's scope. */
   readonly ownProcesses: OwnProcesses;
   /** How long a stop waits for the hangup before it freezes and kills what is left. */
-  readonly stopTimeoutMs?: number | undefined;
+  readonly stopTimeoutMs: number;
 }
 
 /** One pass over the user's processes for every scope id its root started that something still carries. */
@@ -151,7 +144,6 @@ function oneStopOf(stopping: Map<ScopeName, Stopping>, call: StopCall): Promise<
 
 /** SeatScopes by placement variable, over ProcessFacts and signals alone. */
 function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
-  const stopTimeoutMs = deps.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
   const hold = createFrozenHold({ pids: deps.pids, logger: deps.logger });
   const stopping = new Map<ScopeName, Stopping>();
   return {
@@ -176,7 +168,7 @@ function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
         scope,
         leader,
         logger: deps.logger,
-        begin: () => stopScope({ ...deps, stopTimeoutMs, hold }, { scope, leader }),
+        begin: () => stopScope({ ...deps, hold }, { scope, leader }),
       }),
     reclaimCommandOf: (scopes: readonly ScopeName[]): string => reclaimCommandOf(deps, scopes),
     listSurvivors: (timeoutMs: number): Promise<SurvivorScan> =>
@@ -184,5 +176,4 @@ function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
   };
 }
 
-export type { SessionScopesDeps };
 export { createSessionScopes, SESSION_CAPABILITIES };

@@ -10,7 +10,7 @@ import {
   sweepStaging,
 } from "../adapters/host-files/install-folder.adapter.ts";
 import { type Recovered, recoverSwap } from "../adapters/host-files/swap-recovery.adapter.ts";
-import { takeUpgradeLock, type UpgradeLock, waitForWriter } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
+import { takeUpgradeLock, type UpgradeLock } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { builtPlatform, diskFlush, processFacts, releasePlatform } from "../composition/platform.ts";
@@ -118,6 +118,9 @@ function databasesOf(
   });
 }
 
+/** Delay between lock attempts. Never keep a SQLite handle open during this pause. */
+const NEXT_WRITER_MS = 200;
+
 /** Wait outside SQLite. The lock holder alone can inspect a half-completed swap. */
 async function lockOf(folder: string, waiting: () => void): Promise<Result<UpgradeLock, CliFailure>> {
   const cannot = notWritable(folder);
@@ -139,7 +142,7 @@ async function acquireWriter(folder: string, waiting?: () => void): Promise<Resu
     };
   }
   waiting?.();
-  await waitForWriter();
+  await Bun.sleep(NEXT_WRITER_MS);
   return await acquireWriter(folder);
 }
 

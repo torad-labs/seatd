@@ -3,13 +3,11 @@ import type { LogLevel } from "@seatd/host/json-logger.adapter";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { longestSeatNameIn } from "#adapters/host-files/inbox-folder.adapter.ts";
-import { type AttachTokenLimits, DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
 import { DECLARATIONS_SETTINGS } from "#features/declarations/declarations-settings.policy.ts";
-import { DEFAULT_EVENT_LIMITS, type EventLimits } from "#features/events/event.types.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import { HARNESS_SETTINGS } from "#features/harnesses/harness-settings.policy.ts";
 import { SCREEN_SETTINGS } from "#features/screen/screen-settings.policy.ts";
-import type { ProviderTrustSettings } from "#features/seats/provider-trust.policy.ts";
+import type { ProviderTrustSettings } from "#features/seats/provider-trust.types.ts";
 import type { SeatLimits } from "#features/seats/seat.service.ts";
 import { SEAT_SETTINGS } from "#features/seats/seat-settings.policy.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
@@ -17,13 +15,13 @@ import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { RoleName } from "#kernel/principal.ts";
 import type { CapCeilings } from "#kernel/seat-caps.ts";
 import { SEAT_NAME_MAX_BYTES } from "#kernel/seat-name.ts";
+import type { Setting } from "#kernel/setting.ts";
 import { groupCapCeilingsOf, seatCapCeilingsOf, seatWeightsOf } from "./cap-ceilings.ts";
 import {
   type Env,
   envValue,
   isCanonicalAbsolute,
   logLevelOf,
-  refuseExtensions,
   rolesOf,
   seatEnvOf,
   seatLimitsOf,
@@ -143,8 +141,7 @@ function trustSettingsOf(overrides: {
 
 /**
  * Whether a seat may run scopeless when `systemd-run` is missing: `1` allows it, and unset or any other
- * value does not. All three spellings are one setting: the legacy or-ed its two, and now two that
- * disagree stop the daemon instead (docs/cli-reference.md section 2).
+ * value does not. All three spellings are one setting, and two that disagree stop the daemon.
  */
 function uncappedAllowedOf(env: Env): boolean {
   const read = setting(env, SEAT_SETTINGS.allowUncapped);
@@ -154,31 +151,11 @@ function uncappedAllowedOf(env: Env): boolean {
   return read.value === "1";
 }
 
-/**
- * Where the seats' terminals live: in the terminal holder, the default, or in this process when
- * `SEATD_TERMINAL_HOLDER` is `off` (docs/architecture.md section 6.5). Any other value stops the daemon.
- */
-function terminalHolderOf(env: Env): "on" | "off" {
-  const read = setting(env, SEAT_SETTINGS.terminalHolder);
+/** A setting that is `on` or `off`. Any other value stops the daemon. */
+function onOrOffOf(env: Env, names: Setting<"on" | "off">): "on" | "off" {
+  const read = setting(env, names);
   if (read === undefined) {
-    return SEAT_SETTINGS.terminalHolder.defaultValue;
-  }
-  const { name, value } = read;
-  if (value === "on" || value === "off") {
-    return value;
-  }
-  throw new Error(`${name} must be on or off (got '${value}')`);
-}
-
-/**
- * Whether the seats a graceful drain stopped resume in their own sessions once the daemon can start
- * them again (`SEATD_RESUME_AFTER_DRAIN`, docs/cli-reference.md section 2.5): `off`, the default, or
- * `on`. Any other value stops the daemon.
- */
-function resumeAfterDrainOf(env: Env): "on" | "off" {
-  const read = setting(env, DECLARATIONS_SETTINGS.resumeAfterDrain);
-  if (read === undefined) {
-    return DECLARATIONS_SETTINGS.resumeAfterDrain.defaultValue;
+    return names.defaultValue;
   }
   const { name, value } = read;
   if (value === "on" || value === "off") {
@@ -201,26 +178,25 @@ export interface DaemonConfig {
   readonly databasePath: AbsolutePath;
   readonly hostTokenPath: AbsolutePath;
   /**
-   * The client roles this daemon trusts, in configured order (`SEATD_ROLES`,
-   * docs/architecture.md section 2). Each gets `<root>/<role>.token` at each start. Empty when
-   * unset, so no client can authenticate as a role.
+   * The client roles this daemon trusts, in configured order (`SEATD_ROLES`). Each gets `<root>/<role>.token` at
+   * each start. Empty when unset, so no client can authenticate as a role.
    */
   readonly roles: readonly RoleName[];
   readonly logLevel: LogLevel;
   readonly pid: number;
   readonly seatLimits: SeatLimits;
-  /** The most a caller may set each of a group's caps to (`SEATD_GROUP_*_CEILING`, 28-seat-groups.md). */
+  /** The most a caller may set each of a group's caps to (`SEATD_GROUP_*_CEILING`). */
   readonly groupCapCeilings: CapCeilings;
   /** Whether a seat may run scopeless when `systemd-run` is missing (`SEATD_ALLOW_UNCAPPED`). */
   readonly isUncappedAllowed: boolean;
   readonly trustSettings: ProviderTrustSettings;
   /**
-   * The harness profiles: the built-in ones, and the ones `SEATD_HARNESS_PROFILES` adds
-   * (docs/harness-profiles.md section 3). Trust's allowlist and local harness name are read from it.
-   * The root adds the profiles file's after them, and reloads that file on SIGHUP.
+   * The harness profiles: the built-in ones, and the ones `SEATD_HARNESS_PROFILES` adds (docs/harness-profiles.md).
+   * Trust's allowlist and local harness name are read from it. The root adds the profiles file's after them, and
+   * reloads that file on SIGHUP.
    */
   readonly harnesses: HarnessCatalog;
-  /** `<root>/harness-profiles.json`, the profiles read at start and at each reload (docs/harness-profiles.md section 3). */
+  /** `<root>/harness-profiles.json`, the profiles read at start and at each reload (docs/harness-profiles.md). */
   readonly harnessProfilesPath: AbsolutePath;
   readonly isolationConfigPath?: string | undefined;
   /**
@@ -230,18 +206,15 @@ export interface DaemonConfig {
   readonly harnessProfilesVariable: string | undefined;
   /**
    * Whether the seats a graceful drain stopped resume in their own sessions once the daemon can start them
-   * again (`SEATD_RESUME_AFTER_DRAIN`, docs/cli-reference.md section 2.5). Never after a crash.
+   * again (`SEATD_RESUME_AFTER_DRAIN`): `off`, the default, or `on`. Never after a crash.
    */
   readonly resumeAfterDrain: "on" | "off";
   /**
-   * The daemon's own identity and locale variables, handed to the seats it starts from a
-   * declaration. A `spawn` verb carries its caller's environment; a declared start has no caller,
-   * so the daemon is the one whose `HOME` and `LANG` the seat should see (docs/cli-reference.md
-   * section 2.4). Never a secret, and never `TERM`: the terminal adapter sets that for its PTY.
+   * The daemon's whole environment, handed to the seats it starts from a declaration. A `spawn` verb carries its
+   * caller's environment; a declared start has no caller, so the daemon's own is used (docs/cli-reference.md,
+   * "Environment for declared seats").
    */
   readonly seatEnv: Readonly<Record<string, string>>;
-  readonly attachTokenLimits: AttachTokenLimits;
-  readonly eventLimits: EventLimits;
   readonly submitLimits: SubmitLimits;
   readonly notificationTimeoutMs?: number;
   /** How long a typed message has to show in its transcript, `SEATD_PASTE_CONFIRM_WINDOW_MS`. Absent, 180 s. */
@@ -251,11 +224,10 @@ export interface DaemonConfig {
   /** How long a message waits for text on a screen with no known input to go, `SEATD_DRAFT_WAIT_WINDOW_MS`. Absent, 20 s. */
   readonly draftWaitWindowMs?: number;
   /**
-   * The environment `systemctl --user` runs with when it stops a seat's scope or lists the survivors.
-   * Absent, it inherits the daemon's. When the daemon's names neither `XDG_RUNTIME_DIR` nor
-   * `DBUS_SESSION_BUS_ADDRESS`, systemd's commands cannot find the user's systemd, so the daemon's own
-   * environment is given with the user's runtime folder added, when that folder is the user's
-   * (docs/agent-integration.md section 10). Capped seats get the same folder through `userBus`.
+   * The environment `systemctl --user` runs with when it stops a seat's scope or lists the survivors. Absent, it
+   * inherits the daemon's. When the daemon's names neither `XDG_RUNTIME_DIR` nor `DBUS_SESSION_BUS_ADDRESS`,
+   * systemd's commands cannot find the user's systemd, so the daemon's own environment is given with the user's
+   * runtime folder added, when that folder is the user's. Capped seats get the same folder through `userBus`.
    */
   readonly systemdCommandEnv: Readonly<Record<string, string>> | undefined;
   /** The daemon's ways to the user's systemd, which its scopes give each capped seat's `systemd-run`. */
@@ -266,8 +238,8 @@ export interface DaemonConfig {
   /** The most changes of activity kept per seat, `SEATD_ACTIVITY_HISTORY_ENTRIES`; the oldest is dropped first. */
   readonly activityHistoryEntries?: number | undefined;
   /**
-   * Where the seats' terminals live (`SEATD_TERMINAL_HOLDER`, docs/architecture.md section 6.5): in the
-   * terminal holder, so a release of this daemon ends no seat, or `off`, in this process as before the split.
+   * Where the seats' terminals live (`SEATD_TERMINAL_HOLDER`): in the terminal holder, the default, so a release of
+   * this daemon ends no seat, or `off`, in this process.
    */
   readonly terminalHolder: "on" | "off";
   /** Whether a service manager runs this daemon, which then never starts the holder itself. */
@@ -297,7 +269,7 @@ export interface DaemonConfigOptions {
    * does, as for a test's config.
    */
   readonly serviceManager?: ServiceManager | undefined;
-  /** Looks at the legacy root's host token, which decides the default root (docs/cli-reference.md section 3.2). */
+  /** Looks at the legacy root's host token, which decides the default root (docs/cli-reference.md, "Finding the daemon"). */
   findLegacyProof(path: string): ProofFinding;
   /**
    * The runtime folder systemd-logind made for the daemon's user, when it is that user's. Asked only
@@ -320,7 +292,6 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
     findUserRuntimeDir: (): string | undefined => options.findUserRuntimeDir(),
     managerVariables: serviceManager.ownVariables,
   });
-  refuseExtensions(env);
   const { hostMemoryBytes } = options;
   const seatBase = seatLimitsOf(env, { cwd });
   const scopeLimits = { ...seatBase.scopeLimits, ...seatWeightsOf(env) };
@@ -343,10 +314,8 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
     trustSettings: trustSettingsOf({ harnesses, localHarnessBin, providerBinDir, execPath, homeDir, env }),
     harnesses,
     harnessProfilesVariable,
-    resumeAfterDrain: resumeAfterDrainOf(env),
+    resumeAfterDrain: onOrOffOf(env, DECLARATIONS_SETTINGS.resumeAfterDrain),
     seatEnv: seatEnvOf(env),
-    attachTokenLimits: DEFAULT_ATTACH_TOKEN_LIMITS,
-    eventLimits: DEFAULT_EVENT_LIMITS,
     ...deliverySettingsOf(env),
     ...activityHistorySettingsOf(env),
     systemdCommandEnv: runtime.systemdCommandEnv,
@@ -354,7 +323,7 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
     screenEngineLibrary:
       setting(env, SCREEN_SETTINGS.screenEngineLibrary)?.value ??
       SCREEN_SETTINGS.screenEngineLibrary.defaultValue,
-    terminalHolder: terminalHolderOf(env),
+    terminalHolder: onOrOffOf(env, SEAT_SETTINGS.terminalHolder),
     isManaged: serviceManager.isManaged,
     managerVariables: serviceManager.ownVariables,
   };

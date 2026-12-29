@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   adapterFor,
   assistantLine,
   locatedPath,
-  seatNamed,
   sizeOf,
   userLine,
-  withHome,
   writeTranscript,
 } from "./_transcript-adapter-fixtures.ts";
+import { withHome } from "./_transcript-locator-fixtures.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 
 /** A byte range's end that is nowhere near a transcript that is not there. */

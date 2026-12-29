@@ -12,7 +12,6 @@
       font-size: 0.95rem;
     }
     #connection {
-      font-size: 12px;
       max-inline-size: 120px;
     }
     .masthead button {
@@ -52,9 +51,6 @@
     #seat-name {
       display: none;
     }
-    #activity {
-      font-size: 12px;
-    }
     .tools button {
       font-size: 0.8rem;
       padding: 5px;
@@ -76,9 +72,6 @@
     }
     dialog {
       padding: 14px;
-    }
-    #history-text {
-      font-size: 12px;
     }
   }
 }

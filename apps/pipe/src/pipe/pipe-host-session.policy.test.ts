@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 
 /*
- * Which Claude Desktop session a launcher names to seatd (32-pipe-seats.md section 2): the id Desktop set for the
- * session it started the launcher for, and none for anything else.
+ * Which Claude Desktop session a launcher names to seatd: the id Desktop set for the session it
+ * started the launcher for, and none for anything else.
  */
 
 const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";

@@ -18,14 +18,6 @@ const TONE_SGR: Readonly<Record<Tone, string>> = {
 const ESC = "\u001b";
 const RESET = `${ESC}[0m`;
 
-/** Text in a tone, or plain text where there is none. */
-function pieceIn(tone: Tone | undefined, text: string): Piece {
-  if (tone === undefined) {
-    return text;
-  }
-  return { text, tone };
-}
-
 /** One piece as the stream prints it: its safe text, in its tone's color where color is on. */
 function paintPiece(piece: Piece, look: Look): string {
   const { text, tone } = partsOf(piece);
@@ -34,6 +26,14 @@ function paintPiece(piece: Piece, look: Look): string {
     return safe;
   }
   return `${ESC}[${TONE_SGR[tone]}m${safe}${RESET}`;
+}
+
+/** Text in a tone, or plain text where there is none. */
+export function pieceIn(tone: Tone | undefined, text: string): Piece {
+  if (tone === undefined) {
+    return text;
+  }
+  return { text, tone };
 }
 
 /** A piece in the shape the paint reads: its text, and its tone or none. */

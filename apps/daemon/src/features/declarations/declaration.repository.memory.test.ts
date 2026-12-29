@@ -1,33 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { declarationFor } from "./_declaration-contract-fixtures.ts";
 import { runDeclarationRepositoryContract } from "./declaration.repository.contract.ts";
 import { createDeclarationRepositoryMemory } from "./declaration.repository.memory.ts";
-import type { StoredDeclaration } from "./declaration.types.ts";
 
 runDeclarationRepositoryContract("the memory declaration repository", createDeclarationRepositoryMemory);
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function declarationFor(seatRaw: string): StoredDeclaration {
-  return {
-    seat: seatNamed(seatRaw),
-    provider: "claude",
-    workDir: "/work",
-    model: undefined,
-    effort: "high",
-    extraArgs: [],
-    harnessSessionId: undefined,
-    endpoint: undefined,
-    declaredAt: 1,
-    updatedAt: 1,
-  };
-}
 
 describe("the memory declaration repository with a damaged row", () => {
   test("damaged seats stay occupied until removed or repaired, without disturbing their neighbors", () => {

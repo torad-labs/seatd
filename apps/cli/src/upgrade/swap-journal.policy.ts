@@ -1,3 +1,5 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { DatabaseState } from "./database-guard.policy.ts";
 
@@ -68,17 +70,13 @@ const WAS: ReadonlyMap<string, SwapName["was"]> = new Map([
   ["link", "link"],
 ]);
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** A name of the folder a journal may touch: one entry of it, never `.`, `..` or a path. */
 function isPlainName(value: unknown): value is string {
   return typeof value === "string" && PLAIN_NAME.test(value) && value !== "." && value !== "..";
 }
 
-function swapNameOf(value: unknown): SwapName | undefined {
-  if (!(isRecord(value) && isPlainName(value.name)) || typeof value.was !== "string") {
+function swapNameOf(value: JsonValue): SwapName | undefined {
+  if (!(isJsonObjectValue(value) && isPlainName(value.name)) || typeof value.was !== "string") {
     return undefined;
   }
   const was = WAS.get(value.was);
@@ -143,13 +141,13 @@ function journalText(journal: SwapJournal): string {
 
 /** The journal `text` holds, or why it is not one this seatd wrote. */
 function parseJournal(text: string): Result<SwapJournal, string> {
-  let value: unknown;
+  let value: JsonValue;
   try {
     value = JSON.parse(text);
   } catch (error: unknown) {
     return err(`it is not JSON: ${String(error)}`);
   }
-  if (!isRecord(value)) {
+  if (!isJsonObjectValue(value)) {
     return err("it is not a swap journal");
   }
   const phase = PHASES.get(String(value.phase));

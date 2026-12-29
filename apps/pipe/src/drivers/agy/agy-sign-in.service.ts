@@ -1,4 +1,4 @@
-import { describeError } from "../../acp/acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyPipeDeps } from "./agy-pipe.types.ts";
 
 /*
@@ -38,7 +38,7 @@ async function startWithin<Started>(
     }
     return started;
   } catch (error: unknown) {
-    if (!SIGNED_OUT.test(describeError(error))) {
+    if (!SIGNED_OUT.test(messageOf(error))) {
       throw error;
     }
   }

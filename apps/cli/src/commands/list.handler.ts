@@ -2,7 +2,7 @@ import type { ClientFailure } from "@seatd/client/client-failure";
 import { GIT_FILES } from "@seatd/client/git-files";
 import { type WorkingFolder, workingFoldersOf } from "@seatd/client/working-folder";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { ok, type ParseResult, type Result } from "@seatd/protocol/protocol-result";
 import { DEFAULT_SEAT_KIND } from "@seatd/protocol/seat-classification";
 import { type ListResult, readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
@@ -29,7 +29,7 @@ function listReplyOf(reply: JsonValue): ParseResult<ListReply> {
   return ok({ reply, list: list.value });
 }
 
-/** Each seat's recent activity for its strip, and none for `--json`, which prints the list reply alone. */
+/** Each seat's recent activity for its strip, and none for `--json`, which draws no strip. */
 async function recentRecordsOf(
   context: CommandContext,
 ): Promise<ReadonlyMap<string, StripRecord> | undefined> {
@@ -53,39 +53,18 @@ function filterListReply(listed: ListReply, command: CommandOf<"list">): ListRep
   if (command.kind === undefined && !command.shouldExcludeEphemeral) {
     return listed;
   }
-  const keptIndices: number[] = [];
-  const seats = listed.list.seats.filter((row, index) => {
-    const keep = matchesFilter(row, command);
-    if (keep) {
-      keptIndices.push(index);
-    }
-    return keep;
-  });
-  let reply: JsonValue = listed.reply;
-  if (isJsonObjectValue(listed.reply) && Array.isArray(listed.reply.seats)) {
-    const rawSeats = listed.reply.seats;
-    const filtered: JsonObject = {
-      ...listed.reply,
-      seats: keptIndices.flatMap((index) => {
-        const entry = rawSeats[index];
-        if (entry === undefined) {
-          return [];
-        }
-        return [entry];
-      }),
-    };
-    reply = filtered;
+  const matches = listed.list.seats.map((row) => matchesFilter(row, command));
+  const isKept = (_row: unknown, index: number): boolean => matches[index] === true;
+  let { reply } = listed;
+  if (isJsonObjectValue(reply) && Array.isArray(reply.seats)) {
+    reply = { ...reply, seats: reply.seats.filter(isKept) };
   }
-  return { reply, list: { seats } };
+  return { reply, list: { seats: listed.list.seats.filter(isKept) } };
 }
 
 async function programsOf(context: CommandContext): Promise<Result<readonly string[], ClientFailure>> {
   const { client } = context;
   if (!client.hasCapability("program-control-v1")) {
-    return ok([]);
-  }
-  const identity = await client.whoami();
-  if (!identity.ok) {
     return ok([]);
   }
   return await programIdsOf(client);
@@ -116,9 +95,10 @@ function withPrograms(seats: View, programs: Result<readonly string[], ClientFai
 
 /**
  * `list`: the live seats. `--json` prints the daemon's reply as it came (filtered when `--kind` or
- * `--exclude-ephemeral` is given). A person reads them grouped as `--by` asks, each seat's repository and work read
- * from its folder's git files on this host, where the command runs and so where its seats run, `--remote` included,
- * and each seat's last half hour of activity. The daemon's program runs follow the seats.
+ * `--exclude-ephemeral` is given), and adds the daemon's program runs to it as `programs` when there are any. A
+ * person reads the seats grouped as `--by` asks, each seat's repository and work read from its folder's git files on
+ * this host, where the command runs and so where its seats run, `--remote` included, and each seat's last half hour
+ * of activity. The program runs follow the seats.
  */
 export async function listCommand(command: CommandOf<"list">, context: CommandContext): Promise<number> {
   const [outcome, records] = await Promise.all([

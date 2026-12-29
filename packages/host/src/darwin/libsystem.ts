@@ -2,14 +2,14 @@ import { dlopen, FFIType, type Pointer, ptr, read, toArrayBuffer } from "bun:ffi
 import { err, ok, type Result } from "../result.ts";
 
 /*
- * macOS's libSystem, the one table every darwin adapter in @seatd/host calls through (.dev/plans/macos-support,
- * milestones 09 and 12): the kernel alarm, sysctl by name, and errno. libproc's functions live in libSystem too, so
- * they join this table rather than a second one. Every symbol has a fixed argument list: Bun's FFI cannot call a
- * variadic C function portably on arm64, where variadic arguments go on the stack. `fcntl` is variadic, and is called
- * only with F_FULLFSYNC, which takes no third argument: with no variadic argument passed, its two fixed ones are in
- * registers as the table declares them. The library is opened at the first
- * call that needs it, never at load, so a Linux process that imports a darwin adapter never names a .dylib. The raw
- * symbols stay in this file; each is reached through a function below that takes and answers plain values.
+ * macOS's libSystem, the table the darwin adapters in @seatd/host call through: the kernel alarm, sysctl by name,
+ * and errno. Only the broker channel keeps its socket calls in a table of its own (broker-channel.adapter.ts).
+ * libproc's functions live in libSystem too, so they join this table rather than another one. Every symbol has a
+ * fixed argument list: Bun's FFI cannot call a variadic C function portably on arm64, where variadic arguments go on
+ * the stack. `fcntl` is variadic, and is called only with F_FULLFSYNC, which takes no third argument: with no
+ * variadic argument passed, its two fixed ones are in registers as the table declares them. The library is opened at
+ * the first call that needs it, never at load, so a Linux process that imports a darwin adapter never names a .dylib.
+ * The raw symbols stay in this file; each is reached through a function below that takes and answers plain values.
  */
 
 /** Where libSystem is; on macOS 11 and later it is served from the dyld shared cache under this name. */
@@ -22,9 +22,9 @@ const PROC_PIDFDINFO = "proc_pidfdinfo";
 const PROC_LISTPIDS = "proc_listpids";
 const MACH_TIMEBASE_INFO = "mach_timebase_info";
 const PROC_PID_RUSAGE = "proc_pid_rusage";
-/** `<sys/fcntl.h>`: flush the drive's cache to its media, which fsync(2) on macOS does not ask for. */
 const TOKEN_WORDS = 8;
 const LOCAL_PEERTOKEN = 6;
+/** `<sys/fcntl.h>`: flush the drive's cache to its media, which fsync(2) on macOS does not ask for. */
 const F_FULLFSYNC = 51;
 
 const LIBSYSTEM_SYMBOLS = {
@@ -218,7 +218,8 @@ export function machTimebase(): Timebase {
   return { numer: ratio[0] ?? 0, denom: ratio[1] ?? 0 };
 }
 
-export type { ListPidsRequest, PidFdInfoRequest, PidInfoRequest, Timebase };
+export type { ListPidsRequest, Timebase };
+export { LIBSYSTEM_PATH };
 
 /**
  * `fcntl(descriptor, F_FULLFSYNC)`: asks the drive to write what it holds of the file, and everything before it, to its

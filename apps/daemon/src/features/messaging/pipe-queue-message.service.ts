@@ -48,9 +48,9 @@ function newMessage(
 }
 
 /**
- * Whether a row's line was handed to the launcher by the last daemon, with the transcript mark kept before it went
- * (35-durable-turn-inbox.md section 4), and no cancel was under way: the program may have it, so the next daemon
- * judges it from the transcript and never hands it over again.
+ * Whether a row's line was handed to the launcher by the last daemon, with the transcript mark kept before it went,
+ * and no cancel was under way: the program may have it, so the next daemon judges it from the transcript and never
+ * hands it over again.
  */
 function isHandedLine(row: Pick<StoredTurnMessage, "seam">): boolean {
   const { seam } = row;

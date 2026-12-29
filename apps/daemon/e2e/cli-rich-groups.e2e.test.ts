@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_linux-tests";
-import { cliOn, envOf, hasEscape, hasSgr, linesOf, type RichWorld, stripEscapes } from "./_rich-cli.ts";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { cliOn, hasEscape, hasSgr, linesOf, type RichWorld } from "./_rich-cli.ts";
 import { bootGroupDaemon, type GroupDaemon } from "./_rich-group-daemon.ts";
 
 /*
@@ -95,7 +96,7 @@ describe("groupStatus draws what the group uses against its caps", () => {
     const termed = await cli.pty(["groupStatus", "team"], GRID);
     expect(termed.code).toBe(EXIT.ok);
     expect(hasSgr(termed.raw)).toBe(true);
-    expect(stripEscapes(termed.out)).toBe(`${lines.join("\n")}\n`);
+    expect(Bun.stripANSI(termed.out)).toBe(`${lines.join("\n")}\n`);
     const ascii = await cli.pipe(["groupStatus", "team"], { env: envOf("SEATD_ASCII=1") });
     expect(ascii.code).toBe(EXIT.ok);
     expect([...ascii.out].every((ch) => (ch.codePointAt(0) ?? 0) < FIRST_NON_ASCII)).toBe(true);
@@ -177,7 +178,7 @@ describe("groupSet shows each cap it changed before and after", () => {
     const changed = await cli.pty(["groupSet", "tune", "--cpu-weight", "50"]);
     expect(changed.code).toBe(EXIT.ok);
     expect(hasSgr(changed.raw)).toBe(true);
-    expect(stripEscapes(changed.out)).toContain("cpuWeight  none  →  50");
+    expect(Bun.stripANSI(changed.out)).toContain("cpuWeight  none  →  50");
     const json = await cli.pipe([
       "groupSet",
       "tune",

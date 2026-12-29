@@ -1,4 +1,5 @@
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
+import { COMPILED_MODULE_ROOT } from "@seatd/protocol/compiled-program";
 import { BRIDGE_VERSION } from "../acp/acp-client-info.policy.ts";
 import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
@@ -19,7 +20,6 @@ import { type ErrorsLog, isPipeCandidate, isPipeCommand, type RunningPipe } from
  * root, and, where the system shows it (Linux's /proc), which file each running `seatd-pipe` runs.
  */
 
-const COMPILED_MODULE_ROOT = "/$bunfs/";
 const RECORDS_FOLDER = "agent-checks";
 const PROC = "/proc";
 
@@ -145,7 +145,6 @@ export {
   installedPath,
   readAttempt,
   readRecords,
-  recordsFileOf,
   runningPipes,
   thisBuild,
   triggerErrorsIn,

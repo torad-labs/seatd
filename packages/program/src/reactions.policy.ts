@@ -1,11 +1,11 @@
 /** Pure compilation (`compileProgram`) and independent verification (`verifyReactions`, `verifyLink`) of `ProgramPlan` data. */
 import { authorContract, governed, routesFor } from "./authority.policy.ts";
-import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
+import { type Batch, manifest } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
 import { clustersForAction as clusterOwners } from "./cluster-budget.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
 import { completion } from "./declarations.policy.ts";
-import { type ConfinedInput, endpointFor, pinConfined } from "./endpoint.policy.ts";
+import { endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
 import { checkNativeOutcomes } from "./native-outcomes.policy.ts";
 import {
@@ -23,7 +23,6 @@ import { indexProgram } from "./program.policy.ts";
 import type {
   CheckObjective,
   Controller,
-  Endpoint,
   ExtensionPort,
   ProgramPlan,
   Source,
@@ -43,10 +42,6 @@ import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
 type Purpose = "admission" | "historical-prefix";
-
-function confinedEndpoint(input: ConfinedInput): Endpoint {
-  return pinConfined(input);
-}
 
 function compileReactions(
   name: string,
@@ -81,9 +76,8 @@ function compileReactions(
   );
 }
 
-function deriveObjective(source: Source): CheckObjective {
-  return objectiveFor(source);
-}
+const deriveObjective: typeof objectiveFor = objectiveFor;
+
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   return buildProgramPlan(source, objective, "admission");
 }
@@ -208,10 +202,6 @@ function verifyBatch(plan: ProgramPlan, batch: unknown): Batch {
   return manifest(plan.objective, batch);
 }
 
-function simulateBatch(plan: ProgramPlan, batch: unknown, demands: readonly Demand[]): Admission[] {
-  return schedule(plan.objective, verifyBatch(plan, batch), demands);
-}
-
 function linkCost(plan: ProgramPlan): number {
   return cost(plan.objective);
 }
@@ -229,6 +219,7 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
 }
 
 const clustersForAction: typeof clusterOwners = clusterOwners;
+const confinedEndpoint: typeof pinConfined = pinConfined;
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
 const verifyProgramPlan: typeof verifyReactions = verifyReactions;
@@ -260,7 +251,6 @@ export type {
   ProgramMonitor,
   ProgramObjective,
   ProgramPlan,
-  ReactionPlan,
   ReactionRule,
   ScopeSpec,
   Source,
@@ -277,7 +267,6 @@ export {
   deriveObjective,
   isProofEvent,
   linkCost,
-  simulateBatch,
   verifyBatch,
   verifyHistoricalPrefix,
   verifyLink,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ARGS, edgeOf, SIGKILL_EXIT } from "./_pipe-escape-edge.ts";
+import { ARGS, edgeOf, nextTurn, SIGKILL_EXIT } from "./_pipe-escape-edge.ts";
 import { CHILD_PID } from "./_pipe-escape-recording.ts";
 import { createPipeEscape } from "./pipe-escape.service.ts";
 
@@ -8,11 +8,6 @@ import { createPipeEscape } from "./pipe-escape.service.ts";
  * launcher. A ready file from a build before the start file beside it, its pid alone, is read by the life the pid
  * names when the launcher reads it, as that build's launcher took the pid then: the run's stops reach it.
  */
-
-async function nextTurn(): Promise<"waiting"> {
-  await Bun.sleep(0);
-  return "waiting";
-}
 
 describe("a run inside of a build before the start file", () => {
   test("whose life the host will not say when its ready file is read is sent nothing, and the launch still ends", async () => {

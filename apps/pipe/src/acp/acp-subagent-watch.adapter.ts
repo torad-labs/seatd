@@ -1,6 +1,6 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import type { SubagentWatcher, SubagentWatchPort } from "./acp.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import { type DiscoveryState, discoverTranscript, promptKeyOf } from "./acp-subagent-discovery.adapter.ts";
 import { subagentStepsFromChunk } from "./acp-subagent-transcript.policy.ts";
 import type { WatchState } from "./acp-subagent-watch.types.ts";
@@ -107,12 +107,6 @@ async function pollOnce(state: WatchState): Promise<void> {
       await watchFollowed(state, { id: state.conversationId, epoch, wake: (): void => requestPoll(state) });
       await tailTranscript(state, { id: state.conversationId, epoch });
     }
-  } catch (error: unknown) {
-    if (errorCode(error) !== "ENOENT") {
-      process.stderr.write(
-        `seatd-pipe: subagent transcript poll error for ${state.conversationId ?? state.parentSessionId}: ${describeError(error)}\n`,
-      );
-    }
   } finally {
     state.isPolling = false;
     if (state.hasPendingPoll && !state.isStopped) {
@@ -135,47 +129,43 @@ function requestPoll(state: WatchState): void {
 }
 
 function scheduleSubagentPoll(state: WatchState): void {
-  void pollOnce(state).catch((error: unknown) => {
-    process.stderr.write(
-      `seatd-pipe: subagent transcript poll error for ${state.conversationId ?? state.parentSessionId}: ${describeError(error)}\n`,
-    );
+  void pollOnce(state).catch((error: unknown): void => {
+    if (codeOf(error) !== "ENOENT") {
+      process.stderr.write(
+        `seatd-pipe: subagent transcript poll error for ${state.conversationId ?? state.parentSessionId}: ${messageOf(error)}\n`,
+      );
+    }
   });
+}
+
+/** What every watcher of one port shares: the reader, the timings, and what the port's other spawns followed. */
+interface WatchEdges {
+  readonly agy: AgyState;
+  readonly pollMs: number;
+  readonly backstopMs: number;
+  readonly discoveryTimeoutMs: number;
+  readonly canSeeWrites: boolean;
+  readonly retired: Set<string>;
+  readonly siblings: Set<DiscoveryState>;
+  readonly orphanedPrompts: Set<string>;
 }
 
 function watchStateOf(
   input: SubagentWatchInput,
-  edges: {
-    readonly agy: AgyState;
-    readonly discoveryTimeoutMs: number;
-    readonly canSeeWrites: boolean;
-    readonly retired: Set<string>;
-    readonly siblings: Set<DiscoveryState>;
-    readonly orphanedPrompts: Set<string>;
-    stopTimer(): void;
-    startTimer(): void;
-    backstopTimer(): void;
-  },
+  edges: WatchEdges & Pick<WatchState, "stopTimer" | "startTimer" | "backstopTimer">,
 ): WatchState {
   return {
-    agy: edges.agy,
+    ...edges,
     prompt: input.prompt,
     parentSessionId: input.parentSessionId,
     startedAt: Date.now(),
-    discoveryTimeoutMs: edges.discoveryTimeoutMs,
-    canSeeWrites: edges.canSeeWrites,
     transcriptWatch: undefined,
     hasWarnedOfWatch: false,
-    retired: edges.retired,
-    siblings: edges.siblings,
-    orphanedPrompts: edges.orphanedPrompts,
     canHoldUnseenSiblings: input.canHoldUnseenSiblings === true,
     isConversationClaimed: input.isConversationClaimed,
     onConversationId: input.onConversationId,
     onDiscoveryTimeout: input.onDiscoveryTimeout,
     mcpServerNames: input.mcpServerNames,
-    stopTimer: edges.stopTimer,
-    startTimer: edges.startTimer,
-    backstopTimer: edges.backstopTimer,
     onStep: input.onStep,
     isDiscoveryOver: false,
     conversationId: undefined,
@@ -209,19 +199,7 @@ function bindConversation(state: WatchState, conversationId: string | undefined)
   }
 }
 
-function startWatch(
-  input: SubagentWatchInput,
-  edges: {
-    readonly agy: AgyState;
-    readonly pollMs: number;
-    readonly backstopMs: number;
-    readonly discoveryTimeoutMs: number;
-    readonly canSeeWrites: boolean;
-    readonly retired: Set<string>;
-    readonly siblings: Set<DiscoveryState>;
-    readonly orphanedPrompts: Set<string>;
-  },
-): SubagentWatcher {
+function startWatch(input: SubagentWatchInput, edges: WatchEdges): SubagentWatcher {
   const { stopTimer, startTimer, backstopTimer } = createWatchClock(edges, () => scheduleSubagentPoll(state));
   const state = watchStateOf(input, { ...edges, stopTimer, startTimer, backstopTimer });
   edges.siblings.add(state);
@@ -256,22 +234,15 @@ function createSubagentWatchPort(
     readonly canSeeWrites?: boolean;
   },
 ): SubagentWatchPort {
-  const pollMs = options?.pollMs ?? POLL_INTERVAL_MS;
-  const backstopMs = options?.backstopMs ?? BACKSTOP_MS;
-  const canSeeWrites = options?.canSeeWrites === true;
-  const discoveryTimeoutMs = options?.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS;
-  const retired = new Set<string>();
-  const siblings = new Set<DiscoveryState>();
-  const orphanedPrompts = new Set<string>();
-  const edges = {
+  const edges: WatchEdges = {
     agy,
-    pollMs,
-    backstopMs,
-    discoveryTimeoutMs,
-    canSeeWrites,
-    retired,
-    siblings,
-    orphanedPrompts,
+    pollMs: options?.pollMs ?? POLL_INTERVAL_MS,
+    backstopMs: options?.backstopMs ?? BACKSTOP_MS,
+    discoveryTimeoutMs: options?.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS,
+    canSeeWrites: options?.canSeeWrites === true,
+    retired: new Set(),
+    siblings: new Set(),
+    orphanedPrompts: new Set(),
   };
   return {
     watch: (input: SubagentWatchInput): SubagentWatcher => startWatch(input, edges),

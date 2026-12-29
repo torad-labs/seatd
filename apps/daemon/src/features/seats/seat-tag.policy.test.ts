@@ -1,25 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { absolute, groupNamed, seatNamed } from "#kernel/_seat-names.ts";
 import { parseWorkLabel, type WorkLabel } from "#kernel/work-label.ts";
-import type { HeldTag } from "./seat.types.ts";
+import { isFields } from "./launch-tag-fields.policy.ts";
 import type { SeatLaunch } from "./seat-launch-tag.policy.ts";
 import { readSeatTag, type SeatTag, writeSeatTag } from "./seat-tag.policy.ts";
 
 /*
- * A seat's tag carries the seat to the next daemon (20-terminal-holder.md section 6.2), read under doc
- * 19's compatibility rule: unknown fields are ignored, and a tag this release cannot read is refused
+ * A seat's tag carries the seat to the next daemon: unknown fields are ignored, and a tag this release cannot read is refused
  * with its reason, never guessed at.
  */
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
 
 function workNamed(raw: string): WorkLabel {
   const work = parseWorkLabel(raw);
@@ -27,22 +16,6 @@ function workNamed(raw: string): WorkLabel {
     throw new Error(`bad work label in test: ${raw}`);
   }
   return work.value;
-}
-
-function groupNamed(raw: string): SeatGroup {
-  const parsed = parseSeatGroup(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad group name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path ${raw} is not absolute`);
-  }
-  return parsed.value;
 }
 
 const TAG: SeatTag = {
@@ -53,10 +26,6 @@ const TAG: SeatTag = {
   args: ["--resume", "abc"],
   cwd: absolute("/srv/work"),
 };
-
-function isFields(tag: HeldTag): tag is { readonly [field: string]: HeldTag } {
-  return typeof tag === "object" && tag !== null && !Array.isArray(tag);
-}
 
 test("version one stays readable without launch data and ignores added fields, but rejects a new version", () => {
   const legacy = {

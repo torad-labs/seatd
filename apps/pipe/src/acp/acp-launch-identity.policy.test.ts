@@ -8,25 +8,16 @@ import {
 } from "./acp-launch-identity.policy.ts";
 
 const PID = fc.integer({ min: 2, max: 65_535 });
-/** A start as each host's shim writes it: Linux's clock ticks, macOS's microseconds, and the second `ps` prints. */
 /** A start in microseconds since 1970, as macOS keeps one. */
 const MICROS = 1_795_278_153_482_913;
+/** A start as each host's shim writes it: Linux's clock ticks, and macOS's microseconds. */
 const STARTS: readonly { readonly form: ArrivalForm; readonly start: string }[] = [
   { form: "ticks", start: "48211937" },
   { form: "micros", start: String(MICROS) },
-  { form: "ctime", start: "Sat Nov 21 16:22:33 2026" },
-  { form: "ctime", start: "Sun Nov  1 03:04:05 2026" },
 ];
 const START = fc.constantFrom(...STARTS);
 
 test("an invocation identifies a process only when exactly one whole arrival was published", () => {
-  // The blanks `ps` pads a start with are not part of it.
-  expect(launchIdentityOf("v1 7 ctime Sat Nov 21 16:22:33 2026 \n")).toEqual({
-    kind: "one",
-    pid: 7,
-    start: "Sat Nov 21 16:22:33 2026",
-    form: "ctime",
-  });
   fc.assert(
     fc.property(PID, START, fc.array(PID, { minLength: 1 }), (pid, { form, start }, others) => {
       const first = arrivalLineOf({ pid, form, start });
@@ -62,10 +53,7 @@ test("a malformed record is unidentified, a legacy or unknown version unversione
     "v1 7 ticks \n",
     "v1 7 ticks 0\n",
     "v1 7 ticks today\n",
-    "v1 7 ctime Sat Nov 21 2026\n",
-    // A form names what its start must be: a second is no count of ticks, and a count is no second.
     "v1 7 ticks Sat Nov 21 16:22:33 2026\n",
-    "v1 7 ctime 48211937\n",
     // A start with no form, as nothing this build writes: which host's count it is, nothing says.
     "v1 7 48211937\n",
     "v1 7 seconds 1767000000\n",

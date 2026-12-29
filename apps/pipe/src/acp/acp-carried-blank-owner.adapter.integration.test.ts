@@ -1,12 +1,21 @@
 import { afterAll, expect, test } from "bun:test";
-import { HERE, LAUNCHER, NO_ONE, OTHER_LAUNCHER, owner } from "./_acp-carried-fixtures.ts";
+import {
+  ASKED,
+  HERE,
+  LAUNCHER,
+  OTHER_LAUNCHER,
+  owner,
+  ROW,
+  SESSION,
+  SWEEPS,
+} from "./_acp-carried-fixtures.ts";
 import { putSessionId } from "./_acp-carried-gate.ts";
 import { type CarriedWorld, inCarriedWorld, namesUnder, run, taken } from "./_acp-carried-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import { type AskedSession, mayAdopt, originScopeOf } from "./acp-carried-launches.policy.ts";
+import { mayAdopt, originScopeOf } from "./acp-carried-launches.policy.ts";
 import { isEveryFieldNamed, namedBy } from "./acp-carried-names.policy.ts";
-import { type FolderOwner, type FolderSession, ownerOf, ownerTextOf } from "./acp-carried-records.policy.ts";
+import { type FolderOwner, ownerOf, ownerTextOf } from "./acp-carried-records.policy.ts";
 
 /*
  * What an owner record that gives a field in empty or blank text is evidence of: nothing, whichever field it is. One
@@ -20,10 +29,6 @@ import { type FolderOwner, type FolderSession, ownerOf, ownerTextOf } from "./ac
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
-const UNRELATED: AskedSession = { ...NO_ONE, resumeId: "session-z", launcher: OTHER_LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 const WRITTEN = ownerTextOf(owner());
@@ -90,15 +95,15 @@ test("an unrelated sweep keeps a finished folder until its session can be identi
     for (const { label, text } of BLANKS) {
       putSessionId(dir, text);
       const before = await namesUnder(dir);
-      await other.witnesses.takeOver(UNRELATED).swept;
-      await other.witnesses.takeOver(UNRELATED).swept;
+      await other.witnesses.takeOver(SWEEPS).swept;
+      await other.witnesses.takeOver(SWEEPS).swept;
       expect(await namesUnder(dir), label).toEqual(before);
     }
     putSessionId(dir, "session-q");
     // A lease just given back can be refused for a moment: the sweep is started again until it has removed it.
     await waitFor(
       async (): Promise<boolean> => {
-        await other.witnesses.takeOver(UNRELATED).swept;
+        await other.witnesses.takeOver(SWEEPS).swept;
         return !(await Bun.file(`${dir}/owner.json`).exists());
       },
       "the folder swept",

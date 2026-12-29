@@ -28,7 +28,7 @@ const OOM_SCORE_ADJUST = 300;
 /**
  * What places a scope in its group and weighs it: the group's slice, which systemd starts with every slice its name
  * nests in, and the CPU and IO weights the seat asks for. None of it when the seat has no group and asks no weight, so
- * such a seat runs in `app.slice` with systemd's default weights, as every seat ran before groups.
+ * such a seat runs in `app.slice` with systemd's default weights.
  */
 function placementArguments(limits: ScopeLimits, group: SeatGroup | undefined): readonly string[] {
   const placed: string[] = [];

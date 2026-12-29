@@ -11,8 +11,6 @@ const descriptions = new Map([
   ["pipe-agent", "This agent receives requests and replies through a structured connection."],
   ["transform-wasm", "This step transforms data using a WebAssembly program."],
   ["daemon-stream", "This stream delivers events from the daemon."],
-  ["capability", "This component handles requests from the program."],
-  ["scope", "The program groups events by key here."],
   ["keyed", "The program groups events by key here."],
   ["action", "This is work the program can request."],
   ["choice", "This decision determines which path the program takes."],

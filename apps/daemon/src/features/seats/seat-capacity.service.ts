@@ -5,10 +5,10 @@ import type { SeatCore } from "./seat-core.service.ts";
 import { scopeOf } from "./seat-state-view.policy.ts";
 
 /**
- * The scopes this daemon's seats run in. A seat admitted to register a running process again (docs/architecture.md
- * section 4) owns the scope that process runs in from its admission, before its state names it: when every Desktop
- * session's launcher registers again at once after a restart, the ones admitted first would otherwise hold a slot and
- * still be counted among the survivors, and fill the fleet twice over.
+ * The scopes this daemon's seats run in. A seat admitted to register a running process again owns the scope that
+ * process runs in from its admission, before its state names it: when every Desktop session's launcher registers again
+ * at once after a restart, the ones admitted first would otherwise hold a slot and still be counted among the
+ * survivors, and fill the fleet twice over.
  */
 function ownScopes(core: SeatCore): ReadonlySet<ScopeName> {
   const owned = new Set<ScopeName>();

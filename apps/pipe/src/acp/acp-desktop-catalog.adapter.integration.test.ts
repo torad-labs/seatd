@@ -1,22 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { controlLine } from "./_acp-fake.ts";
-import { agysIn, type FakeAgy, layFakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
-import { type End, endEach, endOwned, ownChild, ownFolder } from "./_acp-owned-processes.ts";
-import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import { serveDesktop } from "./_acp-desktop-child-scene.adapter.ts";
+import { agysIn, type FakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
+import { type End, endEach, endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { bytesOfReadable, linesOfBytes } from "./acp-files.adapter.ts";
-import {
-  arrayField,
-  isJsonRecord,
-  parseJsonRecordLine,
-  recordField,
-  stringField,
-  wireObject,
-} from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 afterAll(endOwned);
-const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const CONTRACT = new URL("../../../../fixtures/desktop-cli-protocol/protocol-contract.json", import.meta.url);
 
 /** One MCP request `agy` makes of a server of its folder, answered with a result. */
@@ -134,42 +124,20 @@ test("every tool in the recorded Desktop catalog survives folder registration, d
       name,
       manifestOf(name, tools, expected),
     ]);
-    const child = Bun.spawn({
-      cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${await layFakeAgy(home, {})}`],
-      cwd: home,
-      env: runtimeEnvOf(home),
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    ends.push(ownChild(child));
-    const stderr = new Response(child.stderr).text();
-    const send = (line: JsonRecord): void => {
-      child.stdin.write(`${JSON.stringify(line)}\n`);
-    };
-    send(
-      controlLine("init", {
-        subtype: "initialize",
+    const answered = await serveDesktop({
+      home,
+      ends,
+      initialize: {
         sdkMcpServers: Object.keys(servers),
         sdkMcpServerManifests: Object.fromEntries(manifests),
-      }),
-    );
-    send({ type: "user", message: { role: "user", content: "Use the catalog" } });
-    const calling = callCatalog(home);
-    for await (const line of linesOfBytes(bytesOfReadable(child.stdout))) {
-      const frame = parseJsonRecordLine(line);
-      if (frame?.type === "control_request") {
-        send(answer(frame, expected, sent));
-      } else if (frame?.type === "result") {
-        await child.stdin.end();
-      }
-    }
-    if ((await child.exited) !== 0) {
-      throw new Error(await stderr);
-    }
+      },
+      prompt: "Use the catalog",
+      answer: (frame: JsonRecord) => answer(frame, expected, sent),
+      act: callCatalog,
+    });
     expect(expected.size).toBeGreaterThan(0);
     expect(sent.size).toBe(expected.size);
-    expect(await calling).toEqual([...sent.entries()]);
+    expect(answered).toEqual([...sent.entries()]);
   } finally {
     endEach(ends);
   }

@@ -5,13 +5,12 @@ import { type CliOptions, jsonOf, seatdAt } from "./_cli.ts";
 import {
   type BootedDaemon,
   bootDaemon,
-  createRecording,
   type DaemonHome,
   makeHome,
-  type Recording,
   recordingLauncher,
   unwrap,
 } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 const CORPUS = new URL("../../../fixtures/screen-state/codex-0.169.0/", import.meta.url);
@@ -24,6 +23,14 @@ export const CAPTURED_STATES = [
   ["menu", "menu"],
   ["typed", "unknown"],
   ["typed-placeholder", "unknown"],
+] as const;
+
+/** Each capture with an active heading, and the words the heading starts with. */
+export const ACTIVE_HEADINGS = [
+  ["working", "• Working"],
+  ["question", "  Question"],
+  ["approval", "  Would"],
+  ["menu", "  Select"],
 ] as const;
 
 export function frame(name: string, extension = "ansi"): Promise<string> {

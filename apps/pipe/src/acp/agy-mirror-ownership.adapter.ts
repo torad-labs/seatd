@@ -1,6 +1,6 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import { hostSignals, readProcStart } from "../composition/platform.ts";
-import type { AcpSessionMapStore } from "./acp.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import type { AcpSessionMapStore, JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -28,29 +28,46 @@ async function isLiveSessionRecord(pid: number, expectedProcStart: string | unde
   return actualProcStart === undefined || actualProcStart === expectedProcStart;
 }
 
+/** The JSON object `path` holds; none, and nothing said, when it is gone or half written. */
+async function readRecord(path: string, what: string): Promise<JsonRecord | undefined> {
+  try {
+    const parsed: unknown = await Bun.file(path).json();
+    if (isJsonRecord(parsed)) {
+      return parsed;
+    }
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError || codeOf(error) === "ENOENT")) {
+      process.stderr.write(`[seatd-pipe --sync-agy] could not read ${what} ${path}: ${messageOf(error)}\n`);
+    }
+  }
+  return undefined;
+}
+
+/** The files of `dir` that `pattern` matches; a fresh host has no sessions folder, and so none. */
+async function namesIn(dir: string, pattern: string, what: string): Promise<readonly string[]> {
+  try {
+    return await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: true }));
+  } catch (error: unknown) {
+    const code = codeOf(error);
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      process.stderr.write(`[seatd-pipe --sync-agy] could not scan ${what} ${dir}: ${messageOf(error)}\n`);
+    }
+    return [];
+  }
+}
+
 async function collectOwnedFromRecord(
   filePath: string,
   sessionMap: AcpSessionMapStore,
   active: Set<string>,
 ): Promise<void> {
-  const parsed: unknown = await Bun.file(filePath)
-    .json()
-    .catch((error: unknown) => {
-      if (!(error instanceof SyntaxError || errorCode(error) === "ENOENT")) {
-        process.stderr.write(
-          `[seatd-pipe --sync-agy] could not read session record ${filePath}: ${describeError(error)}\n`,
-        );
-      }
-    });
-  if (!isJsonRecord(parsed)) {
-    return;
-  }
-  const pid = numberField(parsed, "pid");
-  const sessionId = stringField(parsed, "sessionId");
+  const record = await readRecord(filePath, "session record");
+  const pid = numberField(record, "pid");
+  const sessionId = stringField(record, "sessionId");
   if (pid === undefined || sessionId === undefined || sessionId.length === 0) {
     return;
   }
-  if (!(await isLiveSessionRecord(pid, stringField(parsed, "procStart")))) {
+  if (!(await isLiveSessionRecord(pid, stringField(record, "procStart")))) {
     return;
   }
   active.add(sessionId);
@@ -69,23 +86,12 @@ async function readActiveOwnedSessions(
   if (sessionsDir === undefined) {
     return active;
   }
-  try {
-    const entries: string[] = [];
-    for await (const entry of new Bun.Glob("*.json").scan({ cwd: sessionsDir, onlyFiles: true })) {
-      if (PID_FILE_PATTERN.test(entry)) {
-        entries.push(`${sessionsDir}/${entry}`);
-      }
-    }
-    await Promise.all(entries.map((path) => collectOwnedFromRecord(path, sessionMap, active)));
-  } catch (error: unknown) {
-    // Missing sessions dir is fine on a fresh host.
-    const code = errorCode(error);
-    if (code !== "ENOENT" && code !== "ENOTDIR") {
-      process.stderr.write(
-        `[seatd-pipe --sync-agy] could not scan sessions dir ${sessionsDir}: ${describeError(error)}\n`,
-      );
-    }
-  }
+  const records = (await namesIn(sessionsDir, "*.json", "sessions dir")).filter((name) =>
+    PID_FILE_PATTERN.test(name),
+  );
+  await Promise.all(
+    records.map((name) => collectOwnedFromRecord(`${sessionsDir}/${name}`, sessionMap, active)),
+  );
   return active;
 }
 
@@ -97,20 +103,10 @@ async function readMapEntry(
   if (claudeId.length === 0) {
     return undefined;
   }
-  const mapPath = `${sessionsDir}/${fileName}`;
-  const parsed: unknown = await Bun.file(mapPath)
-    .json()
-    .catch((error: unknown) => {
-      if (!(error instanceof SyntaxError || errorCode(error) === "ENOENT")) {
-        process.stderr.write(
-          `[seatd-pipe --sync-agy] could not read session map ${mapPath}: ${describeError(error)}\n`,
-        );
-      }
-    });
-  if (!isJsonRecord(parsed)) {
-    return undefined;
-  }
-  const agySessionId = stringField(parsed, "agySessionId");
+  const agySessionId = stringField(
+    await readRecord(`${sessionsDir}/${fileName}`, "session map"),
+    "agySessionId",
+  );
   if (agySessionId === undefined || agySessionId.length === 0) {
     return undefined;
   }
@@ -126,30 +122,14 @@ async function readAgyToClaudeMap(sessionsDir: string | undefined): Promise<Read
   if (sessionsDir === undefined) {
     return reverse;
   }
-  try {
-    const names: string[] = [];
-    for await (const entry of new Bun.Glob(`${ACP_MAP_PREFIX}*${JSON_SUFFIX}`).scan({
-      cwd: sessionsDir,
-      onlyFiles: true,
-    })) {
-      names.push(entry);
-    }
-    const rows = await Promise.all(names.map((name) => readMapEntry(sessionsDir, name)));
-    for (const row of rows) {
-      if (row !== undefined) {
-        const existing = reverse.get(row.agySessionId);
-        if (existing === undefined || existing === row.agySessionId) {
-          reverse.set(row.agySessionId, row.claudeId);
-        }
+  const names = await namesIn(sessionsDir, `${ACP_MAP_PREFIX}*${JSON_SUFFIX}`, "session maps in");
+  const rows = await Promise.all(names.map((name) => readMapEntry(sessionsDir, name)));
+  for (const row of rows) {
+    if (row !== undefined) {
+      const existing = reverse.get(row.agySessionId);
+      if (existing === undefined || existing === row.agySessionId) {
+        reverse.set(row.agySessionId, row.claudeId);
       }
-    }
-  } catch (error: unknown) {
-    // Missing sessions dir is fine on a fresh host.
-    const code = errorCode(error);
-    if (code !== "ENOENT" && code !== "ENOTDIR") {
-      process.stderr.write(
-        `[seatd-pipe --sync-agy] could not scan session maps in ${sessionsDir}: ${describeError(error)}\n`,
-      );
     }
   }
   return reverse;

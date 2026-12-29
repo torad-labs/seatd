@@ -1,6 +1,6 @@
-import type { SubmitLimits } from "./submit.types.ts";
-import { transitionTurnEntry } from "./turn-entry.machine.ts";
+import { ENTER, limits, PASTE_END, PASTE_START } from "./_submit-world.ts";
 import type {
+  AfterErase,
   EntryView,
   TurnEnterRequest,
   TurnEntryEffect,
@@ -12,8 +12,6 @@ import type {
 
 /* The states, events and effects the turn-entry machine's table test reads its rows in. */
 
-type After = { readonly kind: "notSeen"; readonly piece: number } | { readonly kind: "none" };
-
 export interface Row {
   readonly name: string;
   readonly from: TurnEntryState;
@@ -22,16 +20,11 @@ export interface Row {
   readonly effects?: readonly TurnEntryEffect[];
 }
 
-export const MAX_ATTEMPTS = 3;
 export const WAIT_MS = 2000;
 export const POLL_MS = 5;
 export const SETTLE_MS = 150;
-export const PASTE_START = "\u001b[200~";
-export const PASTE_END = "\u001b[201~";
 export const DEL = "\u007f";
-export const ENTER = "\r";
 
-export const limits: SubmitLimits = { maxAttempts: MAX_ATTEMPTS, waitMs: WAIT_MS, pollMs: POLL_MS };
 export const request: TurnEnterRequest = {
   kind: "enter",
   pieces: ["one\ntwo\n", "three\nfour\n", "five"],
@@ -47,8 +40,8 @@ export const resumed: TurnEnterRequest = { ...request, resumeAt: 1 };
 /** Every piece was seen before a dialog took focus: only Enter is left. */
 export const resumedAtEnter: TurnEnterRequest = { ...request, resumeAt: request.pieces.length };
 export const eraseRequest: TurnEraseRequest = { kind: "erase", text: "held words", limits };
-export const afterNotSeen: After = { kind: "notSeen", piece: 2 };
-export const afterNone: After = { kind: "none" };
+export const afterNotSeen: AfterErase = { kind: "notSeen", piece: 2 };
+export const afterNone: AfterErase = { kind: "none" };
 
 export const idle: TurnEntryState = { kind: "idle" };
 export const readingBox = (of = request): TurnEntryState => ({ kind: "readingBox", request: of });
@@ -80,23 +73,20 @@ export const awaitingEcho = (
   piece,
   before: options.before ?? "",
 });
-export const entering = (of = request): TurnEntryState => ({ kind: "entering", request: of, presses: 1 });
+export const entering = (of = request): TurnEntryState => ({ kind: "entering", request: of });
 export const awaitingCleared = (of = request): TurnEntryState => ({
   kind: "awaitingCleared",
   request: of,
-  presses: 1,
 });
-export const erasing = (after: After, presses = 0): TurnEntryState => ({
+export const erasing = (after: AfterErase): TurnEntryState => ({
   kind: "erasing",
   limits,
   after,
-  presses,
 });
-export const awaitingErased = (after: After, presses = 0): TurnEntryState => ({
+export const awaitingErased = (after: AfterErase): TurnEntryState => ({
   kind: "awaitingErased",
   limits,
   after,
-  presses,
 });
 
 export function ended(outcome: TurnEntryMachineOutcome): TurnEntryState {
@@ -143,23 +133,4 @@ export function finishOf(state: TurnEntryState): TurnEntryEffect[] {
     return [{ kind: "finish", outcome: state.outcome }];
   }
   return [];
-}
-
-/** Feeds the machine one event after another and returns the keys it sent along the way, in order. */
-export function keysAlong(
-  events: readonly TurnEntryInput[],
-  of: TurnEnterRequest = request,
-): { readonly keys: readonly string[]; readonly state: TurnEntryState } {
-  let state: TurnEntryState = idle;
-  const keys: string[] = [];
-  for (const event of [{ kind: "requested", request: of } as const, ...events]) {
-    const next = transitionTurnEntry(state, event);
-    ({ state } = next);
-    for (const effect of next.effects) {
-      if (effect.kind === "sendKeys") {
-        keys.push(effect.keys);
-      }
-    }
-  }
-  return { keys, state };
 }

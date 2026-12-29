@@ -1,7 +1,8 @@
-import type { InboxActionAnswer, InboxMessageAnswer } from "@seatd/protocol/inbox";
+import { INBOX_ACTION_REFUSAL, type InboxActionAnswer, type InboxMessageAnswer } from "@seatd/protocol/inbox";
 import { statusFromStore, unheldReason } from "./turn-queue-admission.service.ts";
 import { deliver, emit, replay } from "./turn-queue-answers.service.ts";
-import { isActive, waitingOrder } from "./turn-queue-entry.service.ts";
+import { waitingOrder } from "./turn-queue-entry.service.ts";
+import { isQueueActive } from "./turn-queue-marks.service.ts";
 import type {
   AnsweredMessage,
   AnsweringState,
@@ -11,43 +12,33 @@ import type {
 } from "./turn-queue-state.service.ts";
 import { keep, STORE_FAILED } from "./turn-queue-store.service.ts";
 
-/** The reasons an action is refused by name (docs/harness-profiles.md). */
-const ALREADY_ENTERED = "already-entered";
-const ALREADY_FINAL = "already-final";
-
 /** Where a settled message stands for an action that came too late: entered, or ended. */
-function tooLate(message: QueuedMessage): typeof ALREADY_FINAL | typeof ALREADY_ENTERED {
+function tooLate(message: AnsweredMessage): (typeof INBOX_ACTION_REFUSAL)["alreadyFinal" | "alreadyEntered"] {
   if (message.status === "final") {
-    return ALREADY_FINAL;
+    return INBOX_ACTION_REFUSAL.alreadyFinal;
   }
-  return ALREADY_ENTERED;
+  return INBOX_ACTION_REFUSAL.alreadyEntered;
 }
 
 /**
- * Waits for the entry in progress, if any, so an action is decided on what the entry came to: a message being
- * typed is neither waiting nor entered until it ends, within seconds.
+ * Waits for the pass in flight, if any, so an action is decided on what it came to: a message being typed or handed
+ * over is neither waiting nor entered until the pass ends, within seconds.
  */
-async function afterEntry(state: QueueState): Promise<void> {
+async function afterPass(state: { readonly busy: Promise<void> | undefined }): Promise<void> {
   const { busy } = state;
   if (busy === undefined) {
     return;
   }
   await busy;
-  await afterEntry(state);
+  await afterPass(state);
 }
 
-/** The answer to a cancel that took effect. */
-interface CancelDone {
-  readonly cancel: string;
-  readonly receipt: "done";
-}
-
-function cancelRefusal(id: string, reason: string, detail?: string): InboxActionAnswer {
-  return { cancel: id, receipt: "refused", reason, detail };
+function cancelRefusal(id: string, reason: string): InboxActionAnswer {
+  return { cancel: id, receipt: "refused", reason };
 }
 
 /** Takes a message back before it was entered. What seatd typed of it and left in the box is erased. */
-async function cancelWaiting(state: QueueState, message: QueuedMessage): Promise<CancelDone> {
+async function cancelWaiting(state: QueueState, message: QueuedMessage): Promise<void> {
   message.status = "final";
   message.hold = undefined;
   let detail: string | undefined;
@@ -56,8 +47,8 @@ async function cancelWaiting(state: QueueState, message: QueuedMessage): Promise
   if (typedPieces > 0) {
     message.typedPieces = 0;
     const erased = await state.entry.erase(state.seat, message.text, { typedPieces });
-    if (!isActive(state)) {
-      return { cancel: message.id, receipt: "done" };
+    if (!isQueueActive(state)) {
+      return;
     }
     if (erased.kind === "notErased") {
       detail = `part of its words is still in the box: ${erased.detail}`;
@@ -65,14 +56,13 @@ async function cancelWaiting(state: QueueState, message: QueuedMessage): Promise
     }
   }
   emit(state, message, { id: message.id, receipt: "cancelled", left, detail });
-  return { cancel: message.id, receipt: "done" };
 }
 
 /**
  * Ends a message the program moved back into the box. seatd cannot see the whole box, so it cannot know the words
  * are only its own: they stay, and the answer says so.
  */
-function cancelReturned(state: QueueState, message: QueuedMessage): CancelDone {
+function cancelReturned(state: QueueState, message: QueuedMessage): void {
   message.status = "final";
   emit(state, message, {
     id: message.id,
@@ -80,13 +70,12 @@ function cancelReturned(state: QueueState, message: QueuedMessage): CancelDone {
     left: "box",
     detail: "its words are still in the box, unsent",
   });
-  return { cancel: message.id, receipt: "done" };
 }
 
 /** `cancel`: a waiting or held message ends cancelled for everyone following it; a returned one too, its words left. */
 async function cancel(state: QueueState, id: string): Promise<InboxActionAnswer> {
-  await afterEntry(state);
-  if (!isActive(state)) {
+  await afterPass(state);
+  if (!isQueueActive(state)) {
     return cancelRefusal(id, "seat-gone");
   }
   const message = state.byId.get(id);
@@ -94,13 +83,15 @@ async function cancel(state: QueueState, id: string): Promise<InboxActionAnswer>
     return cancelRefusal(id, unheldReason(state, id));
   }
   if (message.status === "waiting") {
-    return await cancelWaiting(state, message);
+    await cancelWaiting(state, message);
+    return { cancel: id, receipt: "done" };
   }
   if (message.status === "returned") {
-    return cancelReturned(state, message);
+    cancelReturned(state, message);
+    return { cancel: id, receipt: "done" };
   }
   if (message.status === "afterEnter") {
-    return cancelRefusal(id, ALREADY_ENTERED);
+    return cancelRefusal(id, INBOX_ACTION_REFUSAL.alreadyEntered);
   }
   return cancelRefusal(id, tooLate(message));
 }
@@ -110,8 +101,8 @@ async function cancel(state: QueueState, id: string): Promise<InboxActionAnswer>
  * message is refused with its hold's reason: the screen would not take it, and an Escape would be for nothing.
  */
 async function sendNow(state: QueueState, id: string): Promise<InboxActionAnswer> {
-  await afterEntry(state);
-  if (!isActive(state)) {
+  await afterPass(state);
+  if (!isQueueActive(state)) {
     return { now: id, receipt: "refused", reason: "seat-gone" };
   }
   const message = state.byId.get(id);
@@ -212,4 +203,4 @@ function aheadOf(state: QueueState): number {
   );
 }
 
-export { aheadOf, cancel, pending, sendNow, status, stop };
+export { afterPass, aheadOf, cancel, pending, sendNow, status, stop, tooLate };

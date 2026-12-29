@@ -1,21 +1,13 @@
 import type { UserManager } from "#features/daemon/user-manager.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { type ControlOutcome, runControlCommand } from "./run-control-command.ts";
+import { DEFAULT_BINARY_DIRECTORIES, searchPathOf } from "./seat-scopes.adapter.ts";
 
-/** Where systemctl is looked for, never on PATH, as the scope adapter looks: the daemon's PATH is operator-supplied. */
-const DEFAULT_BINARY_DIRECTORIES: readonly string[] = ["/usr/bin", "/bin", "/usr/local/bin"];
 /** The question runs inside the stop's deadline, so a manager that does not answer costs the drain at most this. */
 const ASK_TIMEOUT_MS = 2000;
 /** What `systemctl --user is-system-running` prints while the manager stops every unit it runs. */
 const STOPPING_STATE = "stopping";
 const IS_SYSTEM_RUNNING_ARGS: readonly string[] = ["--user", "is-system-running"];
-
-type WhichOptions = NonNullable<Parameters<typeof Bun.which>[1]>;
-
-function searchPathOf(directories: readonly string[]): WhichOptions {
-  // The option is spelled PATH, which the naming rule reads as a property name.
-  return Object.fromEntries([["PATH", directories.join(":")]]);
-}
 
 /** The manager's state as systemctl printed it, or why it printed none. */
 function stateOf(outcome: ControlOutcome): { readonly state: string } | { readonly failure: string } {

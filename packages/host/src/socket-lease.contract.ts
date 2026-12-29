@@ -1,41 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { inWorld } from "./_in-world.ts";
+import { run } from "./posix/_socket-files.ts";
 import type { Result } from "./result.ts";
 import type { HeldLease, LeaseRefused, SocketLease } from "./socket-lease.port.ts";
 
 /*
- * What every SocketLease promises (.dev/plans/macos-support, milestone 05), stated once and run against each
- * implementation: the memory one everywhere, Linux's abstract names on Linux, macOS's lock file on a Mac (milestone
- * 12). The world gives the suite paths of its own, other processes that hold a lease, and files left at a path.
+ * What every SocketLease promises, stated once and run against each implementation: Linux's abstract names on Linux,
+ * macOS's lock file on a Mac. The world gives the suite paths of its own, other processes that hold a lease, and files
+ * left at a path.
  *
  * Each case is test.serial: a real world spawns children, and a child holds a copy of this process's descriptors from
  * its fork until its exec closes them, which holds a lease name a concurrent case has just given back.
  */
-
-function refusalOf(acquired: Result<HeldLease, LeaseRefused>): LeaseRefused | undefined {
-  if (acquired.ok) {
-    return undefined;
-  }
-  return acquired.error;
-}
-
-async function released(acquired: Result<HeldLease, LeaseRefused>): Promise<void> {
-  if (acquired.ok) {
-    await acquired.value[Symbol.asyncDispose]();
-  }
-}
-
-/** Runs one test in a world of its own, and ends every process and file it made, however the test ends. */
-async function inWorld(
-  makeWorld: () => LeaseWorld,
-  body: (world: LeaseWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
-}
 
 function exclusionTests(makeWorld: () => LeaseWorld): void {
   test.serial("a competitor acquires only after the holder dies, even while its child is alive", () =>
@@ -88,6 +64,23 @@ function pathTests(makeWorld: () => LeaseWorld): void {
     }),
   );
 
+  test.serial("two symlink aliases of one folder take the same lease", () =>
+    inWorld(makeWorld, async (world) => {
+      const path = await world.path("alias");
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      const link = `${folder}-link`;
+      await run(["ln", "-s", folder, link]);
+      try {
+        const held = await world.lease().acquire(path);
+        expect(held.ok).toBe(true);
+        expect(refusalOf(await world.lease().acquire(`${link}/alias`))?.reason).toBe("held");
+        await released(held);
+      } finally {
+        await run(["rm", "-f", link]);
+      }
+    }),
+  );
+
   test.serial("a path longer than the host binds is refused before anything is held, naming the limit", () =>
     inWorld(makeWorld, async (world) => {
       const path = await world.path("x".repeat(world.limitBytes));
@@ -97,6 +90,21 @@ function pathTests(makeWorld: () => LeaseWorld): void {
       expect(await world.hasFileAt(path)).toBe(false);
     }),
   );
+}
+
+/** Why the lease was refused; none when it was taken. */
+export function refusalOf(acquired: Result<HeldLease, LeaseRefused>): LeaseRefused | undefined {
+  if (acquired.ok) {
+    return undefined;
+  }
+  return acquired.error;
+}
+
+/** Gives back a lease that was taken. */
+export async function released(acquired: Result<HeldLease, LeaseRefused>): Promise<void> {
+  if (acquired.ok) {
+    await acquired.value[Symbol.asyncDispose]();
+  }
 }
 
 /** Another process that holds a lease, as the world started it. */

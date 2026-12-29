@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { testsOn } from "../_platform-tests.ts";
+import { linesUntilReady } from "../_stray-world.ts";
 import type { ProcessFacts } from "../process-facts.port.ts";
 import { writeOwnSelf } from "./_own-proc.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
@@ -36,7 +37,7 @@ async function readFrom<T>(
   try {
     await Bun.write(`${root}/.keep`, "");
     if (stats !== undefined) {
-      await writeOwnSelf(root, "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n");
+      await writeOwnSelf(root);
       await Promise.all(Object.entries(stats).map(([key, line]) => Bun.write(`${root}/${key}/stat`, line)));
     }
     return read(createLinuxProcessFacts({ procRoot: root }));
@@ -66,24 +67,6 @@ describe("an exited row in Linux's /proc", () => {
   });
 });
 
-/** A program started for a test, and the pid it printed first: its own, or its child's. */
-interface Started {
-  readonly program: Bun.Subprocess<"ignore", "pipe", "ignore">;
-  readonly pid: number;
-}
-
-async function started(argv: readonly string[]): Promise<Started> {
-  const program = Bun.spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-  let written = "";
-  for await (const chunk of program.stdout) {
-    written += new TextDecoder().decode(chunk);
-    if (written.includes("\n")) {
-      break;
-    }
-  }
-  return { program, pid: Number(written.slice(0, written.indexOf("\n"))) };
-}
-
 /** Waits until `isDone` holds, reading again every `POLL_MS`, for at most `SETTLE_MS`. */
 async function settled(isDone: () => boolean): Promise<void> {
   const until = Date.now() + SETTLE_MS;
@@ -92,44 +75,30 @@ async function settled(isDone: () => boolean): Promise<void> {
   }
 }
 
-/** A child that exits after a second and is never reaped, its parent printing its pid first. */
-const UNREAPED_CHILD = `$|=1; my $c = fork; if (!$c) { select(undef, undef, undef, 1); exit 0 } print "$c\\n"; sleep 600`;
 /** A program whose first thread exits after printing its pid, while a second thread sleeps on. */
 const FIRST_THREAD_LEAVES = [
   "import ctypes, os, threading, time",
   "threading.Thread(target=lambda: time.sleep(600), daemon=False).start()",
-  "print(os.getpid(), flush=True)",
+  "print(os.getpid(), 'ready', sep='\\n', flush=True)",
   "ctypes.CDLL(None).pthread_exit(None)",
 ].join("\n");
 
 testsOn("linux", () => {
-  test("the running kernel shows a zombie's row exited", async () => {
-    const facts = createLinuxProcessFacts();
-    const unreaped = await started(["perl", "-e", UNREAPED_CHILD]);
-    try {
-      const lived = facts.identity(unreaped.pid);
-      if (lived.kind !== "known") {
-        throw new Error(`the child reads ${lived.kind} while it runs`);
-      }
-      await settled(() => facts.identity(unreaped.pid).kind === "absent");
-      expect(facts.identity(unreaped.pid).kind).toBe("absent");
-      expect(isExitedOf(unreaped.pid)(facts)).toBe(true);
-    } finally {
-      unreaped.program.kill("SIGKILL");
-      await unreaped.program.exited;
-    }
-  });
-
   test("the running kernel shows no exited row for a process whose first thread exited while another runs", async () => {
     const facts = createLinuxProcessFacts();
-    const leaving = await started(["python3", "-I", "-c", FIRST_THREAD_LEAVES]);
+    const leaving = Bun.spawn(["python3", "-I", "-c", FIRST_THREAD_LEAVES], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
     try {
-      await settled(() => facts.identity(leaving.pid).kind === "absent");
-      expect(facts.identity(leaving.pid).kind).toBe("absent");
-      expect(isExitedOf(leaving.pid)(facts)).toBe(false);
+      const [pid = 0] = await linesUntilReady(leaving);
+      await settled(() => facts.identity(pid).kind === "absent");
+      expect(facts.identity(pid).kind).toBe("absent");
+      expect(isExitedOf(pid)(facts)).toBe(false);
     } finally {
-      leaving.program.kill("SIGKILL");
-      await leaving.program.exited;
+      leaving.kill("SIGKILL");
+      await leaving.exited;
     }
   });
 });

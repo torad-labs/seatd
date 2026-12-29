@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { waitUntil } from "../acp/_acp-wait.ts";
 import { hostProcesses, signalsOver } from "../composition/platform.ts";
 import { createTerminalEnder } from "./codex-terminal-stop.adapter.ts";
 
@@ -8,8 +9,6 @@ import { createTerminalEnder } from "./codex-terminal-stop.adapter.ts";
  * in a session of its own.
  */
 
-const DEADLINE_MS = 5000;
-const POLL_MS = 20;
 const roots: Bun.Subprocess[] = [];
 
 function host(): Parameters<typeof createTerminalEnder>[0] {
@@ -28,27 +27,12 @@ async function codexWith(wrappers: number): Promise<{ readonly root: number; rea
     "setInterval(() => undefined, 1000);";
   const root = Bun.spawn([process.execPath, "-e", program]);
   roots.push(root);
-  const { facts } = host();
-  const until = performance.now() + DEADLINE_MS;
-  const below = (pid: number): readonly number[] => {
-    const read = facts.children(pid);
-    if (read.kind !== "known") {
-      return [];
-    }
-    return read.value;
-  };
   const isUp = (): boolean => {
-    const children = below(root.pid);
-    return children.length === wrappers && children.every((child) => below(child).length === 1);
+    const children = commandsUnder([root.pid]);
+    return children.length === wrappers && children.every((child) => commandsUnder([child]).length === 1);
   };
-  const waited = async (): Promise<void> => {
-    if (!isUp() && performance.now() < until) {
-      await Bun.sleep(POLL_MS);
-      await waited();
-    }
-  };
-  await waited();
-  return { root: root.pid, children: [...below(root.pid)] };
+  await waitUntil(isUp, "every wrapper running its command");
+  return { root: root.pid, children: commandsUnder([root.pid]) };
 }
 
 function kill(pids: readonly number[]): () => Promise<boolean> {

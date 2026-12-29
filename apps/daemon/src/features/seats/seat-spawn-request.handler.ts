@@ -1,24 +1,13 @@
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { SpawnArguments } from "@seatd/protocol/verbs-spawn-labels";
 import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { Principal } from "#kernel/principal.ts";
-import { err, ok, type Result } from "#kernel/result.ts";
+import { launchedEpisodeField } from "#kernel/seat-id.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import type { SpawnRequest } from "./seat.types.ts";
 import { parsePlacement } from "./seat-placement.policy.ts";
-import { initialGridOf, workDirFailure } from "./seat-refusals.handler.ts";
-
-function optionalAbsolute(raw: string | undefined): Result<AbsolutePath | undefined, string> {
-  if (raw === undefined) {
-    return ok(undefined);
-  }
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    return err("path must be absolute");
-  }
-  return ok(parsed.value);
-}
+import { initialGridOf, optionalAbsolute, workDirFailure } from "./seat-refusals.handler.ts";
+import type { SpawnedSeat } from "./seat-service-deps.port.ts";
 
 /** Validates and converts wire `spawn` arguments into a domain `SpawnRequest`. */
 function spawnRequestOf(
@@ -74,4 +63,10 @@ function spawnRequestOf(
   };
 }
 
-export { spawnRequestOf };
+/** What `spawn` and `respawn` answer for the seat they started, its keys in the wire's order. */
+function spawnedReply(spawned: SpawnedSeat): VerbReply {
+  const { seat, pid, token, episode } = spawned;
+  return { kind: "reply", result: { seat, pid, token, ...launchedEpisodeField(episode) } };
+}
+
+export { spawnedReply, spawnRequestOf };

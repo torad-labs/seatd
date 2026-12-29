@@ -55,8 +55,6 @@ describe("the token an attach uses", () => {
     });
   });
 
-  // Rewritten in 10e: SEATD_ATTACH_TOKEN used to win over a different TORAD_ATTACH_TOKEN. Two values
-  // for one setting are refused now, naming both variables (18-names.md section 2).
   test("conflicting names fail only when attach actually needs that token", () => {
     expect(
       chooseTokenSource({

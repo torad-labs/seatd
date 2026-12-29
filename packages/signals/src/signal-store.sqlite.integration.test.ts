@@ -1,93 +1,21 @@
 import { expect, test } from "bun:test";
+import {
+  annotationDelta,
+  baseFields,
+  CURSOR_FIVE,
+  CURSOR_FOUR,
+  CURSOR_THREE,
+  coverageRule,
+  OP,
+  RUN,
+  receiptDelta,
+  recipient,
+  recipientFields,
+} from "./_signal-coverage.ts";
+import { withLedger } from "./_signal-ledger-file.ts";
 import { parseSignalSubscription } from "./signal-rules.policy.ts";
 import { SqliteSignalStore } from "./signal-store.sqlite.ts";
-import type {
-  AnnotationTapDelta,
-  ReactionTapDelta,
-  ScalarMap,
-  SignalRule,
-  TapDeltaPage,
-} from "./signals.types.ts";
-
-const RUN = "catalog";
-const OP = "op-inspect-1";
-const CURSOR_THREE = 3;
-const CURSOR_FOUR = 4;
-const CURSOR_FIVE = 5;
-const decision = { kind: "assignment", role: "clerk", checkpoint: "r1" };
-const recipient = { id: "d1", actor: "station", role: "clerk", checkpoint: "r1" };
-const recipientFields: ScalarMap = {
-  "annotation.fields.id": recipient.id,
-  "annotation.fields.actor": recipient.actor,
-  "annotation.fields.role": recipient.role,
-  "annotation.fields.checkpoint": recipient.checkpoint,
-};
-const baseFields: readonly string[] = [
-  "input.kind",
-  "action",
-  "operation",
-  "receipt.outcome",
-  "receipt.version",
-  "receipt.application",
-  "annotation.fields.present",
-  "annotation.fields.id",
-  "annotation.fields.actor",
-  "annotation.fields.role",
-  "annotation.fields.checkpoint",
-];
-const coverageRule: SignalRule = {
-  id: "coverage",
-  action: "inspect",
-  source: "annotation",
-  kind: "stock",
-  field: "annotation.fields.present",
-  values: [
-    { when: true, label: "available", value: 1 },
-    { when: false, label: "empty", value: 0 },
-  ],
-  units: "items",
-  decision,
-  required: true,
-};
-
-function receiptDelta(cursor: number, seq: number): ReactionTapDelta {
-  return {
-    source: "reaction",
-    cursor,
-    seq,
-    sign: 1,
-    fields: {
-      "input.kind": "receipt",
-      action: "inspect",
-      operation: OP,
-      "receipt.outcome": "check.passed",
-      "receipt.version": 1,
-      "receipt.application": `app:${Bun.CryptoHasher.hash("sha256", JSON.stringify("lot/17"), "hex")}`,
-    },
-  };
-}
-
-function annotationDelta(
-  cursor: number,
-  options: {
-    readonly kind: string;
-    readonly sign?: 1 | -1;
-    readonly status?: "accepted" | "disputed";
-    readonly fields: ScalarMap;
-  },
-): AnnotationTapDelta {
-  return {
-    source: "annotation",
-    cursor,
-    sign: options.sign ?? 1,
-    status: options.status ?? "accepted",
-    key: "lot",
-    version: 1,
-    operation: OP,
-    kind: options.kind,
-    fields: options.fields,
-  };
-}
+import type { TapDeltaPage } from "./signals.types.ts";
 
 function initialFeedPage(): TapDeltaPage {
   return {
@@ -114,20 +42,15 @@ function disputeFeedPage(kind: string): TapDeltaPage {
   };
 }
 
-test("disputed evidence retracts both label and award once across reopening signals.sqlite", () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-signals.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing signals database directory");
-  }
-  const path = `${directory}/signals.sqlite`;
-  const address = { run: RUN, subscriber: "counts", revision: 1 };
-  const subscription = parseSignalSubscription({
-    ...address,
-    fields: baseFields,
-    retention: 128,
-    signals: [coverageRule],
-  });
-  try {
+test("disputed evidence retracts both label and award once across reopening signals.sqlite", () =>
+  withLedger((path) => {
+    const address = { run: RUN, subscriber: "counts", revision: 1 };
+    const subscription = parseSignalSubscription({
+      ...address,
+      fields: baseFields,
+      retention: 128,
+      signals: [coverageRule],
+    });
     let firstThrough = 0;
     {
       using store = new SqliteSignalStore(path);
@@ -165,10 +88,7 @@ test("disputed evidence retracts both label and award once across reopening sign
       ],
     });
     expect(reopened.page({ ...address, after: corrected.through, limit: 32 }).changes).toEqual([]);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
-});
+  }));
 
 test("a corrected decision withdraws only its award and leaves the label intact", () => {
   using store = new SqliteSignalStore(":memory:");

@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readsClaudeStream } from "../drivers/bridged-program.policy.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import { readStreamWithDrain, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
+import { eachRow, readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import { nativeMessage } from "../translators/native-desktop.service.ts";
 import { ByteLines, type Piece } from "./pipe-byte-lines.service.ts";
 import type { LiveDriver } from "./pipe-live-driver.service.ts";
@@ -39,7 +39,7 @@ function unrecorded({ id, payload }: Message, driver: LiveDriver): string | unde
     }
     return receipt.detail ?? receipt.reason ?? "its id was used before";
   } catch (error: unknown) {
-    return describeError(error);
+    return messageOf(error);
   }
 }
 
@@ -125,15 +125,7 @@ async function nativeInput(
   driver.lane.isNative = true;
   const lines = new ByteLines();
   const client = new NativeClient(driver, err);
-  const give = (pieces: readonly Piece[]): Promise<void> =>
-    runUntilDone(0, async (index) => {
-      const piece = pieces[index];
-      if (piece === undefined) {
-        return { kind: "done" };
-      }
-      await client.give(piece);
-      return { kind: "continue", next: index + 1 };
-    });
+  const give = (pieces: readonly Piece[]): Promise<void> => eachRow(pieces, (piece) => client.give(piece));
   // Only Claude Code's messages are ones the adapter knows. Any other program's client is passed on as it writes.
   const hasMessages = readsClaudeStream(driver.adapter.catalog.adapter);
   await readStreamWithDrain(source, {

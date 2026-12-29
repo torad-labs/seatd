@@ -16,24 +16,8 @@ const ENTRIES = [
 /** Far past a bin's own run, which ends in well under a second. A bin still running then has hung. */
 const HANG_BOUND_MS = 5000;
 
-/** The codes that mark a control a terminal would act on. Tab and line feed are text. */
-const TAB_CODE = 0x09;
-const LINE_FEED_CODE = 0x0a;
-const LAST_C0_CODE = 0x1f;
-const DEL_CODE = 0x7f;
-const LAST_C1_CODE = 0x9f;
-
-function hasTerminalControl(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    const isC0 = code <= LAST_C0_CODE && code !== TAB_CODE && code !== LINE_FEED_CODE;
-    const isDelOrC1 = code >= DEL_CODE && code <= LAST_C1_CODE;
-    if (isC0 || isDelOrC1) {
-      return true;
-    }
-  }
-  return false;
-}
+/** A control a terminal would act on: C0, DEL or C1. Tab and line feed are text. */
+const TERMINAL_CONTROL = /[^\P{Cc}\t\n]/u;
 
 async function throwingRun(entry: string): Promise<{ code: number; stdout: string; stderr: string }> {
   const entryPath = Bun.fileURLToPath(new URL(entry, import.meta.url));
@@ -65,7 +49,7 @@ test(
 
       expect(run.code, bin).toBe(1);
       expect(run.stdout, bin).toBe("");
-      expect(hasTerminalControl(run.stderr), bin).toBe(false);
+      expect(run.stderr, bin).not.toMatch(TERMINAL_CONTROL);
       expect(run.stderr, bin).toContain("error: no seat \\u001b]0;owned\\u0007");
       expect(run.stderr, bin).toContain('code: "ECONNREFUSED"');
       expect(run.stderr, bin).toContain('path: "/run/seatd.sock"');

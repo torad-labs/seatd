@@ -48,20 +48,14 @@ async function messageTextOf(
 
 /** The request that queues the text for the seat, with only the options the caller gave. */
 function sendRequestOf(command: CommandOf<"sendMessage">, text: string): SendMessageRequest {
-  let request: SendMessageRequest = { seat: command.seat, text };
-  if (command.idempotencyKey !== undefined) {
-    request = { ...request, idempotencyKey: command.idempotencyKey };
-  }
-  if (command.delivery !== undefined) {
-    request = { ...request, delivery: command.delivery };
-  }
-  if (command.verbatim === true) {
-    request = { ...request, verbatim: true };
-  }
-  if (command.workId !== undefined) {
-    request = { ...request, workId: command.workId };
-  }
-  return request;
+  return {
+    seat: command.seat,
+    text,
+    ...(command.idempotencyKey !== undefined && { idempotencyKey: command.idempotencyKey }),
+    ...(command.delivery !== undefined && { delivery: command.delivery }),
+    ...(command.verbatim === true && { verbatim: true }),
+    ...(command.workId !== undefined && { workId: command.workId }),
+  };
 }
 
 /** What the state means for the sender and its next step, as one clause after a failure's reason; "" for none. */

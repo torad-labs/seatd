@@ -1,14 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { err } from "#kernel/result.ts";
-import {
-  argsOf,
-  CHOICE,
-  exitsOnItsOwn,
-  lastArgOf,
-  NEW_PIN,
-  seatNamed,
-  storedBy,
-} from "./_declarations-world.ts";
+import { argsOf, CHOICE, exitsOnItsOwn, lastArgOf, NEW_PIN, storedBy } from "./_declarations-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 describe("a fresh start pins a claude seat to its own session", () => {

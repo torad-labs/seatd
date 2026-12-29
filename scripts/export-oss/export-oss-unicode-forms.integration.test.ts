@@ -1,18 +1,13 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import fc from "fast-check";
-import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import { committedFile, exportOf, type Outcome, redactedAs } from "./_export-oss-rig.ts";
+import { committedFile, exportOf, MANY_CASES_MS, type Outcome, redactedAs } from "./_export-oss-rig.ts";
 
 /**
- * What a fifth adversarial reading found the export still got wrong: a rule and a name that spell the same text in
- * different Unicode forms, NFC and NFD, did not match, so a marker was missed and an excluded folder shipped. Each runs
- * the real export over a small git tree (_export-oss-rig.ts).
+ * That a rule and a name that spell the same text in different Unicode forms, NFC and NFD, match, so no marker is
+ * missed and no excluded folder ships. Each runs the real export over a small git tree (_export-oss-rig.ts).
  */
 
-/** One export holds every case, so it is given the time of several tests. */
-const MANY_CASES_TESTS = 4;
-const MANY_CASES_TIMEOUT_MS: number = TEST_TIMEOUT_MS * MANY_CASES_TESTS;
-setDefaultTimeout(MANY_CASES_TIMEOUT_MS);
+setDefaultTimeout(MANY_CASES_MS);
 
 /** How many words at random the test adds to the one word of each letter. */
 const RANDOM_WORDS = 8;

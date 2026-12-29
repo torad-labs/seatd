@@ -3,8 +3,7 @@ import { arrayField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * `agy`'s background-task, subagent, timer and peer-message tools as the Claude Desktop cards whose fields
- * Desktop genuinely reads (audited against Desktop 6.28899.6's bundles; the full evidence table is in the
- * campaign scratchpad's row28-29 note):
+ * Desktop genuinely reads (audited against Desktop 6.28899.6's bundles):
  * - `manage_task` `status` -> `TaskOutput` (`task_id`): the renderer reads `input.task_id` and shows the
  *   result text, which is what `agy` returns (task status and log tail). `kill` -> `TaskStop`. `list` and
  *   `send_input` have no faithful card (`TaskList` is Claude's to-do list and reads structured `tasks[]`),

@@ -1,11 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
 import {
   announced,
   COMMAND,
   commandEnd,
   commandRun,
   inSessionScene,
+  replied,
   type SessionScene,
   served,
   taskOf,
@@ -19,9 +20,9 @@ import {
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
 
 /*
  * Two background calls `agy` left under one task's name, each with a command of its own: the session, the drawer,
@@ -38,17 +39,6 @@ const OWNED = `${taskOf(STEP)}+call-b`;
 
 /** What the session logs of a report of the shared name that it draws no end of. */
 const REPORT_HELD = `a report of task ${taskOf(STEP)} was not drawn`;
-
-/** The rows Desktop was last told are running. */
-function listedNow(world: SessionScene): readonly unknown[] {
-  const listed = world.emitted.findLast((line) => line.subtype === "background_tasks_changed");
-  if (listed === undefined) {
-    return [];
-  }
-  return arrayField(listed, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
 
 /** `agy` answers the second call as left running under the first's task. */
 function answeredUnderTheSameTask(world: SessionScene): void {
@@ -81,11 +71,6 @@ async function ended(shell: Launched): Promise<void> {
   await untilGroupGone(process, shell.pid);
 }
 
-/** The body of the reply to `requestId`. */
-function replied(world: SessionScene, requestId: string): unknown {
-  return recordField(findControlReply(world.emitted, requestId), "response");
-}
-
 test("a report of a shared task's name ends no row; each call's row ends once its own command is seen gone, and the other's stays listed while it runs", async () => {
   await inSessionScene(async (world) => {
     const first = await served(world, { callId: "call-a", step: STEP, command: COMMAND });
@@ -97,14 +82,20 @@ test("a report of a shared task's name ends no row; each call's row ends once it
 
     await ended(second);
     world.endTask(STEP);
-    await waitUntil(() => !listedNow(world).includes(secondRow), "the second call's row leave the list");
-    expect(listedNow(world)).toContain(firstRow);
+    await waitUntil(
+      () => !listedRowsOf(world.emitted).includes(secondRow),
+      "the second call's row leave the list",
+    );
+    expect(listedRowsOf(world.emitted)).toContain(firstRow);
     expect(isProcessRunning(first.pid)).toBe(true);
     expect([...world.ends(STEP), ...world.endsOf(OWNED)]).toEqual([]);
 
     await ended(first);
     world.endTask(STEP);
-    await waitUntil(() => !listedNow(world).includes(firstRow), "the first call's row leave the list");
+    await waitUntil(
+      () => !listedRowsOf(world.emitted).includes(firstRow),
+      "the first call's row leave the list",
+    );
     // Nobody said how either ended: neither is called completed, failed or stopped.
     expect([...world.ends(STEP), ...world.endsOf(OWNED)]).toEqual([]);
   });
@@ -126,7 +117,7 @@ test("the owned task stopped first, a late report of the shared name does not en
     world.endTask(STEP, "failed");
     await waitUntil(() => world.logs.some((line) => line.includes(REPORT_HELD)), "the report's refusal");
     expect(world.ends(STEP)).toEqual([]);
-    expect(listedNow(world)).toContain(firstRow);
+    expect(listedRowsOf(world.emitted)).toContain(firstRow);
     expect(isProcessRunning(first.pid)).toBe(true);
     await ended(first);
   });
@@ -143,7 +134,7 @@ test("the first call's command stopped before the second call is answered, the s
 
     const second = await secondUnderTheSameTask(world);
     const secondRow = taskRowId(world.emitted, OWNED);
-    await waitUntil(() => listedNow(world).includes(secondRow), "the second call's row listed");
+    await waitUntil(() => listedRowsOf(world.emitted).includes(secondRow), "the second call's row listed");
     expect(world.endsOf(OWNED)).toEqual([]);
     expect(isProcessRunning(second.pid)).toBe(true);
     await ended(second);
@@ -163,7 +154,7 @@ test("a report of a name the witness saw two launches announced under ends no ro
     world.endTask(STEP);
     await waitUntil(() => world.logs.some((line) => line.includes(REPORT_HELD)), "the report's refusal");
     expect(world.ends(STEP)).toEqual([]);
-    expect(listedNow(world)).toContain(firstRow);
+    expect(listedRowsOf(world.emitted)).toContain(firstRow);
     expect(isProcessRunning(first.pid)).toBe(true);
     // The second call's result comes after: its row is shown under a name of its own, and leaves the list once its
     // command, gone already, is seen gone, while the first's runs on listed.
@@ -173,8 +164,11 @@ test("a report of a name the witness saw two launches announced under ends no ro
       "the second call's row",
     );
     const secondRow = taskRowId(world.emitted, OWNED);
-    await waitUntil(() => !listedNow(world).includes(secondRow), "the second call's row leave the list");
-    expect(listedNow(world)).toContain(firstRow);
+    await waitUntil(
+      () => !listedRowsOf(world.emitted).includes(secondRow),
+      "the second call's row leave the list",
+    );
+    expect(listedRowsOf(world.emitted)).toContain(firstRow);
     expect(world.endsOf(OWNED)).toEqual([]);
     await ended(first);
   });

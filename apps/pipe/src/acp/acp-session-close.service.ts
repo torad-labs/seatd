@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { answerDrains } from "./acp-action-drain.service.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
 import { runSessionEnd } from "./acp-hooks.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
@@ -14,6 +14,7 @@ import {
   dropCards,
   dropPendingPermissions,
   flushPendingDeadAcpSession,
+  stepRunner,
 } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
@@ -35,7 +36,7 @@ async function recoverFailedAction(
   action: QueuedAction,
   error: unknown,
 ): Promise<void> {
-  const message = describeError(error);
+  const message = messageOf(error);
   state.deps.log(`seatd-pipe: queued ${action.kind} action failed: ${message}`);
   dropCards(state);
   moveTurn(state, "ended");
@@ -60,9 +61,7 @@ async function recoverFailedAction(
   // Writing a turn's end can have failed before what a subagent asked meanwhile was asked, and `agy` waits for it.
   askAllHeld(state);
   await state.sessionRecord.setWorking("prompt", false).catch((writeError: unknown): void => {
-    state.deps.log(
-      `seatd-pipe: could not clear busy record after failed action: ${describeError(writeError)}`,
-    );
+    state.deps.log(`seatd-pipe: could not clear busy record after failed action: ${messageOf(writeError)}`);
   });
 }
 
@@ -90,7 +89,7 @@ async function drainBeforeClose(
   }
   const { admitting } = state.hookState;
   await admitting.catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: hook admission wait failed at EOF: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: hook admission wait failed at EOF: ${messageOf(error)}`);
   });
   if (state.isClosed) {
     return;
@@ -98,10 +97,7 @@ async function drainBeforeClose(
   if (nextRunnableActionIndex(state) >= 0) {
     drain.kick();
   }
-  const pending = drain.finish();
-  if (pending !== undefined) {
-    await pending;
-  }
+  await drain.finish();
   // A change served from its place holds what waits behind it until `agy` is sent it, within the reply grace; a
   // message waiting behind it still reaches `agy`, so while one waits the change is waited for without a limit.
   const served = servedChangeOf(state);
@@ -124,14 +120,6 @@ async function drainBeforeClose(
   }
 }
 
-function runCloseStep(log: (line: string) => void, label: string, step: () => void): void {
-  try {
-    step();
-  } catch (error: unknown) {
-    log(`seatd-pipe: close step (${label}) failed: ${describeError(error)}`);
-  }
-}
-
 async function runAsyncCloseStep(
   log: (line: string) => void,
   label: string,
@@ -140,7 +128,7 @@ async function runAsyncCloseStep(
   try {
     await step();
   } catch (error: unknown) {
-    log(`seatd-pipe: close step (${label}) failed: ${describeError(error)}`);
+    log(`seatd-pipe: close step (${label}) failed: ${messageOf(error)}`);
   }
 }
 
@@ -156,14 +144,15 @@ async function closeLive(
   isParentGone: boolean,
 ): Promise<void> {
   const { log } = state.deps;
-  runCloseStep(log, "drawer close", (): void => live.drawer.close());
+  const runStep = stepRunner(log, "close");
+  runStep("drawer close", (): void => live.drawer.close());
   if (isParentGone) {
-    runCloseStep(log, "end live agy", (): void => live.connection.kill?.());
-    runCloseStep(log, "close live agy", (): void => live.connection.close());
+    runStep("end live agy", (): void => live.connection.kill?.());
+    runStep("close live agy", (): void => live.connection.close());
   }
   await runAsyncCloseStep(log, "flush transcript", (): Promise<void> => live.drawer.flushTranscript());
   if (!isParentGone) {
-    runCloseStep(log, "close live agy", (): void => live.connection.close());
+    runStep("close live agy", (): void => live.connection.close());
   }
 }
 
@@ -172,24 +161,25 @@ async function closeAcpSession(
   options: { readonly wakeup: WakeupCoordinator; readonly inbox: PeerInbox | undefined },
 ): Promise<void> {
   const { log } = state.deps;
-  runCloseStep(log, "draw withheld lines", (): void => options.wakeup.drawWithheld());
+  const runStep = stepRunner(log, "close");
+  runStep("draw withheld lines", (): void => options.wakeup.drawWithheld());
   // A turn waiting to go on past a dropped call ends here: its transcript says why while it still can.
-  runCloseStep(log, "draw what agy said of a dropped call", (): void => drawDrop(state));
+  runStep("draw what agy said of a dropped call", (): void => drawDrop(state));
   // Nothing runs after the close, so a drain the launcher is waiting on is answered now, whatever was still running.
-  runCloseStep(log, "answer drains", (): void => answerDrains(state));
+  runStep("answer drains", (): void => answerDrains(state));
   state.isClosed = true;
   state.promptStop?.backoff?.end();
   flushPendingDeadAcpSession(state);
-  runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
-  runCloseStep(log, "wakeup close", (): void => options.wakeup.close());
-  runCloseStep(log, "close owned schedules", (): void => state.ownedSchedules?.close());
-  runCloseStep(log, "end steerable turn", (): void => endSteerableTurn(state));
-  runCloseStep(log, "settle pending MCP calls", (): void => settlePendingMcpCalls(state));
-  runCloseStep(log, "drop pending permissions", (): void => {
+  runStep("inbox beginShutdown", (): void => options.inbox?.beginShutdown());
+  runStep("wakeup close", (): void => options.wakeup.detachLive());
+  runStep("close owned schedules", (): void => state.ownedSchedules?.close());
+  runStep("end steerable turn", (): void => endSteerableTurn(state));
+  runStep("settle pending MCP calls", (): void => settlePendingMcpCalls(state));
+  runStep("drop pending permissions", (): void => {
     dropPendingPermissions(state, "all-over");
     tellSessionState(state);
   });
-  runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));
+  runStep("close SDK bridge", (): void => closeSdkBridge(state));
   const { live } = state;
   state.live = undefined;
   if (live !== undefined) {
@@ -202,9 +192,9 @@ async function closeAcpSession(
   // An `agy` still answering `initialize`, or one whose open failed, is in no live session: closing ends its child.
   for (const connection of state.openingConnections) {
     if (isParentGone) {
-      runCloseStep(log, "end opening agy", (): void => connection.kill?.());
+      runStep("end opening agy", (): void => connection.kill?.());
     }
-    runCloseStep(log, "close opening agy", (): void => connection.close());
+    runStep("close opening agy", (): void => connection.close());
   }
   state.openingConnections.clear();
   await runAsyncCloseStep(log, "remove session record", (): Promise<void> => state.sessionRecord.remove());
@@ -215,8 +205,7 @@ async function closeAcpSession(
     "finish immediate controls",
     (): Promise<void> => finishImmediateControls(state),
   );
-  runCloseStep(log, "answer pending controls", (): void => answerPendingControls(state));
-  runCloseStep(log, "final close SDK bridge", (): void => closeSdkBridge(state));
+  runStep("answer pending controls", (): void => answerPendingControls(state));
   await runAsyncCloseStep(log, "run SessionEnd hooks", (): Promise<void> => runSessionEnd(state));
 }
 

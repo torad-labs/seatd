@@ -3,13 +3,9 @@ import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
-import {
-  holdNextMessages,
-  type SceneOptions,
-  startPeerSession,
-  TURN_END,
-} from "./_acp-peer-session-scene.ts";
+import { holdNextMessages, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
@@ -22,19 +18,7 @@ const HELD_WRITE_MS = 100;
 const LONG_WAIT_MS = 5200;
 const LONG_TEST_MS = 30_000;
 
-const roots: string[] = [];
-afterAll(async () => {
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
-
-function startSession(options: SceneOptions): ReturnType<typeof startPeerSession> {
-  return startPeerSession(process.pid, {
-    ...options,
-    trackRoot: (root: string): void => {
-      roots.push(root);
-    },
-  });
-}
+afterAll(endOwned);
 
 const TOOL_ID = "foreground-build";
 const TOOL_ORDER = ["tool_use", "tool_result", "peer"];
@@ -86,7 +70,7 @@ interface PeerDuringTool {
 async function steerPeerDuringTool(isWatched: boolean): Promise<PeerDuringTool> {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const transcript = createFakeWakeupWatch();
-  const world = await startSession({
+  const world = await startPeerSession(process.pid, {
     firstPrompt: firstPrompt.promise,
     ...(isWatched && { wakeupWatch: transcript.port }),
   });
@@ -143,7 +127,7 @@ test("a steering peer gets its receipt immediately but its echo waits for the fo
 
 test("a peer steered during a foreground tool whose line cannot be saved is dropped and never reaches agy", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const world = await startSession({
+  const world = await startPeerSession(process.pid, {
     firstPrompt: firstPrompt.promise,
     isTranscriptBroken: true,
   });
@@ -173,7 +157,7 @@ test(
   "a peer message behind one sent for later waits for the running turn, then follows it and is delivered once",
   async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
-    const world = await startSession({ firstPrompt: firstPrompt.promise });
+    const world = await startPeerSession(process.pid, { firstPrompt: firstPrompt.promise });
     const sender = await receivePeerReceipt(world.root);
     try {
       world.stdin.push({ type: "user", message: { role: "user", content: "hold" } });
@@ -217,7 +201,7 @@ test("signal shutdown removes the record after an in-flight busy write", async (
   const shutdown = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const world = await startSession({
+  const world = await startPeerSession(process.pid, {
     shutdown: shutdown.promise,
     beforeBusyWrite: (): Promise<void> => {
       entered.resolve();
@@ -244,7 +228,7 @@ test("signal shutdown removes the record after an in-flight busy write", async (
 
 test("a human next message and a peer message arriving during a turn both steer immediately without queueing", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const world = await startSession({
+  const world = await startPeerSession(process.pid, {
     firstPrompt: firstPrompt.promise,
   });
   const sender = await receivePeerReceipt(world.root);

@@ -17,8 +17,6 @@ import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 afterAll(endOwned);
 
 const PLAIN = { isScheduleDenied: false };
-/** Says the stop signal it is sent, and ends. */
-const YIELDING = "trap 'echo term; exit 0' TERM; echo ready; while :; do sleep 0.05; done";
 const HERE = here();
 
 const UNANSWERABLE: readonly {
@@ -97,22 +95,5 @@ test("a live command cannot be stopped or watched from a different or unknown bo
     const signals = await signalsHeard(said, probeOf(scene));
     ownGroup(process, shell)();
     expect(signals).toBe(0);
-  });
-});
-
-test("recorded on this host and asked on it, with boot and pid space known, the same Stop signals the command once", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const shell = await launchCall(scene, { callId: "call-a", command: YIELDING });
-    const said = heard(shell);
-    await said.until("ready");
-    const stops = stopsUnder({
-      witnessDir: scene.witness.dir,
-      facts: hostProcesses,
-      origin: HERE,
-      host: HERE,
-    });
-    expect(await stopNamed(stops, "call-a")).toEqual({ outcome: "stopped" });
-    expect((await said.rest()).split("\n").filter((line) => line === "term")).toHaveLength(1);
-    stops.close();
   });
 });

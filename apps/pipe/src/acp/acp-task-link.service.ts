@@ -126,7 +126,6 @@ function nameOnlyRecord(
     hasCall: false,
     owner: what.owner,
     phase: "released",
-    callRowId: undefined,
     taskRowId: undefined,
     alias: name,
     isTurnOver: false,
@@ -317,5 +316,4 @@ function isTaskNameShared(state: DrawerState, name: string): boolean {
   return false;
 }
 
-export type { ExternalTaskLink };
 export { isTaskNameShared, linkExternalTask, routeOfUpdate };

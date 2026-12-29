@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import { type Cleanups, isolated, newRoot, TOKEN } from "./_attach-run-fixtures.ts";
-import { program, run, SEARCH } from "./_fleet-review.ts";
+import { git } from "./_fleet-changes.ts";
+import { program, run } from "./_fleet-review.ts";
 
 const NOTE = "a\nfile";
 const SHORT_ID_LENGTH = 12;
@@ -13,32 +14,14 @@ interface Fixture {
   readonly commit: string;
 }
 
-function git(repo: string, words: readonly string[]): string {
-  const child = Bun.spawnSync(
-    ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", ...words],
-    {
-      cwd: repo,
-      env: Object.fromEntries([
-        ["PATH", SEARCH],
-        ["GIT_CONFIG_NOSYSTEM", "1"],
-        ["GIT_CONFIG_GLOBAL", "/dev/null"],
-      ]),
-    },
-  );
-  if (child.exitCode !== 0) {
-    throw new Error(child.stderr.toString());
-  }
-  return child.stdout.toString().trim();
-}
-
 async function fixture(cleanups: Cleanups): Promise<Fixture> {
   const root = await newRoot(cleanups);
   const repo = `${root}/repo`;
   await Bun.write(`${repo}/${NOTE}`, "original");
-  git(repo, ["init", "--quiet"]);
-  git(repo, ["add", "--", NOTE]);
-  git(repo, ["commit", "-qm", "initial"]);
-  return { root, repo, commit: git(repo, ["rev-parse", "HEAD"]) };
+  git(repo, "init", "--quiet");
+  git(repo, "add", "--", NOTE);
+  git(repo, "commit", "-qm", "initial");
+  return { root, repo, commit: git(repo, "rev-parse", "HEAD") };
 }
 
 test(
@@ -46,7 +29,7 @@ test(
   isolated(async (cleanups) => {
     const world = await fixture(cleanups);
     const monitor = await program(world.root, "touch ../ran");
-    git(world.repo, ["config", "core.fsmonitor", `'${monitor}'`]);
+    git(world.repo, "config", "core.fsmonitor", `'${monitor}'`);
     await Bun.write(`${world.repo}/untracked`, "");
     const result = await run(world);
     expect(result.code).toBe(EXIT_CODE.ok);
@@ -66,7 +49,7 @@ test(
     expect(await Bun.file(`${world.root}/ran`).exists()).toBe(false);
 
     // A dirty tree with a configured filter must be refused rather than cleaned.
-    git(world.repo, ["config", "filter.review.clean", "touch ../ran; cat"]);
+    git(world.repo, "config", "filter.review.clean", "touch ../ran; cat");
     await Bun.write(`${world.repo}/.gitattributes`, "* filter=review\n");
     await Bun.write(`${world.repo}/${NOTE}`, "modified");
     const filtered = await run(world);
@@ -117,9 +100,9 @@ test(
   isolated(async (cleanups) => {
     const world = await fixture(cleanups);
     const check = await program(world.root, "touch ../ran");
-    const tree = git(world.repo, ["rev-parse", "HEAD^{tree}"]);
-    git(world.repo, ["commit", "--allow-empty", "-qm", "later"]);
-    const head = git(world.repo, ["rev-parse", "HEAD"]);
+    const tree = git(world.repo, "rev-parse", "HEAD^{tree}");
+    git(world.repo, "commit", "--allow-empty", "-qm", "later");
+    const head = git(world.repo, "rev-parse", "HEAD");
     const mismatch = await run(world, { check });
     expect(mismatch.code).toBe(EXIT_CODE.refused);
     expect(mismatch.verified).toBeUndefined();
@@ -159,7 +142,7 @@ test(
       "git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm moved --allow-empty",
     );
     const result = await run(world, { check });
-    const head = git(world.repo, ["rev-parse", "HEAD"]);
+    const head = git(world.repo, "rev-parse", "HEAD");
     expect(head).not.toBe(world.commit);
     expect(result.out.map((line) => JSON.parse(line))).toMatchObject([
       { ok: false, result: { head, isClean: true } },
@@ -266,9 +249,9 @@ test(
     const world = await fixture(cleanups);
     await program(world.root, "test -d .git");
     await program(world.repo, "exit 1");
-    git(world.repo, ["add", "--", "check; literal"]);
-    git(world.repo, ["commit", "-qm", "worker program"]);
-    const commit = git(world.repo, ["rev-parse", "HEAD"]);
+    git(world.repo, "add", "--", "check; literal");
+    git(world.repo, "commit", "-qm", "worker program");
+    const commit = git(world.repo, "rev-parse", "HEAD");
     const link = `${world.root}/point`;
     expect(await Bun.spawn(["ln", "-s", `${world.repo}/.git`, link]).exited).toBe(0);
     for (const check of ["./check; literal", "point/../../check; literal"]) {

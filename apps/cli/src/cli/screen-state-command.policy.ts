@@ -9,14 +9,11 @@ export type ScreenStateCommand = { readonly name: "screenState" } & (
 export function buildScreenState(tokens: CommandTokens): Result<ScreenStateCommand, string> {
   const seat = tokens.values.get("--seat");
   const provider = tokens.values.get("--provider");
-  if ((seat === undefined) === (provider === undefined) || seat === "" || provider === "") {
-    return err("screenState needs exactly one of --seat NAME or --provider PROVIDER");
-  }
-  if (seat !== undefined) {
+  if (seat !== undefined && seat !== "" && provider === undefined) {
     return ok({ name: "screenState", seat });
   }
-  if (provider !== undefined) {
+  if (provider !== undefined && provider !== "" && seat === undefined) {
     return ok({ name: "screenState", provider });
   }
-  return err("screenState needs a source");
+  return err("screenState needs exactly one of --seat NAME or --provider PROVIDER");
 }

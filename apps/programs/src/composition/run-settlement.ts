@@ -1,21 +1,20 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import {
   cleanupBudgetFor,
   drainClusterFinalizers,
   retireClusterCapabilities,
 } from "../run/cluster-lifecycle.service.ts";
-import type { ClusterRuntimeContext } from "../run/cluster-service.service.ts";
 import { pollClusterStreams } from "../run/cluster-streams.service.ts";
 import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.service.ts";
 import { canDeferRetirement } from "../run/late-cleanup.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
-import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
+import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
 import type { SubprogramRuntime } from "../run/subprogram.types.ts";
-import { reconcileDisplaced } from "./displaced-requests.ts";
+import { clusterContext, reconcileDisplaced } from "./displaced-requests.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
 import { scheduleDeadline } from "./run-timers.ts";
 
@@ -24,7 +23,7 @@ interface SettlementContext {
   readonly root: string;
   readonly rows: Endpoints;
   readonly servicePool: ServicePool;
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly host: {
     readonly signal: AbortSignal;
     changed(run: string): void;
@@ -37,17 +36,6 @@ interface SettlementContext {
 
 function isMultiCap(row: Lifetime): boolean {
   return row.plan.caps !== undefined && row.plan.caps.length > 0;
-}
-
-function clusterContext(ctx: SettlementContext, signal: AbortSignal): ClusterRuntimeContext {
-  return {
-    root: ctx.root,
-    rows: ctx.rows,
-    broker: ctx.rows.broker,
-    servicePool: ctx.servicePool,
-    signal,
-    ...(ctx.subprograms !== undefined && { subprograms: ctx.subprograms }),
-  };
 }
 
 function isCleanDisposition(ctx: SettlementContext, row: Lifetime): boolean {
@@ -125,10 +113,7 @@ async function retireRun(
     isClean: isClean && finalizerError === undefined,
     ...(minCleanupMs !== undefined && { minCleanupMs }),
   });
-  await ctx.subprograms?.closeChildrenOf(row.run, {
-    signal,
-    closingRuns: new Set([row.run]),
-  });
+  await ctx.subprograms?.closeChildrenOf(row.run, { signal });
   return finalizerError;
 }
 
@@ -266,12 +251,4 @@ function persistSettlement(
 }
 
 export type { SettlementContext };
-export {
-  clusterContext,
-  currentRow,
-  isMultiCap,
-  recoverDrainingLeases,
-  retireRun,
-  settleRun,
-  waitClusterFrontier,
-};
+export { currentRow, isMultiCap, recoverDrainingLeases, retireRun, settleRun, waitClusterFrontier };

@@ -4,10 +4,10 @@ import type { ScreenDrawing } from "./seat-screens.port.ts";
 import type { HeldTerminal, TerminalReplay } from "./terminal-holder.port.ts";
 
 /*
- * The seat processes the terminal holder keeps, as the seat service drives them (docs/architecture.md
- * section 6). `held-terminals.service.ts` implements it over the holder port. The seat service starts
- * processes through the launcher it hands out beside this, and through this takes over the terminals an
- * earlier daemon left, keeps their replays current, and hands them on at a planned stop.
+ * The seat processes the terminal holder keeps, as the seat service drives them. `held-terminals.service.ts` implements
+ * it over the holder port. The seat service starts processes through the launcher it hands out beside this, and through
+ * this takes over the terminals an earlier daemon left, keeps their replays current, and hands them on at a planned
+ * stop.
  */
 
 /** A terminal the holder handed this daemon at its start, with the process this daemon drives it through. */
@@ -42,5 +42,5 @@ export interface SeatHolding {
   /** The planned goodbye: the holder keeps every terminal for the next daemon, and nothing more is sent. */
   detach(): void;
   /** The planned goodbye, waiting until queued checkpoints and `detach` drain or `deadlineMs` passes. */
-  detachAndDrain?(deadlineMs: number): Promise<void>;
+  detachAndDrain(deadlineMs: number): Promise<void>;
 }

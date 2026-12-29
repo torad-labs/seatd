@@ -24,15 +24,11 @@ function padLine(line: Line, cells: number): Line {
 /** One cell of a table: a piece, or a line of pieces drawn together, as a bar is. */
 type TableCell = Piece | Line;
 
-function isPiece(cell: TableCell): cell is Piece {
-  return typeof cell === "string" || !Array.isArray(cell);
-}
-
 function cellLine(cell: TableCell | undefined): Line {
   if (cell === undefined) {
     return [];
   }
-  if (isPiece(cell)) {
+  if (typeof cell === "string" || "text" in cell) {
     return [cell];
   }
   return cell;
@@ -52,11 +48,6 @@ export function fieldLines(fields: readonly Field[], indent = ""): Block {
   });
 }
 
-/** The cells a frame's content may take: the content's own width, within what the look's width leaves. */
-export function frameInnerCells(input: { readonly look: Look; readonly content: number }): number {
-  return Math.min(input.content, frameRoom(input.look) ?? input.content);
-}
-
 /** The room a frame leaves for its content when the content may be as wide as it likes. */
 export function frameRoom(look: Look): number | undefined {
   if (look.width === undefined) {
@@ -74,7 +65,8 @@ export function panel(input: { readonly title: Line; readonly body: Block; reado
   const glyphs = glyphsOf(look);
   const { frame } = glyphs;
   const titleCells = lineCells(title) + 2;
-  const inner = frameInnerCells({ look, content: Math.max(blockCells(body), titleCells) });
+  const content = Math.max(blockCells(body), titleCells);
+  const inner = Math.min(content, frameRoom(look) ?? content);
   const edge = (text: string): TonedText => toned("dim", text);
   const cutTitle = cutLine(title, { cells: Math.max(0, inner - 2), ellipsis: glyphs.ellipsis });
   const titleRun = lineCells(cutTitle) + 2;

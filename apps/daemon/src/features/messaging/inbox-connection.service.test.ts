@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { INBOX_MAX_LINE_BYTES } from "@seatd/protocol/inbox";
+import { line } from "./_inbox-sockets-world.ts";
 import { type QueueWorld, queueWorld } from "./_turn-queue-world.ts";
 import { createInboxConnection, type InboxConnection } from "./inbox-connection.service.ts";
 import { createInboxTransportMemory, type InboxTransportMemory } from "./inbox-transport.memory.ts";
@@ -12,10 +13,6 @@ const FIRST_CUT = 5;
 const SECOND_CUT = 12;
 const BYTES_AT_A_TIME = 7;
 const DRAIN_TURNS = 200;
-
-function line(value: unknown): Uint8Array {
-  return encoder.encode(`${JSON.stringify(value)}\n`);
-}
 
 function receiptsOf(lines: readonly unknown[], id: string): string[] {
   return lines.flatMap((answer) => {

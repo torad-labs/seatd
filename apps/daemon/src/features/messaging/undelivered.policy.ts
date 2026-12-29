@@ -47,14 +47,14 @@ export function undeliveredOf(input: {
   readonly episode: EpisodeId;
   /** When the run started, in wall ms: a row typed before it went to an earlier run. */
   readonly runStartedAt?: number | undefined;
-  isWorkInHand?(messageId: string): boolean;
+  isWorkInHand(messageId: string): boolean;
 }): { readonly queued: number; readonly unconfirmed: number; readonly turns: number } {
   const run = { episode: input.episode, startedAt: input.runStartedAt };
   const forRun = input.deliveries.filter((row) => isForRun(row, run));
-  const isInHand = input.isWorkInHand ?? ((): boolean => false);
   return {
     queued: forRun.filter((row) => QUEUED_STATES.has(row.state)).length,
-    unconfirmed: forRun.filter((row) => row.state === UNCONFIRMED_STATE && !isInHand(row.messageId)).length,
+    unconfirmed: forRun.filter((row) => row.state === UNCONFIRMED_STATE && !input.isWorkInHand(row.messageId))
+      .length,
     turns: input.turns.filter((message) => UNTAKEN_STAGES.has(message.stage)).length,
   };
 }

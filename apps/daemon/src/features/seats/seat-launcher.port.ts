@@ -18,8 +18,8 @@ export interface ProcessSpec {
   /** The wrapper the scope port prepared, or undefined for an uncapped seat. */
   readonly scope: ScopeLaunch | undefined;
   /**
-   * The seat the process runs. The terminal holder keeps it in the terminal's tag for the next daemon
-   * (docs/architecture.md section 6.2); an in-process launcher does not read it.
+   * The seat the process runs. The terminal holder keeps it in the terminal's tag for the next daemon; an in-process
+   * launcher does not read it.
    */
   readonly owner: SeatOwner;
 }

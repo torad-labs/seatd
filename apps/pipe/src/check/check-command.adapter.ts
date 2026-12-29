@@ -16,7 +16,6 @@ import {
   writeAttempt,
 } from "./check-host.adapter.ts";
 import {
-  INTERRUPTED_EXIT,
   joinFinished,
   publishReport,
   sameCheckKey,
@@ -43,6 +42,8 @@ import { dueAt } from "./check-trigger.policy.ts";
 const USAGE_EXIT = 2;
 const FAILED_EXIT = 1;
 const NOT_RUN_EXIT = 3;
+/** A stop signal ended this caller, never the others waiting for its report. */
+const INTERRUPTED_EXIT = 130;
 /** Each outcome's exit: every question passed, one failed or went unanswered, or the check could not run. */
 const EXITS: Readonly<Record<CheckOutcome, number>> = {
   passed: 0,
@@ -110,9 +111,8 @@ async function runCheck(
   input: { readonly args: CheckArgs; readonly check: AgentCheck },
 ): Promise<number> {
   const { args, check } = input;
-  const realAgent = Bun.which(check.agent, Object.fromEntries([["PATH", Bun.env.PATH ?? ""]]));
   const agentFile = agentFileOn(check.agent, Bun.env.PATH);
-  if (realAgent === null || agentFile === undefined) {
+  if (agentFile === undefined) {
     write(`check ${check.harness}: not run: ${check.agent} is not on PATH`);
     return NOT_RUN_EXIT;
   }
@@ -127,7 +127,7 @@ async function runCheck(
   // signal's default action, which would end the process with the lock still held.
   const signals = stopSignals();
   try {
-    return await runLocked(root, { args, check, realAgent, agentFile, signals });
+    return await runLocked(root, { args, check, agentFile, signals });
   } finally {
     signals.release();
   }
@@ -153,7 +153,6 @@ async function runLocked(
   input: {
     readonly args: CheckArgs;
     readonly check: AgentCheck;
-    readonly realAgent: string;
     readonly agentFile: FileMark;
     readonly signals: StopSignals;
   },
@@ -190,7 +189,7 @@ async function runLocked(
     noteAttempt(root, { args, harness: check.harness, agentFile: input.agentFile });
     const facts = await runOne(
       { check, root, env: checkEnvOf(Bun.env), keep: args.keep, trigger: args.trigger, only: args.only },
-      { realAgent: input.realAgent, signals: input.signals },
+      { realAgent: input.agentFile.path, signals: input.signals },
     );
     if (args.keep === undefined && !facts.isInterrupted) {
       publishReport(root, {

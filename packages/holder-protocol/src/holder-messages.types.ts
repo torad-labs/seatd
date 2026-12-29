@@ -60,7 +60,7 @@ export interface SignalFields {
   readonly signal: HolderSignal;
 }
 
-/** The fields of `checkpoint` (doc 20 section 5). */
+/** The fields of `checkpoint`. */
 export interface CheckpointFields {
   readonly id: number;
   /** The bytes the terminal had read when the screen stood as `screen` draws it. A chunk's end. */
@@ -191,9 +191,6 @@ export interface StopAnsweredFields extends StopExactFields {
 export interface StopExactMessage extends StopExactFields {
   readonly kind: "stopExact";
 }
-export interface StopAnsweredMessage extends StopAnsweredFields {
-  readonly kind: "stopAnswered";
-}
 
 export interface ObserveWaitMessage extends ObserveWaitFields {
   readonly kind: "observeWait";
@@ -208,93 +205,39 @@ export interface HelloMessage extends HelloFields {
 export interface SpawnMessage extends SpawnFields {
   readonly kind: "spawn";
 }
-export interface WriteMessage extends BytesFields {
-  readonly kind: "write";
-}
-export interface ResizeMessage extends ResizeFields {
-  readonly kind: "resize";
-}
-export interface SignalMessage extends SignalFields {
-  readonly kind: "signal";
-}
-export interface CheckpointMessage extends CheckpointFields {
-  readonly kind: "checkpoint";
-}
-export interface ReleaseMessage extends TerminalRef {
-  readonly kind: "release";
-}
-export interface DetachMessage {
-  readonly kind: "detach";
-}
 
 /** Everything a controller sends the holder. */
 export type ControllerMessage =
   | HelloMessage
   | SpawnMessage
-  | WriteMessage
-  | ResizeMessage
-  | SignalMessage
-  | CheckpointMessage
-  | ReleaseMessage
+  | ({ readonly kind: "write" } & BytesFields)
+  | ({ readonly kind: "resize" } & ResizeFields)
+  | ({ readonly kind: "signal" } & SignalFields)
+  | ({ readonly kind: "checkpoint" } & CheckpointFields)
+  | ({ readonly kind: "release" } & TerminalRef)
   | ObserveWaitMessage
   | StopExactMessage
-  | DetachMessage;
+  | { readonly kind: "detach" };
 
-export interface WelcomeMessage extends WelcomeHeard {
-  readonly kind: "welcome";
-}
-export interface RefusedMessage extends RefusedFields {
-  readonly kind: "refused";
-}
-export interface SupersededMessage {
-  readonly kind: "superseded";
-}
-export interface TerminalMessage extends TerminalFields {
-  readonly kind: "terminal";
-}
-export interface ReplayDataMessage extends BytesFields {
-  readonly kind: "replayData";
-}
-export interface ReplayResizeMessage extends ResizeFields {
-  readonly kind: "replayResize";
-}
-export interface ReplayEndMessage extends TerminalRef {
-  readonly kind: "replayEnd";
-}
-export interface HeldEndMessage {
-  readonly kind: "heldEnd";
-}
 export interface SpawnedMessage extends SpawnedFields {
   readonly kind: "spawned";
-}
-export interface SpawnFailedMessage extends SpawnFailedFields {
-  readonly kind: "spawnFailed";
-}
-export interface DataMessage extends BytesFields {
-  readonly kind: "data";
-}
-export interface ExitedMessage extends ExitedFields {
-  readonly kind: "exited";
-}
-export interface StoppingMessage extends StoppingFields {
-  readonly kind: "stopping";
 }
 
 /** Everything the holder sends its controller. */
 export type HolderMessage =
-  | WelcomeMessage
-  | RefusedMessage
-  | SupersededMessage
-  | TerminalMessage
-  | ReplayDataMessage
-  | ReplayResizeMessage
-  | ReplayEndMessage
-  | HeldEndMessage
+  | ({ readonly kind: "welcome" } & WelcomeHeard)
+  | ({ readonly kind: "refused" } & RefusedFields)
+  | { readonly kind: "superseded" }
+  | ({ readonly kind: "terminal" } & TerminalFields)
+  | ({ readonly kind: "replayData" } & BytesFields)
+  | ({ readonly kind: "replayResize" } & ResizeFields)
+  | ({ readonly kind: "replayEnd" } & TerminalRef)
+  | { readonly kind: "heldEnd" }
   | SpawnedMessage
-  | SpawnFailedMessage
-  | DataMessage
-  | ExitedMessage
+  | ({ readonly kind: "spawnFailed" } & SpawnFailedFields)
+  | ({ readonly kind: "data" } & BytesFields)
+  | ({ readonly kind: "exited" } & ExitedFields)
   | WaitObservedMessage
-  | StopAnsweredMessage
-  | { readonly kind: "outputGap"; readonly id: number }
-  | StoppingMessage;
+  | ({ readonly kind: "stopAnswered" } & StopAnsweredFields)
+  | ({ readonly kind: "outputGap" } & TerminalRef)
+  | ({ readonly kind: "stopping" } & StoppingFields);

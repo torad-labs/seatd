@@ -8,8 +8,16 @@ import {
   type FleetDaemon,
   type FleetScene,
   NEIGHBOUR_SESSION,
+  UUID_SHAPE,
 } from "./_fleet.ts";
-import { claudeTranscriptPath, lastSpecOf, refusalOf, scriptOf, unwrap } from "./_harness.ts";
+import {
+  claudeTranscriptPath,
+  lastSpecOf,
+  pinnedSessionOf,
+  refusalOf,
+  scriptOf,
+  unwrap,
+} from "./_harness.ts";
 
 /**
  * The status verb over a booted daemon, through the real socket: it names where each part of its
@@ -18,8 +26,6 @@ import { claudeTranscriptPath, lastSpecOf, refusalOf, scriptOf, unwrap } from ".
 
 const ACTIVITY_WAIT_ATTEMPTS = 100;
 const QUIET_INTERVAL_MS = 2500;
-/** The shape of the session id a fresh claude start pins. */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 const world = createFleetWorld();
 afterEach(world.runAll);
@@ -161,9 +167,8 @@ describe("status of a seat started fresh, its new session pinned", () => {
       expect(refusalOf(await daemon.host.status("ghost-seat")).error).toBe("UNKNOWN_SEAT");
       expect(refusalOf(await daemon.host.status("builder-a")).error).toBe("UNKNOWN_SEAT");
       unwrap(await daemon.host.start({ seat: "builder-a" }));
-      const { args } = lastSpecOf(daemon.recording, "builder-a");
-      const pinned = args[args.indexOf("--session-id") + 1] ?? "";
-      expect(pinned).toMatch(UUID);
+      const pinned = pinnedSessionOf(lastSpecOf(daemon.recording, "builder-a"));
+      expect(pinned).toMatch(UUID_SHAPE);
       const status = unwrap(await daemon.host.status("builder-a"));
       expect(status.launch?.argv).toContain("{session}");
       expect(JSON.stringify(status)).not.toContain(pinned);

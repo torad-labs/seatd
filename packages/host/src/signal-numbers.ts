@@ -1,10 +1,10 @@
 import type { HostPlatform } from "./host-platform.ts";
 
 /*
- * Each platform's signals by name with their numbers (.dev/plans/macos-support, milestone 07), so a program a signal
- * ended exits with 128 and its own number, as a shell gives it, and a signal is sent on by the number the host knows
- * it by. The first few are POSIX's and the same everywhere; past them Linux and macOS number differently. Each table
- * is checked against the running host's own numbers by linux/ and darwin/signal-numbers.integration.test.ts.
+ * Each platform's signals by name with their numbers, so a program a signal ended exits with 128 and its own number,
+ * as a shell gives it, and a signal is sent on by the number the host knows it by. The first few are POSIX's and the
+ * same everywhere; past them Linux and macOS number differently. Each table is checked against the running host's
+ * own numbers by linux/ and darwin/signal-numbers.integration.test.ts.
  */
 
 /** A signal's name with the number a platform gives it. */

@@ -1,5 +1,5 @@
 // Where the native library is looked for: one place, by what the process runs from, and the failure
-// that names it when it does not open. Opening it, and the C symbols it must hold, are in rio-screen.ts.
+// that names it when it does not open. Opening it, and the C symbols it must hold, are in rio-screen-ffi.ts.
 import { suffix } from "bun:ffi";
 import type { ScreenLibraryHome, ScreenLibraryLookup } from "./rio-screen.types.ts";
 

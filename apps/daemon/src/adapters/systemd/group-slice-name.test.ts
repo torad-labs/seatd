@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { groupLineage, parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
+import { groupNamed } from "#kernel/_seat-names.ts";
+import { groupLineage } from "#kernel/seat-group.ts";
 import { groupOfSlice, sliceOfGroup } from "./group-slice-name.ts";
 
 /*
@@ -9,14 +10,6 @@ import { groupOfSlice, sliceOfGroup } from "./group-slice-name.ts";
 
 const SLICE_SUFFIX = ".slice";
 const GROUPS: readonly string[] = ["a", "a-b", "space-programs", "x_1-y_2-z", "deep-er-than-three-levels"];
-
-function groupNamed(raw: string): SeatGroup {
-  const group = parseSeatGroup(raw);
-  if (!group.ok) {
-    throw new Error(`test group ${raw} was refused: ${group.error}`);
-  }
-  return group.value;
-}
 
 describe("a group's slice", () => {
   test("is app-seatd-<group>.slice, inside the slice of every group its name nests in", () => {

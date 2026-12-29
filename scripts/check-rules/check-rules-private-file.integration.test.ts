@@ -5,6 +5,7 @@ import {
   dependencyViolations,
   expectedLinesOf,
   filesReportedBy,
+  linesReportedBy,
   type SourceLine,
   sourceOf,
 } from "./_check-rules-tree.ts";
@@ -249,7 +250,7 @@ describe("private-file-opens-only-temporaries", () => {
     { code: 'import { constants, openSync } from "node:fs";' },
     { code: "openSync(temporaryOf(path, write), CREATE_NEW, write.mode);" },
     { code: "openSync(folder, OPEN_FOLDER);" },
-    // The module as it made a new file: the target's own name, created and then filled.
+    // A new file created under the target's own name and then filled.
     { code: "descriptor = openSync(path, CREATE_NEW, mode);", reports: 1 },
     { code: "openSync(temporary, CREATE_NEW, mode);", reports: 1 },
     { code: "openSync(temporaryOf(path, write), constants.O_WRONLY + constants.O_CREAT, mode);", reports: 1 },
@@ -294,8 +295,6 @@ describe("private-file-fs-names", () => {
   test("the module imports from node:fs only the names it uses, by their own names, and reaches no Bun API", async () => {
     const findings = await astGrepFindings({ [MODULE]: sourceOf(lines) });
 
-    expect(findings.filter((finding) => finding.ruleId === FS_NAMES).map((finding) => finding.line)).toEqual(
-      expectedLinesOf(lines),
-    );
+    expect(linesReportedBy(findings, { ruleId: FS_NAMES, file: MODULE })).toEqual(expectedLinesOf(lines));
   });
 });

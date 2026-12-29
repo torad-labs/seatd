@@ -3,7 +3,7 @@ import { DEFAULT_WEIGHT } from "#kernel/seat-caps.ts";
 import { type Setting, settingNamed } from "#kernel/setting.ts";
 
 /**
- * The variables the groups block reads (28-seat-groups.md): the most a caller may set each of a group's caps to. A
+ * The variables the groups block reads: the most a caller may set each of a group's caps to. A
  * limit's ceiling is unset by default, since a group's limit only ever holds its seats tighter than their own caps; a
  * weight's is the default of 100, since a heavier group takes CPU and IO from the rest. Memory ceilings are sizes in
  * seatd's cap grammar; the others are numbers, a quota in percent of one CPU. New with groups, so they have no old

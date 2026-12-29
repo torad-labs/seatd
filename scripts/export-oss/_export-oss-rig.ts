@@ -1,10 +1,9 @@
 // What the export's tests share: a small git tree a test writes under /tmp, holding an invented person, host and
-// tool that the tree's own private markers file names, and the export run over it.
-//
-// A machine may lack gitleaks. With EXPORT_OSS_WITHOUT_GITLEAKS=1 the export runs a stand-in gitleaks that finds
-// nothing, and the test of what gitleaks finds expects that instead. No test skips, since the check fails a skip.
+// tool that the tree's own private markers file names, and the real export, gitleaks included, run over it.
 import { runToEnd, setUp, setUpGit, withTree } from "../_temp-tree.ts";
 import type { Environment } from "../environment.ts";
+import { folderOf } from "../folder-path.ts";
+import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 
 const EXPORT = Bun.fileURLToPath(new URL("../export-oss.sh", import.meta.url));
 const PRIVATE_MARKERS_FILE = Bun.file(new URL("../../.docs/oss-export-markers.txt", import.meta.url));
@@ -19,8 +18,10 @@ const privateMarkers: string | undefined = await loadPrivateMarkers();
 const CLEAN = 0;
 const FOUND = 1;
 const FAILED = 2;
-const HELD_PATHS = "apps/pipe/, packages/pipe-plan/";
-const isWithoutGitleaks = Bun.env.EXPORT_OSS_WITHOUT_GITLEAKS === "1";
+
+/** One export holds every case of a test, so it is given the time of several tests. */
+const MANY_CASES_TESTS = 4;
+const MANY_CASES_MS: number = TEST_TIMEOUT_MS * MANY_CASES_TESTS;
 
 const PERSON = "zephyrine";
 const HOME = `/home/${PERSON}/projects/thing`;
@@ -118,10 +119,6 @@ const NEUTRAL = new Map(
   ].map((path) => [path, TRACKED.get(path) ?? ""]),
 );
 
-/** A gitleaks that finds nothing, and leaves a file in TMPDIR to say it ran. */
-const STAND_IN_GITLEAKS =
-  '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" != --report-path ] || printf "[]" > "$2"; shift; done\n: > "$TMPDIR/stand-in-ran"\n';
-
 interface Exported {
   readonly exit: number;
   readonly stdout: string;
@@ -143,22 +140,18 @@ async function withRepository<T>(
     await setUpGit(tree, "add", "--force", "--", ".");
     await setUpGit(tree, "commit", "--quiet", "-m", "the tree");
     await Bun.write(`${tree}/untracked.txt`, `${PERSON}@quarry-mail.net\n`);
-    await Bun.write(`${tree}/.programs/gitleaks`, STAND_IN_GITLEAKS);
-    await setUp(["chmod", "+x", `${tree}/.programs/gitleaks`], { cwd: tree });
     return await use(tree);
   });
 }
 
 /**
  * The environment the export runs in: its temporary files in `tree`, and first on PATH the folder `pathFirst` names in
- * the tree, else the stand-in gitleaks when the tests use it.
+ * the tree.
  */
 function environmentIn(tree: string, pathFirst?: string): Environment {
   const programs = [Bun.env.PATH ?? ""];
   if (pathFirst !== undefined) {
     programs.unshift(`${tree}/${pathFirst}`);
-  } else if (isWithoutGitleaks) {
-    programs.unshift(`${tree}/.programs`);
   }
   return Object.fromEntries([...Object.entries(Bun.env), ["PATH", programs.join(":")], ["TMPDIR", tree]]);
 }
@@ -166,7 +159,7 @@ function environmentIn(tree: string, pathFirst?: string): Environment {
 /** Runs the export in `tree` into `tree`/out, with `args` before the folder. */
 async function exported(
   tree: string,
-  { args = [], pathFirst }: { args?: readonly string[]; pathFirst?: string } = {},
+  { args = [], pathFirst }: { args?: readonly string[]; pathFirst?: string | undefined } = {},
 ): Promise<Exported> {
   const run = await runToEnd(["bash", EXPORT, ...args, `${tree}/out`], {
     cwd: tree,
@@ -198,11 +191,7 @@ async function exportOf(
 ): Promise<Outcome> {
   return await withRepository(new Map([...NEUTRAL, ...tracked]), async (tree) => {
     await prepare?.(tree);
-    const options: { args: readonly string[]; pathFirst?: string } = { args };
-    if (pathFirst !== undefined) {
-      options.pathFirst = pathFirst;
-    }
-    const run = await exported(tree, options);
+    const run = await exported(tree, { args, pathFirst });
     const files: string[] = [];
     if (await exists(run.folder)) {
       files.push(...(await listing(run.folder)));
@@ -226,7 +215,7 @@ async function committedLink(
   tree: string,
   { path, target }: { path: string; target: string },
 ): Promise<void> {
-  const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  const folder = folderOf(path);
   if (folder !== "") {
     await setUp(["mkdir", "-p", "--", folder], { cwd: tree });
   }
@@ -271,12 +260,11 @@ export {
   exportOf,
   FAILED,
   FOUND,
-  HELD_PATHS,
   hitsOf,
-  isWithoutGitleaks,
   LONE_80,
   LONE_81,
   listing,
+  MANY_CASES_MS,
   MARKERS,
   MATCHED_TEXTS,
   NEUTRAL,

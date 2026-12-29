@@ -118,12 +118,7 @@ class ExecutableTranslator implements PipeTranslator {
   async onReplacement(notice: ReplacementNotice): Promise<TranslatorOutput> {
     this.generation = notice.generation;
     if (this.context !== undefined) {
-      this.context = {
-        ...this.context,
-        generation: notice.generation,
-        catalog: notice.catalog,
-        negotiation: notice.negotiation,
-      };
+      this.context = { ...this.context, ...notice };
     }
     return await this.exchange({
       kind: "replace",

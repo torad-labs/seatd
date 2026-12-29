@@ -1,7 +1,6 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { resolvedProgram } from "../confined-program.ts";
 import { type ConfinementLaunchSpec, isPathWithin } from "../confinement.port.ts";
-import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 
 const SYSTEM_RO_BINDS = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"] as const;
 const ETC_RO_BINDS = [
@@ -12,11 +11,6 @@ const ETC_RO_BINDS = [
   "/etc/ssl",
   "/etc/ca-certificates",
 ] as const;
-const DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin";
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 /**
  * What is really there at each denied path that exists, a symbolic link's target in place of the link: bwrap mounts
@@ -89,34 +83,10 @@ function appendExecutableBind(args: string[], executable: string, denied: readon
   }
 }
 
-function buildSafeEnv(
-  spec: ConfinementLaunchSpec,
-  workspace: string,
-  shouldAttachBroker: boolean,
-): Record<string, string> {
-  const entries: [string, string][] = [
-    ["PATH", DEFAULT_PATH],
-    ["HOME", workspace],
-    ["TMPDIR", "/tmp"],
-  ];
-  if (spec.env !== undefined) {
-    for (const [key, value] of Object.entries(spec.env)) {
-      if (key !== BROKER_FD_VARIABLE) {
-        entries.push([key, value]);
-      }
-    }
-  }
-  if (shouldAttachBroker) {
-    entries.push([BROKER_FD_VARIABLE, "3"]);
-  }
-  return Object.fromEntries(entries);
-}
-
 function buildBwrapArgs(
   spec: ConfinementLaunchSpec,
   options: {
     readonly workspace: string;
-    readonly scratchDir: string | undefined;
     readonly denied: readonly string[];
     readonly env: Readonly<Record<string, string>>;
   },
@@ -125,9 +95,6 @@ function buildBwrapArgs(
   appendSystemMounts(args, options.denied);
   args.push("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp");
   args.push("--bind", options.workspace, options.workspace);
-  if (options.scratchDir !== undefined) {
-    args.push("--bind", options.scratchDir, options.scratchDir);
-  }
   const [program = "", ...programArgs] = spec.argv;
   const executable = resolvedProgram(program, options.env.PATH);
   appendExecutableBind(args, executable, options.denied);
@@ -139,4 +106,4 @@ function buildBwrapArgs(
   return args;
 }
 
-export { buildBwrapArgs, buildSafeEnv, DEFAULT_PATH, shellQuote };
+export { buildBwrapArgs };

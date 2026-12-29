@@ -5,25 +5,21 @@ import {
   C1_OSC,
   CAN,
   CSI,
-  CSI_REPEATS_PAST_THE_CAP,
   ESC,
   OSC,
+  pastTheControlCap,
+  pastTheCsiCap,
   reportingParser,
-  SMALL_CAP,
   SUB,
 } from "./_safe-render-fixtures.ts";
-import { type SafeRenderOptions, SafeRenderParser } from "./safe-render.policy.ts";
+import { SafeRenderParser } from "./safe-render.policy.ts";
 
 /** What CAN and SUB do to a sequence the `--safe` sanitizer holds open. */
 
-/** A graphics payload longer than the sanitizer's default control-string cap of 4096. */
-const PAST_THE_DEFAULT_CONTROL_CAP = 5000;
-
-/** A sequence the sanitizer holds open, and the caps that put it in the state its name gives. */
+/** A sequence the sanitizer holds open, in the state its name gives. */
 interface OpenSequence {
   readonly name: string;
   readonly opening: string;
-  readonly limits?: Pick<SafeRenderOptions, "maxCsiLength" | "maxControlLength">;
 }
 
 /** Every state the sanitizer is in while a sequence is open, before and after a cap, text of its own already in. */
@@ -32,11 +28,7 @@ const OPEN_SEQUENCES: readonly OpenSequence[] = [
   { name: "an ESC with intermediates", opening: `${ESC}(` },
   { name: "a CSI", opening: `${CSI}1;3` },
   { name: "a C1 CSI", opening: `${C1_CSI}1;3` },
-  {
-    name: "a CSI past its cap",
-    opening: `${CSI}${"1".repeat(CSI_REPEATS_PAST_THE_CAP)}`,
-    limits: { maxCsiLength: SMALL_CAP },
-  },
+  { name: "a CSI past its cap", opening: `${CSI}${pastTheCsiCap("1")}` },
   { name: "an OSC title", opening: `${OSC}0;title` },
   { name: "an OSC clipboard write", opening: `${OSC}52;c;c2VjcmV0` },
   { name: "a C1 OSC clipboard write", opening: `${C1_OSC}52;c;c2VjcmV0` },
@@ -45,35 +37,26 @@ const OPEN_SEQUENCES: readonly OpenSequence[] = [
   { name: "a PM", opening: `${ESC}^payload` },
   { name: "a SOS", opening: `${ESC}Xpayload` },
   { name: "an escape inside a control string", opening: `${OSC}52;c;c2Vj${ESC}` },
-  { name: "an APC past its cap", opening: `${ESC}_G${"x".repeat(PAST_THE_DEFAULT_CONTROL_CAP)}` },
-  {
-    name: "an OSC past a small cap",
-    opening: `${OSC}52;c;${"c2VjcmV0".repeat(2)}`,
-    limits: { maxControlLength: SMALL_CAP },
-  },
-  {
-    name: "a DCS past a small cap",
-    opening: `${ESC}Pq${"#0;2;0;0;0".repeat(2)}`,
-    limits: { maxControlLength: SMALL_CAP },
-  },
+  { name: "an APC past its cap", opening: `${ESC}_G${pastTheControlCap("x")}` },
+  { name: "an OSC past its cap", opening: `${OSC}52;c;${pastTheControlCap("c2VjcmV0")}` },
+  { name: "a DCS past its cap", opening: `${ESC}Pq${pastTheControlCap("#0;2;0;0;0")}` },
   {
     name: "an escape inside a control string past its cap",
-    opening: `${OSC}52;c;${"c2VjcmV0".repeat(2)}${ESC}`,
-    limits: { maxControlLength: SMALL_CAP },
+    opening: `${OSC}52;c;${pastTheControlCap("c2VjcmV0")}${ESC}`,
   },
 ];
 
 test("cancelling any open sequence is equivalent to starting fresh, even beyond its cap", () => {
   const prompt = `prompt> ${CSI}31mred${CSI}0m`;
   const clipboard = `${OSC}52;c;c2VjcmV0${BEL}`;
-  for (const { name, opening, limits } of OPEN_SEQUENCES) {
-    const options = { isSafe: true, ...limits };
+  for (const { name, opening } of OPEN_SEQUENCES) {
     const middle = Math.floor(opening.length / 2);
-    const parser = new SafeRenderParser(options);
+    const parser = new SafeRenderParser({ isSafe: true });
     for (const cancel of [CAN, SUB]) {
       const context = `${name}: ${JSON.stringify(cancel)}`;
       const suffix = `${prompt}${clipboard}after`;
-      expect(new SafeRenderParser(options).render(opening + cancel + suffix), context).toBe(`${prompt}after`);
+      const fresh = new SafeRenderParser({ isSafe: true });
+      expect(fresh.render(opening + cancel + suffix), context).toBe(`${prompt}after`);
       // Reuse a live parser: neither the torn sequence nor its cancellation may poison the next read.
       expect(parser.render(opening.slice(0, middle)), context).toBe("");
       expect(parser.render(opening.slice(middle)), context).toBe("");
@@ -100,9 +83,9 @@ describe("the report of a cancelled control string", () => {
   });
 
   test("came at the cap when one cancelled after it, and is not made again", () => {
-    const { parser, reports } = reportingParser({ maxControlLength: SMALL_CAP });
+    const { parser, reports } = reportingParser();
     const families = (): string[] => reports.map((report) => report.family);
-    expect(parser.render(`${OSC}52;c;${"c2VjcmV0".repeat(2)}`)).toBe("");
+    expect(parser.render(`${OSC}52;c;${pastTheControlCap("c2VjcmV0")}`)).toBe("");
     expect(families()).toEqual(["OSC"]);
     expect(parser.render(`${SUB}after`)).toBe("after");
     expect(families()).toEqual(["OSC"]);

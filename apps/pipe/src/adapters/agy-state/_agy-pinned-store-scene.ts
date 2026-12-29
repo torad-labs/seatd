@@ -137,5 +137,6 @@ export {
   rowsOf,
   SPEC_NAME,
   SPEC_URL,
+  varint,
   withStore,
 };

@@ -2,6 +2,10 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 const NO_ARGUMENTS: JsonObject = Object.freeze({});
+/** The last C0 control character's code, U+001F. */
+const LAST_C0_CONTROL_CODE = 0x1f;
+/** DEL's code, U+007F. */
+const DELETE_CODE = 0x7f;
 
 /** A verb frame may omit `args` entirely; the readers below then find every field absent. */
 export function argumentsOf(args: JsonObject | undefined): JsonObject {
@@ -65,14 +69,15 @@ export function strictOptionalBooleanField(args: JsonObject, key: string): Parse
   return ok(value);
 }
 
-/** Hands a field over unchecked, for the one validator that owns it, such as the grid's. */
-export function rawField(args: JsonObject, key: string): JsonValue | undefined {
-  return args[key];
-}
-
-/** True only for a real boolean `true`, so a string `"true"` or a `1` reads as absent. */
-export function isTrueField(args: JsonObject, key: string): boolean {
-  return args[key] === true;
+/** Whether a text holds a C0 control character or DEL. */
+export function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= LAST_C0_CONTROL_CODE || code === DELETE_CODE) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isJsonObjectValue(value: JsonValue | undefined): value is JsonObject {

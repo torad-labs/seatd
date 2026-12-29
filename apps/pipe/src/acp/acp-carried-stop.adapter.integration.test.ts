@@ -2,13 +2,12 @@ import { afterAll, expect, test } from "bun:test";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostBootId, hostProcesses } from "../composition/platform.ts";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, type Translator, taken } from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder, tokenNamed } from "./_acp-launch-stops-scene.ts";
-import { heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
+import { COUNTING, heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { type FolderSession, rowTextOf } from "./acp-carried-records.policy.ts";
+import { rowTextOf } from "./acp-carried-records.policy.ts";
 
 /*
  * A Stop of a command that outlived its connection, with its real parts: two real witnesses, the hook, the shims,
@@ -20,17 +19,11 @@ import { type FolderSession, rowTextOf } from "./acp-carried-records.policy.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const LATER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
 const FORGED_ROW = "acp-task-00000000-0000-4000-8000-000000000003";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-/** It resumes the session, started by a launcher the host answered for: a resume under none takes nothing. */
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** One call id, as `agy` gives the first call of each conversation the same one. */
 const CALL = "call-a";
 
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 /** A stop given this long answers a command that does not end as still running, at once. */

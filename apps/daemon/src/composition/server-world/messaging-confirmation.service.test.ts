@@ -9,7 +9,12 @@ import { accepted, createMessagingWorld, cycleFailures } from "./_messaging-worl
 // transcript, when a row confirms or goes unverifiable, and what the outbox keeps past the window.
 
 /** The send the last-look tests repeat, which answers from the outbox once its row is settled. */
-const PING: SendMessageRequest = { recipient: "builder-a", text: "ping", idempotencyKey: "k-1" };
+const PING: SendMessageRequest = {
+  recipient: builderA,
+  sender: "host",
+  text: "ping",
+  idempotencyKey: "k-1",
+};
 
 describe("messaging service short messages read no transcript", () => {
   test("a message under 4 characters is enqueued, pasted and settled by its loop alone while its seat's transcript cannot be read", async () => {
@@ -37,14 +42,18 @@ describe("messaging service short messages read no transcript", () => {
     await world.pump();
     expect(world.outbox.get(unseen.messageId)?.state).toBe("unverifiable");
   });
+});
 
+describe("messaging service baseline taken before the paste", () => {
   test("a message of 4 characters or more still takes its baseline: an unreadable transcript refuses it at the send, and a readable one is read at the send and again before the paste", async () => {
     const world = await createMessagingWorld(["builder-a"]);
     const turn = "host: okay";
     world.transcripts.append(builderA, turn);
 
     world.transcripts.breakReads();
-    expect(() => world.messaging.sendMessage({ recipient: "builder-a", text: "okay" })).toThrow();
+    expect(() =>
+      world.messaging.sendMessage({ recipient: builderA, sender: "host", text: "okay" }),
+    ).toThrow();
     expect(world.outbox.listForRecipient(builderA)).toHaveLength(0);
 
     world.transcripts.repairReads();
@@ -64,9 +73,7 @@ describe("messaging service short messages read no transcript", () => {
     await world.pump();
     expect(world.outbox.get(sent.messageId)?.state).toBe("confirmed");
   });
-});
 
-describe("messaging service baseline taken before the paste", () => {
   test("a row whose seat had no transcript at the send takes its baseline just before the paste, so a copy written as it lands confirms it", async () => {
     const world = await createMessagingWorld(["builder-a"]);
     // The agent writes each turn it takes into its transcript, before any poll can look.

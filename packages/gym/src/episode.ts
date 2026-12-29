@@ -57,9 +57,9 @@ function participantEpisode(name: string, config: ParticipantEpisode): Exercise 
   // Ordinary wrapped tasks can have an action named apply. A world
   // exposing both halves of the interaction protocol owns a reset fence.
   if (Object.hasOwn(operations, "reset") && Object.hasOwn(operations, "apply")) {
-    return { ...budget(config.limits), ...exercise(name, { ...config, mode: "interactive" }) };
+    return exercise(name, { ...config, mode: "interactive" });
   }
-  return { ...budget(config.limits), ...exercise(name, config) };
+  return exercise(name, config);
 }
 
 function episode(name: string, config: EpisodeConfig): Exercise & Budget {

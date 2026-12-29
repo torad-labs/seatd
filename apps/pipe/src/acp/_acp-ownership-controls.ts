@@ -35,11 +35,9 @@ interface Control {
   readonly origin?: FolderOrigin;
   /**
    * What must come of it; where it says, also what its commands that run on were sent, how many of its sessions
-   * were closed, and how many of its folders are left. `accepted` is every violation the run shows, as it names
-   * them: each must be an accepted exception, and a control that names none must show none.
+   * were closed, and how many of its folders are left.
    */
-  readonly comes: Pick<Played, "stops" | "running"> &
-    Partial<Pick<Played, "signals" | "closed" | "folders">> & { readonly accepted?: readonly string[] };
+  readonly comes: Pick<Played, "stops" | "running"> & Partial<Pick<Played, "signals" | "closed" | "folders">>;
 }
 
 /** The row of the task the third use of call `b` is left running as, in the control of the call id used again. */
@@ -143,4 +141,4 @@ const CONTROLS: readonly Control[] = [
 ];
 
 export type { Control };
-export { CONTROLS };
+export { CONTROLS, DONE, REFUSED };

@@ -1,4 +1,5 @@
-import { describeError, ignoreExpectedFsError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { ignoreExpectedFsError } from "./acp-error.policy.ts";
 import {
   SKILL_BODY_MAX_BYTES,
   skillBodyOf,
@@ -127,7 +128,7 @@ async function childNamesOf(dir: string, scan: SkillScanState): Promise<readonly
       }
     }
   } catch (error: unknown) {
-    scan.log(`seatd-pipe: could not list ${fileNameOf(dir)}: ${describeError(error)}`);
+    scan.log(`seatd-pipe: could not list ${fileNameOf(dir)}: ${messageOf(error)}`);
     return undefined;
   }
   return names.slice(0, MAX_ENTRIES_PER_ROOT).sort();

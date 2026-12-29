@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { awaitValue } from "./_awaits.ts";
-import { bootWithWorkDir, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
-import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
-import { scriptOf, unwrap } from "./_harness.ts";
-import { connectInbox, type InboxSocket, untilReceipt } from "./_inbox-socket.ts";
+import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
+import { createFleetWorld } from "./_fleet.ts";
+import { connectInbox, untilReceipt } from "./_inbox-socket.ts";
 import {
-  type DesktopSession,
-  desktopSession,
+  desktopInbox,
+  desktopInboxScene,
+  END_TURN,
+  type InboxScene,
   linesRead,
   linesReadAt,
   startDesktopTurn,
@@ -14,12 +15,12 @@ import {
 } from "./_pipe-desktop.ts";
 
 /*
- * A Claude Desktop Code session's inbox (34-seat-inbox.md section 14), as an app's bridge uses it: the pipe seat
- * lists an inbox socket, a message goes into the session as Desktop's own message line under a uuid seatd gives it,
- * Claude Code holds it while a turn runs, and cancel and Send now are Desktop's own requests. The session is a
- * stand-in that keeps its queue and transcript as Claude Code 2.1.328 does (_pipe-claude.ts); seatd reads only the
- * transcript, never the session's output, which is Desktop's (November 21, 2026: Send now and Cancel on a
- * message a person sends while a session is mid-turn, working like the Claude Code app does it).
+ * A Claude Desktop Code session's inbox, as an app's bridge uses it: the pipe seat lists an inbox socket, a message
+ * goes into the session as Desktop's own message line under a uuid seatd gives it, Claude Code holds it while a
+ * turn runs, and cancel and Send now are Desktop's own requests. The session is a stand-in that keeps its queue and
+ * transcript as Claude Code 2.1.328 does (_pipe-claude.ts); seatd reads only the transcript, never the session's
+ * output, which is Desktop's (November 21, 2026: Send now and Cancel on a message a person sends while a session is
+ * mid-turn, working like the Claude Code app does it).
  */
 
 const SESSION = "5e55a0f0-0000-4000-8000-000000000002";
@@ -28,7 +29,6 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 /** seatd's request ids start `seatd-`, which none of Desktop's can. */
 const SEATD_REQUEST = /^\{"type":"control_request","request_id":"seatd-[^"]+"/u;
 const TOOL_STEP = '{"type":"stand_in","do":"toolStep"}';
-const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 const BASH = "toolu-e2e-long-bash";
 const RUN_BASH = `{"type":"stand_in","do":"runTool","id":"${BASH}","name":"Bash"}`;
 /** Claude's cancelSettleMs: a Send now that waited it out would take at least this long. */
@@ -36,38 +36,6 @@ const SETTLE_MS = 2000;
 
 const world = createFleetWorld();
 afterEach(world.runAll);
-
-interface Scene {
-  readonly daemon: FleetDaemon;
-  readonly desktop: DesktopSession;
-  readonly inbox: InboxSocket;
-}
-
-/** The inbox path the pipe seat's `list` row shows, once the daemon's look has made the socket. */
-function inboxOf(daemon: FleetDaemon): Promise<string> {
-  return awaitValue(
-    daemon,
-    async (): Promise<string | undefined> => {
-      const listed = unwrap(await daemon.host.list());
-      return listed.seats.find((row) => row.seat === "desk")?.inbox;
-    },
-    { what: "the inbox of the pipe seat" },
-  );
-}
-
-async function bootScene(): Promise<Scene> {
-  const { daemon, workDir, transcriptHome } = await bootWithWorkDir(world, {
-    scriptFor: scriptOf([]),
-    execPolicy: "any",
-  });
-  const desktop = await desktopSession({ daemon, workDir, transcriptHome }, SESSION);
-  world.onCleanup(() => {
-    desktop.process.kill();
-  });
-  const inbox = await connectInbox(await inboxOf(daemon));
-  world.onCleanup(() => inbox.close());
-  return { daemon, desktop, inbox };
-}
 
 /** The message lines the session read, in order. */
 function messageLines(stdout: string): readonly Readonly<Record<string, unknown>>[] {
@@ -79,15 +47,15 @@ async function userRecordsWithWords(path: string): Promise<number> {
   return records.filter((record) => record.type === "user" && JSON.stringify(record).includes(WORDS)).length;
 }
 
-function sendOnce(scene: Scene, words: string): string {
+function sendOnce(scene: InboxScene, words: string): string {
   const id = "m1";
   scene.inbox.send({ id, text: words, from: "chat-app" });
   return id;
 }
 
 /** A session running a turn of Desktop's own, with the words sent and held in its queue. */
-async function heldScene(): Promise<{ readonly scene: Scene; readonly id: string }> {
-  const scene = await bootScene();
+async function heldScene(): Promise<{ readonly scene: InboxScene; readonly id: string }> {
+  const scene = await desktopInboxScene(world, SESSION);
   await startDesktopTurn(scene.daemon, scene.desktop);
   const id = sendOnce(scene, WORDS);
   // An unnamed enqueue proves a hold only if the real launcher has acknowledged the write.
@@ -98,7 +66,7 @@ async function heldScene(): Promise<{ readonly scene: Scene; readonly id: string
 test(
   "a message to an idle Desktop session goes in as Desktop's message line under a uuid, and is entered and settled",
   async () => {
-    const scene = await bootScene();
+    const scene = await desktopInboxScene(world, SESSION);
 
     const id = sendOnce(scene, WORDS);
     await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "settled" });
@@ -124,7 +92,7 @@ test(
     expect(scene.inbox.heard()).toContainEqual(
       expect.objectContaining({ id, receipt: "held", reason: "queued-mid-turn" }),
     );
-    const other = await connectInbox(await inboxOf(scene.daemon));
+    const other = await connectInbox(await desktopInbox(scene.daemon));
     world.onCleanup(() => other.close());
     other.send({ pending: true });
     await awaitValue(scene.daemon, () => other.heard().find((answer) => answer.pending === true), {

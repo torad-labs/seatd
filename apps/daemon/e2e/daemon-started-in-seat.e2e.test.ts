@@ -135,9 +135,9 @@ async function restartedInside(from: keyof typeof STARTED_FROM): Promise<Restart
 }
 
 /** The daemon still does a daemon's work: it starts a seat, ends it, and stops when told to. */
-async function expectServing(running: Restarted, workDir: string): Promise<void> {
+async function expectServing(running: Restarted): Promise<void> {
   const { host, daemon } = running;
-  await seatRunning(host, "after", workDir);
+  await seatRunning(host, "after", "/");
   expect(await host.kill("after")).toMatchObject({ ok: true, value: { isKilled: true } });
   await endOf(host, "after");
   expect([daemon, running.holder, running.beside].map(isAlive)).toEqual([true, true, true]);
@@ -160,12 +160,12 @@ test("a held shell cannot install a controller; an outside replacement can end t
   await endOf(running.host, "target");
   expect(isAlive(running.target)).toBe(false);
 
-  await expectServing(running, "/");
+  await expectServing(running);
 });
 
 test("a held leader cannot install itself as controller; an outside replacement recovers its neighbor", async () => {
   const running = await restartedInside("leader");
   expect(running.rejected).toBe(running.target);
   await endOf(running.host, "target");
-  await expectServing(running, "/");
+  await expectServing(running);
 });

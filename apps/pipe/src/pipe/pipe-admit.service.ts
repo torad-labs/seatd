@@ -8,17 +8,13 @@ import {
 } from "@seatd/protocol/seat-classification";
 import type { SeatPlacement } from "@seatd/protocol/seat-placement";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import {
-  PIPE_SEATS_CAPABILITY,
-  PIPE_SWAP_REPORTS_CAPABILITY,
-  pipeSpawnArgumentsOf,
-} from "@seatd/protocol/verb-pipe-seat";
+import { PIPE_SEATS_CAPABILITY, pipeSpawnArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import { type PipeSpawnResult, readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { isNameTakenRefusal } from "@seatd/protocol/wire-refusals";
 import { report } from "./pipe-exit-report.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeOptions } from "./pipe-options.policy.ts";
-import type { PipeLaunchDeps, PipeRunDeps } from "./pipe-run.types.ts";
+import type { PipeLaunchDeps, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 
 /*
  * Seat admission for `seatd-pipe`: connects to `seatd` within `ADMIT_DEADLINE_MS` and asks for a `pipeSpawn` plan.
@@ -73,7 +69,10 @@ function isClassified(options: PipeOptions): boolean {
 }
 
 /** Where the seat is put and what it is for, as far as this seatd takes it. */
-function placementOf({ options, client }: Admitting): SeatPlacement & SeatClassificationInput {
+function placementOf(
+  options: Pick<Registration, "group" | "kind" | "isEphemeral" | "tags">,
+  client: SeatdClient,
+): SeatPlacement & SeatClassificationInput {
   const placement = { ...(options.group !== undefined && { group: options.group }) };
   if (!client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
     return placement;
@@ -110,7 +109,7 @@ async function planNamed(
   }
   const planned = await client.call("pipeSpawn", {
     args: pipeSpawnArgumentsOf({
-      ...placementOf(input),
+      ...placementOf(options, client),
       seat,
       provider: executable,
       workDir: deps.cwd,
@@ -147,10 +146,6 @@ async function planOn(deps: PipeRunDeps, input: Admitting): Promise<PipeSpawnRes
   const { client, isLate } = input;
   if (!client.hasCapability(PIPE_SEATS_CAPABILITY)) {
     sayUnseated(deps, { isLate, because: "this seatd runs no pipe seats" });
-    return undefined;
-  }
-  if (!client.hasCapability(PIPE_SWAP_REPORTS_CAPABILITY)) {
-    sayUnseated(deps, { isLate, because: "this seatd takes no swap reports" });
     return undefined;
   }
   return await planNamed(deps, input, new Set());
@@ -248,4 +243,4 @@ async function isCleared(deps: PipeLaunchDeps): Promise<boolean> {
 }
 
 export type { AdmitInput, Admitted };
-export { ADMIT_DEADLINE_MS, admitWithin, endedByStop, isCleared };
+export { ADMIT_DEADLINE_MS, admitWithin, endedByStop, isCleared, placementOf };

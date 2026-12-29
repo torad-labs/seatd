@@ -1,18 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import {
-  builderA,
   type DurabilityDaemons,
   LOOP_MAX_ATTEMPTS,
   ONE_SECOND_MS,
   pastedUnder,
 } from "./_durability-world.ts";
-import { builderB, frameHash, pastes } from "./_messaging-outbox.ts";
-import { accepted, settle } from "./_messaging-world.ts";
+import { builderA, builderB, frameHash, pastes } from "./_messaging-outbox.ts";
+import { AN_HOUR_MS, accepted, settle } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
-
-/** Far longer than any wait of the daemon's own. */
-const AN_HOUR_MS = 3_600_000;
 
 function describeMessagingBaseline(daemons: DurabilityDaemons): void {
   describe("messaging baseline", () => {
@@ -91,7 +87,7 @@ function describeMessagingBaselineEdges(daemons: DurabilityDaemons): void {
   describe("messaging baseline at the edges of a transcript", () => {
     test("a failed baseline frees the key; a read failure after retry persists only until confirmation", async () => {
       const world = await daemons.boot();
-      const request = { recipient: "builder-a", text: "ping", idempotencyKey: "retry-me" };
+      const request = { recipient: builderA, sender: "host", text: "ping", idempotencyKey: "retry-me" };
 
       world.transcripts.breakReads();
       expect(() => world.messaging.sendMessage(request)).toThrow();

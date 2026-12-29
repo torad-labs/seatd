@@ -1,10 +1,10 @@
+import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 
 /*
- * The pure half of the Linux no-new-privileges escape but the hand-off (CONTRIBUTING.md section 6.2):
- * after Claude Desktop's in-app restart, a launch can carry `NoNewPrivs: 1`, which no process can clear for
- * itself, while a transient service started by the user's manager does not inherit it. So the launcher runs
- * itself again through `systemd-run --user`.
+ * The pure half of the Linux no-new-privileges escape but the hand-off: after Claude Desktop's in-app restart, a
+ * launch can carry `NoNewPrivs: 1`, which no process can clear for itself, while a transient service started by the
+ * user's manager does not inherit it. So the launcher runs itself again through `systemd-run --user`.
  *
  * The environment crosses in a folder of files (`pipe-escape-handoff.policy.ts`), never in words. Passing a
  * value by name alone (`-E NAME`, read by `systemd-run` out of its own environment) is a systemd 250 spelling:
@@ -22,12 +22,7 @@ const ESCAPE_MARKER: string = SEATD_VARIABLE.pipeEscaped.current;
 
 const STATUS_NAME = "NoNewPrivs:";
 const PERCENT_ESCAPE = /%(?<hex>[0-9A-Fa-f]{2})/gu;
-
-/** The launcher itself, as it is run again: its executable and the words that follow it before the launch's own. */
-interface SelfCommand {
-  readonly path: string;
-  readonly leadingArgs: readonly string[];
-}
+const TRAILING_SLASHES = /\/+$/u;
 
 /** What `escapeArgvOf` is given: the escape's program, its unit, the hand-off folder, the self and the words. */
 interface EscapeArgvInput {
@@ -55,11 +50,7 @@ function hasNoNewPrivs(statusText: string): boolean {
 
 /** A folder path without its trailing separators, so words built under it carry exactly one. */
 function trimmedBaseOf(path: string): string {
-  let base = path;
-  while (base.endsWith("/")) {
-    base = base.slice(0, -1);
-  }
-  return base;
+  return path.replace(TRAILING_SLASHES, "");
 }
 
 /**
@@ -118,19 +109,15 @@ function busSocketPathsOf(env: EscapeEnv): readonly string[] {
   const address = env.DBUS_SESSION_BUS_ADDRESS ?? "";
   for (const part of address.split(";")) {
     const path = busPathOf(part.trim());
-    if (path !== undefined && !paths.includes(path)) {
+    if (path !== undefined) {
       paths.push(path);
     }
   }
   const runtime = trimmedBaseOf(env.XDG_RUNTIME_DIR ?? "");
   if (runtime.length > 0) {
-    for (const path of [`${runtime}/bus`, `${runtime}/systemd/private`]) {
-      if (!paths.includes(path)) {
-        paths.push(path);
-      }
-    }
+    paths.push(`${runtime}/bus`, `${runtime}/systemd/private`);
   }
-  return paths;
+  return [...new Set(paths)];
 }
 
 /**
@@ -194,7 +181,7 @@ function escapeArgvOf(input: EscapeArgvInput): readonly string[] {
   return argv;
 }
 
-export type { EscapeArgvInput, EscapeEnv, SelfCommand };
+export type { EscapeArgvInput, EscapeEnv };
 export {
   busSocketPathsOf,
   ESCAPE_MARKER,

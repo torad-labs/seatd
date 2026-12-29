@@ -2,7 +2,6 @@ import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { GuardViolation } from "@seatd/protocol/frame-guard";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { RealmRefusal } from "@seatd/protocol/verb-spec";
-import type { Denial } from "#features/access/authorization.types.ts";
 import type { GridSizeFailure } from "#kernel/grid-size.ts";
 import type { TokenRefusal } from "./connection.types.ts";
 import { guardReasonOf } from "./guard-reason.policy.ts";
@@ -26,27 +25,12 @@ export function tokenRefusalFailure(refusal: TokenRefusal): WireFailure {
  * Every refusal authorization gives is a principal's. A verb the table does not name never reaches
  * authorization: it is answered by `unknownVerbFailure`.
  */
-export function denialFailure(
-  denial: Denial,
-  reason: string,
-  options?: { readonly realmRefusal?: RealmRefusal | undefined },
-): WireFailure {
-  switch (denial) {
-    case "hostOnly":
-    case "seatOnly":
-    case "outsideAttachVerbs":
-    case "attachOtherSeat":
-    case "realmDenied":
-      return {
-        code: "PRINCIPAL_DENIED",
-        reason,
-        ...(options?.realmRefusal !== undefined && { realmRefusal: options.realmRefusal }),
-      };
-    default: {
-      const unreachable: never = denial;
-      throw new Error(`unknown denial ${JSON.stringify(unreachable)}`);
-    }
-  }
+export function denialFailure(denied: {
+  readonly reason: string;
+  readonly realmRefusal?: RealmRefusal | undefined;
+}): WireFailure {
+  const { reason, realmRefusal } = denied;
+  return { code: "PRINCIPAL_DENIED", reason, ...(realmRefusal !== undefined && { realmRefusal }) };
 }
 
 /**
@@ -118,10 +102,9 @@ export function describeGridFailure(failure: GridSizeFailure): string {
 
 /**
  * A bug or broken infrastructure that threw past the feature boundary
- * (`docs/architecture.md`, `server/Dispatch.kt:293`): the connection logs the cause and
- * answers `SPAWN_FAILED` on every verb until protocol 2
- * (`13-decisions-and-open-questions.md:123`). The reply carries no internals; the log carries the
- * cause. There is no `INTERNAL` code on the wire.
+ * (`docs/architecture.md`, `server/Dispatch.kt:293`): the connection logs the cause and answers
+ * `SPAWN_FAILED` on every verb until protocol 2. The reply carries no internals; the log carries the cause.
+ * There is no `INTERNAL` code on the wire.
  */
 export function infrastructureFailure(): WireFailure {
   return { code: "SPAWN_FAILED", reason: "internal error" };

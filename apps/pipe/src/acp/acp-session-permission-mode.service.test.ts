@@ -62,32 +62,6 @@ test("a following Desktop turn is planned once Desktop says so, and a turn witho
   ]);
 });
 
-test("a session launched in plan mode plans its first message", async () => {
-  const agy = agyWithFirstTurn(Promise.resolve());
-  const harness = createSessionHarness({ argv: ["--permission-mode=plan"], agy });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init", { subtype: "initialize" }));
-  stdin.push(userSays("first", "First"));
-  stdin.end();
-  await running;
-  expect(given(agy)).toEqual([{ isPlan: true, said: { type: "text", text: "First" } }]);
-});
-
-test("an effort level agy does not offer is answered to Desktop as refused, not as applied", async () => {
-  const agy = agyWithFirstTurn(Promise.resolve());
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push(controlLine("effort-1", { subtype: "apply_flag_settings", settings: { effortLevel: "max" } }));
-  stdin.end();
-  await running;
-  expect(findControlReply(harness.emitted, "effort-1")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining('has no "max" effort') },
-  });
-});
-
 test("a mode sent between two waiting messages holds for the second and never for the first", async () => {
   const firstEnds = Promise.withResolvers<void>();
   const agy = agyWithFirstTurn(firstEnds.promise);

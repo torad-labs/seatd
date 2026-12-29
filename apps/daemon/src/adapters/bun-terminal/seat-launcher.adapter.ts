@@ -1,5 +1,6 @@
-import { killProcessExactly } from "@seatd/host/exact-stop";
-import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
+import { killProcessExactly, processExitOf } from "@seatd/host/exact-stop";
+import { codeOf, hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
+import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   ProcessExit,
@@ -20,18 +21,6 @@ import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.t
 function commandOf(spec: ProcessSpec): string[] {
   const wrapper = spec.scope?.argvPrefix ?? [];
   return [...wrapper, spec.executable, ...spec.args];
-}
-
-/** A process killed by a signal has no exit code. Bun names the signal, or gives its number when it has no name. */
-function exitOf(subprocess: Bun.Subprocess): SeatExit {
-  const { signalCode } = subprocess;
-  if (signalCode === null) {
-    return { code: subprocess.exitCode ?? undefined, signal: undefined };
-  }
-  if (typeof signalCode === "number") {
-    return { code: undefined, signal: `SIG${signalCode}` };
-  }
-  return { code: undefined, signal: signalCode };
 }
 
 type ChunkListener = (chunk: Uint8Array) => void;
@@ -80,25 +69,17 @@ const EXPECTED_PTY_RACE_CODES: ReadonlySet<string> = new Set([
   "ERR_TERMINAL_CLOSED",
 ]);
 
-function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
 function isExpectedPtyRace(error: unknown): boolean {
-  const code = codeOf(error);
-  if (code !== undefined && EXPECTED_PTY_RACE_CODES.has(code)) {
+  if (hasErrorCode(error, EXPECTED_PTY_RACE_CODES)) {
     return true;
   }
-  const message = reasonOf(error).toLowerCase();
+  const message = messageOf(error).toLowerCase();
   return message.includes("closed") || message.includes("exited");
 }
 
 function isExpectedSignalRace(error: unknown): boolean {
   const code = codeOf(error);
-  return code === "ESRCH" || code === "EPERM" || reasonOf(error).toLowerCase().includes("exited");
+  return code === "ESRCH" || code === "EPERM" || messageOf(error).toLowerCase().includes("exited");
 }
 
 function createSeatProcess(options: {
@@ -111,7 +92,7 @@ function createSeatProcess(options: {
   let hasExited = false;
   const exited = subprocess.exited.then((): ProcessExit => {
     hasExited = true;
-    return exitOf(subprocess);
+    return processExitOf(subprocess);
   });
   return {
     pid: subprocess.pid,
@@ -172,13 +153,6 @@ function createSeatProcess(options: {
   };
 }
 
-function reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** Starts the process in this turn, so the launcher answers in the same turn it is asked. */
 function spawnNow(spec: ProcessSpec): Result<SeatProcess, ProcessSpawnFailure> {
   const inbox = createInbox();
@@ -196,22 +170,11 @@ function spawnNow(spec: ProcessSpec): Result<SeatProcess, ProcessSpawnFailure> {
       },
     });
   } catch (error) {
-    return err({ kind: "launchFailed", reason: reasonOf(error) });
+    return err({ kind: "launchFailed", reason: messageOf(error) });
   }
   const { terminal } = subprocess;
   if (terminal === undefined) {
-    try {
-      subprocess.kill("SIGKILL");
-    } catch (killError) {
-      return err({
-        kind: "launchFailed",
-        reason: `Bun.spawn returned no terminal for pid ${subprocess.pid} (cleanup kill failed: ${reasonOf(killError)})`,
-      });
-    }
-    return err({
-      kind: "launchFailed",
-      reason: `Bun.spawn returned no terminal for pid ${subprocess.pid}`,
-    });
+    throw new Error(`Bun.spawn returned no terminal for pid ${subprocess.pid}`);
   }
   return ok(createSeatProcess({ subprocess, terminal, inbox }));
 }

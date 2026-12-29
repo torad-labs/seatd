@@ -1,3 +1,4 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Page, WebSocketRoute } from "playwright";
@@ -69,10 +70,6 @@ finally:
     termios.tcsetattr(0, termios.TCSANOW, original)
 `;
 
-function isRecord(value: JsonValue): value is { readonly [key: string]: JsonValue } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function readFrames(message: WireMessage, decoder: FrameDecoder): JsonValue[] {
   let bytes: Uint8Array = encoder.encode("");
   if (typeof message === "string") {
@@ -113,7 +110,7 @@ interface DelayState {
 function verbsOf(values: readonly JsonValue[]): string {
   return values
     .map((value) => {
-      if (isRecord(value) && typeof value.verb === "string") {
+      if (isJsonObjectValue(value) && typeof value.verb === "string") {
         return value.verb;
       }
       return "other";
@@ -127,17 +124,12 @@ function verbsOf(values: readonly JsonValue[]): string {
  * viewport change the test delays, so a resize to the same grid must not start the delay and hold the keys behind it.
  */
 function resizeGridOf(values: readonly JsonValue[]): string | undefined {
-  const frame = values.find((value) => isRecord(value) && value.verb === "resize");
-  if (frame === undefined || !isRecord(frame)) {
+  const frame = values.find((value) => isJsonObjectValue(value) && value.verb === "resize");
+  if (!isJsonObjectValue(frame)) {
     return undefined;
   }
   const { args } = frame;
-  if (
-    args !== undefined &&
-    isRecord(args) &&
-    typeof args.cols === "number" &&
-    typeof args.rows === "number"
-  ) {
+  if (isJsonObjectValue(args) && typeof args.cols === "number" && typeof args.rows === "number") {
     return `${String(args.cols)}x${String(args.rows)}`;
   }
   return "resize";
@@ -175,7 +167,8 @@ function onUpstreamMessage(
   if (
     state.shouldHoldPaint &&
     values.some(
-      (value) => isRecord(value) && typeof value.data === "string" && value.data.includes("OLD_SNAPSHOT"),
+      (value) =>
+        isJsonObjectValue(value) && typeof value.data === "string" && value.data.includes("OLD_SNAPSHOT"),
     )
   ) {
     state.isOutputHeld = true;
@@ -276,4 +269,4 @@ async function readTargetPosition(page: Page): Promise<{ x: number; y: number; r
   };
 }
 
-export { delayResizeAndPaint, readTargetPosition, startResizeProbe };
+export { delayResizeAndPaint, readFrames, readTargetPosition, startResizeProbe };

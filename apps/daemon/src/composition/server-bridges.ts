@@ -12,17 +12,6 @@ import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-
 import { createHostMemoryService } from "#features/host-memory/host-memory.service.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
-import type { ScreenService } from "#features/screen/screen.service.ts";
-import type {
-  NoScreen,
-  RawPaintState,
-  ScreenActivity,
-  ScreenCapture,
-  ScreenPaintOptions,
-  ScreenText,
-  SnapshotRow,
-  ViewportPaint,
-} from "#features/screen/screen.types.ts";
 import type { FirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { AdoptedSeat } from "#features/seats/seat-adoption.service.ts";
@@ -30,9 +19,8 @@ import { createSessionResolver } from "#features/sessions/session-resolve.servic
 import type { SeatUsageService } from "#features/usage/seat-usage.service.ts";
 import type { WorkspacesService } from "#features/workspaces/workspaces.service.ts";
 import type { Clock } from "#kernel/clock.port.ts";
-import type { GridSize } from "#kernel/grid-size.ts";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
-import { err, ok, type Result } from "#kernel/result.ts";
+import { err, ok } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createServerAttribution } from "#server/attribution.service.ts";
 import type {
@@ -44,7 +32,6 @@ import type {
   ServerSeats,
   VerbExtensionFactory,
 } from "#server/feature-ports.port.ts";
-import type { ServerScreens } from "#server/server-screens.port.ts";
 import { createServerAccess, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonSlot } from "./daemon-base.ts";
 import { verbHandlersOf } from "./daemon-blocks.ts";
@@ -63,25 +50,6 @@ import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
  * builds the server and the daemon from them (`daemon-wiring.ts`), and the server's test world builds
  * its own from the same ones, over its doubles (`server-world/feature-ports.memory.ts`).
  */
-
-function createServerScreens(screens: ScreenService): ServerScreens {
-  return {
-    inputModes: (seat: SeatName): string | undefined => screens.inputModes(seat),
-    rawPaintState: (seat: SeatName): RawPaintState | undefined => screens.rawPaintState(seat),
-    sizeOf: (seat: SeatName): GridSize | undefined => screens.sizeOf(seat),
-    capture: (seat: SeatName, lines: number): Result<ScreenCapture, NoScreen> => screens.capture(seat, lines),
-    readFrame: (seat: SeatName): Result<ScreenText, NoScreen> => screens.readFrame(seat),
-    readCells: (seat: SeatName): Result<readonly SnapshotRow[], NoScreen> => screens.readCells(seat),
-    paint: (
-      seat: SeatName,
-      viewport: GridSize,
-      options?: ScreenPaintOptions,
-    ): Result<ViewportPaint, NoScreen> => screens.paint(seat, viewport, options),
-    watchRevision: (seat: SeatName, onRevision: (revision: number) => void): (() => void) =>
-      screens.watchRevision(seat, onRevision),
-    activityOf: (seat: SeatName): ScreenActivity | undefined => screens.activityOf(seat),
-  };
-}
 
 /** The daemon as the server asks of it, through the slot the daemon fills once it is built. */
 function createServerDaemon(slot: DaemonSlot): ServerDaemon {
@@ -178,14 +146,14 @@ export interface FeaturePortsParts {
   /** The extensions the daemon runs, each built here over the services the blocks are built over. */
   readonly extensionVerbs: readonly VerbExtensionFactory[];
   cancelRecovery?(seat: SeatName): void;
-  /** Seat renames and what follows a seat's name (docs/architecture.md); absent, `seatRename` refuses. */
-  readonly names?: SeatRenaming | undefined;
+  /** Seat renames and what follows a seat's name (docs/architecture.md). */
+  readonly names: SeatRenaming;
   /** Where a seat's turn-inbox socket is, which `list` and `seatInfo` show; absent, no reply has the field. */
   inboxOf?(name: SeatName): string | undefined;
   /** The turn inbox's messages, which `inboxStatus` reads. */
   readonly turnInbox: Pick<TurnInboxRepository, "find">;
-  /** What a seat's own Done is kept in and reads; absent, `done` and `result` refuse. */
-  readonly done?: SeatDoneParts | undefined;
+  /** What a seat's own Done is kept in and reads. */
+  readonly done: SeatDoneParts;
   /** This daemon's build and its holder's, which `builds` answers. */
   builds(): DaemonBuilds;
 }
@@ -201,7 +169,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
     workspaces: parts.workspaces,
     access: createServerAccess(parts.access, parts.revocation),
     seats,
-    screens: createServerScreens(seatsGraph.screens),
+    screens: seatsGraph.screens,
     screenStates: createScreenStateClassifier({
       harnesses: parts.harnesses,
       harnessOf: seatsGraph.harnessOf,
@@ -210,7 +178,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
       watch: seatsGraph.seatChanges.watch,
       hasCommittedRun: seatsGraph.seatChanges.hasCommittedRun,
     },
-    ...submitsMovingWork({ results: parts.done?.results, seats }, submits),
+    ...submitsMovingWork({ results: parts.done.results, seats }, submits),
     events: seatsGraph.events,
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),
@@ -275,16 +243,8 @@ export function daemonSeatsOf(
 ): Pick<DaemonServiceDeps, "fleet" | "foreignScopes" | "emergency"> {
   const { seats, seatProcesses, resumeDrained } = deps;
   const fleet: SeatFleet = {
-    prepareRecovery: (drained: DrainedSeats | undefined): void => resumeDrained.prepare?.(drained),
-    resumePending: (drained: DrainedSeats | undefined): Promise<void> => {
-      if (resumeDrained.pending !== undefined) {
-        return resumeDrained.pending();
-      }
-      if (drained !== undefined) {
-        return resumeDrained(drained);
-      }
-      return Promise.resolve();
-    },
+    prepareRecovery: (drained: DrainedSeats | undefined): void => resumeDrained.prepare(drained),
+    resumePending: (): Promise<void> => resumeDrained.pending(),
     takeOver: async (): Promise<void> => {
       const adopted = await seats.takeOver();
       seatProcesses.adopted(adopted);
@@ -304,7 +264,6 @@ export function daemonSeatsOf(
         return result;
       });
     },
-    resumeDrained: (drained: DrainedSeats): Promise<void> => resumeDrained(drained),
   };
   return {
     fleet,

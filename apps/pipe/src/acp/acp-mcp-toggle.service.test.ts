@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { NEON } from "./_acp-adopt-helpers.ts";
 import { turnResults, userLine } from "./_acp-config-scene.ts";
-import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { askSession } from "./_acp-desktop-side.ts";
+import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { type AgentReply, askOf, createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -61,11 +62,8 @@ async function inSession(body: (world: ToggleWorld) => Promise<void>): Promise<v
   });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
-  const ask = async (id: string, request: JsonRecord): Promise<JsonRecord | undefined> => {
-    stdin.push(controlLine(id, request));
-    await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the answer to ${id}`);
-    return recordField(findControlReply(harness.emitted, id), "response");
-  };
+  const ask = (id: string, request: JsonRecord): Promise<JsonRecord | undefined> =>
+    askSession({ stdin, emitted: harness.emitted }, id, request);
   await ask("init", { subtype: "initialize", mcpServers: SERVERS });
   await body({
     replies: agy.replies,

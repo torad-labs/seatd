@@ -239,8 +239,6 @@ function snapshot(model, data, live) {
     if (live) {
       attachment.active = true;
       mark(model, root, data, stateOf(data.disposition ?? data.phase));
-    }
-    if (live) {
       const node = model.nodes.get(key);
       Object.assign(node.detail, child);
       node.state = stateOf(child.state);

@@ -73,4 +73,4 @@ function memoryReaders(serve: (channel: ReaderChannel) => void): MemoryReaders {
   };
 }
 
-export { type MemoryReaders, memoryReaders, type ReaderEnd };
+export { memoryReaders };

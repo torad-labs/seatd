@@ -166,13 +166,10 @@ function scopedPeerBinding(
   source: PeerSource,
 ): LauncherBinding | "unresolved" | undefined {
   const peer = lifeOf(source);
-  if (peer === undefined) {
-    if (hasScopedReceiver(control)) {
-      return "unresolved";
-    }
-    return undefined;
+  let origin: Origin = "unresolved";
+  if (peer !== undefined) {
+    origin = walk(control, peer, (life) => scopedBinding(control, life) ?? "outside");
   }
-  const origin = walk(control, peer, (life) => scopedBinding(control, life) ?? "outside");
   if (origin === "unresolved") {
     if (hasScopedReceiver(control)) {
       return "unresolved";
@@ -196,15 +193,7 @@ function allowsPeer(control: PeerControl, pid: number, start: string): boolean {
 
 /** Check the connecting process, independently of the credential it presents. */
 function isScopedPeer(control: LaunchControl, source: PeerSource): boolean {
-  const peer = lifeOf(source);
-  if (peer === undefined) {
-    return hasScopedReceiver(control);
-  }
-  const origin = walk(control, peer, (life) => scopedBinding(control, life) ?? "outside");
-  if (origin === "unresolved") {
-    return hasScopedReceiver(control);
-  }
-  return origin !== "outside";
+  return scopedPeerBinding(control, source) !== undefined;
 }
 
 function isOwnerPeer(control: LaunchControl, source: PeerSource): boolean {

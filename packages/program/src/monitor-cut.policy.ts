@@ -1,24 +1,13 @@
-import { nextEventsFromExit, paths, possible, unsafeSuccess } from "./monitor-path.policy.ts";
-import type { Controller, Exit, Shape, SpecMonitor } from "./program.types.ts";
-import { isSuccessfulStop } from "./proof-events.policy.ts";
-
-type Order = -1 | 0 | 1;
-
-function compareText(left: string, right: string): Order {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
+import { compareKey } from "./field-schema.policy.ts";
+import { paths, possible, unsafeSuccess } from "./monitor-path.policy.ts";
+import type { Contract, Controller, Exit, Shape, SpecMonitor } from "./program.types.ts";
+import { directEvents, isSuccessfulStop } from "./proof-events.policy.ts";
 
 interface Graph {
   readonly roots: readonly string[];
   readonly events: ReadonlyMap<string, Shape>;
   readonly controllers: Readonly<Record<string, Controller>>;
-  readonly outcomesByAction: ReadonlyMap<string, readonly string[]>;
+  readonly contract: Contract;
 }
 interface Position {
   readonly event: string;
@@ -120,7 +109,7 @@ function follow(
     }
   }
   const states = [...next]
-    .toSorted(([a], [b]) => compareText(a, b))
+    .toSorted(([a], [b]) => compareKey(a, b))
     .map(([state, isOpaque]) => ({ state, isOpaque }));
   return { ...node, states, history };
 }
@@ -196,7 +185,7 @@ function expand(
   for (const { exit, facts, hasExpired, hasCost } of branches) {
     const isExpiryRoute = expiryRoute(node, exit, hasExpired);
     const isExpiredFailure = isExpiryRoute && exit.kind === "stop" && !isSuccessfulStop(exit);
-    const events = [...nextEventsFromExit(exit, graph.outcomesByAction)];
+    const events = directEvents(exit, graph.contract);
     if (node.event === "program.started" && exit.kind !== "stop") {
       events.push(...graph.roots.slice(1));
     }
@@ -272,4 +261,4 @@ function checkUnsealedCut(monitors: readonly SpecMonitor[], graph: Graph): void 
   }
 }
 
-export { checkUnsealedCut, compareText };
+export { checkUnsealedCut };

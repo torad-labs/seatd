@@ -1,4 +1,4 @@
-import { isRowSaid, rowSaidFields, rowSaidIn } from "./acp-carried-row-said.policy.ts";
+import { isRowSaid, rowSaidIn } from "./acp-carried-row-said.policy.ts";
 import { numberField, parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
@@ -251,8 +251,8 @@ function isLauncherOrNone(session: JsonRecord): boolean {
  * record with that field unset: what it said is not known. A text field given in empty or blank text is read as it
  * is, and is not known wherever it is asked (`isTextOrNone`).
  */
-function ownerOf(text: string | undefined): FolderOwner | undefined {
-  const record = parseJsonRecordLine(text?.trim() ?? "");
+function ownerOf(text: string): FolderOwner | undefined {
+  const record = parseJsonRecordLine(text.trim());
   if (record === undefined || record.format !== CARRY_FORMAT) {
     return undefined;
   }
@@ -339,8 +339,8 @@ function launchOfRecord(said: string | undefined): CarriedRowRecord["launch"] | 
 }
 
 /** The row a record in `rows/` names; nothing for another format, or for text that is not one in full. */
-function rowOf(text: string | undefined): CarriedRowRecord | undefined {
-  const record = parseJsonRecordLine(text?.trim() ?? "");
+function rowOf(text: string): CarriedRowRecord | undefined {
+  const record = parseJsonRecordLine(text.trim());
   if (record === undefined || record.format !== CARRY_FORMAT) {
     return undefined;
   }
@@ -368,11 +368,7 @@ function rowOf(text: string | undefined): CarriedRowRecord | undefined {
   ) {
     return undefined;
   }
-  const row = { generation, rowId, toolUseId, launchName, launch, taskType, isBackgrounded };
-  if (stop === undefined) {
-    return { ...row, ...rowSaidFields(said) };
-  }
-  return { ...row, ...rowSaidFields(said), stop };
+  return { generation, rowId, toolUseId, launchName, launch, taskType, isBackgrounded, ...said, stop };
 }
 
 export type { CarriedRowRecord, FolderOrigin, FolderOwner, FolderSession };

@@ -51,8 +51,8 @@ export interface ConnectionHost {
   acquireUnauthenticatedSlot(): void;
   releaseUnauthenticatedSlot(): void;
   /**
-   * Binds this connection to its token. A host, gym or orchestrator token takes any number of
-   * concurrent bindings (docs/cli-reference.md section 6); a seat or attach token takes exactly
+   * Binds this connection to its token. A host, role or seat token takes any number of
+   * concurrent bindings (docs/cli-reference.md section 6); an attach token takes exactly
    * one, and a second presentation answers `false`. The host owns that rule, never the caller.
    */
   bindSession(binding: {
@@ -111,8 +111,6 @@ export interface SilenceWatch {
   timer: TimerId | undefined;
   /** When the silence the subscriber was last told of began; undefined while it has not been told of one. */
   silentSince: number | undefined;
-  /** A `silent` is waiting on its evidence; the watch neither rearms nor sends another meanwhile. */
-  isAnnouncing: boolean;
   /** Ends the screen revision watch that, while the seat is silent, says when it draws again. */
   unwatch: (() => void) | undefined;
 }
@@ -162,8 +160,6 @@ export type PendingEntry =
   | {
       readonly kind: "verb";
       readonly verb: string;
-      /** The registered verb the frame names, once the guard admitted it. */
-      readonly verbName: string | undefined;
       readonly args: JsonObject | undefined;
       readonly failure: WireFailure | undefined;
     };
@@ -189,8 +185,8 @@ export interface ConnectionSteering {
 }
 
 /**
- * Everything one live socket holds (06-state-machines.md section 5). The machine decides, the
- * services beside this file run, and every one of them reads and writes this one record.
+ * Everything one live socket holds. The machine decides, the services beside this file run, and
+ * every one of them reads and writes this one record.
  */
 export interface ConnectionContext extends ServerConnectionDeps {
   launcherSerial?: number;
@@ -206,7 +202,7 @@ export interface ConnectionContext extends ServerConnectionDeps {
   readonly streams: ActiveStream[];
   /**
    * Aborted when the connection is released or closed as idle, which ends the waiting extension call it
-   * runs (docs/agent-integration.md, Waiting verbs). Its signal goes with each verb to the dispatch.
+   * runs. Its signal goes with each verb to the dispatch.
    */
   readonly lifetime: AbortController;
   state: ConnectionState;

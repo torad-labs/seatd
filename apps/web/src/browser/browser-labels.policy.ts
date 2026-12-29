@@ -1,16 +1,8 @@
-import type { ScopedSeat } from "@seatd/protocol/changed-scope";
+import { scopeText } from "@seatd/protocol/changed-scope";
 import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import type { WebAccessMode } from "../control/web-access.types.ts";
-
-/** What follows a seat whose program moved out of the seat's scope into another, as the CLI says it, or nothing. */
-function scopeText(seat: ScopedSeat): ", changed scope" | "" {
-  if (seat.hasChangedScope === true) {
-    return ", changed scope";
-  }
-  return "";
-}
 
 function activityWord(status: StatusResult): string {
   if (status.activity !== undefined) {
@@ -27,13 +19,6 @@ export function accessLabel(mode: WebAccessMode): "Control" | "Watch" {
     return "Control";
   }
   return "Watch";
-}
-
-export function failureText(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 /** A seat as the seat list names it. */

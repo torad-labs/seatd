@@ -4,7 +4,7 @@ import { assistantTexts, replayUuids } from "./_acp-end-turn-helpers.ts";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { askPermission } from "./_acp-interaction-scene.ts";
-import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
+import { promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 const RETRIES = 6;
@@ -19,7 +19,7 @@ test("agy is asked to go on past a dropped call, without a replay or a second De
   expect(harness.records.at(-1)?.isBusy).toBe(true);
   expect(JSON.stringify(harness.emitted)).not.toContain(DROP);
   clock.advance(FIRST_DELAY - 1);
-  expect(promptsOf(agy)).toHaveLength(1);
+  expect(promptCalls(agy)).toHaveLength(1);
   await scene.goOn(1);
   expect(promptTextOf(agy, 2)).toContain("Continue");
   expect(promptTextOf(agy, 2)).not.toContain("Do this exactly once");
@@ -95,19 +95,10 @@ test("Stop ends the wait at once, and its timer cannot prompt into the next turn
   await scene.close();
   expect(results()[1]?.user_message_uuid).toBe("next");
   expect(results()[1]?.is_error).toBe(false);
-  expect(promptsOf(agy)).toHaveLength(2);
+  expect(promptCalls(agy)).toHaveLength(2);
 });
 
-test("a spent quota ends the turn with agy's words at once, including right after a completed tool result", async () => {
-  const quota = "Individual quota reached. Resets in 38m51s.";
-  const scene = await startSession();
-  await scene.finish(gaveUp(quota));
-  expect(scene.clock.pending()).toBe(0);
-  await scene.close();
-  expect(scene.results()).toHaveLength(1);
-  expect(scene.results()[0]?.is_error).toBe(true);
-  expect(scene.results()[0]?.result).toContain(quota);
-
+test("a spent quota ends the turn with agy's words at once, right after a completed tool result", async () => {
   const afterToolQuota = "Individual quota reached. Resets in 55m9s.";
   const postTool = await startSession();
   postTool.agy.emit(
@@ -177,7 +168,7 @@ test("a call still unanswered when the wait is over ends the turn, and is never 
   await waitUntil(() => scene.results().length === 1);
   await scene.close();
   expect(scene.results()[0]?.is_error).toBe(true);
-  expect(promptsOf(scene.agy)).toHaveLength(1);
+  expect(promptCalls(scene.agy)).toHaveLength(1);
 });
 
 test("a card still open when the wait is over ends the turn, and agy is not asked to go on past it", async () => {
@@ -186,9 +177,9 @@ test("a card still open when the wait is over ends the turn, and agy is not aske
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("can_use_tool"));
   await scene.finish(gaveUp());
   scene.clock.advance(FIRST_DELAY);
-  await waitUntil(() => scene.results().length + promptsOf(scene.agy).length > 1);
+  await waitUntil(() => scene.results().length + promptCalls(scene.agy).length > 1);
   await scene.close();
-  expect(promptsOf(scene.agy)).toHaveLength(1);
+  expect(promptCalls(scene.agy)).toHaveLength(1);
   expect(scene.results()[0]?.is_error).toBe(true);
 });
 
@@ -219,7 +210,7 @@ test("Stop while agy goes on wins over a second drop", async () => {
   expect(scene.clock.pending()).toBe(0);
   await scene.close();
   expect(scene.results()[0]?.stop_reason).toBe("cancelled");
-  expect(promptsOf(scene.agy)).toHaveLength(2);
+  expect(promptCalls(scene.agy)).toHaveLength(2);
 });
 
 test("an agy whose background work died with the dropped turn is not asked to go on with it", async () => {
@@ -230,7 +221,7 @@ test("an agy whose background work died with the dropped turn is not asked to go
   expect(scene.clock.pending()).toBe(0);
   scene.clock.advance(TWO_MINUTES);
   await scene.close();
-  expect(promptsOf(scene.agy)).toHaveLength(1);
+  expect(promptCalls(scene.agy)).toHaveLength(1);
   expect(scene.results()[0]?.is_error).toBe(true);
   expect(scene.results()[0]?.result).toContain(DROP);
 });

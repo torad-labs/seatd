@@ -6,8 +6,7 @@
 //
 // An import that does not resolve is no edge of the graph, so it needs the installed workspace links.
 
-import { lintScope } from "./lint-scope/lint-scope.ts";
-import { treeTexts } from "./lint-scope/tree-texts.ts";
+import { reachedBy } from "./import-graph.ts";
 
 /** The files, as the one pattern `bun test --path-ignore-patterns` takes. */
 const OWNERSHIP_TESTS = "apps/pipe/src/acp/{acp-ownership-*,acp-carried-matrix.*}.test.ts";
@@ -24,7 +23,7 @@ async function reachesOwnershipTests(root: string, changed: readonly string[]): 
     return true;
   }
   const sources = await Array.fromAsync(new Bun.Glob(SOURCES).scan({ cwd: root }));
-  const reached = await lintScope(treeTexts(root), { sources, changed });
+  const reached = await reachedBy(root, { sources, changed });
   const tests = new Bun.Glob(OWNERSHIP_TESTS);
   return reached.some((path) => path === LAUNCHER || tests.match(path));
 }

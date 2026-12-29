@@ -1,3 +1,4 @@
+import { actionsOf } from "./capability-actions.policy.ts";
 import type { StdioMapping } from "./capability-data.types.ts";
 import { isToken, MAX_ARRAY, MAX_KEYS } from "./expr.policy.ts";
 import type { Shape } from "./field-schema.policy.ts";
@@ -106,14 +107,9 @@ function checkStdio(objective: CheckObjective): void {
   }
   for (const cap of objective.caps ?? []) {
     if (cap.kind !== "daemon-stream" && cap.endpoint) {
-      let { actions } = cap.endpoint;
-      if (cap.kind === "service") {
-        ({ actions } = cap);
-      }
-      check(cap.endpoint, actions, `${cap.id}.`);
+      check(cap.endpoint, actionsOf(cap), `${cap.id}.`);
     }
   }
 }
 
-export type { StdioMapping } from "./capability-data.types.ts";
 export { checkStdio, pinStdio, stdioFor };

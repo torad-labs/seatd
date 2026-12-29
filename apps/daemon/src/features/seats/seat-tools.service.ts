@@ -4,8 +4,8 @@ import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
 import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatKind } from "#kernel/seat-classification.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit, SeatGone, SeatRunsDaemon, SeatState, SpawnRequest } from "./seat.types.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
+import type { SeatExit, SeatRunsDaemon, SeatState, SpawnRequest } from "./seat.types.ts";
 import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { closeOutputLog } from "./seat-effects.service.ts";
@@ -124,7 +124,7 @@ export interface SeatInfo {
   readonly outputLog: AbsolutePath | undefined;
   /** What the seat runs, where, for whom and since when. */
   readonly launch: SeatLaunchFacts | undefined;
-  /** The Claude Desktop session that started a pipe seat (docs/architecture.md section 3). */
+  /** The Claude Desktop session that started a pipe seat. */
   readonly hostSession: string | undefined;
   /** Optional classification (`"interactive"` default or `"worker"`). */
   readonly kind?: SeatKind | undefined;
@@ -240,7 +240,7 @@ export async function respawnSeat(
   target: { readonly seat: SeatName; readonly change: RespawnChange },
 ): Promise<Result<SpawnedSeat, RespawnFailure>> {
   const { change } = target;
-  // A renamed seat is respawned by either of its names (docs/architecture.md section 5).
+  // A renamed seat is respawned by either of its names.
   const seat = seatKeyOf(core, target.seat);
   const runtime = core.runtimes.get(seat);
   if (runtime === undefined) {
@@ -259,7 +259,7 @@ export async function respawnSeat(
   if (record !== undefined && isLedByDaemon(core, record)) {
     return seatRunsDaemon(seat);
   }
-  // A seat renamed while it ran starts again under the name it is called by (docs/architecture.md section 5).
+  // A seat renamed while it ran starts again under the name it is called by.
   const request = respawnRequest(seatNameOf(core, seat), runtime.request, change);
   await awaitSpawns(core, seat);
   return trackLaunch(core, {

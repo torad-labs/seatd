@@ -116,6 +116,7 @@
     "packages/gym": {
       "name": "@seatd/gym",
       "dependencies": {
+        "@seatd/host": "workspace:*",
         "@seatd/program": "workspace:*",
         "@seatd/signals": "workspace:*",
       },

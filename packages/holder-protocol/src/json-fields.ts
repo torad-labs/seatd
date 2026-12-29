@@ -1,3 +1,4 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { HolderExit } from "./holder-messages.types.ts";
@@ -19,10 +20,6 @@ const NO_TEXTS: readonly string[] = Object.freeze([]);
 const NO_TEXT_RECORD: Readonly<Record<string, string>> = Object.freeze({});
 const NO_BYTES = new Uint8Array(0);
 
-function _isObject(value: JsonValue | undefined): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function _isIntegerIn(value: JsonValue | undefined, min: number, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
@@ -36,7 +33,7 @@ function _isTextList(value: JsonValue | undefined): value is readonly string[] {
 }
 
 function _isTextRecord(value: JsonValue | undefined): value is Readonly<Record<string, string>> {
-  return _isObject(value) && Object.values(value).every(_isText);
+  return isJsonObjectValue(value) && Object.values(value).every(_isText);
 }
 
 function _decodeText(payload: Uint8Array): string | undefined {
@@ -102,7 +99,7 @@ export function openObject(payload: Uint8Array): Result<FieldScope, string> {
     return err("the payload is not UTF-8");
   }
   const parsed = _parseJson(decoded);
-  if (!_isObject(parsed)) {
+  if (!isJsonObjectValue(parsed)) {
     return err("the payload is not a JSON object");
   }
   return ok({ fields: parsed, sink: { reason: undefined }, path: "" });
@@ -227,7 +224,7 @@ export function exitOf(scope: FieldScope): HolderExit {
 export function nested(scope: FieldScope, name: string): FieldScope {
   const value = scope.fields[name];
   const path = `${_label(scope, name)}.`;
-  if (_isObject(value)) {
+  if (isJsonObjectValue(value)) {
     return { fields: value, sink: scope.sink, path };
   }
   refuse(scope, `${_label(scope, name)} is an object`);

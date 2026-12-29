@@ -47,7 +47,11 @@ const UNREADABLE: Read<ProcessIdentity> = { kind: "unreadable", reason: "the hos
 test("without a named launcher, adoption by init or a subreaper announces loss exactly once", async () => {
   for (const adopter of [1, SUBREAPER]) {
     let parent = LAUNCHER;
-    const watch = watchParent({ pollMs: POLL_MS, ppid: (): number => parent });
+    const watch = watchParent({
+      pollMs: POLL_MS,
+      ppid: (): number => parent,
+      identity: (): typeof ABSENT => ABSENT,
+    });
     const seen = await seenBy(watch);
     expect(seen.count, String(adopter)).toBe(0);
     parent = adopter;
@@ -75,17 +79,6 @@ test("a missing or replaced launcher at registration is reported synchronously",
     expect(count, label).toBe(1);
     watch.stop();
   }
-});
-
-test("a named launcher on a host with no process reads is never seen gone: nothing says it died", async () => {
-  const watch = watchParent({
-    pollMs: POLL_MS,
-    ppid: (): number => WRAPPER,
-    launcher: { pid: LAUNCHER, start: START },
-  });
-  const seen = await seenBy(watch);
-  expect(seen.count).toBe(0);
-  watch.stop();
 });
 
 /*
@@ -156,6 +149,7 @@ test("launcher loss shuts down agents first, bounds the session and stops all la
       did.push(line);
     },
     parent: held.parent,
+    identity: (): typeof ABSENT => ABSENT,
   });
   const written: JsonRecord[] = [];
   const edges = edgesBehind(
@@ -197,6 +191,7 @@ test("a translator no launcher started watches nothing: its session is never clo
     },
     log: (): void => undefined,
     parent: held.parent,
+    identity: (): typeof ABSENT => ABSENT,
   });
   held.die();
   let hasSettled = false;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine } from "../acp/_acp-fake.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
-import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
+import { linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "../acp/acp-json.policy.ts";
 
 /*
@@ -93,7 +93,7 @@ async function turnOf(scene: {
     const message = { type: "user", uuid: "u-1", message: { role: "user", content } };
     bridge.stdin.write(`${JSON.stringify(initialize)}\n${JSON.stringify(message)}\n`);
     bridge.stdin.flush();
-    const shown = await shownUntilResult(linesOfBytes(bytesOfReadable(bridge.stdout)));
+    const shown = await shownUntilResult(linesOfBytes(bridge.stdout));
     await bridge.stdin.end();
     await bridge.exited;
     const given: Given = await Bun.file(`${home}/given.json`).json();

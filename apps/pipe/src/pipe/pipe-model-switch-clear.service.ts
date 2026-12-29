@@ -17,22 +17,22 @@ import { clearQuestionOf } from "./pipe-switch-consent.policy.ts";
 import { askForWaiting, endConsent, giveWay, heldForWork } from "./pipe-switch-consent.service.ts";
 
 /*
- * A clear typed on a session that runs on a translator (docs/architecture.md section 2.1, `pipe-clear.policy.ts`). The
- * launcher keeps the typed line from the program and swaps in a fresh translator for the same model on a new
- * conversation id, resuming nothing, as Desktop's own clear does by restarting the program: the fresh translator
- * opens its own new `agy` session or Codex thread, writes its session record and `system:init` under that id, and
- * a later model switch resumes it. Desktop is told what Claude Code says on a clear: `conversation_reset` before the
- * replacement's output, and the typed message's echo and a `result` once the replacement has answered the replayed
- * `initialize`, which it does after its `system:init`. Those two are the launcher's to give, not the replacement's:
- * if it is stopped before it answers, by a switch, another clear or the launcher's end, they are written before what
- * comes next (`pipe-open-turn.service.ts`). A replacement that cannot start is rolled back onto the conversation the
- * session was on, and Desktop is told it was not cleared. A clear sent while a turn runs waits for that turn's
- * `result`, as Claude Code's queue holds one, and the person's user messages after it wait behind it and go to the new
+ * A clear typed on a session that runs on a translator (`pipe-clear.policy.ts`). The launcher keeps the typed line
+ * from the program and swaps in a fresh translator for the same model on a new conversation id, resuming nothing, as
+ * Desktop's own clear does by restarting the program: the fresh translator opens its own new `agy` session or Codex
+ * thread, writes its session record and `system:init` under that id, and a later model switch resumes it. Desktop is
+ * told what Claude Code says on a clear: `conversation_reset` before the replacement's output, and the typed
+ * message's echo and a `result` once the replacement has answered the replayed `initialize`, which it does after its
+ * `system:init`. Those two are the launcher's to give, not the replacement's: if it is stopped before it answers, by
+ * a switch, another clear or the launcher's end, they are written before what comes next
+ * (`pipe-open-turn.service.ts`). A replacement that cannot start is rolled back onto the conversation the session was
+ * on, and Desktop is told it was not cleared. A clear sent while a turn runs waits for that turn's `result`, as
+ * Claude Code's queue holds one, and the person's user messages after it wait behind it and go to the new
  * conversation; Desktop's other lines, such as a permission answer or an interrupt, go on to the running program
  * meanwhile. A user message seatd puts in meanwhile is handed back unwritten, saying why, since seatd hands the
  * launcher nothing else, a question's answer among them, until it hears what became of the line. A fresh program that
- * took over and then stopped at once still cleared the conversation, so Desktop is given the echo and result alone. On
- * plain Claude the line goes to Claude Code, which clears natively.
+ * took over and then stopped at once still cleared the conversation, so Desktop is given the echo and result alone.
+ * On plain Claude the line goes to Claude Code, which clears natively.
  */
 
 /**
@@ -61,11 +61,6 @@ async function runClear(
   clear: TypedClear,
   hooks: ClearHooks & { onTakenOver(): void },
 ): Promise<SwapResult> {
-  if (state.pendingSignal !== undefined) {
-    state.isAbortedBySignal = true;
-    state.failedExit = { code: undefined, signal: state.pendingSignal };
-    throw new Error(`clear aborted by ${state.pendingSignal}`);
-  }
   const oldId = state.sessionId ?? "";
   const newId = crypto.randomUUID();
   const now = new Date().toISOString();

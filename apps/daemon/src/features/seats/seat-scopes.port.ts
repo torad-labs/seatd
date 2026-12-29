@@ -5,7 +5,7 @@ import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /*
- * A seat's containment (.dev/plans/macos-support, milestone 04): what holds a seat's processes, bounds what they use
+ * A seat's containment: what holds a seat's processes, bounds what they use
  * where the host can, and lets the daemon prove nothing of a seat outlives it. Whether a process is in it is
  * ContainmentMembership's to answer (@seatd/host). Each platform's adapter is in its own folder, and every one passes
  * seat-scopes.contract.ts.
@@ -21,7 +21,7 @@ export interface ScopeLimits {
   readonly memorySwapMax?: string;
   readonly cpuQuota?: string;
   readonly tasksMax?: number;
-  /** CPU and IO weights, 1 to 10000; absent leaves the default of 100 (28-seat-groups.md). */
+  /** CPU and IO weights, 1 to 10000; absent leaves the default of 100. */
   readonly cpuWeight?: number;
   readonly ioWeight?: number;
   /** Which process the host prefers to end when it runs out of memory; a preference, not a cap. */
@@ -36,12 +36,8 @@ export type ScopeCap = CapName | "memorySwapMax";
 export interface ContainmentCapabilities {
   /** The caps the host holds for a seat here. A cap not listed is measured at most, never held. */
   readonly enforcedCaps: readonly ScopeCap[];
-  /** Whether a group of seats can hold caps of its own. */
-  readonly hasGroupCaps: boolean;
   /** Whether a process can leave its seat's containment by its own act. */
   readonly canLeave: boolean;
-  /** `accounted`: the host keeps the seat's usage. `summed`: it is added up over the members seen. */
-  readonly usage: "accounted" | "summed";
 }
 
 /** How a seat's program starts inside its scope. */
@@ -105,7 +101,7 @@ export interface SeatScopes {
   reclaimCommandOf(scopes: readonly ScopeName[]): string;
   /**
    * Every live seat scope this daemon's root started, its own seats' included, and for the default root every one
-   * that names no root (docs/agent-integration.md, section 10.4), or `unknown` when the scan failed. Never rejects.
+   * that names no root, or `unknown` when the scan failed. Never rejects.
    */
   listSurvivors(timeoutMs: number): Promise<SurvivorScan>;
 }

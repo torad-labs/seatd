@@ -13,6 +13,9 @@ interface RpcAdapter extends PipeAdapter {
   // Host observations are separate from the untrusted protocol stream.
   process(generation: number, event: ProcessEvent): readonly AdapterFact[];
 }
+function asRpc(adapter: PipeAdapter): adapter is RpcAdapter {
+  return "process" in adapter && typeof adapter.process === "function";
+}
 type Factory = (source: Evidence, life: Lifetime) => Session;
 class Driver implements PipeDriver {
   readonly life: Lifetime;
@@ -76,9 +79,9 @@ class Driver implements PipeDriver {
     }
     return Promise.resolve(session.act(action));
   }
-  async receive(output: ProgramOutput, isDriving = true): Promise<DriverResult> {
+  async receive(output: ProgramOutput): Promise<DriverResult> {
     try {
-      return this.live(output.generation)?.receive(output, isDriving) ?? accepted();
+      return this.live(output.generation)?.receive(output) ?? accepted();
     } catch (error) {
       await this.close();
       throw error;
@@ -107,13 +110,8 @@ function rpcAdapter(options: ConnectionOptions, catalog: AdapterCatalog, factory
     catalog,
     driver,
     process: (generation: number, event: ProcessEvent) => driver.process(generation, event),
-    observers: [
-      {
-        observe: (output: ProgramOutput) => driver.receive(output, false).then((reply) => reply.facts),
-      },
-    ],
   };
 }
 
 export type { RpcAdapter };
-export { rpcAdapter };
+export { asRpc, rpcAdapter };

@@ -55,7 +55,7 @@ function flushFinalizingPlannerStep(
   }
   if (step.isDiscarded === true) {
     const drawn = continuedTurnText(state);
-    live.drawer.flushOpenMessage("pause_turn");
+    live.drawer.flushOpenMessage();
     persistFlushedTurn(state, live);
     discardUserTurnAttempt(state, drawn, step);
     return;

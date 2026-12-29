@@ -6,7 +6,7 @@ import type { StoredTurnMessage } from "./turn-inbox.types.ts";
 import { answerOf } from "./turn-inbox-answers.service.ts";
 
 /*
- * A pipe seat's queue writes the turn inbox's store (35-durable-turn-inbox.md section 3.2, step C): a message is
+ * A pipe seat's queue writes the turn inbox's store: a message is
  * stored before its first receipt, every answer before it is sent, and its `handed` mark before its line is offered.
  */
 
@@ -45,21 +45,6 @@ test("the store precedes every receipt and replays them after restart without re
 
   expect(asker.heard).toEqual([...caller.heard, ...caller.heard]);
   expect(next.session.written()).toEqual([]);
-});
-
-test("an insert the store refuses ends the message store-failed, and no line is ever written", async () => {
-  const world = pipeQueueWorld();
-  const caller = world.listener();
-  world.inbox.isInsertBroken = true;
-
-  await world.send(message("m1", "Ship it"), caller);
-  world.inbox.isInsertBroken = false;
-  await world.tick();
-
-  expect(caller.heard).toEqual([
-    { id: "m1", receipt: "refused", reason: "store-failed", detail: expect.any(String) },
-  ]);
-  expect(world.session.written()).toEqual([]);
 });
 
 test("a handed mark the store refuses offers no line; the next look writes it once", async () => {

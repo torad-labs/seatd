@@ -2,10 +2,10 @@ import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { UnreadLines } from "../drivers/unread-lines.service.ts";
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
+import { eachRow } from "../pipe/pipe-stream-drain.service.ts";
 import type { TranslatorSession } from "../translators/pipe-translator.port.ts";
 import { openTranslator } from "../translators/pipe-translator.service.ts";
 import { selectTranslator } from "../translators/pipe-translator-profile.adapter.ts";
@@ -72,22 +72,15 @@ class TranslatedSink implements ReaderSink {
       if (this.session.hasEnded) {
         throw error;
       }
-      this.unread.note(describeError(error));
+      this.unread.note(messageOf(error));
       const unread = this.unread.say();
       if (unread !== undefined) {
         await this.say(unread);
       }
     }
   }
-  async write(frames: readonly PipeStreamV2Frame[]): Promise<void> {
-    await runUntilDone(0, async (index) => {
-      const frame = frames[index];
-      if (frame === undefined) {
-        return { kind: "done" };
-      }
-      await this.#take(frame);
-      return { kind: "continue", next: index + 1 };
-    });
+  write(frames: readonly PipeStreamV2Frame[]): Promise<void> {
+    return eachRow(frames, (frame) => this.#take(frame));
   }
   async close(): Promise<void> {
     await writeOutput(await this.session.close());
@@ -107,17 +100,13 @@ async function translatedSink(
   let initial: TranslatorOutput;
   let session: TranslatorSession;
   try {
-    const opened = await openTranslator(translator, {
+    ({ initial, session } = await openTranslator(translator, {
       source,
       catalog,
       sessionId: source,
       actor: "reader",
       generation: 1,
-    });
-    if (!opened.ok) {
-      throw new Error(opened.negotiation.reason);
-    }
-    ({ initial, session } = opened);
+    }));
   } catch (error) {
     await translator.close();
     throw error;

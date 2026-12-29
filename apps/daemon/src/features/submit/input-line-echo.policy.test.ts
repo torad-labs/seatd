@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { wrappedRows } from "./_submit-world.ts";
 import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 import { hasEchoed } from "./paste-echo.policy.ts";
 
@@ -82,27 +83,9 @@ const WORDS = 89;
 const TIMES = 50;
 const CARD_LINES = 30;
 
-/** One row more of `line`'s words, wrapped at a word where a row is full, the space dropped. */
-function wrapped(line: string): string[] {
-  const rows: string[] = [];
-  let row = "";
-  for (const word of line.split(" ")) {
-    if (row.length > 0 && row.length + 1 + word.length > BOX_COLUMNS) {
-      rows.push(row);
-      row = word;
-    } else if (row.length === 0) {
-      row = word;
-    } else {
-      row = `${row} ${word}`;
-    }
-  }
-  rows.push(row);
-  return rows;
-}
-
 /** The last `rows` rows of `text` as a box draws them. */
 function lastRows(text: string, rows: number): string {
-  return text.split("\n").flatMap(wrapped).slice(-rows).join("\n").trim();
+  return text.split("\n").flatMap(wrappedRows).slice(-rows).join("\n").trim();
 }
 
 /** Distinct input lines a partial paste can show. Taller boxes repeat the same rows,
@@ -111,7 +94,7 @@ function partialInputs(text: string): Set<string> {
   const inputs = new Set<string>();
   const end = text.trimEnd().length;
   for (let cut = 1; cut < end; cut += 1) {
-    const rows = text.slice(0, cut).split("\n").flatMap(wrapped);
+    const rows = text.slice(0, cut).split("\n").flatMap(wrappedRows);
     const heights = Math.min(rows.length, MOST_ROWS);
     for (let shown = 1; shown <= heights; shown += 1) {
       inputs.add(rows.slice(-shown).join("\n").trim());

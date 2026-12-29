@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  POLL_MS,
-  REVIEW_PROMPT,
-  subagentFixture,
-  waitFor,
-  writeReview,
-} from "./_acp-subagent-watch-scene.ts";
+import { POLL_MS, REVIEW_PROMPT, subagentFixture, writeReview } from "./_acp-subagent-watch-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { SubagentStepEvent, SubagentWatcher, SubagentWatchPort } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
@@ -59,18 +54,19 @@ test("two transcripts quoting one prompt are both left unfollowed until agy name
   await using fixture = subagentFixture();
   await writeReview(fixture.brain, "sub-one", "One works");
   await writeReview(fixture.brain, "sub-two", "Two works");
+  // `agy` has created this one's file and written nothing yet: the search reads past it, and still gives up.
+  await Bun.write(`${fixture.brain}/sub-empty/.system_generated/logs/transcript.jsonl`, "");
   const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
     discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
   });
   const spawn = follow(port, unclaimed);
-  await waitFor(() => spawn.hasGivenUp());
-  expect(spawn.hasGivenUp()).toBe(true);
+  await waitUntil(() => spawn.hasGivenUp(), "the search to give up");
   expect(spawn.discovered).toEqual([]);
   expect(spawn.summaries).toEqual([]);
 
   spawn.watcher.bindConversationId("sub-two");
-  await waitFor(() => spawn.summaries.length > 0);
+  await waitUntil(() => spawn.summaries.length > 0);
   spawn.watcher.stop();
   expect(spawn.summaries).toEqual(["Two works"]);
 });
@@ -93,7 +89,7 @@ test("two spawns of the same words follow nothing by prompt while neither is nam
   claimed.add("sub-one");
   first.watcher.bindConversationId("sub-one");
   await writeReview(fixture.brain, "sub-two", "Two works");
-  await waitFor(() => first.summaries.length > 0 && second.summaries.length > 0);
+  await waitUntil(() => first.summaries.length > 0 && second.summaries.length > 0);
   first.watcher.stop();
   second.watcher.stop();
   expect(first.summaries).toEqual(["One works"]);
@@ -110,13 +106,12 @@ test("a spawn that ended with no conversation known leaves a transcript of its w
   follow(port, unclaimed).watcher.stop();
   await writeReview(fixture.brain, "sub-late", "Late works");
   const next = follow(port, unclaimed);
-  await waitFor(() => next.hasGivenUp());
-  expect(next.hasGivenUp()).toBe(true);
+  await waitUntil(() => next.hasGivenUp(), "the search to give up");
   expect(next.discovered).toEqual([]);
   expect(next.summaries).toEqual([]);
 
   next.watcher.bindConversationId("sub-late");
-  await waitFor(() => next.summaries.length > 0);
+  await waitUntil(() => next.summaries.length > 0);
   next.watcher.stop();
   expect(next.summaries).toEqual(["Late works"]);
 });

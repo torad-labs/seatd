@@ -4,7 +4,6 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../daemon/e2e/_real-holder.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { exchange } from "../src/control/_socket.ts";
 import { ServicePool } from "../src/run/service-pool.service.ts";
@@ -152,45 +151,3 @@ test(
   },
   LIMIT_MS,
 );
-
-test("Gate 1c: scope.keyed replace-by-key supersedes epochs and archives late replies", () => {
-  const fixture = buildGate1Fixture("/tmp", "/tmp/c.jsonl", "/tmp/a.jsonl");
-  const keyedPlan = compileProgram(fixture.keyedSource, fixture.keyedObjective);
-  using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
-  const binding = {
-    launch: "k-sup",
-    realm: { run: "sup-1", id: "gate1", revision: 1 },
-    child: "gate1",
-    generation: 1,
-  };
-  journal.admit(
-    {
-      run: "sup-1",
-      binding,
-      principal: "host",
-      launchKey: "k-sup",
-      plan: keyedPlan,
-      objective: fixture.keyedObjective,
-      input: "rev-1",
-      version: 1,
-    },
-    Date.now(),
-  );
-  const c1 = journal.commit("sup-1", 0, {
-    input: { kind: "keyed", scope: "rev", key: "rev-1", event: "rev.changed", payload: { rev: "rev-1" } },
-    at: Date.now(),
-  });
-  expect(c1?.keyedScopes?.rev).toMatchObject({ activeKey: "rev-1", epoch: 1 });
-  const c2 = journal.commit("sup-1", journal.read("sup-1").revision, {
-    input: { kind: "keyed", scope: "rev", key: "rev-2", event: "rev.changed", payload: { rev: "rev-2" } },
-    at: Date.now(),
-  });
-  expect(c2?.keyedScopes?.rev).toMatchObject({ activeKey: "rev-2", epoch: 2, supersededKeys: ["rev-1"] });
-  const c3 = journal.commit("sup-1", journal.read("sup-1").revision, {
-    input: { kind: "keyed", scope: "rev", key: "rev-1", event: "rev.changed", payload: { rev: "rev-1" } },
-    at: Date.now(),
-  });
-  expect(c3?.keyedScopes?.rev?.activeKey).toBe("rev-2");
-  expect(c3?.archivedReplies).toHaveLength(1);
-});

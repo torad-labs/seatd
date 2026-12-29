@@ -5,17 +5,13 @@ import type { McpShare, ServerShare } from "./acp-mcp-share.types.ts";
 /*
  * The person's MCP share: which of Desktop's MCP servers a `seatd-pipe --agy` session keeps from the agent (`off`)
  * and which external Streamable HTTP servers it routes through its bridge (`bridgeHttp`), as the file named by
- * `--agy-mcp-share` says, server by server. Nothing is off and nothing is routed unless that file says so. The share
- * once also chose which tools the agent was shown and how much of each (`dispatcher`, `toolBytes`, `eager`,
- * `guide`); every tool now reaches the agent whole (`acp-agy-registration.policy.ts`), so those keys do nothing and
- * a file that still has one is told so.
+ * `--agy-mcp-share` says, server by server. Nothing is off and nothing is routed unless that file says so. Every
+ * tool reaches the agent whole (`acp-agy-registration.policy.ts`).
  */
 
 const NON_CATALOG_CHAR = /[^A-Za-z0-9_-]/gu;
 const SHARE_KEYS = new Set(["servers"]);
 const SERVER_KEYS = new Set(["off", "bridgeHttp"]);
-/** Keys the share had while it rationed tools. */
-const RETIRED_KEYS = new Set(["dispatcher", "toolBytes", "eager", "guide"]);
 
 interface ParsedShare {
   readonly share: McpShare;
@@ -25,12 +21,7 @@ interface ParsedShare {
 function strayKeys(record: JsonRecord, known: ReadonlySet<string>, at: string): readonly string[] {
   return Object.keys(record)
     .filter((key) => !known.has(key))
-    .map((key) => {
-      if (RETIRED_KEYS.has(key)) {
-        return `${at}${key} no longer does anything: every tool reaches the agent whole`;
-      }
-      return `unknown key ${at}${key} is ignored`;
-    });
+    .map((key) => `unknown key ${at}${key} is ignored`);
 }
 
 function serverShareOf(name: string, record: JsonRecord, warnings: string[]): Partial<ServerShare> {
@@ -49,10 +40,7 @@ function serverShareOf(name: string, record: JsonRecord, warnings: string[]): Pa
 const EMPTY_SHARE: McpShare = { servers: new Map() };
 
 /** The share `text`, a share file's contents, describes; a file that is not a JSON object changes nothing. */
-function parseMcpShare(text: string | undefined): ParsedShare {
-  if (text === undefined) {
-    return { share: EMPTY_SHARE, warnings: [] };
-  }
+function parseMcpShare(text: string): ParsedShare {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

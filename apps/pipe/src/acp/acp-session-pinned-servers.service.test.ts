@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
-import { callsOf, contextOf, promptTextOf } from "./_acp-brief-scene.ts";
-import { controlLine, createLineStream, createSessionHarness, parsedRecord } from "./_acp-fake.ts";
+import {
+  callsOf,
+  contextOf,
+  DESKTOP_SESSION,
+  PRIOR_TRANSCRIPT,
+  promptTextOf,
+  runTurn,
+} from "./_acp-brief-scene.ts";
+import { createSessionHarness, parsedRecord } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import type { AcpSessionDeps, AcpSessionMapping, AgentAnswer } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * `agy` keeps the MCP servers a conversation was handed when it was created for the conversation's whole life, across
@@ -14,25 +20,8 @@ import { runAcpSession } from "./acp-session.service.ts";
  * what the transcript holds; the Claude side of the session stays as it was.
  */
 
-const DESKTOP_SESSION = "claude-sess-1";
 const OLD_AGY = "agy-old-1";
 const NEW_AGY = "agy-new-1";
-const PRIOR_TRANSCRIPT = [
-  JSON.stringify({
-    type: "user",
-    uuid: "prior-u1",
-    parentUuid: null,
-    sessionId: DESKTOP_SESSION,
-    message: { role: "user", content: "We are shipping seatd." },
-  }),
-  JSON.stringify({
-    type: "assistant",
-    uuid: "prior-a1",
-    parentUuid: "prior-u1",
-    sessionId: DESKTOP_SESSION,
-    message: { role: "assistant", content: [{ type: "text", text: "Release notes drafted." }] },
-  }),
-].join("\n");
 
 interface PinnedWorld {
   readonly agy: FakeAgy;
@@ -81,15 +70,6 @@ function pinnedWorld(
   return { agy, harness, deps, logs };
 }
 
-async function runTurn(world: PinnedWorld, text: string): Promise<void> {
-  const stdin = createLineStream();
-  const running = runAcpSession(world.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_turn"] }));
-  stdin.push({ type: "user", uuid: `u-${text}`, message: { role: "user", content: text } });
-  stdin.end();
-  await running;
-}
-
 /** What Desktop sees of the session: the id of its init line and of every line written to its transcript. */
 function claudeSessionIdsOf(world: PinnedWorld): readonly (string | undefined)[] {
   const init = world.harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
@@ -113,7 +93,7 @@ test("a conversation created holding Desktop's servers, or that no record clears
     ],
   ] as const) {
     const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", ...pins });
-    await runTurn(world, "Ship it");
+    await runTurn(world.deps, "Ship it");
 
     expect(callsOf(world.agy, "reopen"), label).toEqual([]);
     expect(callsOf(world.agy, "open"), label).toHaveLength(1);
@@ -132,7 +112,7 @@ test("a conversation created holding Desktop's servers, or that no record clears
     // The session's next launch, with the transcript as this one left it, resumes the new conversation as it is.
     const transcript = [PRIOR_TRANSCRIPT, ...world.harness.transcriptLines].join("\n");
     const next = pinnedWorld(handedOver, { known: NEW_AGY, transcript });
-    await runTurn(next, "And again");
+    await runTurn(next.deps, "And again");
     expect(
       callsOf(next.agy, "reopen").map((call) => call.sessionId),
       label,
@@ -146,7 +126,7 @@ test("a conversation created holding Desktop's servers, or that no record clears
 
 test("a conversation created without servers is resumed as it always was, with only the turns since its last", async () => {
   const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: false });
-  await runTurn(world, "Ship it");
+  await runTurn(world.deps, "Ship it");
 
   expect(callsOf(world.agy, "reopen").map((call) => call.sessionId)).toEqual([OLD_AGY]);
   expect(callsOf(world.agy, "open")).toEqual([]);

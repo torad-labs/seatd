@@ -94,12 +94,10 @@ const SCHEMA: string = `
   PRAGMA user_version = 1;`;
 
 interface ReceiptRow {
-  seq: number;
   operation: string;
   action: string;
   version: number;
   applicationDigest: string;
-  hasRawOperation: number;
   fields: string;
 }
 
@@ -111,20 +109,18 @@ interface SlotRow {
 function readReceipt(db: Database, viewId: number, operation: string): ReceiptFact | undefined {
   const row = db
     .query<ReceiptRow, [number, string]>(
-      `SELECT seq,operation,action,version,application_digest AS applicationDigest,
-       has_raw_operation AS hasRawOperation,fields FROM signal_receipts WHERE view=? AND operation=?`,
+      `SELECT operation,action,version,application_digest AS applicationDigest,fields
+       FROM signal_receipts WHERE view=? AND operation=?`,
     )
     .get(viewId, operation);
   if (!row) {
     return undefined;
   }
   return {
-    seq: row.seq,
     operation: row.operation,
     action: row.action,
     version: row.version,
     applicationDigest: row.applicationDigest,
-    hasRawOperation: row.hasRawOperation !== 0,
     fields: JSON.parse(row.fields),
   };
 }

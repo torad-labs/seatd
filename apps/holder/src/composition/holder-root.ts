@@ -11,9 +11,11 @@ import type { HostService } from "@seatd/host/host-service.port";
 import type { IdSource } from "@seatd/host/id-source.port";
 import { createJsonLogger } from "@seatd/host/json-logger.adapter";
 import type { Logger } from "@seatd/host/logger.port";
+import { err, ok, type Result } from "@seatd/host/result";
 import type { HeldLease, SocketLease } from "@seatd/host/socket-lease.port";
 import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { createBunTerminalLauncher } from "#adapters/bun-terminal/terminal-launcher.adapter.ts";
 import { writeHolderToken } from "#adapters/host-files/holder-token.adapter.ts";
@@ -27,15 +29,14 @@ import {
 import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
 import type { TerminalEvidence } from "#features/terminals/terminal-evidence.port.ts";
 import { createTerminalTable, type TerminalTable } from "#features/terminals/terminal-table.service.ts";
-import { err, ok, type Result } from "#kernel/result.ts";
 import { createHolderServer, type HolderServer } from "#server/holder-server.service.ts";
 import { stopHolder } from "#server/holder-stop.service.ts";
 import type { RunningListener } from "#server/socket-listener.port.ts";
 import { type HolderConfig, loadHolderConfig } from "./holder-config.ts";
-import { type HolderHost, holderInspector, hostPlatform } from "./platform.ts";
+import { holderHost, holderInspector, hostPlatform } from "./platform.ts";
 
 /*
- * The holder's root (doc 20 section 3): it reads the settings, makes the root folder 0700, takes the root's lease,
+ * The holder's root: it reads the settings, makes the root folder 0700, takes the root's lease,
  * writes `holder.token`, listens on `holder.sock`, and tells its service manager it is ready. On SIGTERM or SIGINT it stops every
  * terminal and exits 0. A start that cannot finish exits 1, having released what it took.
  */
@@ -66,13 +67,6 @@ interface Base {
   readonly ids: IdSource;
 }
 
-function _reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 function _configured(base: Base): Result<HolderConfig, string> {
   const config = loadHolderConfig(base.env, findLegacyProof);
   if (!config.ok) {
@@ -81,7 +75,7 @@ function _configured(base: Base): Result<HolderConfig, string> {
   try {
     prepareRootFolder(config.value.root);
   } catch (error) {
-    return err(`the root ${config.value.root} cannot be made owner-only: ${_reasonOf(error)}`);
+    return err(`the root ${config.value.root} cannot be made owner-only: ${messageOf(error)}`);
   }
   return config;
 }
@@ -188,11 +182,6 @@ export interface HolderStart {
   readonly pid: number;
   /** The terminal evidence for the platform the holder runs on: `terminalEvidence` in platform.ts. */
   evidenceFor(platform: HostPlatform): TerminalEvidence | undefined;
-  /** The service manager and the lease for the platform the holder runs on: `holderHost` in platform.ts. */
-  hostFor(
-    platform: HostPlatform,
-    start: { readonly env: Environment; readonly pid: number },
-  ): Result<HolderHost, string>;
 }
 
 /** Runs the holder until it is told to stop. Settles with the code the process exits with. */
@@ -203,18 +192,14 @@ export async function runHolder(start: HolderStart): Promise<HolderExitCode> {
     logger.error("the holder cannot start", { reason: platform.error });
     return 1;
   }
-  const host = start.hostFor(platform.value, { env: start.env, pid: start.pid });
-  if (!host.ok) {
-    logger.error("the holder cannot start", { reason: host.error });
-    return 1;
-  }
+  const host = holderHost(platform.value, { env: start.env, pid: start.pid });
   const base: Base = {
     peers: holderInspector(platform.value),
     env: start.env,
     pid: start.pid,
     evidence: start.evidenceFor(platform.value),
-    service: host.value.service,
-    lease: host.value.lease,
+    service: host.service,
+    lease: host.lease,
     logger,
     clock: createSystemClock(),
     ids: createCryptoIdSource(),

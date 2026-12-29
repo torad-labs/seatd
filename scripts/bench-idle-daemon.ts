@@ -241,26 +241,14 @@ async function measureWindow(
   };
 }
 
-function daemonOptionsOf(
-  program: readonly string[] | undefined,
-  profile: Profile,
-): { readonly program?: readonly string[]; readonly settings: Readonly<Record<string, string>> } {
-  // The host's default ceiling may be under the fleet asked for: the benchmark raises it to the fleet's size.
-  const settings = Object.fromEntries([[SEATD_VARIABLE.maxSeats.current, String(profile.seats)]]);
-  if (program === undefined) {
-    return { settings };
-  }
-  return { program, settings };
-}
-
 async function run(profile: Profile): Promise<readonly WindowReport[]> {
   const controller = new AbortController();
-  let program: readonly string[] | undefined;
+  const profiler: string[] = [];
   if (profile.profileDir !== undefined) {
     await runCommand(["mkdir", "-p", profile.profileDir]);
     // The daemon runs in a folder of its own, so it is given the whole path.
     const profileDir = (await runCommand(["realpath", "--", profile.profileDir])).trim();
-    program = [process.execPath, "--no-env-file", "--cpu-prof", `--cpu-prof-dir=${profileDir}`, DAEMON];
+    profiler.push("--cpu-prof", `--cpu-prof-dir=${profileDir}`);
   }
   const { report } = await withDaemon(
     controller.signal,
@@ -290,7 +278,11 @@ async function run(profile: Profile): Promise<readonly WindowReport[]> {
         await Promise.allSettled(waiting);
       }
     },
-    daemonOptionsOf(program, profile),
+    {
+      program: [process.execPath, "--no-env-file", ...profiler, DAEMON],
+      // The host's default ceiling may be under the fleet asked for: the benchmark raises it to the fleet's size.
+      settings: Object.fromEntries([[SEATD_VARIABLE.maxSeats.current, String(profile.seats)]]),
+    },
   );
   return report;
 }

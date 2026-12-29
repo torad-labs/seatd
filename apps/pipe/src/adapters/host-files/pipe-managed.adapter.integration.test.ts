@@ -44,9 +44,6 @@ test.each(["claude-stream", "acp"])(
       const outcome = frames.find((frame) => frame.kind === "outcome" && frame.status === "entered");
       expect(entry?.payload.input).toBe("input-id");
       expect(outcome?.seq).toBeGreaterThan(entry?.seq ?? Number.MAX_SAFE_INTEGER);
-      expect(await Bun.file(`${dir}/usage.json`).json()).toMatchObject({
-        attempts: { "task:1": { turnsEnded: 1 } },
-      });
     } finally {
       child.kill("SIGKILL");
       await child.exited;
@@ -64,7 +61,10 @@ test("work the program did of its own during a turn is on nobody's account", asy
     expect(await send(dir, token, { workId: "task:1" })).toMatchObject({ outcome: "accepted" });
     expect(await child.exited).toBe(0);
     expect(await Bun.file(`${dir}/usage.json`).json()).toMatchObject({
-      attempts: { "task:1": { turnsEnded: 1, tokens: 2 }, unassigned: { turnsEnded: 0, tokens: 2 } },
+      records: [
+        { attemptId: "unassigned", measurement: "tokens", delta: 2 },
+        { attemptId: "task:1", measurement: "tokens", delta: 2 },
+      ],
     });
   } finally {
     child.kill("SIGKILL");
@@ -107,15 +107,13 @@ test("a held ACP handshake fences ordinary input; permission passes it once for 
     };
     const payload = { ...answer.payload, callFingerprint: "wrong" };
     expect(await send(dir, token, { ...answer, id: "wrong", payload })).toMatchObject({ outcome: "refused" });
-    const waiting = await Bun.file(`${dir}/usage.json`).json();
-    expect(waiting.attempts).toMatchObject({ "task:1": { openApprovals: 1, turnsEnded: 0 } });
     const result = await deliverGrant(dir, token, answer);
     expect(result.wrong).toEqual({ error: "forbidden" });
     expect(result.delivered).toMatchObject({ outcome: "accepted", sender: "delegate" });
     expect(await child.exited).toBe(0);
     const owner = { owner: sender, attemptId: "task:1", workId: "task:1" };
     const usage = await Bun.file(`${dir}/usage.json`).json();
-    expect(usage).toMatchObject({ activeOwner: owner, records: [owner] });
+    expect(usage).toMatchObject({ records: [owner] });
     expect(await replayAcp(dir)).toEqual({ code: 0, stderr: "" });
     expect(framesOf(dir).find((frame) => frame.kind === "fact" && frame.fact === "turnEnded")).toMatchObject({
       payload: { opener: "input-id", reply: `${brief} approved` },

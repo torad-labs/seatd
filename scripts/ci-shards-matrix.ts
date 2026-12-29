@@ -159,7 +159,7 @@ const READS_THE_MATRIX = /matrix/u;
  * a platform by itself: an entry that adds one field to one leg would split that platform in two and leave each half
  * looking short of shards. A leg missing a key `runs-on` reads is its own platform, named by what it does carry.
  */
-function matrixKeysIn(runsOn: string, legs: readonly Leg[] = []): readonly string[] {
+function matrixKeysIn(runsOn: string, legs: readonly Leg[]): readonly string[] {
   // Actions resolves `matrix.OS` to the matrix's `os`, so a key is found however `runs-on` spells it. The spellings
   // are taken from every leg, not the first: an entry that carries no `os` can be the first leg of all.
   const carried = new Map(legs.flatMap((leg) => Object.keys(leg)).map((key) => [key.toLowerCase(), key]));
@@ -197,7 +197,7 @@ function platformKeysOf(legs: readonly Leg[], runsOn: string): readonly string[]
 }
 
 /** The legs grouped by platform, each group holding that platform's shards. */
-function platformsOf(legs: readonly Leg[], runsOn = ""): Map<string, string[]> {
+function platformsOf(legs: readonly Leg[], runsOn: string): Map<string, string[]> {
   const keys = platformKeysOf(legs, runsOn);
   const platforms = new Map<string, string[]>();
   for (const leg of legs) {

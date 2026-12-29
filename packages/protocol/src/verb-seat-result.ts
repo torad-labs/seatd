@@ -15,8 +15,8 @@ import {
   stringOrUndefined,
 } from "./result-field-readers.ts";
 import { isSeatEpisodeId } from "./seat-episode-id.ts";
-import { DONE_VERB, type DoneArguments, type DoneResult, SEAT_DONE_CAPABILITY } from "./verb-done.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { SEAT_DONE_CAPABILITY } from "./verb-done.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /**
  * `result`: how one run of a seat ended, read by the seat's name or by the run's `seat_<episode>` id. Reads are
@@ -151,22 +151,10 @@ export type SeatResult =
 
 /** Any principal reads any seat's runs; an attach token, only its own seat's. */
 export const RESULT_VERB: VerbSpec<ResultArguments, SeatResult> = {
-  access: {
-    callers: "everyone",
-    attach: "ownSeat",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeOwnControl,
   waits: false,
   targetArgument: "seat",
   capability: SEAT_DONE_CAPABILITY,
   parseArguments: parseResult,
   readResult: readSeatResult,
 };
-
-/** `done` and `result`, behind `seat-done`, as the protocol's table spreads them. */
-export const SEAT_DONE_VERBS: {
-  readonly done: VerbSpec<DoneArguments, DoneResult>;
-  readonly result: VerbSpec<ResultArguments, SeatResult>;
-} = { done: DONE_VERB, result: RESULT_VERB };

@@ -7,10 +7,8 @@ interface OptionGrammar {
   readonly images: "every" | "one";
   /** Options that print and exit, so the launch runs no session. */
   readonly exits: readonly string[];
-  readonly imageFlags?: readonly string[];
+  readonly imageFlags: readonly string[];
 }
-
-const END_OF_OPTIONS = "--";
 
 /** True for a word an option can take as its value: any but a flag, `-` for standard input included. */
 function isValueWord(word: string | undefined): word is string {
@@ -54,7 +52,7 @@ function lastArgOf(
     }
     return at.index;
   }
-  const isImage = grammar.imageFlags?.includes(name) === true;
+  const isImage = grammar.imageFlags.includes(name);
   if (!(isImage || grammar.values.includes(name))) {
     return undefined;
   }
@@ -77,9 +75,9 @@ function isKnownOption(arg: string, grammar: OptionGrammar): boolean {
     grammar.values.includes(name) ||
     grammar.switches.includes(name) ||
     grammar.exits.includes(name) ||
-    grammar.imageFlags?.includes(name) === true
+    grammar.imageFlags.includes(name)
   );
 }
 
 export type { OptionGrammar };
-export { END_OF_OPTIONS, isKnownOption, lastArgOf };
+export { isKnownOption, lastArgOf };

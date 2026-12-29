@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { migrate } from "./_older-schema.ts";
 import { DELIVERY_SESSION_MIGRATION_SQL } from "./delivery-schema.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 
@@ -27,10 +28,7 @@ function writeHeldChannelStore(path: string, row: HeldChannelRow): void {
     older.run("PRAGMA journal_mode = WAL");
     older.run("PRAGMA foreign_keys = ON");
     older.transaction(() => {
-      for (const migration of SEATD_MIGRATIONS.slice(0, BEFORE_DELIVERY_SESSIONS)) {
-        older.run(migration);
-      }
-      older.run(`PRAGMA user_version = ${BEFORE_DELIVERY_SESSIONS}`);
+      migrate(older, { to: BEFORE_DELIVERY_SESSIONS });
       older.run("INSERT INTO daemon_runs (id, pid, started_at) VALUES (1, 4242, 0)");
       older
         .query(
@@ -48,5 +46,4 @@ function writeHeldChannelStore(path: string, row: HeldChannelRow): void {
   }
 }
 
-export type { HeldChannelRow };
 export { writeHeldChannelStore };

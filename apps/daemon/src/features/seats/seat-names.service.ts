@@ -11,7 +11,7 @@ import { appendJournal, type SeatCore } from "./seat-core.service.ts";
 import { isSeatAlive } from "./seat-queries.service.ts";
 
 /*
- * A seat's name while its process runs (docs/architecture.md section 5). A process cannot be given a new
+ * A seat's name while its process runs. A process cannot be given a new
  * environment, so the name it was launched under, the one its `SEATD_SEAT` carries, stays the seat's key for its
  * whole life: every part of the daemon, its screen, its events, its token and its transcript, keeps it by that name,
  * and the name stays an alias that reaches the seat. A rename gives the seat the name it is called by: `list`,
@@ -56,7 +56,7 @@ function refusalOf(
 }
 
 /**
- * The running pipe seat the Claude Desktop session `id` started (docs/architecture.md section 3), read from the seats'
+ * The running pipe seat the Claude Desktop session `id` started, read from the seats'
  * own launches, so it is gone with the seat and comes back with an adoption that names it again. When Desktop started
  * a newer process for the session while an older one still runs, the newer one is the one it talks to.
  */
@@ -70,12 +70,13 @@ function seatStartedBy(core: SeatCore, id: string): SeatName | undefined {
   return started;
 }
 
-function unmappedSeatKey(fallback: SeatName): SeatName {
+/** A key no seat can hold, so an ambiguous name reaches none. */
+function unmappedSeatKey(): SeatName {
   const parsed = parseSeatName("/");
-  if (parsed.ok) {
-    return parsed.value;
+  if (!parsed.ok) {
+    throw new Error("the key of no seat must parse as a seat name");
   }
-  return fallback;
+  return parsed.value;
 }
 
 function directSeatKeyOf(core: SeatCore, name: SeatName): SeatName | undefined {
@@ -91,7 +92,7 @@ function directSeatKeyOf(core: SeatCore, name: SeatName): SeatName | undefined {
 
 /**
  * The seat tracked for `episodeId`: directly in the registry while its generation is live or retained, or by matching
- * a continuous pipe seat's recorded adoption across a daemon restart (docs/architecture.md section 4).
+ * a continuous pipe seat's recorded adoption across a daemon restart.
  */
 export function seatOfEpisodeId(core: SeatCore, episodeId: EpisodeId): SeatName | undefined {
   const direct = core.deps.registry.live().find((record) => record.episode === episodeId);
@@ -146,7 +147,7 @@ export function hasAmbiguousSeatId(core: SeatCore, name: SeatName): boolean {
  */
 export function seatKeyOf(core: SeatCore, name: SeatName): SeatName {
   if (hasAmbiguousSeatId(core, name)) {
-    return unmappedSeatKey(name);
+    return unmappedSeatKey();
   }
   const direct = directSeatKeyOf(core, name);
   if (direct !== undefined) {

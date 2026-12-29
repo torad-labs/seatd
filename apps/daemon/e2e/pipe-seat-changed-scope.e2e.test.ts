@@ -1,16 +1,13 @@
 import { afterEach, expect, test } from "@seatd/host/_linux-tests";
-import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
-import { openStorage } from "#composition/daemon-storage.ts";
 import type { TerminalStamp } from "#features/seats/episode.repository.ts";
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { childEnvironment, jsonOf, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
+import { childEnvironment, jsonOf, LONG_TEST_TIMEOUT_MS, PIPE_ENTRY, seatdAt } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
+import { latestStamp } from "./_pipe-worker.ts";
 import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
 import { startOf } from "./_process-reads.ts";
-import { becomes, isAlive } from "./_real-daemon.ts";
+import { becomes, endAtTheEnd, isAlive } from "./_real-daemon.ts";
 
 /*
  * A program run through `seatd-pipe` that moves itself out of its seat's scope into one of its own, as
@@ -19,7 +16,6 @@ import { becomes, isAlive } from "./_real-daemon.ts";
  * ends the program and what it started when it is killed.
  */
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const SEAT = "desk";
 const EXIT_CODE = 7;
 /** A program that runs until it is told to end, and then exits with that code. */
@@ -53,7 +49,7 @@ async function movedRunning(script: string): Promise<Moved> {
   });
   cleanups.add(() => launcher.kill("SIGKILL"));
   const row = await movedRow(daemon);
-  cleanups.add(() => endIfAlive(row.pid));
+  endAtTheEnd(cleanups, row.pid);
   return { daemon, launcher, row };
 }
 
@@ -78,12 +74,6 @@ async function endProgram(launcher: Moved["launcher"]): Promise<void> {
   expect(await launcher.exited).toBe(EXIT_CODE);
 }
 
-function endIfAlive(pid: number): void {
-  if (isAlive(pid)) {
-    process.kill(pid, "SIGKILL");
-  }
-}
-
 async function untilGone(pid: number): Promise<void> {
   await becomes(`process ${pid} to end`, () => !isAlive(pid) || undefined);
 }
@@ -92,17 +82,7 @@ async function untilGone(pid: number): Promise<void> {
 async function storedEnd(daemon: PlainDaemon): Promise<TerminalStamp | undefined> {
   await becomes("the seat to leave the list", async () => (await rowOf(daemon)) === undefined || undefined);
   await daemon.close();
-  await using stack = new AsyncDisposableStack();
-  const storage = openStorage(
-    {
-      kind: "sqlite",
-      databasePath: unwrap(parseAbsolutePath(`${daemon.place.root}/seatd.db`)),
-      logger: createMemoryLogger(),
-      now: () => Date.now(),
-    },
-    stack,
-  );
-  return storage.episodes.latestOf(unwrap(parseSeatName(SEAT)))?.terminal;
+  return await latestStamp(daemon.place.root, SEAT);
 }
 
 test(
@@ -144,7 +124,7 @@ test(
     const { daemon, launcher, row } = await movedRunning("sleep 600 & echo $!; wait");
     const { value } = await launcher.stdout.getReader().read();
     const child = Number(new TextDecoder().decode(value));
-    cleanups.add(() => endIfAlive(child));
+    endAtTheEnd(cleanups, child);
     expect([row.pid, child].map(isAlive)).toEqual([true, true]);
     const check = ["seatProcessCheck", SEAT, String(child), startOf(child), "--json"];
     expect(jsonOf(await seatdAt(daemon.place.root, check)).result?.state).toBe("owned");

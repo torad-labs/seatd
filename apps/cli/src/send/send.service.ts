@@ -6,12 +6,12 @@
  * exactly as keystrokes would be. It is not a message or notice channel: nothing is delivered,
  * queued or acknowledged, and the text lands wherever the seat's prompt and cursor are.
  *
- * The daemon is found the way it finds its own root (docs/cli-reference.md section 3): `$SEATD_ROOT` or
+ * The daemon is found the way it finds its own root (docs/cli-reference.md, "Finding the daemon"): `$SEATD_ROOT` or
  * `$TORAD_FLEET_ROOT`, else `~/.torad` when a daemon has run there, else the state home's `seatd`
  * folder; the socket is `seatd.sock` in it, and the host token is read from `host.token` beside it,
  * whatever the seat's token says. The daemon lets a host token
- * hold several connections at once (docs/cli-reference.md §6), so this short-lived connection never
- * takes the token from another host client.
+ * hold several connections at once, so this short-lived connection never takes the token from another
+ * host client.
  *
  * With `--inbox` the text goes through the seat's Turn Inbox instead, and a success is only `accepted`: seatd took
  * the message, the seat's program has not read it yet. So it prints one line on standard error: the message's id
@@ -207,7 +207,7 @@ async function runSend(input: {
   readonly environment: CliEnvironment;
 }): Promise<SendExitCode> {
   // Every line has its control characters escaped, as every line `seatd` prints does: a seat name, a
-  // root path and a daemon's reason can each hold one (docs/agent-integration.md section 9).
+  // root path and a daemon's reason can each hold one.
   const output = terminalSafeOutput(input.environment.output);
   const invocation = readInvocation(input.argv);
   if (invocation.kind === "help") {
@@ -235,5 +235,4 @@ async function runSend(input: {
   return await sendThroughPty({ root: placed.value, seat, text, output });
 }
 
-export type { SendExitCode };
 export { runSend };

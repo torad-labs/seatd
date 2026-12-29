@@ -5,7 +5,7 @@ export type Environment = Readonly<Record<string, string | undefined>>;
 
 /**
  * The folder temporary files go in, whatever TMPDIR says: /tmp is on the NVMe disk, where a TMPDIR may name a folder
- * in memory (Oct 17, 2026: temporary files go on the NVMe disk).
+ * in memory.
  */
 export const TEMP_FOLDER = "/tmp";
 

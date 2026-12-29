@@ -9,28 +9,25 @@ const KEPT_DAYS = 7;
 export type WallMs = number;
 
 /**
- * How long a message that is over stays in the store, from its `finalAt` (35-durable-turn-inbox.md section 3.3):
+ * How long a message that is over stays in the store, from its `finalAt`:
  * the longest any caller keeps a record of an id. Pruning at `now` deletes what was over at `now - TURN_INBOX_KEPT_MS`
  * or before.
  */
 export const TURN_INBOX_KEPT_MS: WallMs = KEPT_DAYS * DAY_MS;
 
-/** Where a message stands, as the queue's `MessageStatus` names it (35-durable-turn-inbox.md section 3.1). */
+/** Where a message stands, as the queue's `MessageStatus` names it. */
 export type TurnInboxStage = "waiting" | "entering" | "afterEnter" | "entered" | "returned" | "final";
 
-/** Which door a message came in by: a line on the seat's inbox socket, or the `sendMessage` verb (section 9). */
-export type TurnInboxOrigin = "socket" | "verb";
-
-/** A file sent with his words: a reference the sender keeps, never its bytes (section 7). */
+/** A file sent with his words: a reference the sender keeps, never its bytes. */
 export interface TurnAttachment {
   /** Absolute, on the machine seatd runs on. */
   readonly path: string;
   /** What a surface shows, when the sender gave one. */
-  readonly name?: string | undefined;
+  readonly name?: string;
 }
 
 /**
- * His words and files as sent (section 6.2). The text that is entered is the row's `text`, composed from these.
+ * His words and files as sent. The text that is entered is the row's `text`, composed from these.
  * A message that is over holds `NO_TURN_ITEM`.
  */
 export interface TurnItem {
@@ -41,7 +38,7 @@ export interface TurnItem {
 /** The item of a message that is over: no words and no files. The store keeps it as `{}`. */
 export const NO_TURN_ITEM: TurnItem = { text: "", attachments: [] };
 
-/** What a terminal seat's queue keeps of its seam, so the next daemon knows how far an entry can have got (section 4). */
+/** What a terminal seat's queue keeps of its seam, so the next daemon knows how far an entry can have got. */
 export interface TerminalFacts {
   readonly kind: "terminal";
   /** 0, or its place among those he sent ahead. */
@@ -68,14 +65,7 @@ export interface TranscriptMark {
   readonly offset: number;
 }
 
-/** A cancel or Send now of a pipe message that is being judged. */
-export interface PipeCancel {
-  readonly intent: "cancel" | "now";
-  readonly isWritten: boolean;
-  readonly judgeAt?: WallMs | undefined;
-}
-
-/** What a pipe seat's queue keeps of its seam (section 4). */
+/** What a pipe seat's queue keeps of its seam. */
 export interface PipeFacts {
   readonly kind: "pipe";
   /** The uuid its line goes in under. */
@@ -89,7 +79,6 @@ export interface PipeFacts {
   readonly isProgram?: boolean | undefined;
   readonly mark?: TranscriptMark | undefined;
   readonly write: "none" | "handed" | "written" | "unconfirmed";
-  readonly cancel?: PipeCancel | undefined;
 }
 
 /** The facts of the seam that carries a message. Read back only by the queue that wrote them, never queried. */
@@ -102,7 +91,7 @@ export type TurnSeamFacts = TerminalFacts | PipeFacts;
  */
 export type StoredAnswer = string;
 
-/** One row of `turn_inbox`: one message of a person's own turn to one run of a seat (section 3.1). */
+/** One row of `turn_inbox`: one message of a person's own turn to one run of a seat. */
 export interface StoredTurnMessage {
   /** seatd's uuid for the message, which `sendMessage` answers with. Unique across the store. */
   readonly messageId: string;
@@ -110,7 +99,6 @@ export interface StoredTurnMessage {
   readonly seat: SeatName;
   /** The caller's idempotency key. Unique within the seat. */
   readonly id: string;
-  readonly origin: TurnInboxOrigin;
   /** The line's `from`, or the verb's principal: a label, never an authority. */
   readonly sender: string;
   /** Original live socket peer, never the caller-supplied label or a grant. */
@@ -121,7 +109,7 @@ export interface StoredTurnMessage {
   readonly sent: TurnItem;
   /** SHA-256 of his words and his files' paths as admitted, kept after the words go, for `id-conflict`. */
   readonly textHash: string;
-  /** The start of the run of the seat it was sent to (section 5.3). */
+  /** The start of the run of the seat it was sent to. */
   readonly run: WallMs;
   readonly stage: TurnInboxStage;
   /** Every answer so far, as it was written, oldest first. */

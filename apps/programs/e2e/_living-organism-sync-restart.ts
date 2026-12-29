@@ -4,33 +4,26 @@ import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { replay } from "../src/run/reactions.policy.ts";
-import { waitSettledEndpoint } from "./_living-organism-driver.ts";
 import {
   buildGatedChildPlan,
   buildSlowServiceChildPlan,
   buildSyncParentPlan,
   writeGatedWorkerScript,
 } from "./_living-organism-sync-restart-plans.ts";
-import { isolated } from "./_program-session.ts";
+import { isolated, waitSettledEndpoint, waitUntil } from "./_program-session.ts";
 
 const POLL_MS = 15;
-const POLL_DEADLINE_MS = 20_000;
 
 async function waitForCondition(check: () => Promise<boolean>, label: string): Promise<void> {
-  const deadline = Date.now() + POLL_DEADLINE_MS;
-
-  async function poll(): Promise<void> {
-    if (await check()) {
-      return;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for ${label}`);
-    }
-    await Bun.sleep(POLL_MS);
-    return await poll();
-  }
-
-  await poll();
+  await waitUntil(
+    label,
+    async () => {
+      if (await check()) {
+        return true;
+      }
+    },
+    POLL_MS,
+  );
 }
 
 function launchDetachedParent(

@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
 import { cap, on, program, reduce, scope, spec } from "@seatd/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
-import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+import { waitForRelease } from "./_batch-peer.ts";
+import { cli, isolated, LIMIT_MS, waitSettledEndpoint } from "./_program-session.ts";
 
 const TIMEOUT_MS = 25_000;
 const AWAKE_MS = 20_000;
-const TOKEN_WAIT_MS = 10_000;
-const POLL_MS = 25;
 const TWO_REQUESTS = 2;
 const SUBMIT_EFFECT = {
   cap: "launcher",
@@ -15,31 +13,12 @@ const SUBMIT_EFFECT = {
   outcomes: { submitted: {} },
 } as const;
 
-async function waitClosed(daemon: PlainDaemon, runId: string): Promise<Awaited<ReturnType<typeof snapshot>>> {
-  const deadline = Date.now() + TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const snap = await snapshot(daemon, runId);
-    if (
-      snap.endpoint.settled === true &&
-      snap.endpoint.isRetiring !== true &&
-      snap.cut.phase === "closed" &&
-      snap.cut.cleanup !== "pending" &&
-      snap.cut.disposition !== "settling"
-    ) {
-      return snap;
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  throw new Error(`Timed out waiting for ${runId} to close`);
-}
-
 async function createLauncherCap(home: string): Promise<ReturnType<typeof cap.program>> {
   const peerScript = `${home}/wake-peer.js`;
   await Bun.write(
     peerScript,
     [
       "for await (const line of console) {",
-      "  if (!line.trim()) continue;",
       "  const msg = JSON.parse(line);",
       "  const args = msg.arguments ?? {};",
       "  if (args.tokenOut && args.reply) { await Bun.write(args.tokenOut, String(args.reply)); }",
@@ -59,6 +38,9 @@ function buildAwakePlan(launcher: ReturnType<typeof cap.program>, tokenFile: str
   return compileProgram(
     program({
       name: "cli-awake-test",
+      limit: TWO_REQUESTS,
+      timeoutMs: TIMEOUT_MS,
+      awakeables: { "train.done": { checkpoint: "string" } },
       caps: [launcher],
       initial: { checkpoint: "" },
       reducers: [reduce({ id: "save-ckpt", when: "train.done" }, { checkpoint: "checkpoint" })],
@@ -77,18 +59,6 @@ function buildAwakePlan(launcher: ReturnType<typeof cap.program>, tokenFile: str
         on({ id: "finish", when: "train.done" }, ({ stop }) => stop("success")),
       ],
     }),
-    {
-      caps: [launcher.declaration],
-      action: "launcher.submit",
-      timeoutMs: TIMEOUT_MS,
-      contract: spec({
-        scope: "awake-cli",
-        limit: TWO_REQUESTS,
-        proof: "train.done",
-        awakeables: { "train.done": { checkpoint: "string" } },
-        effects: { "launcher.submit": SUBMIT_EFFECT },
-      }),
-    },
   );
 }
 
@@ -149,15 +119,12 @@ test(
     const keyedPlan = buildKeyedPlan(launcher);
 
     await programs.run({ id: "awake-cli-run", plan: JSON.parse(JSON.stringify(awakePlan)), subject: "s1" });
-    const tokenDeadline = Date.now() + TOKEN_WAIT_MS;
-    while (!(await Bun.file(tokenFile).exists()) && Date.now() < tokenDeadline) {
-      await Bun.sleep(POLL_MS);
-    }
+    await waitForRelease(home, "callback.tok");
     const token = (await Bun.file(tokenFile).text()).trim();
     const awakePayload = JSON.stringify({ checkpoint: "step-800" });
     await cli(daemon.place, "awake", "awake-cli-run", token, awakePayload);
     await cli(daemon.place, "awake", "awake-cli-run", token, awakePayload);
-    const settledAwake = await waitClosed(daemon, "awake-cli-run");
+    const settledAwake = await waitSettledEndpoint(daemon, "awake-cli-run");
     expect(settledAwake.cut.disposition).toBe("success");
     expect(settledAwake.cut.values?.checkpoint).toBe("step-800");
 
@@ -173,7 +140,7 @@ test(
       "--event-id",
       "e1",
     );
-    const settledKeyed = await waitClosed(daemon, "keyed-cli-run");
+    const settledKeyed = await waitSettledEndpoint(daemon, "keyed-cli-run");
     expect(settledKeyed.cut.disposition).toBe("success");
     expect(settledKeyed.cut.values?.runKey).toBe("r1");
   },

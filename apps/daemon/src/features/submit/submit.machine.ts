@@ -1,4 +1,11 @@
-import { hasPasteEndMarker, INPUT_UNAVAILABLE, isInputEmpty, PASTE_END_MARKER } from "./input-line.policy.ts";
+import { hasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
+import {
+  ENTER,
+  INPUT_UNAVAILABLE,
+  isInputEmpty,
+  PASTE_END_MARKER,
+  PASTE_START_MARKER,
+} from "./input-line.policy.ts";
 import { hasEchoed } from "./paste-echo.policy.ts";
 import type {
   InputLine,
@@ -9,9 +16,6 @@ import type {
   SubmitState,
   SubmitTransition,
 } from "./submit.types.ts";
-
-const PASTE_START_MARKER = "\u001b[200~";
-const ENTER = "\r";
 
 /** What is pasted: the text, and what the program needs after it. */
 function pastedOf(request: SubmitRequest): string {
@@ -27,7 +31,7 @@ function start(request: SubmitRequest): SubmitTransition {
   const { limits } = request;
   return {
     state: { kind: "awaitingEmpty", request },
-    effects: [{ kind: "awaitInput", until: "empty", timeoutMs: limits.waitMs, pollMs: limits.pollMs }],
+    effects: [{ kind: "awaitInput", timeoutMs: limits.waitMs, pollMs: limits.pollMs }],
   };
 }
 
@@ -38,7 +42,6 @@ function sent(
   state: Extract<SubmitState, { kind: "pasting" | "entering" }>,
   event: SubmitInput,
   next: WaitingState,
-  until: "empty" | "echo",
 ): SubmitTransition {
   if (event.kind === "seatGone") {
     return finish({ kind: "seatGone", attempts: attemptOf(state) });
@@ -49,7 +52,7 @@ function sent(
   const { limits } = next.request;
   return {
     state: next,
-    effects: [{ kind: "awaitInput", until, timeoutMs: limits.waitMs, pollMs: limits.pollMs }],
+    effects: [{ kind: "awaitInput", timeoutMs: limits.waitMs, pollMs: limits.pollMs }],
   };
 }
 
@@ -104,7 +107,10 @@ function awaitingEcho(
     return unread(state, event, 0);
   }
   if (hasEchoed(reading, { ...state.request, text: pastedOf(state.request) })) {
-    return enter(state.request, 1);
+    return {
+      state: { kind: "entering", request: state.request },
+      effects: [{ kind: "sendKeys", keys: ENTER }],
+    };
   }
   // Enter is never pressed when the paste was not seen: that is the false-receipt path.
   return unmetBy(state, event, { kind: "pasteNotEchoed", attempts: 0 });
@@ -116,20 +122,13 @@ function awaitingCleared(
 ): SubmitTransition {
   const reading = readingOf(event);
   if (reading === undefined) {
-    return unread(state, event, state.attempt);
+    return unread(state, event, 1);
   }
   if (isInputEmpty(reading)) {
-    return finish({ kind: "submitted", attempts: state.attempt });
+    return finish({ kind: "submitted", attempts: 1 });
   }
   // Enter is pressed at most once: a second blind Enter could approve a dialog that opened after the first.
-  return unmetBy(state, event, { kind: "inputNeverCleared", attempts: state.attempt });
-}
-
-function enter(request: SubmitRequest, attempt: number): SubmitTransition {
-  return {
-    state: { kind: "entering", request, attempt },
-    effects: [{ kind: "sendKeys", keys: ENTER }],
-  };
+  return unmetBy(state, event, { kind: "inputNeverCleared", attempts: 1 });
 }
 
 function readingOf(event: SubmitInput): InputLine | undefined {
@@ -139,9 +138,10 @@ function readingOf(event: SubmitInput): InputLine | undefined {
   return undefined;
 }
 
-function attemptOf(state: SubmitState): number {
+/** The Enter presses the state stands after: the one, once it is asked for. */
+function attemptOf(state: SubmitState): 0 | 1 {
   if (state.kind === "entering" || state.kind === "awaitingCleared") {
-    return state.attempt;
+    return 1;
   }
   return 0;
 }
@@ -164,7 +164,7 @@ function rejected(state: SubmitState, event: SubmitInput): SubmitTransition {
 }
 
 /**
- * The closed-loop submit machine (06-state-machines.md section 3): see the input empty, paste and see it
+ * The closed-loop submit machine: see the input empty, paste and see it
  * echoed, press Enter once and see it cleared. It never sends a key that clears the input: an input that holds
  * text ends the submit with nothing typed, so a draft is never touched.
  */
@@ -173,14 +173,9 @@ function transitionSubmit(state: SubmitState, event: SubmitInput): SubmitTransit
     case "idle":
       return idle(state, event);
     case "pasting":
-      return sent(state, event, { kind: "awaitingEcho", request: state.request }, "echo");
+      return sent(state, event, { kind: "awaitingEcho", request: state.request });
     case "entering":
-      return sent(
-        state,
-        event,
-        { kind: "awaitingCleared", request: state.request, attempt: state.attempt },
-        "empty",
-      );
+      return sent(state, event, { kind: "awaitingCleared", request: state.request });
     case "awaitingEmpty":
       return awaitingEmpty(state, event);
     case "awaitingEcho":

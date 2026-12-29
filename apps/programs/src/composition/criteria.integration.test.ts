@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { compileReactions, verifyReactions } from "@seatd/program/reactions";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { replay } from "../run/reactions.policy.ts";
 import { admission, binding, objective, rules, run } from "./_inspection.ts";
@@ -15,7 +15,7 @@ test("criteria cannot be dropped, forged or repeated without bound", () => {
     compileReactions("inspection", rules, { objective: { ...goal, criterion: { ...criterion, limit: 0 } } }),
   ).toThrow("finite");
   using db = new WorkflowStore(":memory:");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   journal.admit({ ...admission, objective: goal, plan }, 1);
   journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 });
   const { request } = journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 2 }) ?? {};
@@ -41,7 +41,7 @@ for (const [passing, expected, count] of [
 ] as const) {
   test(`same program with first complete report at ${passing}: ${expected}`, () => {
     using db = new WorkflowStore(":memory:");
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     journal.admit({ ...admission, objective: goal, plan }, 1);
     journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 });
     for (let round = 1; round <= criterion.limit; round += 1) {

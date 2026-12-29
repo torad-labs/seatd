@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import type { Read } from "../process-facts.port.ts";
-import { codeOf, failedRead, POSITIVE_ID, type ProcRoot, unreadable } from "./proc-root.ts";
+import { type Read, unreadable } from "../process-facts.port.ts";
+import { codeOf } from "../thrown-error.ts";
+import { ENDED_STATES } from "./descriptor-table.ts";
+import { TASK_FOLDER_LINKS } from "./open-files.ts";
+import { failedRead, POSITIVE_ID, type ProcRoot } from "./proc-root.ts";
 
 /*
  * A Linux process's direct children, from every thread's own list under /proc/<pid>/task (proc(5)): threads keep
@@ -28,10 +31,6 @@ import { codeOf, failedRead, POSITIVE_ID, type ProcRoot, unreadable } from "./pr
  */
 
 const MAX_PASSES = 8;
-/** task/'s links besides one for each thread: proc_task_getattr() in fs/proc/base.c adds the threads to two. */
-const TASK_FOLDER_LINKS = 2;
-/** The states of a stat line that has ended (proc(5)): `Z`, `X` and `x`. */
-const ENDED_STATES: ReadonlySet<string> = new Set(["Z", "X", "x"]);
 const WHITESPACE = /\s+/u;
 /** After its command's `) ` in a stat line, the state is the next character. */
 const STATE_OFFSET = 2;
@@ -39,7 +38,7 @@ const STATE_OFFSET = 2;
 type ThreadState = "alive" | "ended" | "gone";
 type PassRead = readonly number[] | "moved";
 
-/** The pids a `children` file lists; anything else in it is no list this reader trusts. */
+/** The pids a `children` or `cgroup.procs` file lists; anything else in it is no list this reader trusts. */
 function processIds(contents: string): number[] {
   const trimmed = contents.trim();
   if (trimmed === "") {
@@ -192,11 +191,8 @@ function childrenOf(proc: ProcRoot, pid: number): Read<readonly number[]> {
     }
     return { kind: "known", value: read };
   } catch (error) {
-    if (codeOf(error) !== undefined) {
-      return failedRead(error, { proc, path: tasks });
-    }
-    return unreadable(`${tasks} cannot be read: ${String(error)}`);
+    return failedRead(error, { proc, path: tasks });
   }
 }
 
-export { childrenOf };
+export { childrenOf, processIds };

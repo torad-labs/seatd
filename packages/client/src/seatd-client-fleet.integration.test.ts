@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { connectTo, startFakeDaemon, startFleetDaemon, TOKEN } from "./_fake-daemon.ts";
+import { connectTo, helloWith, startFleetDaemon, startRecordingDaemon, TOKEN } from "./_fake-daemon.ts";
 
 /** The fleet verbs that keep a seat's declaration and start seats from it, against a daemon that speaks protocol 1 by hand. */
 
@@ -37,14 +37,10 @@ const LIFECYCLE_FRAMES: JsonObject[] = [
 ];
 
 describe("the fleet capabilities", () => {
-  test("both names of legacy capabilities work, but a create-only declare is never sent", async () => {
+  test("a create-only declare is never sent to a daemon that would ignore ifAbsent", async () => {
     const { daemon, seen } = startFleetDaemon([]);
     const client = await connectTo(daemon);
 
-    expect(client.hasCapability("fleet-lifecycle")).toBe(true);
-    expect(client.hasCapability("fleet-messaging")).toBe(true);
-    expect(client.hasCapability("fleet-status")).toBe(true);
-    // This hello is a daemon's from before 10e: the seatd names answer for the fleet-* ones it sent.
     expect(client.hasCapability("seat-lifecycle")).toBe(true);
     expect(client.hasCapability("seat-messaging")).toBe(true);
     expect(client.hasCapability("seat-status")).toBe(true);
@@ -76,23 +72,10 @@ describe("the fleet capabilities", () => {
 
 describe("a create-only declaration capability", () => {
   test("a create-only declare sends ifAbsent to a daemon that advertises it", async () => {
-    const seen: JsonObject[] = [];
-    const daemon = startFakeDaemon((frame, send) => {
-      if (typeof frame.token === "string") {
-        send({
-          ok: true,
-          result: {
-            authenticated: true,
-            protocolVersion: 1,
-            capabilities: ["fleet-lifecycle", "declare-if-absent"],
-            writeEnc: ["latin1", "base64"],
-          },
-        });
-        return;
-      }
-      seen.push(frame);
-      send({ ok: true, result: { seat: "builder-a", updated: false } });
-    });
+    const { daemon, seen } = startRecordingDaemon(
+      [{ ok: true, result: { seat: "builder-a", updated: false } }],
+      helloWith("seat-lifecycle", "declare-if-absent"),
+    );
     const client = await connectTo(daemon);
 
     expect(

@@ -1,8 +1,9 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
-import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
-import { detailOf } from "./attach-end.policy.ts";
+import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
+import { isClosedIoError } from "../cli/closed-io.policy.ts";
 import {
   type NotePlacement,
   noteDrawing,
@@ -14,8 +15,8 @@ import {
 type NoteState =
   /** Waiting for the seat to go quiet. */
   | { readonly kind: "waiting" }
-  /** Asking the daemon for the seat's screen; `outputs` is how many chunks the seat had drawn when it asked. */
-  | { readonly kind: "asking"; readonly outputs: number }
+  /** Asking the daemon for the seat's screen. */
+  | { readonly kind: "asking" }
   | { readonly kind: "shown"; readonly lines: number; readonly placement: NotePlacement }
   /** Erased, given up, or never wanted: the note is not drawn again in this session. */
   | { readonly kind: "done" };
@@ -35,32 +36,12 @@ interface NoteOptions {
   hasSavedCursor(): boolean;
 }
 
-const TERMINAL_GONE_CODES: ReadonlySet<string> = new Set([
-  "EPIPE",
-  "EBADF",
-  "EIO",
-  "ENOTTY",
-  "ENXIO",
-  "ENODEV",
-  "ECONNRESET",
-  "ENOENT",
-  "ERR_STREAM_DESTROYED",
-]);
-const TERMINAL_GONE_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
-
-function isTerminalUnavailableError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return TERMINAL_GONE_CODES.has(error.code);
-  }
-  return error instanceof Error && TERMINAL_GONE_PREFIX.test(error.message);
-}
-
 /** The note's terminal, where a write that throws because it closed is a terminal already gone. */
 function writes(tty: Pick<TtyPort, "writeSegment">, segment: string): boolean {
   try {
     tty.writeSegment(segment);
   } catch (error: unknown) {
-    if (isTerminalUnavailableError(error)) {
+    if (isClosedIoError(error)) {
       return false;
     }
     throw error;
@@ -82,23 +63,28 @@ export const SEAT_NOTE_QUIET_MS = 600;
 export class SeatNote {
   private readonly options: NoteOptions;
   private state: NoteState = { kind: "waiting" };
-  private outputs = 0;
   private cancelTimer: (() => void) | undefined;
 
   constructor(options: NoteOptions) {
     this.options = options;
   }
 
-  /** Starts waiting for the seat to go quiet. */
+  /** Starts waiting for the seat to go quiet, from now when it was waiting already. */
   start(): void {
-    this.arm();
+    this.cancelTimer?.();
+    this.cancelTimer = this.options.startTimer(SEAT_NOTE_QUIET_MS, () => {
+      this.cancelTimer = undefined;
+      void this.look().catch((error: unknown): void => {
+        this.state = { kind: "done" };
+        this.options.tty.writeNotice(`attach: seat note failed: ${messageOf(error)}`);
+      });
+    });
   }
 
   /** Before the seat's next bytes reach the terminal: what erases the note, once it is shown, and nothing otherwise. */
   beforeOutput(): string {
-    this.outputs += 1;
     if (this.state.kind === "waiting") {
-      this.arm();
+      this.start();
       return "";
     }
     return this.take();
@@ -123,33 +109,17 @@ export class SeatNote {
     return noteErasure(state.lines, state.placement);
   }
 
-  private arm(): void {
-    this.cancelTimer?.();
-    this.cancelTimer = this.options.startTimer(SEAT_NOTE_QUIET_MS, () => {
-      this.cancelTimer = undefined;
-      const { outputs } = this;
-      void this.look().catch((error: unknown): void => {
-        this.giveUp(outputs);
-        this.reportFailure(error);
-      });
-    });
-  }
-
-  private isStillAsking(outputs: number): boolean {
-    return this.state.kind === "asking" && this.state.outputs === outputs && this.outputs === outputs;
+  private isStillAsking(): boolean {
+    return this.state.kind === "asking";
   }
 
   private async look(): Promise<void> {
-    if (this.state.kind !== "waiting") {
-      return;
-    }
-    const { outputs } = this;
-    this.state = { kind: "asking", outputs };
+    this.state = { kind: "asking" };
     const { client, seat, launch, tty } = this.options;
     const read = await client.call("readScreen", { args: { seat }, read: readReadScreenResult });
-    const dimensions = await this.dimensions();
-    if (!(this.isStillAsking(outputs) && read.ok && "frame" in read.value) || dimensions === undefined) {
-      this.giveUp(outputs);
+    const dimensions = await tty.getDimensions();
+    if (!(this.isStillAsking() && read.ok && "frame" in read.value) || dimensions === undefined) {
+      this.state = { kind: "done" };
       return;
     }
     const lines = noteLines(seat, { launch, now: this.options.now() });
@@ -160,40 +130,10 @@ export class SeatNote {
       this.options.hasSavedCursor() ||
       !writes(tty, noteDrawing(lines, placement))
     ) {
-      this.giveUp(outputs);
+      this.state = { kind: "done" };
       return;
     }
     this.state = { kind: "shown", lines: lines.length, placement };
-  }
-
-  private giveUp(outputs: number): void {
-    if (this.state.kind === "waiting" || (this.state.kind === "asking" && this.state.outputs === outputs)) {
-      this.state = { kind: "done" };
-    }
-  }
-
-  private reportFailure(error: unknown): void {
-    if (isTerminalUnavailableError(error)) {
-      return;
-    }
-    try {
-      this.options.tty.writeNotice(`attach: seat note failed: ${detailOf(error)}`);
-    } catch (noticeError: unknown) {
-      if (!isTerminalUnavailableError(noticeError)) {
-        reportError(noticeError);
-      }
-    }
-  }
-
-  private async dimensions(): Promise<TerminalDimensions | undefined> {
-    try {
-      return await this.options.tty.getDimensions();
-    } catch (error: unknown) {
-      if (isTerminalUnavailableError(error)) {
-        return undefined;
-      }
-      throw error;
-    }
   }
 }
 

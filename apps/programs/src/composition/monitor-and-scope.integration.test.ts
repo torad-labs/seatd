@@ -8,11 +8,9 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../../daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { projectContractReceipt } from "../run/cluster-order.policy.ts";
 import { openClusterCapabilities } from "../run/cluster-runtime.service.ts";
-import { programWakes } from "../run/program-wakes.service.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
 
 const TIMEOUT_MS = 60_000;
@@ -116,6 +114,31 @@ function buildUnboundServicePlan(): ProgramPlan {
   return compileProgram(source, objective);
 }
 
+const waitMs = 5000;
+const pair = cap.service("build", {
+  mode: "shared-service",
+  revision: "r1",
+  capacity: 2,
+  queue: 1,
+  actions: ["compile"],
+});
+
+test("a pool holds its capacity and queue, and a release admits the queued client only", async () => {
+  using db = new WorkflowStore(":memory:");
+  const pool = new ServicePool(new Endpoints(db));
+  const options = { deadline: Date.now() + waitMs, signal: new AbortController().signal };
+  const first = await pool.acquire("first", pair, options);
+  const second = await pool.acquire("second", pair, options);
+  expect(pool.activeRuns(pair.id)).toEqual(["first", "second"]);
+  const queued = pool.acquire("third", pair, options);
+  await expect(pool.acquire("fourth", pair, options)).rejects.toThrow("full");
+  pool.release(pair.id, "first", pair.capacity);
+  const third = await queued;
+  expect(pool.isTicketActive(pair.id, "first", first.ticketId)).toBe(false);
+  expect(pool.isTicketActive(pair.id, "second", second.ticketId)).toBe(true);
+  expect(pool.isTicketActive(pair.id, "third", third.ticketId)).toBe(true);
+});
+
 test("projectContractReceipt never renames check.passed and unbound cap.service fails closed", async () => {
   const plan = buildUnboundServicePlan();
   const req = {
@@ -191,39 +214,4 @@ test("programHost serves awakeable and keyed over seatd.sock and fires short awa
     await daemon.close();
     await removePlace(place);
   }
-});
-
-test("programWakes schedules earliest pending awakeable deadline", async () => {
-  using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
-  const { plan, objective } = buildAwakeablePlan();
-  journal.admit(
-    {
-      run: "wake-1",
-      binding: {
-        launch: "w1",
-        realm: { run: "wake-1", id: "wake", revision: 1 },
-        child: "wake",
-        generation: 1,
-      },
-      principal: "host",
-      launchKey: "w1",
-      plan,
-      objective,
-      input: "s",
-      version: 1,
-    },
-    Date.now(),
-  );
-  using resources = new DisposableStack();
-  const changed = programWakes(
-    journal,
-    (error: unknown): never => {
-      throw error;
-    },
-    { resources },
-  );
-  changed("wake-1");
-  await Bun.sleep(EXPIRE_WAIT_MS);
-  expect(journal.read("wake-1").cut).toMatchObject({ phase: "closed", disposition: "exhausted" });
 });

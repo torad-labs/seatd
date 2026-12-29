@@ -12,8 +12,8 @@ import {
   startFakeCodex,
 } from "./_codex-restart-fake.ts";
 import type { Gate } from "./_codex-send-now-world.ts";
+import { BRIDGE, codexDeps } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -44,23 +44,13 @@ interface RestartWorld extends RestartFakes {
 }
 
 function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): CodexSessionDeps {
-  let seq = 0;
   const lock: Lock = { holder: undefined };
   const mappings = new Map<string, AcpSessionMapping>();
-  return {
+  return codexDeps(world.emitted, {
     cwd: "/work/first",
     home: "/home/person",
-    prefix: CODEX_MODEL_PREFIX,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-restart", ...args]),
-    now: () => Date.now(),
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): unknown => world.emitted.push(line),
-    log: (): void => undefined,
     realFolderOf: (path: string): string | undefined => [...world.folders].find((folder) => folder === path),
-    saveAttached: (): string => "/attached/file",
     moveSession: (_sessionId: string, folder: string): void => {
       if (world.unmovable !== undefined) {
         throw new Error(world.unmovable);
@@ -78,11 +68,7 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
     },
     startSdkBridge: ({ forward }: SdkBridgeOptions): ReturnType<CodexSessionDeps["startSdkBridge"]> => {
       world.forward = forward;
-      return Promise.resolve({
-        urlPrefix: "http://127.0.0.1:1/mcp",
-        token: "t",
-        close: (): void => undefined,
-      });
+      return Promise.resolve(BRIDGE);
     },
     openTranscript: () => ({
       readExisting: () => Promise.resolve(world.transcript.join("\n")),
@@ -91,7 +77,6 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
         world.transcript.push(line.trimEnd());
       },
     }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
     sessionMap: {
       read: (id: string) => Promise.resolve(mappings.get(id)),
       write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
@@ -100,7 +85,7 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
         return Promise.resolve();
       },
     },
-  };
+  });
 }
 
 const EXTERNAL = { command: "/usr/bin/env", args: ["one"] };
@@ -166,6 +151,11 @@ function lastCodex(world: RestartWorld): FakeCodex {
   return lastStarted(world).codex;
 }
 
+/** Every answer given to Desktop's request `id`. */
+function repliesTo(world: RestartWorld, id: string): readonly JsonRecord[] {
+  return world.emitted.filter((line) => findControlReply([line], id) !== undefined);
+}
+
 function turnsOf(codex: FakeCodex): readonly JsonRecord[] {
   return codex.calls.filter((call) => call.method === "turn/start").map((call) => call.params);
 }
@@ -193,7 +183,6 @@ async function endTurn(world: RestartWorld, codex = lastCodex(world)): Promise<v
   await waitUntil(() => resultCount(world) > before, `${id} over`);
 }
 
-/** Runs a whole turn. */
 async function runTurn(world: RestartWorld, text: string): Promise<JsonRecord> {
   const started = await beginTurn(world, text);
   await endTurn(world);
@@ -216,5 +205,6 @@ export {
   lastCodex,
   lastStarted,
   openRestartWorld,
+  repliesTo,
   runTurn,
 };

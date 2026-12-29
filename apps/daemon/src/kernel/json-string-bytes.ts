@@ -6,6 +6,8 @@
  * own bound beside its handler and measures it here.
  */
 
+const UTF8 = new TextEncoder();
+
 const HIGH_SURROGATE_FIRST = 0xd8_00;
 const LOW_SURROGATE_FIRST = 0xdc_00;
 const SURROGATE_END = 0xe0_00;
@@ -112,19 +114,7 @@ function tailStart(text: string, budget: number): number {
 
 /** The UTF-8 bytes `text` takes inside a JSON string on the wire, the quotes left out. */
 export function jsonStringBytes(text: string): number {
-  let total = 0;
-  let index = 0;
-  while (index < text.length) {
-    if (opensPair(text, index)) {
-      total += SURROGATE_PAIR_BYTES;
-      index += 2;
-    } else {
-      const cost: number = unitBytes(text.charCodeAt(index));
-      total += cost;
-      index += 1;
-    }
-  }
-  return total;
+  return UTF8.encode(JSON.stringify(text)).byteLength - 2;
 }
 
 /**

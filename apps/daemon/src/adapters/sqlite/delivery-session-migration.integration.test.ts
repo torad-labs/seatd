@@ -1,15 +1,15 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { parseSeatId } from "#kernel/seat-id.ts";
+import { migrate } from "./_older-schema.ts";
 import { createDeliveryRepositorySqlite } from "./delivery.sqlite.ts";
 import { DELIVERY_SESSION_MIGRATION_SQL } from "./delivery-schema.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 
 /*
- * The upgrade that gives each message the session it was sent to (32-pipe-seats.md): a row still queued when seatd
- * is upgraded takes the session it was pinned to, or else the one its seat ran when the row was enqueued, so a turn
- * that would have reached that session still does, and one sent before the session that runs now still never
- * reaches it.
+ * The upgrade that gives each message the session it was sent to: a row still queued when seatd is upgraded takes
+ * the session it was pinned to, or else the one its seat ran when the row was enqueued, so a turn that would have
+ * reached that session still does, and one sent before the session that runs now still never reaches it.
  */
 
 /** A wall clock stepped back before the launch, as a row pinned to the desk's process was sent. */
@@ -26,14 +26,14 @@ const DESK_AGAIN = 2;
 const WORKER_FIRST = 3;
 const WORKER_SECOND = 4;
 
+/** The schema before the migration under test. */
+const BEFORE_DELIVERY_SESSIONS: number = SEATD_MIGRATIONS.indexOf(DELIVERY_SESSION_MIGRATION_SQL);
+
 /** A database at the schema before the migration, holding a pipe seat registered again and a seat launched twice. */
 function previousSchema(): Database {
   const database = new Database(":memory:");
   database.run("PRAGMA foreign_keys = ON");
-  const before = SEATD_MIGRATIONS.indexOf(DELIVERY_SESSION_MIGRATION_SQL);
-  for (const migration of SEATD_MIGRATIONS.slice(0, before)) {
-    database.run(migration);
-  }
+  migrate(database, { to: BEFORE_DELIVERY_SESSIONS });
   database.run("INSERT INTO daemon_runs (id, pid, started_at) VALUES (1, 100, 0)");
   const episode = database.query(
     "INSERT INTO episodes (id, daemon_run_id, seat, provider, pid, started_at, end_reason, pipe_origin) VALUES (?, 1, ?, '/bin/claude', ?, ?, ?, ?)",
@@ -68,10 +68,7 @@ function previousSchema(): Database {
 
 /** Applies the session migration and every migration appended after it, so the current repository can read it. */
 function upgrade(database: Database): void {
-  const at = SEATD_MIGRATIONS.indexOf(DELIVERY_SESSION_MIGRATION_SQL);
-  for (const sql of SEATD_MIGRATIONS.slice(at)) {
-    database.run(sql);
-  }
+  migrate(database, { from: BEFORE_DELIVERY_SESSIONS, to: SEATD_MIGRATIONS.length });
 }
 
 test("queued messages take the pinned session before the send-time match; settled messages take none", () => {

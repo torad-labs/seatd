@@ -148,6 +148,16 @@ function endsFrom(
   return endFramesOf(frames.slice(told.from), told.rows).map((frame) => stringField(frame, "status") ?? "");
 }
 
+/** What a row is told when its command no longer runs and nobody reported how it ended. */
+const GONE = "No longer running; its outcome was not reported.";
+
+/** How often the row `rowId` was told that it no longer runs, its outcome unreported. */
+function toldGone(frames: readonly JsonRecord[], rowId: string): number {
+  return frames.filter(
+    (frame) => frame.subtype === "task_progress" && frame.task_id === rowId && frame.summary === GONE,
+  ).length;
+}
+
 /** Whether the frame says in words that a task's state is not known, without showing it as done or stopped. */
 function isUnresolvedWord(frame: JsonRecord): boolean {
   const isShownOver =
@@ -173,10 +183,16 @@ function endsOf(frames: readonly JsonRecord[], rowId: string): readonly string[]
 
 /** The background rows of Desktop's latest list, or none when it was never sent one. */
 function listedRowsOf(frames: readonly JsonRecord[]): readonly string[] {
-  const latest = frames.findLast((frame) => isSystem(frame, "background_tasks_changed"));
-  return arrayField(latest, "tasks")
-    .filter(isJsonRecord)
-    .flatMap((task) => stringField(task, "task_id") ?? []);
+  return listsFrom(frames, 0).at(-1) ?? [];
+}
+
+/** The background rows of the list Desktop was sent right after the answer to `requestId`, if it was sent one. */
+function listedAfter(frames: readonly JsonRecord[], requestId: string): readonly string[] | undefined {
+  const answeredAt = frames.findIndex((frame) => replyTo([frame], requestId) !== undefined);
+  if (answeredAt === -1) {
+    return undefined;
+  }
+  return listsFrom(frames.slice(answeredAt + 1, answeredAt + 2), 0).at(0);
 }
 
 /** The rows of each list of background rows Desktop was sent from frame `from` on, a list a frame, in order. */
@@ -207,6 +223,7 @@ export {
   isSuccess,
   isUnresolvedWord,
   isUnverified,
+  listedAfter,
   listedRowsOf,
   listsFrom,
   questionIn,
@@ -215,6 +232,7 @@ export {
   resultsIn,
   rowsOf,
   stopReplyOf,
+  toldGone,
   unmadeIn,
   unresolvedWordsOf,
 };

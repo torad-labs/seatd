@@ -26,7 +26,6 @@ async function writeLoopPeerScript(home: string): Promise<string> {
   const lines = [
     "const [role = 'worker', rev = 'v1'] = process.argv.slice(2);",
     "for await (const line of console) {",
-    "  if (!line.trim()) continue;",
     "  const { id } = JSON.parse(line);",
     "  const reply = role === 'service'",
     "    ? { id, served: rev, outcome: 'serviceReady', fields: { tag: rev } }",
@@ -36,34 +35,6 @@ async function writeLoopPeerScript(home: string): Promise<string> {
   ];
   await Bun.write(peerScript, lines.join("\n"));
   return peerScript;
-}
-
-function buildNestedLoopObjective(
-  label: string,
-  options: {
-    readonly worker: ReturnType<typeof cap.program>;
-    readonly controlScope: ReturnType<typeof scope.keyed>;
-  },
-): CheckObjective {
-  return {
-    action: `${label}NestedWorker.step`,
-    timeoutMs: NESTED_LOOP_TIMEOUT_MS,
-    caps: [options.worker.declaration],
-    scopes: [options.controlScope],
-    contract: spec({
-      scope: `${label}-nested`,
-      limit: 4,
-      proof: "stepDone",
-      awakeables: { nestedStop: { cmd: "string" } },
-      effects: {
-        [`${label}NestedWorker.step`]: {
-          cap: `${label}NestedWorker`,
-          input: {},
-          outcomes: { stepDone: { worker: "string" } },
-        },
-      },
-    }),
-  };
 }
 
 function buildNestedWorkerLoopPlan(
@@ -85,15 +56,13 @@ function buildNestedWorkerLoopPlan(
   return compileProgram(
     program({
       name: `${label}-nested-loop`,
+      limit: 4,
+      timeoutMs: NESTED_LOOP_TIMEOUT_MS,
+      awakeables: { nestedStop: { cmd: "string" } },
       caps: [worker],
       scopes: [controlScope],
-      initial: { steps: 0, shouldClose: false },
+      initial: { shouldClose: false },
       reducers: [
-        reduce(
-          { id: "inc-nested", when: "stepDone" },
-          {},
-          { compute: { steps: expr.add(expr.state("steps"), expr.lit(1)) } },
-        ),
         reduce(
           { id: "mark-nested-close", when: "nestedStop" },
           {},
@@ -120,7 +89,6 @@ function buildNestedWorkerLoopPlan(
         ),
       ],
     }),
-    buildNestedLoopObjective(label, { worker, controlScope }),
   );
 }
 

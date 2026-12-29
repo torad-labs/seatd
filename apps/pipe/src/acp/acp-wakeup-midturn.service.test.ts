@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
+import { createFakeWakeupPort, type FakeWakeupController } from "./_acp-backgrounding-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
@@ -22,38 +23,6 @@ const STEP_LATE_REPEAT = 179;
 /** Long enough for a late planner step to be turned into a reply, were it to be one. */
 const LATE_STEP_SETTLE_MS = 100;
 
-function createMidTurnWakeupPort(): {
-  readonly port: WakeupWatchPort;
-  isPaused(): boolean;
-  emit(step: WakeupTranscriptStep): void;
-} {
-  let paused = true;
-  let sink: ((step: WakeupTranscriptStep) => void) | undefined;
-  return {
-    isPaused: (): boolean => paused,
-    emit: (step: WakeupTranscriptStep): void => {
-      if (!paused || step.kind === "wakeup_message") {
-        sink?.(step);
-      }
-    },
-    port: {
-      watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
-        sink = options.onStep;
-        return {
-          resumeFromEnd: (): Promise<void> => {
-            paused = false;
-            return Promise.resolve();
-          },
-          stop: (): void => {
-            paused = true;
-            sink = undefined;
-          },
-        };
-      },
-    },
-  };
-}
-
 function createLongPromptAgy(promptGate: PromiseWithResolvers<AgentAnswer>): FakeAgy {
   return createFakeAgy((method, _params, self) => {
     if (method === "open") {
@@ -72,7 +41,7 @@ function createLongPromptAgy(promptGate: PromiseWithResolvers<AgentAnswer>): Fak
   });
 }
 
-function emitMidTurnWaitSteps(wakeup: ReturnType<typeof createMidTurnWakeupPort>): void {
+function emitMidTurnWaitSteps(wakeup: FakeWakeupController): void {
   wakeup.emit({
     kind: "tool_result",
     stepIndex: STEP_MID_BG,
@@ -93,7 +62,7 @@ function emitMidTurnWaitSteps(wakeup: ReturnType<typeof createMidTurnWakeupPort>
 
 async function emitMidTurnCompletionSteps(
   agy: FakeAgy,
-  wakeup: ReturnType<typeof createMidTurnWakeupPort>,
+  wakeup: FakeWakeupController,
   harness: ReturnType<typeof createSessionHarness>,
 ): Promise<void> {
   wakeup.emit({
@@ -120,7 +89,7 @@ async function emitMidTurnCompletionSteps(
 test("flushes intermediate PLANNER_RESPONSE and background task mid-turn while the prompt stays unanswered", async () => {
   const promptGate = Promise.withResolvers<AgentAnswer>();
   const agy = createLongPromptAgy(promptGate);
-  const wakeup = createMidTurnWakeupPort();
+  const wakeup = createFakeWakeupPort();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
@@ -171,7 +140,7 @@ test("flushes intermediate PLANNER_RESPONSE and background task mid-turn while t
 
 test("Desktop gets the wait match even when the task banner fills the preview and agy clips the status", async () => {
   const promptGate = Promise.withResolvers<AgentAnswer>();
-  const wakeup = createMidTurnWakeupPort();
+  const wakeup = createFakeWakeupPort();
   const harness = createSessionHarness({
     argv: [],
     agy: createLongPromptAgy(promptGate),

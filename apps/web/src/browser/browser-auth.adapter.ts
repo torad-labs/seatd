@@ -22,14 +22,6 @@ function parseSession(value: unknown): WebSession | undefined {
   return { credential: value.credential, role: value.role, mode: value.mode, expiresAt: value.expiresAt };
 }
 
-function sessionOf(value: unknown): WebSession {
-  const parsed = parseSession(value);
-  if (parsed === undefined) {
-    throw new Error("The server returned an invalid access grant.");
-  }
-  return parsed;
-}
-
 async function responseOf(response: Response): Promise<unknown> {
   const body: unknown = await response.json();
   if (!response.ok) {
@@ -62,6 +54,14 @@ function storedSession(): WebSession | undefined {
     sessionStorage.removeItem(STORAGE_KEY);
   }
   return session;
+}
+
+export function sessionOf(value: unknown): WebSession {
+  const parsed = parseSession(value);
+  if (parsed === undefined) {
+    throw new Error("The server returned an invalid access grant.");
+  }
+  return parsed;
 }
 
 /** Remove invitation data from history before doing any network work. */

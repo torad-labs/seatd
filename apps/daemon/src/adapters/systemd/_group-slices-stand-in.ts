@@ -1,5 +1,4 @@
 import type { GroupContainment } from "#features/groups/group-containment.port.ts";
-import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import { ran } from "./_process-runs.ts";
 import { createSystemdGroupSlices } from "./group-slices.adapter.ts";
 
@@ -38,14 +37,6 @@ interface StandInOptions {
   readonly shown?: string;
   readonly exit?: number;
   readonly stderr?: string;
-}
-
-function groupNamed(raw: string): SeatGroup {
-  const group = parseSeatGroup(raw);
-  if (!group.ok) {
-    throw new Error(`test group ${raw} is refused`);
-  }
-  return group.value;
 }
 
 /** A `systemctl` that records its arguments and prints `shown` for `show`, exiting `exit` with `stderr` said. */
@@ -111,5 +102,4 @@ async function cgroupHolding(
   }
 }
 
-export type { StandIn };
-export { cgroupHolding, groupNamed, shownFor, slicesOver, standIn };
+export { cgroupHolding, shownFor, slicesOver, standIn };

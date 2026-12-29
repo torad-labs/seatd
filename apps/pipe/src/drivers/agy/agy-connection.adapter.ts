@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { witnessLaunchesOf } from "../../acp/acp-command-stop.adapter.ts";
-import { describeError } from "../../acp/acp-error.policy.ts";
 import { isToken } from "../../acp/acp-launch-identity.policy.ts";
 import type { LaunchWitness } from "../../acp/acp-launch-witness.adapter.ts";
 import type { CommandStopResult } from "../../acp/acp-session-deps.types.ts";
@@ -43,7 +43,7 @@ interface AgyConnectionOptions {
 }
 
 async function marksHeldOf(agy: AgyState, conversation: string): Promise<readonly string[]> {
-  const whole = await agy.readFullTranscriptTail(conversation, Number.MAX_SAFE_INTEGER);
+  const whole = await agy.whole.readTranscript(conversation, { from: 0 });
   return marksHeldIn(new TextDecoder().decode(whole?.bytes));
 }
 
@@ -69,7 +69,7 @@ function commandStopsOf(
 ): Pick<AgyPipeDeps, "stopCommands" | "commandEnds"> {
   const stopped = new Map<string, Promise<boolean>>();
   const unseen = (error: unknown): boolean => {
-    log(describeError(error));
+    log(messageOf(error));
     return false;
   };
   return {

@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { envOf } from "../../cli/src/style/_env-of.ts";
 import {
-  envOf,
   hasEscape,
+  isAligned,
   linesOf,
+  lineWith,
   type RichWorld,
   richWorld,
-  stripEscapes,
+  rowsOf,
   widestCells,
 } from "./_rich-cli.ts";
 import { untilScreenShows } from "./_rich-screen.ts";
@@ -30,8 +32,6 @@ const GRID = { narrow: 60, roomy: 200, json: 40 } as const;
 const PIPE_COLUMNS = 50;
 /** A spawned seat's grid, wide enough that its one long line is one screen line. */
 const WIDE_SEAT = { cols: 250, rows: 24 } as const;
-/** A panel row, or a row under a heading: its label, two spaces or more, and where its value begins. */
-const ROW = /^(?<lead>│ | {2})(?<label>[a-z][a-z ]*?) {2,}(?=\S)/u;
 const TOP_EDGE = /^╭─ busy · (?<state>[a-z]+) ─+╮$/u;
 const BOTTOM_EDGE = /^╰─+╯$/u;
 const LAST_BLOCK = /^│ {5}LASTTEXT/u;
@@ -64,29 +64,8 @@ afterAll(async () => {
   await world.close();
 });
 
-/** The rows of the text as labels and the column each value begins at. */
-function rowsOf(text: string): { readonly label: string; readonly valueAt: number }[] {
-  return linesOf(stripEscapes(text)).flatMap((line) => {
-    const match = ROW.exec(line);
-    if (match?.groups?.label === undefined) {
-      return [];
-    }
-    return [{ label: match.groups.label, valueAt: match[0].length }];
-  });
-}
-
-/** The first line that holds the word, in the plain text. */
-function lineWith(text: string, word: string): string {
-  return linesOf(stripEscapes(text)).find((line) => line.includes(word)) ?? "";
-}
-
 function lastTextBlockLine(text: string): string {
-  return linesOf(stripEscapes(text)).find((line) => LAST_BLOCK.test(line)) ?? "";
-}
-
-/** Whether every row's value begins at one column. */
-function isAligned(text: string): boolean {
-  return new Set(rowsOf(text).map((row) => row.valueAt)).size === 1;
+  return linesOf(Bun.stripANSI(text)).find((line) => LAST_BLOCK.test(line)) ?? "";
 }
 
 describe("status is a panel headed by the seat and its activity", () => {
@@ -131,7 +110,7 @@ describe("status is a panel headed by the seat and its activity", () => {
     expect(cut).not.toContain("END");
     expect(cut).toContain("界");
     expect(cut).toEndWith("… │");
-    const widths = linesOf(stripEscapes(termed.out)).map((line) => Bun.stringWidth(line));
+    const widths = linesOf(Bun.stripANSI(termed.out)).map((line) => Bun.stringWidth(line));
     expect(new Set(widths)).toEqual(new Set([GRID.narrow]));
   });
 });

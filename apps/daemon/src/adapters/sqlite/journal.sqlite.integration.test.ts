@@ -1,6 +1,7 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { runJournalPruneContract } from "#kernel/journal.repository.contract.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { memoryDatabases } from "./_memory-database.ts";
 import { createJournalRepositorySqlite } from "./journal.sqlite.ts";
 import { mintJournalSeq } from "./row-values.policy.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
@@ -10,18 +11,10 @@ const EARLIER_NOW = 1000;
 const LATER_NOW = 2000;
 const BEFORE_THE_FIRST_RECORD = mintJournalSeq(0);
 
-const openDatabases = new DisposableStack();
-
-afterAll(() => {
-  openDatabases.dispose();
-});
+const memoryDatabase = memoryDatabases();
 
 runJournalPruneContract("the SQLite journal", {
-  create: (now: () => number) =>
-    createJournalRepositorySqlite({
-      database: openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database,
-      now,
-    }),
+  create: (now: () => number) => createJournalRepositorySqlite({ database: memoryDatabase(), now }),
   start: BEFORE_THE_FIRST_RECORD,
 });
 
@@ -30,17 +23,14 @@ describe("the SQLite journal repository", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
     let at = EARLIER_NOW;
     const journal = createJournalRepositorySqlite({ database: seatd.database, now: () => at });
-    const parsed = parseSeatName("lab-1");
-    if (!parsed.ok) {
-      throw new Error("seat name in test setup is not canonical");
-    }
-    const start = { kind: "seatd_daemon_started", seat: undefined, episode: undefined } as const;
+    const seat = seatNamed("lab-1");
+    const start = { kind: "seat_renamed", seat: undefined, episode: undefined } as const;
     const first = journal.append({ ...start, body: { pid: 4242 } });
     const tied = journal.append({ ...start, body: {} });
     at = LATER_NOW;
     const last = journal.append({
       kind: "attach_write",
-      seat: parsed.value,
+      seat,
       episode: undefined,
       body: { byteCount: 4 },
     });
@@ -56,7 +46,7 @@ describe("the SQLite journal repository", () => {
         seq: last,
         at: LATER_NOW,
         kind: "attach_write",
-        seat: parsed.value,
+        seat,
         episode: undefined,
         body: { byteCount: 4 },
       },

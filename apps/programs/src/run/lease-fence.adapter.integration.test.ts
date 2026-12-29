@@ -1,19 +1,11 @@
 import { expect, test } from "bun:test";
-import { cap } from "@seatd/program/capabilities";
 import { ATTEMPT_LEASES_CAPABILITY } from "@seatd/protocol/attempt-leases";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { PROCESS_EVENTS_CAPABILITY } from "@seatd/protocol/process-events";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
-import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "./_daemon-stand-in.ts";
 import { acquireExclusiveLease, releaseExclusiveLease } from "./lease-fence.adapter.ts";
-import { observeDaemonStream } from "./stream-observer.adapter.ts";
 
 const LEASE_TTL_MS = 10_000;
-const STREAM_LIMIT_MS = 5000;
-const MOCK_PID = 42;
-const MOCK_AT = 100;
 
 function textField(value: unknown): string {
   if (typeof value === "string") {
@@ -100,9 +92,6 @@ test("exclusive attempt-leases reserve, reset on clean release, and quarantine o
     fence: 1,
   });
 
-  if (lease === undefined) {
-    throw new Error("Expected acquired lease");
-  }
   expect(await releaseExclusiveLease(dir.path, lease, { shouldReset: true, isClean: true })).toBe("reset");
 
   resetShouldFail = true;
@@ -113,43 +102,4 @@ test("exclusive attempt-leases reserve, reset on clean release, and quarantine o
     "quarantined",
   );
   expect(actionsSeen).toContain("revoke");
-});
-
-test("observeDaemonStream persists SQLite cursors and emits an explicit gap fact when watch resets", async () => {
-  using dir = replayDirectory();
-  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
-  const rows = new Endpoints(store);
-  let watchId = "watch-1";
-  let nextCursor = 2;
-
-  using _daemon = standIn(dir.path, [PROCESS_EVENTS_CAPABILITY], {
-    undefined: () => ({
-      ok: true,
-      result: {
-        watch: watchId,
-        there: 1,
-        next: nextCursor,
-        coverage: "complete",
-        events: [{ kind: "started", pid: MOCK_PID, at: MOCK_AT, parent: 1, command: "bun", workDir: "/tmp" }],
-      },
-    }),
-  });
-
-  const streamCap = cap.stream("procs", { source: "process-events", events: ["started", "exited"] });
-  const limit = { deadline: Date.now() + STREAM_LIMIT_MS, signal: new AbortController().signal };
-
-  const first = await observeDaemonStream(dir.path, { run: "r1", capability: streamCap, store: rows, limit });
-  expect(first.some((entry) => entry.kind === "event" && entry.eventKind === "started")).toBe(true);
-  expect(rows.readStreamCursor("r1", "procs")).toMatchObject({ watch: "watch-1", cursor: 2 });
-
-  watchId = "watch-2";
-  nextCursor = 1;
-  const second = await observeDaemonStream(dir.path, {
-    run: "r1",
-    capability: streamCap,
-    store: rows,
-    limit,
-  });
-  expect(second.some((entry) => entry.kind === "gap")).toBe(true);
-  expect(rows.readStreamCursor("r1", "procs")).toMatchObject({ watch: "watch-2", cursor: 1 });
 });

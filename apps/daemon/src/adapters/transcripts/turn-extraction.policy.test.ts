@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { extractAssistantText, extractUserText } from "./turn-extraction.policy.ts";
 
 /*
- * Which words of a transcript record are a turn's (15-fleet-commands.md §8): a model's reasoning and a tool's calls
- * and results are not, and an assistant record that calls a tool is a step of a turn still running, not its reply.
+ * Which words of a transcript record are a turn's: a model's reasoning and a tool's calls and results are not, and an
+ * assistant record that calls a tool is a step of a turn still running, not its reply.
  */
 
 const TOOL_CALLS_KEY = "tool_calls";

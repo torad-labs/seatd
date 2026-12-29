@@ -1,13 +1,12 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { awaitValue } from "./_awaits.ts";
-import { bootWithWorkDir, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
-import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
-import { scriptOf } from "./_harness.ts";
-import { connectInbox, type InboxSocket, untilReceipt } from "./_inbox-socket.ts";
+import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
+import { createFleetWorld } from "./_fleet.ts";
+import { untilReceipt } from "./_inbox-socket.ts";
 import {
-  type DesktopSession,
-  desktopInbox,
-  desktopSession,
+  desktopInboxScene,
+  END_TURN,
+  type InboxScene,
   linesRead,
   startDesktopTurn,
 } from "./_pipe-desktop.ts";
@@ -22,38 +21,17 @@ import {
 const SESSION = "5e55a0f0-0000-4000-8000-000000000014";
 const DESKTOP_ID = "local_5e55a0f0-0000-4000-8000-000000000014";
 const TASK = "b1d5ag194";
-const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 /** What a stop the session never answered comes to: which of the two depends on what the daemon sees first. */
 const NEVER_ANSWERED = /^(?:seat-gone|task-stop-unconfirmed)$/u;
 
 const world = createFleetWorld();
 afterEach(world.runAll);
 
-interface Scene {
-  readonly daemon: FleetDaemon;
-  readonly desktop: DesktopSession;
-  readonly inbox: InboxSocket;
-}
-
-async function bootScene(): Promise<Scene> {
-  const { daemon, workDir, transcriptHome } = await bootWithWorkDir(world, {
-    scriptFor: scriptOf([]),
-    execPolicy: "any",
-  });
-  const desktop = await desktopSession({ daemon, workDir, transcriptHome }, SESSION, DESKTOP_ID);
-  world.onCleanup(() => {
-    desktop.process.kill();
-  });
-  const inbox = await connectInbox(await desktopInbox(daemon));
-  world.onCleanup(() => inbox.close());
-  return { daemon, desktop, inbox };
-}
-
 /** A session in a turn of Desktop's own with one background task, asked to stop it, and what the inbox answered. */
 async function stoppedTask(
   onStop: "stop" | "refuse" | "exit",
-): Promise<{ readonly scene: Scene; readonly answer: unknown }> {
-  const scene = await bootScene();
+): Promise<{ readonly scene: InboxScene; readonly answer: unknown }> {
+  const scene = await desktopInboxScene(world, SESSION, DESKTOP_ID);
   await scene.desktop.write(`{"type":"stand_in","do":"runTask","id":"${TASK}","onStop":"${onStop}"}`);
   await startDesktopTurn(scene.daemon, scene.desktop);
   scene.inbox.send({ stopTask: TASK });
@@ -123,7 +101,7 @@ test(
 test(
   "a /compact to an idle session is entered while it runs, a message behind it is held, and a Send now on it is refused",
   async () => {
-    const { daemon, desktop, inbox } = await bootScene();
+    const { daemon, desktop, inbox } = await desktopInboxScene(world, SESSION, DESKTOP_ID);
     inbox.send({ id: "compact", text: "/compact", from: "chat-app" });
     await untilReceipt(daemon, inbox, { id: "compact", receipt: "settled" });
     expect(inbox.receiptsOf("compact")).toEqual(["accepted", "entering", "entered", "settled"]);

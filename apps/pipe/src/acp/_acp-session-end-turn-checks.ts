@@ -102,15 +102,7 @@ function stepEndTurnEvent(phase: EndTurnPhase, event: TraceEvent, found: Violati
 
 /** Checks emitted Desktop frames for any `stop_reason: "end_turn"` not immediately closed by `result`. */
 function endTurnFrameViolations(frames: readonly JsonRecord[]): readonly Violation[] {
-  const found: Violation[] = [];
-  let phase: EndTurnPhase = "none";
-  for (const line of frames) {
-    phase = stepEndTurnFrame(phase, line, found);
-  }
-  if (phase !== "none") {
-    found.push({ invariant: INVARIANT, subject: "stop_reason end_turn was emitted with no closing result" });
-  }
-  return found;
+  return endTurnViolations(frames.map((line) => ({ kind: "frame", line })));
 }
 
 /** Checks a session-model trace for any `stop_reason: "end_turn"` emitted while a turn stays open. */

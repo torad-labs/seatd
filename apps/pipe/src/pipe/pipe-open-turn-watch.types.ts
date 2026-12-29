@@ -22,8 +22,8 @@ interface OpenTurnWatch {
   isAsked(line: string): boolean;
   /** Desktop's request `line` went to the program; `answer` says what is done once the program answers it. */
   onAccepted(line: string, answer: RequestAnswer): void;
-  /** A user message went to the running program: its text, or as much of it as has gone, when known. */
-  onUserLine(text?: string, isTranslated?: boolean): Uint8Array | undefined;
+  /** A user message went to the running program: its text, or as much of it as has gone. */
+  onUserLine(text: string, isTranslated?: boolean): Uint8Array | undefined;
   /** Answers Desktop's request `line` with an error saying `reason`, for the running program, which then owes it none. */
   rejectControl(line: string, reason: string): void;
   onHeldUnwritten(line: string, isTerminal: boolean): void;
@@ -39,8 +39,8 @@ interface OpenTurnWatch {
   hasQueuedMessages(): boolean;
   /** The messages written so far. The answer is called once the program answered something written after them. */
   onceRead(): () => void;
-  /** Waits until no turn is open: true then, false once `signal` aborts first. */
-  waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
+  /** Waits until no turn is open. */
+  waitUntilIdle(): Promise<void>;
   /** Waits until no turn is open and the program does not say that it runs one. */
   waitUntilStill(): Promise<void>;
   clearProgramRequest(requestId: string): void;

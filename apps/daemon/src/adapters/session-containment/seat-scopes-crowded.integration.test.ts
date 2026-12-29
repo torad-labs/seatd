@@ -1,8 +1,15 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { crowdedFacts } from "@seatd/host/_crowded-facts";
-import type { ScopeLaunch, SeatScopes } from "#features/seats/seat-scopes.port.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
-import { endAll, hostFacts, programArgv, type Started, sessionScopesOf, startIn } from "./_session-worlds.ts";
+import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
+import {
+  endAll,
+  hostFacts,
+  launchOf,
+  programArgv,
+  type Started,
+  sessionScopesOf,
+  startIn,
+} from "./_session-worlds.ts";
 
 /*
  * Session scopes for a user who runs more processes than any limit a pass over them was ever given (4,096): a stop
@@ -23,18 +30,6 @@ setDefaultTimeout(SESSION_TIMEOUT_MS);
 function crowdedScopes(): SeatScopes {
   const root = `/tmp/seatd-session-crowded-${crypto.randomUUID()}`;
   return sessionScopesOf(root, crowdedFacts(hostFacts, { extra: CROWD }));
-}
-
-function launchOf(scopes: SeatScopes, raw: string): ScopeLaunch {
-  const seat = parseSeatName(raw);
-  if (!seat.ok) {
-    throw new Error(`bad seat name ${raw}`);
-  }
-  const launch = scopes.prepare(seat.value, {});
-  if (launch === undefined) {
-    throw new Error(`no launch for ${raw}`);
-  }
-  return launch;
 }
 
 test("with more processes for the user than 4,096, a survivor scan lists a running scope and a stop ends it", async () => {

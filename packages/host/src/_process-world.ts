@@ -27,7 +27,7 @@ const HOLD_FILES = 'exec 3>>"$1" 4<"$2"; echo held; read -r line';
 const VARIABLE = "SEATD_WORLD_VARIABLE";
 /**
  * What the child with a variable runs: Bun itself, waiting. Not `sleep`, since macOS shows no other process the
- * environment of a restricted binary, and its own sleep, sh and zsh are (measured on macOS 15.6, milestone 09).
+ * environment of a restricted binary, and its own sleep, sh and zsh are (measured on macOS 15.6).
  */
 const VARIABLE_HOLDER: readonly string[] = [
   process.execPath,

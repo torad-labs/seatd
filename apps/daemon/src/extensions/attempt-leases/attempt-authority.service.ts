@@ -5,6 +5,7 @@ import { err, ok, type ParseResult } from "@seatd/protocol/protocol-result";
 import { isSeatEpisodeId } from "@seatd/protocol/seat-episode-id";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
@@ -22,6 +23,7 @@ type Rows = Map<string, Environment>;
 interface Options {
   readonly clock: Clock;
   readonly ids: IdSource;
+  readonly logger: Logger;
   readonly seats: Pick<FeatureServices["seats"], "liveRun" | "seatOf">;
   readonly seatChanges: FeatureServices["seatChanges"];
   readonly maxEnvironments?: number;

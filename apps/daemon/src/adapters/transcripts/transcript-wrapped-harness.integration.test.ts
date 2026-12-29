@@ -1,29 +1,16 @@
 import { expect, test } from "bun:test";
-import { claudeRecordedStartOf, hostFacts, processScopeFixture } from "./_process-scope-fixtures.ts";
-import { claudeTurns, seatNamed, withAsyncHome, writeFile } from "./_transcript-locator-fixtures.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import {
+  CLAUDE_LAYOUT,
+  CONFIG_KEY,
+  childrenOf,
+  claudeRecordedStartOf,
+  processScopeFixture,
+} from "./_process-scope-fixtures.ts";
+import { claudeTurns, withAsyncHome, writeFile } from "./_transcript-locator-fixtures.ts";
 import { holdRollouts } from "./_transcript-rollouts.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { slugifyWorkDir } from "./transcript.policy.ts";
-
-const CONFIG_KEY = "CLAUDE_CONFIG_DIR";
-const CLAUDE_LAYOUT = {
-  format: "processRecords" as const,
-  recordsDir: `\${${CONFIG_KEY}:-~/.claude}/sessions`,
-  projectsDir: `\${${CONFIG_KEY}:-~/.claude}/projects`,
-  pidField: "pid",
-  procStartField: "procStart",
-  // As the shipped Claude profile: Linux's start ticks, or macOS's UTC ctime of its second.
-  procStartForms: ["start", "utc-ctime-seconds"] as const,
-};
-
-/** `pid`'s children, as the host's facts list them. */
-function childrenOf(pid: number): readonly number[] {
-  const read = hostFacts().children(pid);
-  if (read.kind !== "known") {
-    return [];
-  }
-  return read.value;
-}
 
 type Held = Awaited<ReturnType<typeof holdRollouts>>;
 

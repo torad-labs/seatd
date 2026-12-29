@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { remoteInvocationOf, sshCommandOf, withoutSeatdAuthority } from "./remote-ssh.policy.ts";
+import { withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
+import { remoteInvocationOf, sshCommandOf } from "./remote-ssh.policy.ts";
 
 const HOST = "operator@fleet-host";
 
@@ -175,7 +176,7 @@ test("SSH keeps its native authentication environment while local seat authority
     ["TORAD_RUN", "1"],
   ]);
   const retained = { ...native, ...others };
-  expect(withoutSeatdAuthority({ ...local, ...seatd, ...families, ...retained })).toEqual(retained);
+  expect(withoutSeatdOwn({ ...local, ...seatd, ...families, ...retained })).toEqual(retained);
 });
 
 test("SSH single-pass quoting keeps backslashes and single quotes outside quoted spans for POSIX and fish", () => {

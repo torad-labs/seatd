@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accepts, refusal } from "./_verb-argument-rows.ts";
+import { accepts, refusal } from "./_verb-result-rows.ts";
 import { VERB_TABLE } from "./verbs.ts";
 import { parseDeclare as declare, parseResume as resume, parseStart as start } from "./verbs-lifecycle.ts";
 

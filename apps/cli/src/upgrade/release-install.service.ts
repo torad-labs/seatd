@@ -204,7 +204,6 @@ async function placeReady(
     to: facts.version,
     fromOpens: DATABASE_SCHEMA,
     toOpens,
-    keptOpens: DATABASE_SCHEMA,
     disk: site.disk,
   });
   if (!swap.ok) {

@@ -7,8 +7,10 @@ import type {
   Membership,
 } from "../containment-membership.port.ts";
 import type { Read } from "../process-facts.port.ts";
-import { scopeCgroupPathOf } from "./cgroup-path.ts";
-import { boundedRead, codeOf } from "./proc-root.ts";
+import { codeOf, messageOf } from "../thrown-error.ts";
+import { scopeCgroupPathOf, unifiedPathOf } from "./cgroup-path.ts";
+import { processIds } from "./children-read.ts";
+import { boundedRead, isIgnorableProcError } from "./proc-root.ts";
 import { factOf } from "./stat-line.ts";
 
 /*
@@ -27,26 +29,10 @@ import { factOf } from "./stat-line.ts";
 
 /** The nested cgroups one read of a scope walks at most. */
 const MAX_GROUPS = 128;
-const POSITIVE_ID = /^[1-9]\d*$/u;
-const SPACE = /\s+/u;
-const UNIFIED_RECORD = "0::/";
 /** The program a scope's leader is until it has moved itself into the scope and become the seat's program. */
 const SCOPE_WRAPPER = "systemd-run";
 /** What proc(5) appends to `/proc/<pid>/exe` once the file the process runs was replaced, as an upgrade does. */
 const REPLACED_MARK = / \(deleted\)$/u;
-
-/** The pids `cgroup.procs` lists, sorted and once each; anything else in it is no list this reader trusts. */
-function processIds(contents: string): number[] {
-  const trimmed = contents.trim();
-  if (trimmed === "") {
-    return [];
-  }
-  const ids = trimmed.split(SPACE);
-  if (ids.some((id) => !(POSITIVE_ID.test(id) && Number.isSafeInteger(Number(id))))) {
-    throw new Error("process ids are unreadable");
-  }
-  return [...new Set(ids.map(Number))].sort((left, right) => left - right);
-}
 
 /** Every pid in `folder` and the cgroups nested in it, within the budget, or a throw that says which ran out. */
 function memberPids(folder: string, budget: MemberBudget): number[] {
@@ -71,58 +57,24 @@ function memberPids(folder: string, budget: MemberBudget): number[] {
   return [...pids].sort((left, right) => left - right);
 }
 
-/** The unified hierarchy's line of a process's record, or undefined where it has none. */
-function unifiedOf(records: string): string | undefined {
-  return records
-    .trim()
-    .split("\n")
-    .find((line) => line.startsWith(UNIFIED_RECORD));
-}
-
 /**
- * Whether a process's own record proves it elsewhere than scope `id`: a unified record that climbs with no `..` and has
+ * Whether a process's own record proves it elsewhere than scope `id`: a unified path that climbs with no `..` and has
  * no segment of the scope's name. Anything else, as the scope's name at another place, proves neither.
  */
 function isProvenElsewhere(records: string, id: string): boolean {
-  const unified = unifiedOf(records);
-  if (unified === undefined) {
+  const path = unifiedPathOf(records);
+  if (path === undefined) {
     return false;
   }
-  const segments = unified.slice(UNIFIED_RECORD.length - 1).split("/");
+  const segments = path.split("/");
   return !(segments.includes("..") || segments.includes(id));
-}
-
-const UNREADABLE_CGROUP_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ESRCH",
-  "EACCES",
-  "EPERM",
-  "ENOTDIR",
-  // An executable's path, or a cgroup's, longer than PATH_MAX.
-  "ENAMETOOLONG",
-]);
-
-function isMissingFile(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-
-function isUnreadableCgroup(error: unknown): boolean {
-  const code = codeOf(error);
-  return code !== undefined && UNREADABLE_CGROUP_CODES.has(code);
-}
-
-function reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 function optionalRecordsAt(procRoot: string, pid: number): string | undefined {
   try {
     return readFileSync(`${procRoot}/${pid}/cgroup`, "utf8");
   } catch (error) {
-    if (isUnreadableCgroup(error)) {
+    if (isIgnorableProcError(error)) {
       return undefined;
     }
     throw error;
@@ -135,7 +87,7 @@ function parentAt(procRoot: string, pid: number): number | undefined {
   try {
     line = boundedRead(`${procRoot}/${pid}/stat`);
   } catch (error) {
-    if (isUnreadableCgroup(error)) {
+    if (isIgnorableProcError(error)) {
       return undefined;
     }
     throw error;
@@ -152,7 +104,7 @@ function executableAt(procRoot: string, pid: number): string | undefined {
   try {
     return readlinkSync(`${procRoot}/${pid}/exe`).replace(REPLACED_MARK, "");
   } catch (error) {
-    if (isUnreadableCgroup(error)) {
+    if (isIgnorableProcError(error)) {
       return undefined;
     }
     throw error;
@@ -174,8 +126,8 @@ function isEntering(procRoot: string, pid: number, executable: string | undefine
     return false;
   }
   const parentRecords = optionalRecordsAt(procRoot, parent);
-  const own = unifiedOf(records);
-  if (parentRecords === undefined || own === undefined || own !== unifiedOf(parentRecords)) {
+  const own = unifiedPathOf(records);
+  if (parentRecords === undefined || own === undefined || own !== unifiedPathOf(parentRecords)) {
     return false;
   }
   const isWrapper = executable.slice(executable.lastIndexOf("/") + 1) === SCOPE_WRAPPER;
@@ -250,7 +202,7 @@ export function createCgroupMembership(
     try {
       records = recordsOf(pid);
     } catch (error) {
-      if (isMissingFile(error)) {
+      if (codeOf(error) === "ENOENT") {
         return "outside";
       }
       return "unknown";
@@ -278,7 +230,7 @@ export function createCgroupMembership(
         }
         return { kind: "known", value: { mark: `${record.dev}:${record.ino}`, pids } };
       } catch (error) {
-        return { kind: "unreadable", reason: reasonOf(error) };
+        return { kind: "unreadable", reason: messageOf(error) };
       }
     },
     membership: (containment: ContainmentKey, pid: number): Membership => {

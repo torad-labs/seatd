@@ -1,6 +1,6 @@
-import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import type { JsonRecord, ToolResultStep, WakeupWatcher } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PostTurnEvent } from "./acp-post-turn.types.ts";
@@ -13,7 +13,7 @@ import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
  * State and lifecycle helpers for `acp-wakeup.service.ts`: manages self-turn open/close transitions, quiet replies,
- * recent-turn deduplication, background task registration, and settling open tools when `agy` backgrounds a command
+ * recent-turn deduplication, and settling open tools when `agy` backgrounds a command
  * without emitting a terminal `tool_call_update`.
  */
 
@@ -118,7 +118,7 @@ function markSelfTurn(session: AcpSessionState, isUnderWay: boolean): void {
   void session.sessionRecord
     .setWorking("wakeup", isUnderWay)
     .catch((error: unknown): void =>
-      session.deps.log(`seatd-pipe: session record write failed: ${describeError(error)}`),
+      session.deps.log(`seatd-pipe: session record write failed: ${messageOf(error)}`),
     );
 }
 
@@ -140,23 +140,6 @@ function recordRecentTurnDedup(state: WakeupState, text: string): void {
     return;
   }
   state.recentTurnDedup = drawn;
-}
-
-function registerBackgroundTask(
-  live: LiveSession,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
-  originToolUseId?: string,
-): void {
-  if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-    live.drawer.registerExternalTask({
-      taskId: step.backgroundTaskId,
-      taskType: "local_bash",
-      description: step.backgroundDescription ?? "Background command",
-      isBackgrounded: true,
-      command: step.backgroundDescription,
-      ...(originToolUseId !== undefined && { originToolUseId }),
-    });
-  }
 }
 
 function openSelfTurn(state: WakeupState, source: "wakeup" | "driver"): LiveSession | undefined {
@@ -261,7 +244,7 @@ function settleOwnTool(
   state: WakeupState,
   live: LiveSession,
   toolCallId: string,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
+  step: ToolResultStep,
 ): void {
   state.openOwnTools.delete(toolCallId);
   live.drawer.onUpdate(toolResultUpdateOf(toolCallId, step));
@@ -324,6 +307,5 @@ export {
   createWakeupState,
   openSelfTurn,
   recordRecentTurnDedup,
-  registerBackgroundTask,
   settleOwnTool,
 };

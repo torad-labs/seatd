@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { SESSION_UPDATES } from "./_acp-agent-surface-rows.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { MODES, type ModelOp } from "./_acp-session-model-ops.ts";
 
 /*
  * What the quiet model (`_acp-session-quiet-model.ts`) draws from: the session model's operations that bear on where
@@ -14,8 +14,6 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
  * passing with nothing said.
  */
 
-/** Every mode Desktop can set (`_acp-session-model-ops.ts` draws the same). */
-const MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"] as const;
 const ASKS = ["leave", "question"] as const;
 /** How `agy` ends its prompt here: done, or stopped as a Stop asks. */
 const PROMPT_ENDS = ["end_turn", "cancelled"] as const;
@@ -139,8 +137,7 @@ function opName(op: QuietOp): string {
 
 /**
  * Whether a drawn session keeps its drawn ending: chosen deterministically from the op kinds, about one in four of
- * the draws that fit the ending, so the same draw always gives the same session and drawing the ops still consumes
- * the same random numbers as before.
+ * the draws that fit the ending, so the same draw always gives the same session.
  */
 function isLeftAsDrawn(ops: readonly QuietOp[]): boolean {
   let hash = 0;
@@ -165,7 +162,7 @@ function settledSession(ops: readonly QuietOp[], maxLength: number): QuietOp[] {
  * A session the quiet model draws: up to `maxLength` operations as drawn, and for most that leave room, the settling
  * ending, so quiescence is reached by design instead of by drawing more; about one in four of those with room, chosen
  * from the op kinds (and every one too long to fit the ending), keeps its drawn ending so the end-of-run checks still
- * meet arbitrary states. The drawn operations and their distribution are the same as before.
+ * meet arbitrary states.
  */
 function quietSessionArb(maxLength: number): fc.Arbitrary<QuietOp[]> {
   return fc

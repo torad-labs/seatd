@@ -1,9 +1,8 @@
 // Biome formats and lints seatd. Every lint group is on at error, correctness and nursery included, so that Biome,
-// knip and dependency-cruiser together hold every rule the project can state (Oct 19, 2026). A rule that cannot apply
-// here is turned off below, each with its reason, and only where it cannot apply. Biome owns no import rules:
+// knip and dependency-cruiser together hold every rule the project can state. A rule that cannot apply here is
+// turned off below, each with its reason, and only where it cannot apply. Biome owns no import rules:
 // dependency-cruiser holds them all.
-// The check runs Biome on the files changed against main, and on the whole tree when this file or Biome's
-// version changes (scripts/check.ts). See CONTRIBUTING.md.
+// CI runs Biome on the whole tree, and check:changed on the changed files. See CONTRIBUTING.md.
 {
   "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
   "files": {
@@ -77,7 +76,6 @@
       "includes": [
         "apps/web/src/browser/terminal-view.adapter.ts",
         "apps/daemon/src/composition/server-world/server-connection-focus.integration.test.ts",
-        "apps/daemon/src/composition/server-world/server-connection-raw-continuity.integration.test.ts",
         "apps/daemon/src/composition/server-world/_focus-cli.ts",
         "apps/daemon/src/composition/server-world/_local-resize-cli.ts",
         "apps/web/e2e/_terminal-journey.adapter.ts",

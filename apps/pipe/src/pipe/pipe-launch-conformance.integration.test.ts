@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import {
   buildInitializeLine,
@@ -28,7 +27,7 @@ import { runPipe } from "./pipe-run.service.ts";
 import { PEER_SOCKET_ON } from "./pipe-translator-args.policy.ts";
 
 /*
- * Launch-contract conformance suite for `seatd-pipe` (22-desktop-launch-contract.md sections 2, 3, 4, 6):
+ * Launch-contract conformance suite for `seatd-pipe`:
  * - verifies all 42 `CLAUDE_LAUNCHER_CONTRACT` launch flags (`required_value` + `required_flag`), repeated
  *   `--add-dir`, `--managed-settings` sentinel, `--settings`, and unfamiliar future flags/env/initialize fields
  *   pass through untouched on startup and across a plain <-> translator `set_model` round-trip;
@@ -133,7 +132,7 @@ async function runStartSessionScenario(): Promise<{
   let seenByDesktop: readonly string[] = [];
   let finalChildRead = "";
   await inScene({}, async ({ daemon, host, deps }) => {
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.onStart((proc) => proc.moveTo(SCOPE));
     const running = runPipe(
       ["--root", daemon.root, "--name", SEAT, "--", PROGRAM, "--input-format", "stream-json"],
@@ -163,8 +162,7 @@ async function runStartSessionScenario(): Promise<{
 
 test("preserves all mapped launch flags, unfamiliar flags, caller env, and initialize payload across switches", async () => {
   const contract = parseProtocolContract(await Bun.file(CONTRACT_PATH).json());
-  const valueFlags = contract.launchValueFlags ?? [];
-  const booleanFlags = contract.launchBooleanFlags ?? [];
+  const { launchValueFlags: valueFlags, launchBooleanFlags: booleanFlags } = contract;
   expect(valueFlags).toHaveLength(EXPECTED_VALUE_FLAGS);
   expect(booleanFlags).toHaveLength(EXPECTED_BOOLEAN_FLAGS);
 

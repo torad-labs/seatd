@@ -30,11 +30,6 @@ const EVERY_VERB: readonly string[] = [
   "identify",
 ];
 
-test("a successful reply comes back whole and unshaped", () => {
-  const frame = { ok: true, result: { authenticated: true, somethingNewer: [1, 2] } };
-  expect(guardFrame(frame)).toEqual({ ok: true, value: { kind: "response", payload: frame } });
-});
-
 test("adding an extension preserves the legacy verb set without admitting retired or unregistered verbs", () => {
   const names = new Set([...EVERY_VERB, "note"]);
   const registered = (verb: string): boolean => names.has(verb);
@@ -57,14 +52,14 @@ test("adding an extension preserves the legacy verb set without admitting retire
     expect(guardFrame({ verb }, registered), verb).toEqual(ordinary);
     let expected: unknown = { ok: false, error: "unknownVerb" };
     if (EVERY_VERB.includes(verb)) {
-      expected = { ok: true, value: { kind: "verb", verb } };
+      expected = { ok: true, value: { verb } };
     }
     expect<unknown>(ordinary, verb).toEqual(expected);
   }
   expect(guardFrame({ verb: "note" })).toEqual({ ok: false, error: "unknownVerb" });
   const args = { text: "hi" };
   for (const verb of ["note", "write"]) {
-    expect(guardFrame({ verb, args }, registered)).toEqual({ ok: true, value: { kind: "verb", verb, args } });
+    expect(guardFrame({ verb, args }, registered)).toEqual({ ok: true, value: { verb, args } });
     expect(guardFrame({ verb, args: [] }, registered)).toEqual({ ok: false, error: "argsNotAnObject" });
   }
 });

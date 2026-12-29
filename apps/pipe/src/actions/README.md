@@ -38,13 +38,8 @@ is the owner's decision. No bearer token is copied into a fact or receipt.
 
 ## Wiring
 
-Use a private, persistent directory per managed session under the launcher's trusted root. Give
-`managedLaunch` its `launchJournal` and a supervisor that starts in a dedicated scope and can recover by
-launch key. The supervisor owns containment, the workspace and output capture. It must report a failed
-launch only when it knows nothing started. An ambiguous start leaves the reservation intact. Recovery
-looks for that launch and never calls start again.
-
-After registration, call `connectManagedActions` with the directory, the host folder lease, the driver,
+Use a private, persistent directory per managed session under the launcher's trusted root. Commit the child's
+registered receipt to the directory's `launchJournal` once it has started. After registration, call `connectManagedActions` with the directory, the host folder lease, the driver,
 a receipt publisher for the action stream, and a fault sink. Dispose the connection when the launcher
 stops. Give the owner its token privately. Reconnecting the daemon uses the running receiver's
 `daemon.pipeInput` and `daemon.pipeControl` methods. A replacement launcher gets new tokens. A driver

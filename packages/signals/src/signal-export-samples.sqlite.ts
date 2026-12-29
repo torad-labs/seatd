@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { type NativeSample, nativeKey } from "./signal-consumption.sqlite.ts";
+import { digest } from "./signal-evaluator.policy.ts";
 import type { SubscriptionAddress } from "./signals.types.ts";
 
 /** A trusted native reader may publish a complete sample without any reward.
@@ -71,11 +72,7 @@ function publishNative(db: Database, address: SubscriptionAddress, grant: Native
   const { run, subscriber, revision } = address;
   const { consumer, reference, sample } = grant;
   const { key } = nativeKey(sample);
-  const delivery = Bun.CryptoHasher.hash(
-    "sha256",
-    JSON.stringify(["native", run, subscriber, revision, key, consumer, grant.purpose]),
-    "hex",
-  );
+  const delivery = digest(["native", run, subscriber, revision, key, consumer, grant.purpose]);
   if (grant.revoked && db.query("SELECT 1 FROM training_publications WHERE delivery=?").get(delivery)) {
     revoke(db, consumer, delivery);
   }

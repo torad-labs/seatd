@@ -1,3 +1,5 @@
+import { codeOf } from "@seatd/protocol/thrown-error";
+
 /*
  * The launcher's writes to its own stdout and stderr. Each write resolves once the bytes are in the OS pipe,
  * and waits for a slow reader without holding the event loop, so one stream that is not being read never
@@ -117,13 +119,6 @@ function writeStdoutWithBackpressure(bytes: Uint8Array): Promise<void> {
 
 function writeStderrWithBackpressure(bytes: Uint8Array): Promise<void> {
   return writeWithBackpressure(guardedStderr, bytes);
-}
-
-function codeOf(error: unknown): unknown {
-  if (error instanceof Error && "code" in error) {
-    return error.code;
-  }
-  return undefined;
 }
 
 /** macOS will not say what a closed terminal is once the shell that led it has ended, and answers EBADF. */

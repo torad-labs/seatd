@@ -39,7 +39,6 @@ interface AgentState {
   isModalShown: boolean;
   isWorkingShown: boolean;
   isStarting: boolean;
-  pieceSize: number;
   nextPaste: (() => void) | undefined;
 }
 
@@ -59,7 +58,6 @@ function createState(options: AgentProgramOptions): AgentState {
     isModalShown: false,
     isWorkingShown: false,
     isStarting: false,
-    pieceSize: Number.POSITIVE_INFINITY,
     nextPaste: undefined,
   };
 }
@@ -169,13 +167,6 @@ function read(state: AgentState, bytes: Uint8Array): void {
   }
 }
 
-/** Reads a write in pieces of the size the program was told to, the whole write by default. */
-function readWrite(state: AgentState, bytes: Uint8Array): void {
-  for (let at = 0; at < bytes.length; at += state.pieceSize) {
-    read(state, bytes.subarray(at, Math.min(bytes.length, at + state.pieceSize)));
-  }
-}
-
 function holdEcho(state: AgentState): () => void {
   const hold: HeldEcho = { text: undefined };
   state.heldEcho = hold;
@@ -232,9 +223,6 @@ function controlsOf(state: AgentState): AgentControls {
     onNextPaste: (run: () => void): void => {
       state.nextPaste = run;
     },
-    readInPieces: (size: number): void => {
-      state.pieceSize = size;
-    },
   };
 }
 
@@ -261,11 +249,6 @@ export interface AgentControls {
   onTurn(listener: (text: string) => void): void;
   /** Runs once, when the next paste lands, before the program answers it. */
   onNextPaste(run: () => void): void;
-  /**
-   * Reads every later write in pieces of `size` bytes, answering each piece before the next arrives, as a
-   * program whose reads return part of what the PTY holds.
-   */
-  readInPieces(size: number): void;
 }
 
 /** The program's edge to its terminal: what it draws on it, and the hook that hands it what is written to it. */
@@ -286,7 +269,7 @@ export interface AgentProgramOptions {
 export function runAgentProgram(options: AgentProgramOptions): AgentControls {
   const state = createState(options);
   state.host.runProgram((bytes: Uint8Array): void => {
-    readWrite(state, bytes);
+    read(state, bytes);
   });
   draw(state);
   return controlsOf(state);

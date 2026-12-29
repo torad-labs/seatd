@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
 import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
+import { listedAfter } from "./_acp-stop-frames.ts";
 import { answerStopQuestion, openStopQuestion, saidBy, stopQuestionsIn } from "./_acp-stop-question.ts";
-import {
-  CONVERSATION,
-  listedAfter,
-  namedSubagent,
-  replyTo,
-  UNTIL_TOLD_MS,
-} from "./_acp-subagent-stop-scene.ts";
+import { CONVERSATION, namedSubagent, replyTo, UNTIL_TOLD_MS } from "./_acp-subagent-stop-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { SubagentPlace } from "./agy-connection.types.ts";
 
@@ -22,9 +17,9 @@ const NOW = "End it now";
 const LEAVE = "Let it end by itself";
 const SIBLING = "44444444-4444-4444-8444-444444444444";
 /** A process that runs nothing else and that `agy`'s model still speaks in. */
-const ALONE: SubagentPlace = { beside: [], isInTurn: false, isParked: false };
-/** One whose conversation another process has by now, with another subagent in it. */
-const PARKED: SubagentPlace = { beside: [SIBLING], isInTurn: false, isParked: true };
+const ALONE: SubagentPlace = { beside: [], isInTurn: false };
+/** One that runs another subagent as well. */
+const SHARED: SubagentPlace = { beside: [SIBLING], isInTurn: false };
 
 /** What `agy` was asked of the subagent, by name and in order. */
 function askedOf({ agy }: Scene): readonly string[] {
@@ -81,15 +76,15 @@ test("one that agy's model does not end in time offers to end the process and ex
 });
 
 test("where its process runs other work the person is asked, with the Stop answered and the row still listed, and what they choose is done", async () => {
-  const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS, { place: PARKED });
+  const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS, { place: SHARED });
   try {
     scene.press("stop-1");
     expect(await replyTo(scene, "stop-1")).toMatchObject({ subtype: "success" });
-    expect(listedAfter(scene, "stop-1")).toEqual([scene.row]);
+    expect(listedAfter(scene.emitted, "stop-1")).toEqual([scene.row]);
     const asked = await questionOf(scene);
     expect(asked.question).toContain(SIBLING);
     expect(asked.choices).toEqual([NOW, LEAVE]);
-    expect(askedOf(scene)).toEqual(["stopSubagent"]);
+    expect(askedOf(scene)).toEqual(["stopSubagent", "act"]);
 
     // A second press while they are asked puts no second question.
     scene.press("stop-2");
@@ -107,7 +102,7 @@ test("where its process runs other work the person is asked, with the Stop answe
 });
 
 test("left to end by itself, nothing is ended, and the next Stop asks again", async () => {
-  const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS, { place: PARKED });
+  const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS, { place: SHARED });
   try {
     scene.press("stop-1");
     await questionOf(scene);
@@ -117,7 +112,7 @@ test("left to end by itself, nothing is ended, and the next Stop asks again", as
     scene.press("stop-2");
     await questionOf(scene);
     expect(stopQuestionsIn(scene.emitted)).toHaveLength(2);
-    expect(askedOf(scene)).toEqual(["stopSubagent", "stopSubagent"]);
+    expect(askedOf(scene)).toEqual(["stopSubagent", "act", "stopSubagent", "act"]);
     expect(scene.ends()).toEqual([]);
   } finally {
     await scene.finish();
@@ -125,14 +120,14 @@ test("left to end by itself, nothing is ended, and the next Stop asks again", as
 });
 
 test("a subagent that ends while the person is asked withdraws the question", async () => {
-  const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS, { place: PARKED });
+  const scene = await namedSubagent(UNCONFIRMED_AT_ONCE_MS, { place: SHARED });
   try {
     scene.press("stop-1");
     await questionOf(scene);
     scene.confirm();
     await waitUntil(() => openStopQuestion(scene.emitted) === undefined, "the question withdrawn");
     expect(scene.ends()).toEqual(["stopped"]);
-    expect(askedOf(scene)).toEqual(["stopSubagent"]);
+    expect(askedOf(scene)).toEqual(["stopSubagent", "act"]);
   } finally {
     await scene.finish();
   }

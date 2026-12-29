@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
-import { atNextTurn, dropRow, rowsReadLater, tellingLease } from "./_acp-carried-gate.ts";
+import { removeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
+import { NO_ONE, noteFiller, OTHER_LAUNCHER, ROW, SESSION } from "./_acp-carried-fixtures.ts";
+import { rowsReadLater, tellingLease } from "./_acp-carried-gate.ts";
 import {
   type CarriedWorld,
   inCarriedWorld,
@@ -25,8 +26,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 /** The session as a translator that resumes it under another launcher runs it: what an owner record advanced names. */
 const RESUMED: FolderSession = { id: SESSION.id, launcher: OTHER_LAUNCHER };
 const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: OTHER_LAUNCHER };
@@ -34,22 +33,6 @@ const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: OTHER_L
 const SETTLE_MS = 300;
 /** More rows than any reader reads in the turn it lists them in (`acp-carried-turns.adapter.ts`). */
 const MORE_ROWS = 65;
-
-/** Shows `MORE_ROWS` further rows on the witness's connection, each waiting by a name of its own for its launch. */
-function showMore(witness: LaunchWitness): void {
-  for (const index of Array.from({ length: MORE_ROWS }).keys()) {
-    const name = `call-more-${index}`;
-    witness.noteRow?.({
-      rowId: `acp-task-more-${index}`,
-      toolUseId: name,
-      launchName: name,
-      launch: undefined,
-      taskType: "local_bash",
-      isBackgrounded: true,
-      description: "a command shown before any launch of it was known",
-    });
-  }
-}
 
 /** A folder an earlier translator left with many rows, one of a command still running, and the one that asked for it. */
 interface Asked {
@@ -68,7 +51,9 @@ interface Asked {
  */
 async function askedFor(world: CarriedWorld, isDropped: boolean): Promise<Asked> {
   const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
-  showMore(witness);
+  for (let index = 0; index < MORE_ROWS; index += 1) {
+    noteFiller(witness, index);
+  }
   first.witnesses.closeAll();
   const { dir } = witness;
   let isGiven = false;
@@ -82,7 +67,7 @@ async function askedFor(world: CarriedWorld, isDropped: boolean): Promise<Asked>
     later = rowsReadLater(dir).find((rowId) => rowId !== ROW);
     if (isDropped && later !== undefined) {
       const gone = later;
-      atNextTurn((): void => dropRow(dir, gone));
+      setImmediate((): void => removeRowSync(dir, gone));
     }
   });
   const next = world.translator({ session: RESUMED, lease });

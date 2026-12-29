@@ -1,0 +1,13 @@
+# The callee of a promise's `.then(...)` or `["then"](...)`.
+id: then-callee
+language: TypeScript
+rule:
+  any:
+    - kind: member_expression
+      has: { field: property, kind: property_identifier, regex: "^then$" }
+    - kind: subscript_expression
+      has:
+        field: index
+        any:
+          - { kind: string, regex: "^[\"']then[\"']$" }
+          - { kind: template_string, regex: "^`then`$" }

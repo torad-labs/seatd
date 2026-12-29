@@ -1,13 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
-import {
-  commandHook,
-  type HooksScene,
-  INITIALIZE,
-  settingsOf,
-  startHooksScene,
-  userLine,
-} from "./_acp-hooks-scene.ts";
+import { type HooksScene, INITIALIZE, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
+import { LOGIN_HOOK, LOGIN_SETTINGS, promptTexts, spliceLoginHook } from "./_acp-login-hook-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -17,30 +11,14 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
  * never when they block it, and never when Desktop withdrew it (`cancel_async_message`) while they read it.
  */
 
-const LOGIN_HOOK = "/state/splice-login-hook.sh";
-const LOGIN_SETTINGS: JsonRecord = settingsOf([["UserPromptSubmit", [commandHook(LOGIN_HOOK)]]]);
 const NOW_PROMPT = "stop and do this";
 const CANCEL_SETTLE_MS = 20;
-
-function promptTexts(
-  calls: readonly { readonly method: string; readonly params: JsonRecord }[],
-): readonly string[] {
-  return calls.filter((call) => call.method === "prompt").map((call) => JSON.stringify(call.params.prompt));
-}
 
 /** Each result's message uuid and stop reason, in the order Desktop was told. */
 function resultPairsOf(scene: HooksScene): readonly (readonly (string | undefined)[])[] {
   return scene.harness.emitted
     .filter((line) => line.type === "result")
     .map((line) => [stringField(line, "user_message_uuid"), stringField(line, "stop_reason")]);
-}
-
-/** Splice's login hook: it blocks `/login` and lets every other prompt through. */
-function spliceLoginHook(payload: JsonRecord): { readonly stdout: string } {
-  if (stringField(payload, "prompt")?.startsWith("/login") !== true) {
-    return { stdout: "" };
-  }
-  return { stdout: JSON.stringify({ decision: "block", reason: "Opened splice's accounts page." }) };
 }
 
 test("a priority now prompt cancels the running turn only once its hook allows it, never when it blocks", async () => {

@@ -1,3 +1,4 @@
+import { actionsOf } from "./capability-actions.policy.ts";
 import type { Shape } from "./field-schema.policy.ts";
 import type { CheckObjective, Contract, Effect, Endpoint } from "./program-data.types.ts";
 import { isRecord } from "./schema.policy.ts";
@@ -70,11 +71,7 @@ function checkNativeOutcomes(objective: CheckObjective): void {
   }
   for (const cap of objective.caps ?? []) {
     if (cap.kind !== "daemon-stream" && cap.endpoint) {
-      let names = cap.endpoint.actions;
-      if (cap.kind === "service") {
-        names = cap.actions;
-      }
-      endpointFor(cap.endpoint, names, `${cap.id}.`, effects);
+      endpointFor(cap.endpoint, actionsOf(cap), `${cap.id}.`, effects);
     }
   }
 }

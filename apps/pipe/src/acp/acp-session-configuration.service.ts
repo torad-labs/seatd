@@ -53,12 +53,12 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
   } else {
     // `get_settings`: what the session holds, whether or not an `agy` runs, as the next one starts with it.
     const { currentModel: model, currentEffort: effort, permissionMode, unusableReason } = state;
-    // Why no `agy` could be started with them, when one could not.
     const pending = pendingChangesOf(state.live);
     let waiting: JsonRecord = {};
     if (pending.length > 0) {
       waiting = { pending, cwd: state.cwd };
     }
+    // Why no `agy` could be started with them, when one could not.
     const errors = [unusableReason].filter((reason) => reason !== undefined);
     state.deps.writeLine(
       controlOk(requestId, {

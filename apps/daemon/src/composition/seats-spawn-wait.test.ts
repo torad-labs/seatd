@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createSeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, spawnRequest, until } from "./_seat-world.ts";
 
 /*
- * A spawn whose launcher answers in a later turn, as a terminal held by the terminal holder does
- * (20-terminal-holder.md section 6.1), over the real seat service wired as the daemon root wires it.
+ * A spawn whose launcher answers in a later turn, as a terminal held by the terminal holder does, over the real seat
+ * service wired as the daemon root wires it.
  */
 
 const SHUTDOWN_DEADLINE_MS = 5000;

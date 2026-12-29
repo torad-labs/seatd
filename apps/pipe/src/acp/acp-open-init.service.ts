@@ -28,7 +28,7 @@ async function emitSystemInit(
   if (sessionOptions.shouldSkipSystemInit === true) {
     return;
   }
-  const mcp = await readMcpStatus(deps, {
+  const mcpServers = await readMcpStatus(deps, {
     ...sessionOptions.mcp,
     watches: options.mcpWatches,
     ownWatch: options.ownMcpWatch,
@@ -45,7 +45,7 @@ async function emitSystemInit(
         permissionMode: sessionOptions.permissionMode,
         commands: sessionOptions.commands(),
         version: deps.launch.version,
-        mcpServers: mcp.rows,
+        mcpServers,
         skills: sessionOptions.skills?.() ?? [],
       },
     ),

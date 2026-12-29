@@ -3,11 +3,11 @@ import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fak
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
+import { codexServer, completeTurn } from "./_codex-fake-server.ts";
+import { EARLIER_CONVERSATION } from "./_codex-send-now-world.ts";
+import { codexDeps } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
-import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
+import type { CodexRpc } from "./codex-connection.types.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -15,17 +15,8 @@ import { runCodexSession } from "./codex-session.service.ts";
  * wedge `isTurnRunning`, Desktop UI, or `<pid>.json`; a refused start keeps history, but an accepted interrupted turn consumes it.
  */
 
-const CLOCK_MS = 1_700_000_000_000;
 const ERROR_CODE_BUSY = -32_000;
 const THIRD_ATTEMPT = 3;
-const EXISTING_TRANSCRIPT = [
-  JSON.stringify({ type: "user", uuid: "t-1", message: { role: "user", content: "Prior prompt" } }),
-  JSON.stringify({
-    type: "assistant",
-    uuid: "t-2",
-    message: { role: "assistant", content: [{ type: "text", text: "Prior reply" }] },
-  }),
-].join("\n");
 
 interface ResilienceWorld {
   readonly deps: CodexSessionDeps;
@@ -43,32 +34,12 @@ function createWorld(options: {
   const emitted: JsonRecord[] = [];
   const logs: string[] = [];
   const records: { readonly isBusy: boolean; readonly sessionId: string }[] = [];
-  let seq = 0;
-  const deps: CodexSessionDeps = {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
+  const deps = codexDeps(emitted, {
     launch: parseClaudeArgs(options.argv),
-    now: () => CLOCK_MS,
-    uuid: () => {
-      seq += 1;
-      return `r-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
     log: (line: string): void => {
       logs.push(line);
     },
     startCodex: () => Promise.resolve({ connection: options.start(), reason: "unavailable" }),
-    startSdkBridge: () =>
-      Promise.resolve({
-        urlPrefix: "http://127.0.0.1:42000/mcp",
-        token: "t",
-        close: (): void => undefined,
-      }),
     openTranscript: () => ({
       readExisting: () => Promise.resolve(options.existingTranscript),
       appendLine: (): Promise<void> => {
@@ -85,25 +56,8 @@ function createWorld(options: {
       },
       remove: () => Promise.resolve(),
     }),
-  };
-  return { deps, emitted, logs, records };
-}
-
-function codexServer(onTurn: (input: string, self: FakeRpc) => CodexAnswer | Promise<CodexAnswer>): FakeRpc {
-  return createFakeCodex((method, params, self) => {
-    if (method === "thread/start" || method === "thread/resume") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    if (method === "turn/start") {
-      return onTurn(JSON.stringify(params.input), self);
-    }
-    return { kind: "result", result: {} };
   });
-}
-
-function completeTurn(self: FakeRpc, id: string, status = "completed"): CodexAnswer {
-  self.emit({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { id, status } } });
-  return { kind: "result", result: { turn: { id } } };
+  return { deps, emitted, logs, records };
 }
 
 function resultsOf(world: ResilienceWorld): readonly JsonRecord[] {
@@ -157,7 +111,7 @@ test("an unexpected throw during a user turn resets turn state and sessionRecord
   expect(resultsOf(world)[0]?.result).toBe("unexpected rpc crash");
   expect(resultsOf(world)[1]?.is_error).toBe(false);
   expect(world.logs.some((line) => line.includes("unexpected rpc crash"))).toBe(true);
-  expect(world.records.map((entry) => entry.isBusy)).toEqual([false, false, true, false, false, true, false]);
+  expect(world.records.map((entry) => entry.isBusy)).toEqual([false, false, true, false, true, false]);
 });
 
 test("a crash after accepting a combined turn never auto-replays the user's work", async () => {
@@ -174,7 +128,7 @@ test("a crash after accepting a combined turn never auto-replays the user's work
   const servers = [crashing, next];
   const world = createWorld({
     argv: ["--resume=desktop-r"],
-    existingTranscript: EXISTING_TRANSCRIPT,
+    existingTranscript: EARLIER_CONVERSATION,
     start: () => (servers.shift() ?? next).connection,
   });
   const stdin = createLineStream();
@@ -208,7 +162,7 @@ test("refused work keeps history for retry, but an accepted interrupted turn con
   });
   const world = createWorld({
     argv: ["--resume=desktop-refuse"],
-    existingTranscript: EXISTING_TRANSCRIPT,
+    existingTranscript: EARLIER_CONVERSATION,
     start: () => codex.connection,
   });
   const stdin = createLineStream();

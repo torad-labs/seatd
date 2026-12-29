@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import type { StartResult } from "@seatd/protocol/verb-results-lifecycle";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
-import { awaitDelivery, awaitSeatGone, awaitValue } from "./_awaits.ts";
+import { awaitAlive, awaitDelivery } from "./_awaits.ts";
 import { jsonOf, seatdAt } from "./_cli.ts";
 import { drive, refusalOf, unwrap } from "./_harness.ts";
 import {
@@ -11,38 +11,11 @@ import {
   SESSION_SEAT as SEAT,
   type SessionIdentityRig,
   sessionIdentityRig,
+  startWriter,
 } from "./_session-identity-rig.ts";
 
 const TEST_TIMEOUT_MS = 30_000;
 setDefaultTimeout(TEST_TIMEOUT_MS);
-
-async function startWriter(rig: SessionIdentityRig): Promise<StartResult> {
-  const { daemon, home } = rig;
-  unwrap(
-    await daemon.host.declare({
-      seat: SEAT,
-      provider: "codex",
-      workDir: home.dir,
-      extraArgs: ["--future-arity", "resume", "--future-switch=value"],
-      env: Object.fromEntries([
-        ["FIRST_TRANSCRIPT", rig.firstPath],
-        ["SECOND_TRANSCRIPT", rig.secondPath],
-      ]),
-    }),
-  );
-  const spawned = unwrap(await drive(daemon.root, daemon.host.start({ seat: SEAT })));
-  await awaitValue(
-    daemon,
-    async () => {
-      const screen = unwrap(await daemon.host.readScreen(SEAT));
-      if ("frame" in screen && screen.frame.includes("writer-ready")) {
-        return true;
-      }
-    },
-    { what: "the writer's open session files" },
-  );
-  return spawned;
-}
 
 async function bindWriter(rig: SessionIdentityRig): Promise<StartResult> {
   const spawned = await startWriter(rig);
@@ -167,7 +140,7 @@ test("clearing a resumed writer restores the original session with or without a 
     const { daemon } = rig;
     const bound = unwrap(await daemon.host.sessionInspect(SEAT));
     unwrap(await drive(daemon.root, daemon.host.stop(SEAT)));
-    await awaitSeatGone(daemon, SEAT, { what: "the old episode to end" });
+    await awaitAlive(daemon, SEAT, { isAlive: false });
     const resumed = unwrap(await drive(daemon.root, daemon.host.resume(SEAT)));
     expect(resumed.pid, row).not.toBe(spawned.pid);
     expect(
@@ -194,7 +167,7 @@ test("clearing a resumed writer restores the original session with or without a 
     expect(unwrap(await daemon.host.list()).seats[0]?.pid, row).toBe(resumed.pid);
     await rig.restart();
     unwrap(await drive(rig.daemon.root, rig.daemon.host.stop(SEAT)));
-    await awaitSeatGone(rig.daemon, SEAT, { what: "the cleared restarted process to stop" });
+    await awaitAlive(rig.daemon, SEAT, { isAlive: false });
     const restored = unwrap(await drive(rig.daemon.root, rig.daemon.host.resume(SEAT)));
     const args = await resumeArgs(rig, { pid: restored.pid, sessionId: "first-session" });
     expect(
@@ -223,7 +196,7 @@ test("clear after a rebind preserves changes to either the session or its model 
     await rig.restart();
     expect(unwrap(await rig.daemon.host.list()).seats[0]?.pid, row).toBe(spawned.pid);
     unwrap(await drive(rig.daemon.root, rig.daemon.host.stop(SEAT)));
-    await awaitSeatGone(rig.daemon, SEAT, { what: "the rebound writer to stop" });
+    await awaitAlive(rig.daemon, SEAT, { isAlive: false });
     const resumed = unwrap(await drive(rig.daemon.root, rig.daemon.host.resume(SEAT)));
     const args = await resumeArgs(rig, { pid: resumed.pid, sessionId });
     expect(
@@ -245,7 +218,7 @@ test("redeclaration after resume takes precedence when clearing, with or without
       await declareWriterSession(rig, { sessionId: "first-session", model: "original-model" });
       await rebindAsRole(rig, await inspectWriter(rig));
       unwrap(await drive(rig.daemon.root, rig.daemon.host.stop(SEAT)));
-      await awaitSeatGone(rig.daemon, SEAT, { what: "the bound process to stop" });
+      await awaitAlive(rig.daemon, SEAT, { isAlive: false });
       unwrap(await drive(rig.daemon.root, rig.daemon.host.resume(SEAT)));
       await declareWriterSession(rig, choice);
       let inspected = await inspectWriter(rig);
@@ -255,7 +228,7 @@ test("redeclaration after resume takes precedence when clearing, with or without
       }
       unwrap(await rig.daemon.host.sessionClear({ seat: SEAT, selection: inspected.selection ?? "" }));
       unwrap(await drive(rig.daemon.root, rig.daemon.host.stop(SEAT)));
-      await awaitSeatGone(rig.daemon, SEAT, { what: "the cleared process to stop" });
+      await awaitAlive(rig.daemon, SEAT, { isAlive: false });
       const resumed = unwrap(await drive(rig.daemon.root, rig.daemon.host.resume(SEAT)));
       const args = await resumeArgs(rig, { pid: resumed.pid, sessionId: choice.sessionId });
       expect(

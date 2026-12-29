@@ -1,6 +1,5 @@
 import type { AdapterCatalog, AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
-import { isName } from "@seatd/protocol/pipe-interfaces-core";
-import type { RpcAdapter } from "./acp/rpc-adapter.service.ts";
+import { asRpc } from "./acp/rpc-adapter.service.ts";
 import {
   agentTurnCatalogOf,
   classifyAgentTurnAction,
@@ -10,37 +9,22 @@ import {
   parseSteerPayload,
 } from "./agent-turn.policy.ts";
 import { AgentTurnTranslator } from "./agent-turn-translate.service.ts";
-import type { PipeAdapter, PipeDriver, PipeObserver } from "./pipe-adapter.port.ts";
+import type { ProcessEvent } from "./launched-processes.service.ts";
+import type { PipeAdapter, PipeDriver } from "./pipe-adapter.port.ts";
 import { accepted, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
 
-interface AgentTurnAdapterOptions {
-  readonly model?: string;
-  readonly checkpoint?: string;
-  readonly session?: string;
-}
-
-type RpcProcessFact = Parameters<RpcAdapter["process"]>[1];
-
-function asRpc(adapter: PipeAdapter): adapter is RpcAdapter {
-  return "process" in adapter && typeof adapter.process === "function";
-}
-
-class AgentTurnBridge implements PipeDriver, PipeObserver {
+class AgentTurnBridge implements PipeDriver {
   readonly inner: PipeAdapter;
   readonly catalog: AdapterCatalog;
   readonly translator: AgentTurnTranslator;
   readonly usedPromptIds = new Set<string>();
 
-  constructor(inner: PipeAdapter, options: AgentTurnAdapterOptions = {}) {
+  constructor(inner: PipeAdapter) {
     this.inner = inner;
     this.catalog = agentTurnCatalogOf(inner.catalog);
-    this.translator = new AgentTurnTranslator(this.catalog, {
-      ...(options.model !== undefined && { model: options.model }),
-      ...(options.checkpoint !== undefined && { checkpoint: options.checkpoint }),
-      ...(options.session !== undefined && { session: options.session }),
-    });
+    this.translator = new AgentTurnTranslator(this.catalog);
   }
 
   async initialize(generation: number): Promise<DriverResult> {
@@ -76,9 +60,6 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
       return this.translateResult(await this.inner.driver.act(action));
     }
     const classification = classifyAgentTurnAction(action.name);
-    if (classification === "launcher_control") {
-      return refused("launcher control action forbidden on agent-turn interface");
-    }
     if (classification === "unsupported") {
       return refused("action outside agent-turn interface");
     }
@@ -173,11 +154,6 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
     return this.translateResult(await this.inner.driver.receive(output));
   }
 
-  async observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
-    const observed = await Promise.all(this.inner.observers.map((observer) => observer.observe(output)));
-    return this.translator.translate(observed.flat());
-  }
-
   translateResult(result: DriverResult): DriverResult {
     if (result.outcome === "refused") {
       return result;
@@ -192,29 +168,22 @@ class AgentTurnBridge implements PipeDriver, PipeObserver {
 }
 
 type AgentTurnAdapter = PipeAdapter & {
-  process?(generation: number, fact: RpcProcessFact): readonly AdapterFact[];
+  process?(generation: number, event: ProcessEvent): readonly AdapterFact[];
 };
 
-function createAgentTurnAdapter(inner: PipeAdapter, options: AgentTurnAdapterOptions = {}): AgentTurnAdapter {
-  if (!isName(inner.catalog.adapter)) {
-    throw new Error("agent-turn adapter requires a named inner adapter");
-  }
-  const bridge = new AgentTurnBridge(inner, options);
-  const adapter: AgentTurnAdapter = {
-    catalog: bridge.catalog,
-    driver: bridge,
-    observers: [bridge],
-  };
+function createAgentTurnAdapter(inner: PipeAdapter): AgentTurnAdapter {
+  const bridge = new AgentTurnBridge(inner);
+  const adapter: AgentTurnAdapter = { catalog: bridge.catalog, driver: bridge };
   if (asRpc(inner)) {
     return {
       ...adapter,
-      process(generation: number, fact: RpcProcessFact): readonly AdapterFact[] {
-        return bridge.translator.translate(inner.process(generation, fact));
+      process(generation: number, event: ProcessEvent): readonly AdapterFact[] {
+        return bridge.translator.translate(inner.process(generation, event));
       },
     };
   }
   return adapter;
 }
 
-export type { AgentTurnAdapter, AgentTurnAdapterOptions };
+export type { AgentTurnAdapter };
 export { createAgentTurnAdapter };

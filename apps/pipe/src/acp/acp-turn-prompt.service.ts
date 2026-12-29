@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { takeHookContext } from "./acp-hook-admission.policy.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
 import { recordField } from "./acp-json.policy.ts";
@@ -94,7 +94,7 @@ function wasPresented(entry: QueuedUserAction): boolean {
   return entry.isReplayed === true || replayedUserEntries.has(entry);
 }
 
-/** Shows Desktop the message it is about to run and returns its `message` record. */
+/** Shows Desktop the message it is about to run. */
 async function presentUserEntry(
   state: AcpSessionState,
   live: LiveSession,
@@ -207,9 +207,9 @@ function showSteered(state: AcpSessionState, live: LiveSession | undefined = sta
     steer.unshown.shift();
     steer.readSteers.delete(next.uuid);
     // Mid-turn steer boundary: `pause_turn` commits preceding text without telling Desktop's renderer the turn ended.
-    live.drawer.flushOpenMessage("pause_turn");
+    live.drawer.flushOpenMessage();
     presentUserEntry(state, live, next).catch((error: unknown): void =>
-      state.deps.log(`seatd-pipe: could not write a steered user message's line: ${describeError(error)}`),
+      state.deps.log(`seatd-pipe: could not write a steered user message's line: ${messageOf(error)}`),
     );
     [next] = steer.unshown;
   }
@@ -246,7 +246,7 @@ function recordEnqueued(
   const written = live.drawer.persistQueueOperation(record);
   // Only a steer waits for it; a record that could not be written is that steer's to answer.
   written.catch((error: unknown): void => {
-    queued.log?.(`seatd-pipe: could not record queued peer message: ${describeError(error)}`);
+    queued.log?.(`seatd-pipe: could not record queued peer message: ${messageOf(error)}`);
   });
   return written;
 }

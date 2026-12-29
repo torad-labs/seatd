@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
-import { inFolder } from "./_driven-scene.ts";
+import { inFolder, timing } from "./_driven-scene.ts";
 import { framesOf, registered, send, until } from "./_managed-launch.ts";
 import { CATALOG, measured, replayed, start, TESTS } from "./_read-program.ts";
 
@@ -10,25 +9,7 @@ import { CATALOG, measured, replayed, start, TESTS } from "./_read-program.ts";
 const EXIT = 4;
 const STOPPED = 9;
 const TOOK_MS = 70;
-const TIMES: Fields = {
-  ...TESTS,
-  catalog: { ...CATALOG, interfaces: ["usage@1"], facts: { usage: { type: "object" } } },
-  rules: [
-    {
-      name: "usage",
-      regex: /^took (?<quantity>\d+) ms/u.source,
-      payload: {
-        quantity: "{number:quantity}",
-        unit: "ms",
-        scope: "run",
-        measurement: "time",
-        mode: "incremental",
-        provenance: "tests",
-      },
-      evidence: "process",
-    },
-  ],
-};
+const TIMES = timing(TESTS, CATALOG);
 
 /** Waits until the program has said something, by the journal. */
 async function said(root: string, words: string): Promise<void> {

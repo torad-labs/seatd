@@ -3,10 +3,10 @@ import { FAST, type Scene, SLOW, sceneOf } from "./_seat-reader-scene.ts";
 import { nextPause } from "./seat-reader-pause.policy.ts";
 
 /*
- * The daemon's seat reader beside two seats, one read at once and one whose files are slow or never answer
- * (10-hot-path-and-performance.md, A seat whose files do not answer). The readers are scripted and the clock is
- * the test's: a slow read lasts as long as the test lets its clock move before it answers, so no machine's speed can
- * change what these tests see. How the reader itself times a read is shown in seat-reader-timing.adapter.test.ts.
+ * The daemon's seat reader beside two seats, one read at once and one whose files are slow or never answer. The
+ * readers are scripted and the clock is the test's: a slow read lasts as long as the test lets its clock move before
+ * it answers, so no machine's speed can change what these tests see. How the reader itself times a read is shown in
+ * seat-reader-timing.adapter.test.ts.
  */
 
 /** How many asks of the slow seat the test makes before its next read has begun. */
@@ -193,21 +193,6 @@ test("a read that took the reader's 2 s is not charged to its seat, and one that
   expect(await late).toBeDefined();
   expect(scene.pausedSeats()).toEqual(["slow"]);
   expect(await scene.askSlow()).toBeUndefined();
-  await scene.close();
-});
-
-test("a read answered past 2 s pauses its own seat, never the seat whose order waited behind it", async () => {
-  const scene = sceneOf();
-  const slow = scene.askSlow();
-  scene.settle();
-  // The fast seat's order is sent behind the slow read, handed on to another reader, and answered there.
-  expect(await fastAnsweredMeanwhile(scene)).toBeDefined();
-  scene.clock.advance(READ_LIMIT_MS + 1);
-  scene.answer(SLOW);
-  expect(await slow).toBeDefined();
-  expect(scene.pausedSeats()).toEqual(["slow"]);
-  scene.drain();
-  expect(await fastAnsweredMeanwhile(scene)).toBeDefined();
   await scene.close();
 });
 

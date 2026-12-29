@@ -1,3 +1,4 @@
+import { INBOX_REFUSAL } from "@seatd/protocol/inbox";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -8,6 +9,7 @@ import { discoverOpenSeats, restoreWaiting, settleEndedRuns } from "./inbox-reco
 import type { InboxSeat, InboxSeats } from "./inbox-seats.port.ts";
 import {
   clearStaleSocket,
+  isEntryInUse,
   linkAliases,
   prepareInboxFolder,
   unlinkAliases,
@@ -18,9 +20,6 @@ import type { TurnEntry } from "./turn-entry.port.ts";
 import type { TurnInboxRepository } from "./turn-inbox.repository.ts";
 import { createTurnQueue } from "./turn-queue.service.ts";
 import type { TurnQueue } from "./turn-queue-state.service.ts";
-
-const SEAT_GONE = "seat-gone";
-const NO_INPUT_BOX = "no-input-box";
 
 interface LiveSocket {
   readonly run: number;
@@ -45,7 +44,6 @@ interface InboxSocketsDeps {
 }
 
 interface InboxSockets {
-  start(): boolean;
   reconcile(): Promise<void>;
   tick(): void;
   forgetOver(cutoff: number): void;
@@ -56,10 +54,7 @@ interface InboxSockets {
 
 /** A socket may outlive the seat run it was bound for. */
 function isCurrent(seats: InboxSeats, seat: InboxSeat): boolean {
-  if (seats.runOf !== undefined) {
-    return seats.runOf(seat.key) === seat.run;
-  }
-  return seats.list().find((row) => row.key === seat.key)?.run === seat.run;
+  return seats.runOf(seat.key) === seat.run;
 }
 
 function queueFor(deps: InboxSocketsDeps, seat: InboxSeat): TurnQueue {
@@ -71,8 +66,8 @@ function queueFor(deps: InboxSocketsDeps, seat: InboxSeat): TurnQueue {
     run: seat.run,
     waiting: restoreWaiting({ ...deps, now: (): number => deps.clock.now() }, seat),
     isCurrent: (): boolean => isCurrent(deps.seats, seat),
-    isClosing: (): boolean => deps.seats.isClosing?.(seat.key) === true,
-    onAccepted: (): void => deps.seats.inputAccepted?.(seat.key),
+    isClosing: (): boolean => deps.seats.isClosing(seat.key),
+    onAccepted: (): void => deps.seats.inputAccepted(seat.key),
     newId: (): string => deps.newId(),
     sha256: (text: string): string => deps.sha256(text),
     isReady: (): boolean => deps.isReady(),
@@ -161,9 +156,9 @@ async function closeOld(
       }
       state.sockets.delete(key);
       state.candidates.add(key);
-      let reason: string = SEAT_GONE;
+      let reason: string = INBOX_REFUSAL.seatGone;
       if (current?.run === socket.run) {
-        reason = NO_INPUT_BOX;
+        reason = INBOX_REFUSAL.noInputBox;
       }
       await close(deps, { seat: key, socket, reason });
     }),
@@ -240,7 +235,6 @@ function createInboxSockets(deps: InboxSocketsDeps): InboxSockets {
   };
   let running: Promise<void> | undefined;
   return {
-    start: (): boolean => prepareInboxFolder(deps, state),
     reconcile: (): Promise<void> => {
       // Two reconciles at once would open a seat's socket twice.
       running ??= reconcile(deps, state).finally((): void => {
@@ -273,12 +267,10 @@ function createInboxSockets(deps: InboxSocketsDeps): InboxSockets {
       ]);
     },
     pathOf: (name: string): string | undefined => {
-      for (const [key, socket] of sockets) {
-        if (key === name || socket.aliases.has(name)) {
-          return deps.folder.socketPathOf(name);
-        }
+      if (!isEntryInUse(state, name)) {
+        return undefined;
       }
-      return undefined;
+      return deps.folder.socketPathOf(name);
     },
   };
 }

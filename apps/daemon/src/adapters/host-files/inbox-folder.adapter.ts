@@ -1,4 +1,5 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { codeOf, hasErrorCode } from "@seatd/protocol/thrown-error";
 import type { InboxFolder, InboxFolderError } from "#features/messaging/inbox-folder.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
@@ -20,13 +21,6 @@ function failed(path: string, error: unknown): Result<never, InboxFolderError> {
   return err({ path, detail: detailOf(error) });
 }
 
-function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
 interface OwnedEntry {
   readonly uid: number;
   isSocket(): boolean;
@@ -37,14 +31,14 @@ function isOurs(stat: OwnedEntry): boolean {
   return (stat.isSocket() || stat.isSymbolicLink()) && stat.uid === process.getuid?.();
 }
 
-/**
- * `<root>/inbox` on disk. Bun.write ignores a mode and Bun has no chmod or symlink, so the folder, the seal and
- * the alias link go through node:fs (CONTRIBUTING.md).
- */
 function isSingleEntryName(name: string): boolean {
   return name.length > 0 && !name.includes("/") && !name.includes("\u0000") && name !== "." && name !== "..";
 }
 
+/**
+ * `<root>/inbox` on disk. Bun.write ignores a mode and Bun has no chmod or symlink, so the folder, the seal and
+ * the alias link go through node:fs (CONTRIBUTING.md).
+ */
 function createInboxFolder(options: { readonly root: string }): InboxFolder {
   const path = `${options.root}/${INBOX_FOLDER}`;
   return {
@@ -91,19 +85,9 @@ function createInboxFolder(options: { readonly root: string }): InboxFolder {
 
 const PROVEN_DEAD_SOCKET_CODES: ReadonlySet<string> = new Set(["ENOENT", "ECONNREFUSED", "ENOTSOCK"]);
 
-function isProvenDeadSocketError(error: unknown): boolean {
-  const code = codeOf(error);
-  return code !== undefined && PROVEN_DEAD_SOCKET_CODES.has(code);
-}
-
 function probeSocketAlive(socketPath: string): Promise<boolean> {
   return new Promise((resolve) => {
-    let isSettled = false;
     const finish = (isAlive: boolean): void => {
-      if (isSettled) {
-        return;
-      }
-      isSettled = true;
       clearTimeout(timer);
       resolve(isAlive);
     };
@@ -121,17 +105,17 @@ function probeSocketAlive(socketPath: string): Promise<boolean> {
           // Probe ignores any payload bytes.
         },
         error(_socket: Bun.Socket, error: Error): void {
-          finish(!isProvenDeadSocketError(error));
+          finish(!hasErrorCode(error, PROVEN_DEAD_SOCKET_CODES));
         },
         close(): void {
           finish(true);
         },
         connectError(_socket: Bun.Socket, error: Error): void {
-          finish(!isProvenDeadSocketError(error));
+          finish(!hasErrorCode(error, PROVEN_DEAD_SOCKET_CODES));
         },
       },
     }).catch((error: unknown) => {
-      finish(!isProvenDeadSocketError(error));
+      finish(!hasErrorCode(error, PROVEN_DEAD_SOCKET_CODES));
     });
   });
 }

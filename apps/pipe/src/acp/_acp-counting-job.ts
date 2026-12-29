@@ -28,6 +28,7 @@ function countingCommand(probe: string): string {
   return `trap 'echo ${TERM}' TERM; echo ready; while :; do sleep 0.05; if [ -e ${probe} ]; then echo ${PROBED}; fi; done`;
 }
 
+/** How many of the lines a job said are `line`. */
 function linesOf(said: string, line: string): number {
   return said.split("\n").filter((each) => each === line).length;
 }
@@ -42,4 +43,4 @@ async function signalsHeard(said: Heard, probe: string): Promise<number> {
   return linesOf(text, TERM);
 }
 
-export { countingCommand, probeOf, signalsHeard };
+export { countingCommand, linesOf, probeOf, signalsHeard };

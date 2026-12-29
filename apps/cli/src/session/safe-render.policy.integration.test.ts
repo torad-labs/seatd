@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
 import { createRioScreenEngineFactory } from "../../../daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
-import type { ViewportPaint } from "../../../daemon/src/features/screen/screen.types.ts";
-import type { ScreenEngine } from "../../../daemon/src/features/screen/screen-engine-factory.port.ts";
-import { paintViewport } from "../../../daemon/src/features/screen/viewport.policy.ts";
 import { inSession } from "./_attach-fixture.ts";
 import { createFakeTerminal, until } from "./_fake-terminal.ts";
+import { paintOf } from "./_native-paint.ts";
 import { ALTERNATE_SCROLL_OFF } from "./seat-mouse-modes.policy.ts";
 import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
 import { SAFE_FULL_RESET } from "./terminal-units.policy.ts";
@@ -16,22 +14,6 @@ const TRANSPORTS = [
   { name: "viewport", isViewport: true, mouseOn: "" },
   { name: "raw", isViewport: false, mouseOn: ALTERNATE_SCROLL_OFF },
 ] as const;
-
-/** Capture the real native state through the same paint generator the daemon uses. */
-function paintOf(source: ScreenEngine): ViewportPaint {
-  return paintViewport(
-    {
-      grid: GRID,
-      frame: source.frame(),
-      cells: source.cells(),
-      cursor: source.cursor(),
-      modes: source.modes(),
-      inputModes: source.inputModes(),
-    },
-    GRID,
-    { shouldRestoreInputModes: true },
-  );
-}
 
 test(
   "a real native viewport paint restores the receiver grid and cursor without notices, including split checkpoints",
@@ -47,7 +29,7 @@ test(
       },
     });
     const { daemon, ending, reports } = await attach({ tty, isSafeRender: true });
-    const paint = paintOf(source);
+    const paint = paintOf(source, { grid: GRID, view: GRID });
     daemon.output(paint.bytes, undefined, {
       viewportInput: paint.viewportInput,
       viewportPaint: "complete",
@@ -58,7 +40,7 @@ test(
     expect(receiver.cursor()).toEqual({ col: 9, row: 4 });
 
     source.feed(encoder.encode(`${ESC}[?1;1000;1004;1006;2004h${ESC}=${ESC}[20h${ESC}[3;4Hchanged`));
-    const changed = paintOf(source);
+    const changed = paintOf(source, { grid: GRID, view: GRID });
     const split = changed.bytes.lastIndexOf(`${ESC}[?1004h`) + ESC.length;
     daemon.output(changed.bytes.slice(0, split), undefined, { viewportPaint: "start" });
     const parameterSplit = split + "[?10".length;

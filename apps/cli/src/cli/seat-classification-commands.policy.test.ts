@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { startDaemon } from "../commands/_inspect-daemon.ts";
 import { listCommand } from "../commands/list.handler.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
 import { statusBlock } from "../views/status-view.policy.ts";
 import type { Output } from "./cli-environment.types.ts";
 import type { CommandContext } from "./command-context.types.ts";
@@ -27,13 +28,9 @@ const BASE_STATUS: StatusResult = {
   lastAssistant: { text: "No status available for worker-a.", source: "none" },
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function seatsFromJson(line: string): readonly Record<string, unknown>[] {
-  const parsed: unknown = JSON.parse(line);
-  if (!(isRecord(parsed) && isRecord(parsed.result))) {
+  const parsed: JsonValue = JSON.parse(line);
+  if (!(isJsonObjectValue(parsed) && isJsonObjectValue(parsed.result))) {
     throw new Error(`expected JSON result object: ${line}`);
   }
   const { seats } = parsed.result;

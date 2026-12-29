@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, taken } from "./_acp-carried-scene.ts";
 import {
   announcedCommand,
@@ -11,8 +11,6 @@ import {
 } from "./_acp-launch-witness-scene.ts";
 import { startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
@@ -25,9 +23,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 const PATH_VARIABLE = "PATH";
 const CONVERSATION_VARIABLE = "ANTIGRAVITY_CONVERSATION_ID";
 const COMMAND = "echo ready; exec sleep 600";
@@ -73,7 +68,7 @@ test("when a translator is killed between hook announcement and shell shim arriv
       await waitReady(shell);
       await recorded(witness, callId);
       const next = world.translator({ session: { id: SESSION.id, launcher: undefined } });
-      await taken(next, RESUMES, ROW);
+      await taken(next, ASKED, ROW);
       expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
       expect(isProcessRunning(shell.pid)).toBe(true);
       const stopped = await next.witnesses.carried.stop(ROW);
@@ -96,7 +91,7 @@ test("an in-flight shell shim arriving after takeover removed .agents/ and bin/ 
     await dead.kill();
     // Resumed translator takes over and deletes `.agents/` and `bin/` BEFORE the shim reaches `--acp-launch-start`.
     const next = world.translator({ session: { id: SESSION.id, launcher: undefined } });
-    await taken(next, RESUMES, ROW);
+    await taken(next, ASKED, ROW);
     expect(await Bun.file(`${witness.dir}/.agents/hooks.json`).exists()).toBe(false);
     expect(await Bun.file(`${witness.dir}/bin/bash`).exists()).toBe(false);
     const ends: End[] = [];

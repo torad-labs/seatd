@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { type CheckObjective, compileReactions } from "@seatd/program/reactions";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
-import { sealSocket } from "../src/adapters/host-files/program-files.adapter.ts";
+import { sealSocket } from "../src/adapters/host-files/_program-socket.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { rules } from "../src/composition/_inspection.ts";
@@ -11,14 +10,14 @@ import { prepareRuntime } from "../src/composition/program-runtime.ts";
 import type { Respond } from "../src/control/socket.adapter.ts";
 import { standIn } from "../src/run/_daemon-stand-in.ts";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
-import { PEER } from "./_endpoint-peer.ts";
+import { plan as checkPlan, printerEndpoint } from "./_batch.ts";
+import { ENV } from "./_native-binding-cli.ts";
 import { ENTRY, provider } from "./_preview-provider.ts";
 import { cli } from "./_program-session.ts";
 
 const TEST_MS = 30_000;
 const WAIT_MS = 10_000;
 const timeoutMs = 25_000;
-const launcher = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 
 test(
   "an external program CLI uses the configured mux for admission, receipt and inspection",
@@ -78,35 +77,13 @@ function preview(home: string, unix: string): CheckObjective {
     action: "typeset",
     timeoutMs,
     requires: [{ ...port, after: [] }],
-    endpoint: {
-      template: {
-        id: "printer",
-        workspace: "shared",
-        cwd: home,
-        argv: [process.execPath, ENTRY, unix],
-        adapter: JSON.stringify({ kind: "executable", argv: [process.execPath, PEER] }),
-      },
-      catalog: { adapter: "printer", revision: "1" },
-      actions: ["typeset"],
-      cleanupMs: 5000,
-    },
+    endpoint: printerEndpoint(home, [ENTRY, unix], ["typeset"]),
   };
 }
 
 async function writePreview(home: string, unix: string): Promise<string> {
-  const objective = preview(home, unix);
-  const plan = compileReactions(
-    "preview",
-    rules.map((rule) => {
-      if (rule.when === "program.started") {
-        return { ...rule, intent: "typeset" as const };
-      }
-      return rule;
-    }),
-    { objective },
-  );
   const file = `${home}/preview.plan.json`;
-  await Bun.write(file, JSON.stringify(plan));
+  await Bun.write(file, JSON.stringify(checkPlan("preview", preview(home, unix))));
   return file;
 }
 
@@ -138,12 +115,8 @@ test(
     const place = await plainPlace("private");
     resources.defer(() => removePlace(place));
     const { home } = place;
-    const settings = {
-      [SEATD_VARIABLE.managedLauncher.current]: launcher,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-    };
     await using printer = await provider(home, service.revision);
-    let daemon = await bootPlainDaemon(place, settings);
+    let daemon = await bootPlainDaemon(place, ENV);
     resources.defer(() => daemon.close());
     const file = await writePreview(home, printer.unix);
     async function observe(id: string, sequence: number): Promise<unknown> {
@@ -182,7 +155,7 @@ test(
     await printer.finish("other");
     expect(await second.result).toMatchObject({ slots: [{ state: "settled", disposition: "success" }] });
     await daemon.kill();
-    daemon = await bootPlainDaemon(place, settings);
+    daemon = await bootPlainDaemon(place, ENV);
     expect(await observe("draft", 2)).toMatchObject({ proofRevision: { ordinal: 1 } });
     expect(await cli(place, "replay", "draft", "--slot", slotId)).toMatchObject({
       disposition: "invalidated",

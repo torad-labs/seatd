@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import {
   type CarriedWorld,
   inCarriedWorld,
@@ -9,8 +9,6 @@ import {
 } from "./_acp-carried-scene.ts";
 import { isProcessRunning, type Launched } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -22,9 +20,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 const UNKNOWN = {

@@ -2,8 +2,7 @@ import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { BuildIdentity } from "@seatd/protocol/build-identity";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { absolute, seatNamed } from "#kernel/_seat-names.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS, type HeldTerminals } from "./held-terminals.service.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type { ProcessSpec, SeatProcess } from "./seat-launcher.port.ts";
@@ -16,20 +15,12 @@ import type { TerminalReplay } from "./terminal-holder.port.ts";
 
 /*
  * The seat processes the terminal holder keeps, over the memory holder, a manual clock and a memory
- * logger, as the held terminals' tests drive them (docs/architecture.md section 6).
+ * logger, as the held terminals' tests drive them (docs/architecture.md).
  */
 
 const SPAWN_SIZE = { cols: 80, rows: 24 };
 /** Enough turns of the microtask queue for an answer to pass through every await between it and its waiter. */
 const MICROTASK_TURNS = 20;
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`${raw} is not absolute`);
-  }
-  return parsed.value;
-}
 
 /** What the seats' side heard from the holding, in order. */
 interface Heard {
@@ -58,10 +49,6 @@ export const RETRIES_IN_THE_WINDOW: number =
   DEFAULT_HOLDING_LIMITS.reconnectWindowMs / DEFAULT_HOLDING_LIMITS.retryMs;
 
 export function specFor(seat: string): ProcessSpec {
-  const name = parseSeatName(seat);
-  if (!name.ok) {
-    throw new Error(`${seat} is not a seat name`);
-  }
   return {
     executable: absolute("/usr/bin/claude"),
     args: ["--resume", "abc"],
@@ -72,7 +59,7 @@ export function specFor(seat: string): ProcessSpec {
     ]),
     size: SPAWN_SIZE,
     scope: undefined,
-    owner: { seat: name.value, token: `token-of-${seat}`, isShell: false },
+    owner: { seat: seatNamed(seat), token: `token-of-${seat}`, isShell: false },
   };
 }
 
@@ -163,14 +150,13 @@ export function terminalOf(world: World, pid: number): MemoryTerminal {
 }
 
 /** Whether the process's exit has come, and which. */
-export function exitOf(process: SeatProcess): { exit: SeatExit | undefined; error?: unknown } {
-  const seen: { exit: SeatExit | undefined; error?: unknown } = { exit: undefined };
+export function exitOf(process: SeatProcess): { exit: SeatExit | undefined } {
+  const seen: { exit: SeatExit | undefined } = { exit: undefined };
   void process.exited.then(
     (exit) => {
       seen.exit = exit;
     },
     (error: unknown) => {
-      seen.error = error;
       reportError(error);
     },
   );

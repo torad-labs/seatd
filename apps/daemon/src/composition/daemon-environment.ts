@@ -48,7 +48,7 @@ const SCOPE_STOP_RETRY_DELAY_MS = 2000;
  * wait stays under the 15 s the browser gives a reply, and the unit's TimeoutStartSec of 45 s.
  */
 const SURVIVOR_SCAN_TIMEOUT_MS = 10_000;
-/** How often a seat whose screen changed sends the terminal holder a checkpoint (docs/architecture.md section 5). */
+/** How often a seat whose screen changed sends the terminal holder a checkpoint. */
 const CHECKPOINT_INTERVAL_MS = 30_000;
 
 function maxSeatsOf(env: Env): number {
@@ -57,13 +57,10 @@ function maxSeatsOf(env: Env): number {
     return SEAT_SETTINGS.maxSeats.defaultValue;
   }
   const { name, value: raw } = read;
-  // The spelling is checked before conversion, as the legacy's integer parser does
+  // The spelling is checked too, as the legacy's integer parser does
   // (`Main.kt:718-725`): `Number` alone would accept "1e2", "0x40" and "64.0".
-  if (!INTEGER_SPELLING.test(raw)) {
-    throw new Error(`${name} must be an integer in 1..${MAX_SEATS_CEILING} (got '${raw}')`);
-  }
   const parsed = Number(raw);
-  if (parsed < 1 || parsed > MAX_SEATS_CEILING) {
+  if (!INTEGER_SPELLING.test(raw) || parsed < 1 || parsed > MAX_SEATS_CEILING) {
     throw new Error(`${name} must be an integer in 1..${MAX_SEATS_CEILING} (got '${raw}')`);
   }
   return parsed;
@@ -116,8 +113,8 @@ export function envValue(env: Env, key: string): string | undefined {
 }
 
 /**
- * A setting read under all its names (docs/cli-reference.md section 2): its value and the name it was set
- * under, or absent. Two names set to different values stop the daemon, naming both and neither value.
+ * A setting read under all its names: its value and the name it was set under, or absent. Two names set to different
+ * values stop the daemon, naming both and neither value.
  */
 export function setting(env: Env, names: VariableNames): VariableValue | undefined {
   const read = readVariable(env, names);
@@ -133,8 +130,8 @@ export function rootFileIn(dir: AbsolutePath, name: string): AbsolutePath {
 }
 
 /**
- * The root, by the rule every reader shares (docs/cli-reference.md section 3): a named root, else `~/.torad`
- * when its host token is there, else the standard root. Whether the token is there is asked of the
+ * The root, by the rule every reader shares (docs/cli-reference.md, "Finding the daemon"): a named root, else
+ * `~/.torad` when its host token is there, else the standard root. Whether the token is there is asked of the
  * caller, since the config does no I/O of its own.
  */
 export function rootDirOf(env: Env, findLegacyProof: (path: string) => ProofFinding): AbsolutePath {
@@ -167,27 +164,6 @@ export function isCanonicalAbsolute(raw: string): boolean {
     .split("/")
     .slice(1)
     .every((segment) => segment !== "" && segment !== "." && segment !== "..");
-}
-
-/**
- * Built-in extensions are not selected by `SEATD_EXTENSIONS`. Name the first unsupported
- * entry and explain where claims moved for installations that still request them.
- */
-export function refuseExtensions(env: Env): void {
-  const read = setting(env, DAEMON_SETTINGS.extensions);
-  if (read === undefined) {
-    return;
-  }
-  const { name: variable, value: raw } = read;
-  const name = raw.split(",")[0]?.trim() ?? "";
-  if (name === "claims") {
-    throw new Error(
-      `${variable} names 'claims', which seatd no longer runs: claims moved to the gym, which asks seatd whose token a claim carries through identify; unset ${variable} (got '${raw}')`,
-    );
-  }
-  throw new Error(
-    `${variable} names '${name}', but extensions are built in, not configured by name (got '${raw}')`,
-  );
 }
 
 /**
@@ -282,7 +258,7 @@ export function seatLimitsOf(env: Env, options: { readonly cwd: string }): Omit<
   };
 }
 
-/** The ambient variables the daemon has, present and non-blank; an absent one stays absent. */
+/** Every variable the daemon has, its value as it is; an absent one stays absent. */
 export function seatEnvOf(env: Env): Readonly<Record<string, string>> {
   return Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),

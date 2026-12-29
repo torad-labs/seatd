@@ -1,8 +1,7 @@
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
-import { permissionInputKey } from "../acp/acp-card-decision.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "../acp/acp-control-frames.policy.ts";
 import { elicitationRequest } from "../acp/acp-elicitation-frames.policy.ts";
-import { stringField } from "../acp/acp-json.policy.ts";
+import { canonicalJsonOf, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, LiveCodex, PendingCodexAsk } from "./codex.types.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
 import type { RequestLine } from "./codex-live-line.service.ts";
@@ -114,7 +113,7 @@ function settleAsk(state: CodexLineState, questionId: string, response: JsonReco
   const { ask, toolUseId } = pending;
   let inputKey = "";
   if (ask.shown.kind === "card") {
-    inputKey = permissionInputKey(ask.shown.card.input);
+    inputKey = canonicalJsonOf(ask.shown.card.input);
   }
   const { reply, text, isError } = ask.answerOf(response, { toolUseId, inputKey });
   pending.closeCard?.(text, isError);

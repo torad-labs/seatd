@@ -1,10 +1,9 @@
+import { createCryptoIdSource } from "@seatd/host/crypto-id-source.adapter";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { StartedProgram } from "#features/seats/seat-scopes.contract.ts";
-import type { TokenBytes } from "#kernel/id-source.port.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
-import { hostFacts, pidsOver, programArgv, type Started, startIn } from "./_session-worlds.ts";
+import { hostFacts, launchOf, pidsOver, programArgv, type Started, startIn } from "./_session-worlds.ts";
 import { createSessionScopes } from "./seat-scopes.adapter.ts";
 
 /*
@@ -17,8 +16,6 @@ import { createSessionScopes } from "./seat-scopes.adapter.ts";
 
 /** The exit that says the stop froze something before the program left; a stop that froze nothing exits 0. */
 const FROZE_EXIT = 3;
-const HEX_RADIX = 16;
-const HEX_DIGITS_PER_BYTE = 2;
 const ROOT_TAG_HEX = 8;
 const STOP_TIMEOUT_MS = 1000;
 
@@ -40,26 +37,13 @@ function exitingAfterFreeze(pids: Pick<PidControl, "signal">): Pick<PidControl, 
 const scopes = createSessionScopes({
   facts: hostFacts,
   pids: exitingAfterFreeze(pidsOver(hostFacts)),
-  ids: {
-    uuid: (): string => crypto.randomUUID(),
-    token: (bytes: TokenBytes): string =>
-      Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) =>
-        byte.toString(HEX_RADIX).padStart(HEX_DIGITS_PER_BYTE, "0"),
-      ).join(""),
-  },
+  ids: createCryptoIdSource(),
   logger: createMemoryLogger(),
   root: { tag: `r${crypto.randomUUID().slice(0, ROOT_TAG_HEX)}`, isDefault: false },
   stopTimeoutMs: STOP_TIMEOUT_MS,
   ownProcesses: () => [{ pid: process.pid }],
 });
-const seat = parseSeatName("stop-exit");
-if (!seat.ok) {
-  throw new Error("bad seat name stop-exit");
-}
-const launch = scopes.prepare(seat.value, {});
-if (launch === undefined) {
-  throw new Error("no launch for stop-exit");
-}
+const launch = launchOf(scopes, "stop-exit");
 const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
 const program: StartedProgram = await startIn(started, {
   launch,

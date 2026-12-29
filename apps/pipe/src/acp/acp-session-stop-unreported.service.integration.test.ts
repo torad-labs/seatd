@@ -1,12 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
+import { saidOf } from "./_acp-carried-rows-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
-import { inSessionScene, type SessionScene, served, taskOf } from "./_acp-launch-session-scene.ts";
+import { inSessionScene, served, taskOf } from "./_acp-launch-session-scene.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
-import { heard, isProcessRunning, ownGroup, STEP } from "./_acp-launch-witness-scene.ts";
+import { COUNTING, heard, isProcessRunning, ownGroup, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * A command `agy` left running that is seen gone, of which `agy` reports no end in time. Its row is not left listed
@@ -18,29 +19,12 @@ import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 afterAll(endOwned);
 
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 const FAILURE_CODE = 3;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 /** Longer than the wait of no length the session is given here, so what was seen has been drawn. */
 const DRAWN_MS = 50;
 const GONE = "No longer running; its outcome was not reported.";
-
-/** The rows of Desktop's latest background list. */
-function listedNow(world: SessionScene): readonly unknown[] {
-  const latest = world.emitted.findLast((frame) => frame.subtype === "background_tasks_changed");
-  return arrayField(latest, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
-
-/** What the row said of itself: each summary Desktop was given for it, in order. */
-function saidOf(world: SessionScene, row: string): readonly unknown[] {
-  return world.emitted
-    .filter((frame) => frame.subtype === "task_progress" && frame.task_id === row)
-    .map((frame) => frame.summary);
-}
 
 test("a command that ended by itself, of which agy reports nothing in time, is retired after a Stop found it gone: told once that it no longer runs, listed no longer, never stopped, and told agy's later report as its end", async () => {
   await inSessionScene(async (world) => {
@@ -53,7 +37,7 @@ test("a command that ended by itself, of which agy reports nothing in time, is r
     const row = taskRowId(world.emitted, taskOf(STEP));
     expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("none"));
 
-    await waitUntil(() => listedNow(world).length === 0, "the row's retirement");
+    await waitUntil(() => listedRowsOf(world.emitted).length === 0, "the row's retirement");
     await Bun.sleep(DRAWN_MS);
     expect(world.ends(STEP)).toEqual([]);
     expect(saidOf(world, row)).toEqual([GONE]);
@@ -62,7 +46,7 @@ test("a command that ended by itself, of which agy reports nothing in time, is r
     world.endTask(STEP, "failed");
     await waitUntil(() => world.ends(STEP).length > 0, "agy's late report told");
     expect(world.ends(STEP)).toEqual(["failed"]);
-    expect(listedNow(world)).toEqual([]);
+    expect(listedRowsOf(world.emitted)).toEqual([]);
   });
 });
 
@@ -81,13 +65,13 @@ test("a command that ends after a Stop that may or may not have signalled it, of
         await Bun.sleep(DRAWN_MS);
         // While it runs it is sent nothing, told no end, and stays listed.
         expect(isProcessRunning(shell.pid)).toBe(true);
-        expect(listedNow(world)).toEqual([row]);
+        expect(listedRowsOf(world.emitted)).toEqual([row]);
         expect(saidOf(world, row)).toEqual([]);
 
         endGroup();
         await shell.exited;
         expect((await said.rest()).split("\n").filter((line) => line === "term")).toEqual([]);
-        await waitUntil(() => listedNow(world).length === 0, "the row's retirement");
+        await waitUntil(() => listedRowsOf(world.emitted).length === 0, "the row's retirement");
         await Bun.sleep(DRAWN_MS);
         expect(world.ends(STEP)).toEqual([]);
         expect(saidOf(world, row)).toEqual([GONE]);

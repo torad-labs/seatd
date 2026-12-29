@@ -1,4 +1,3 @@
-import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
 
@@ -13,18 +12,14 @@ function holdDrain(
   requestId: string,
   request: JsonRecord,
   selection: { canInterrupt(): boolean; sealInbox?(): void },
-): boolean {
-  if (request.subtype !== TRANSLATOR_DRAIN) {
-    return false;
-  }
+): void {
   if (request.canInterrupt === true && selection.canInterrupt()) {
     selection.sealInbox?.();
     state.deps.writeLine(controlOk(requestId, { interruptible: true }));
-    return true;
+    return;
   }
   state.drainRequests ??= [];
   state.drainRequests.push(requestId);
-  return true;
 }
 
 /** Called by the serialized action runner, after its final action and all that action's output. */

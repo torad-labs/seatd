@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { Result } from "#kernel/result.ts";
+import { parsedOne } from "./_parsed-profile.ts";
 import { parseConfiguredProfiles } from "./configured-profile.policy.ts";
 import type { HarnessProfile } from "./harness.types.ts";
 
-/** The escape character that starts a terminal control sequence. */
 const LARGE_INDENT = 12;
 const ENV_PREFIX = "$";
+/** The escape character that starts a terminal control sequence. */
 const ESCAPE = "\u001b";
 /** The placeholder pattern QUILL's input box configures, as the profile reads it back. */
 const TRY_PLACEHOLDER = /^Try ".*"$/u;
@@ -30,19 +31,6 @@ const QUILL = {
     projectsDir: ".quill/projects",
   },
 };
-
-/** The one profile a list of one parses to, failing the test when it is refused. */
-function parsedOne(profile: unknown): HarnessProfile {
-  const parsed = parseConfiguredProfiles(JSON.stringify([profile]));
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
-  const [only] = parsed.value;
-  if (only === undefined) {
-    throw new Error("no profile parsed");
-  }
-  return only;
-}
 
 /** The error of a parse, or "" for one that succeeded. */
 function errorTextOf(parsed: Result<readonly HarnessProfile[], string>): string {
@@ -266,16 +254,5 @@ test("unknown optional keys warn and are ignored throughout a profile", () => {
       "inputBox has an unknown key 'future'; ignored",
       "sessions has an unknown key 'futureFlag'; ignored",
     ]),
-  );
-});
-
-test("session option arity changes through a recursive JSON patch", () => {
-  const session = "019a2b3c-0000-7000-8000-00000000000a";
-  const profile = parsedOne({
-    provider: "codex",
-    sessions: { grammar: { levels: { root: { values: ["--future-value"] } } } },
-  });
-  expect(profile.sessions.sessionOfLaunch(["--future-value", "resume", "exec", "resume", session])).toBe(
-    session,
   );
 });

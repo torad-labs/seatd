@@ -4,10 +4,10 @@ import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { hasAgyDone, layFakeAgy, removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
 import { heard, heldTurnTranslator, stallTranscript } from "./_acp-hook-shutdown-scene.ts";
+import { isAbsentBySignal } from "./_acp-job-probe.adapter.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import { inboxKeyPath } from "./_acp-peer-scene.ts";
 import { endingOf, waitUntil } from "./_acp-wait.ts";
-import { isPidAliveOnError } from "./acp-error.policy.ts";
 
 /*
  * A real `seatd-pipe --agy` under termination while a SessionEnd hook is slow: the session record is withdrawn before
@@ -34,6 +34,31 @@ const REAP_POLL_MS = 10;
 /** Time for a line to reach the bridge and start its transcript write. */
 const SETTLE_MS = 300;
 
+/** A translator in `root` with `settings` for its hooks, asked to open; its runtime files go under `runtimeDir`. */
+async function spawnedTranslator(
+  root: string,
+  { settings, runtimeDir }: { readonly settings: string; readonly runtimeDir: string },
+): Promise<Bun.Subprocess<"pipe", "ignore", "pipe">> {
+  const agy = await layFakeAgy(root, {});
+  await Bun.write(`${root}/hooks.json`, settings);
+  await Bun.$`mkdir -p ${root}/project ${runtimeDir}`.quiet();
+  const child = Bun.spawn({
+    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${agy}`, `--extra-settings=${root}/hooks.json`],
+    cwd: `${root}/project`,
+    env: Object.fromEntries([
+      ["HOME", root],
+      ["XDG_RUNTIME_DIR", runtimeDir],
+      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
+    ]),
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  ownChild(child);
+  child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
+  return child;
+}
+
 /** A translator whose `agy` has opened, so SessionStart ran and SessionEnd will; by default its SessionEnd hook sleeps. */
 async function startedTranslator(
   root: string,
@@ -50,23 +75,7 @@ async function startedTranslator(
     timeout: options.sessionEndTimeoutS,
   };
   const settings = options.settings ?? `{"hooks": {"SessionEnd": [{"hooks": [${JSON.stringify(hook)}]}]}}`;
-  const agy = await layFakeAgy(root, {});
-  await Bun.write(`${root}/hooks.json`, settings);
-  await Bun.$`mkdir -p ${root}/project`.quiet();
-  const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${agy}`, `--extra-settings=${root}/hooks.json`],
-    cwd: `${root}/project`,
-    env: Object.fromEntries([
-      ["HOME", root],
-      ["XDG_RUNTIME_DIR", root],
-      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
-    ]),
-    stdin: "pipe",
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  ownChild(child);
-  child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
+  const child = await spawnedTranslator(root, { settings, runtimeDir: root });
   const record = `${root}/.claude/sessions/${child.pid}.json`;
   try {
     await waitUntil(
@@ -127,21 +136,11 @@ test.each([
   }
 });
 
-/** Whether any process of the group `pid` leads is still there; a killed one the system has not reaped yet counts. */
-function isGroupAlive(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return isPidAliveOnError(error);
-  }
-}
-
 async function isGroupGoneWithin(pid: number, ms: number): Promise<boolean> {
-  for (const until = Date.now() + ms; isGroupAlive(pid) && Date.now() < until; ) {
+  for (const until = Date.now() + ms; !isAbsentBySignal(-pid) && Date.now() < until; ) {
     await Bun.sleep(REAP_POLL_MS);
   }
-  return !isGroupAlive(pid);
+  return isAbsentBySignal(-pid);
 }
 
 test.each([
@@ -172,7 +171,7 @@ test.each([
       expect([socket, key, record].filter(peerPathExists)).toEqual([]);
       expect(await isGroupGoneWithin(pid, REAP_BOUND_MS)).toBe(true);
     } finally {
-      if (pid > 0 && isGroupAlive(pid)) {
+      if (pid > 0 && !isAbsentBySignal(-pid)) {
         signalOwnGroup(process, pid, "SIGKILL");
       }
       await stopped(child, root);
@@ -185,24 +184,8 @@ test("a second signal during SessionStart removes its private CLAUDE_ENV_FILE an
   const started = `${root}/session-start-began`;
   const hook = { type: "command", command: `touch '${started}'; sleep ${HOOK_SLEEP_S}` };
   const settings = `{"hooks": {"SessionStart": [{"hooks": [${JSON.stringify(hook)}]}]}}`;
-  const agy = await layFakeAgy(root, {});
-  await Bun.write(`${root}/hooks.json`, settings);
-  await Bun.$`mkdir -p ${root}/project ${root}/runtime`.quiet();
-  const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${agy}`, `--extra-settings=${root}/hooks.json`],
-    cwd: `${root}/project`,
-    env: Object.fromEntries([
-      ["HOME", root],
-      ["XDG_RUNTIME_DIR", `${root}/runtime`],
-      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
-    ]),
-    stdin: "pipe",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  ownChild(child);
+  const child = await spawnedTranslator(root, { settings, runtimeDir: `${root}/runtime` });
   try {
-    child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
     await waitUntil(() => peerPathExists(started));
     const envFolders = async (): Promise<string> => await Bun.$`ls ${root}/runtime`.text();
     expect(await envFolders()).toContain("seatd-hook-env-");

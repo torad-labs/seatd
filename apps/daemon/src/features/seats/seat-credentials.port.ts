@@ -6,7 +6,7 @@ export interface SeatCredentials {
   mint(seat: SeatName): string;
   /**
    * The seat takes again the token it was minted at spawn, as its adopted terminal's tag holds it,
-   * since its process still carries that token (docs/architecture.md section 6.2).
+   * since its process still carries that token.
    */
   restore(seat: SeatName, token: string): void;
   /** Whether the seat may take the token again: no other principal holds it. */

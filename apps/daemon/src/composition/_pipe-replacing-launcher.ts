@@ -1,6 +1,7 @@
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
-import type { Rig } from "./_pipe-inbox-rig.ts";
+import { lineIn, type Rig } from "./_pipe-inbox-rig.ts";
 import { SEAT } from "./_pipe-seat-world.ts";
 
 /* A pipe seat's launcher that replaces its program, as the inbox tests drive it: what it reports, and what it asks. */
@@ -47,8 +48,9 @@ function askLauncher(
     readonly unwrittenReason?: string;
     readonly replacement?: number;
   },
-): ReturnType<Rig["again"]["next"]["seats"]["pipes"]["inputs"]["take"]> {
-  return rig.again.next.seats.pipes.inputs.take(SEAT, {
+): ReturnType<typeof takeLine> {
+  return takeLine(rig.again.next.seats.pipes.inputs, {
+    seat: SEAT,
     token: rig.token,
     written: options.written,
     unwritten: options.unwritten,
@@ -69,15 +71,12 @@ async function takesMessage(
 ): Promise<string> {
   const asking = askLauncher(rig, target, { replacement });
   const sending = tick();
-  const taken = await asking;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  const acking = askLauncher(rig, target, { written: taken.value.id, replacement });
+  const { id, line } = lineIn(await asking);
+  const acking = askLauncher(rig, target, { written: id, replacement });
   await sending;
   rig.again.next.clock.advance(PIPE_HOLD_MS);
   await acking;
-  return taken.value.line;
+  return line;
 }
 
 export {

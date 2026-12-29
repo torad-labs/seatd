@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { hostDeps } from "./_pipe-host.ts";
 import { CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, until } from "./_pipe-scene.ts";
 import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
@@ -7,7 +6,7 @@ import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * Integration tests for complete stdout draining on child exit and stdout write backpressure (Astra #1):
+ * Integration tests for complete stdout draining on child exit and stdout write backpressure:
  * proves that large final output bursts (1 MiB in local & seated runs, and 2 MiB across a real OS pipe
  * with immediate process.exit) arrive completely intact with zero truncation under slow readers.
  */
@@ -39,7 +38,6 @@ test("drains a 1 MiB final output burst completely before returning exit code in
     ...deps,
     connect: () => Promise.resolve({ ok: false as const, error: "daemon unavailable" }),
     desktop: {
-      ...pipeBindings.process.desktop,
       write: async (bytes: Uint8Array): Promise<void> => {
         await Bun.sleep(SLOW_WRITE_DELAY_MS);
         chunks.push(decoder.decode(bytes, { stream: true }));
@@ -75,7 +73,6 @@ test("drains a 1 MiB final output burst completely before returning exit code in
       ...deps,
       env: { ...deps.env, [HOST_SESSION_VARIABLE]: DESKTOP_SESSION },
       desktop: {
-        ...pipeBindings.process.desktop,
         write: async (bytes: Uint8Array): Promise<void> => {
           await Bun.sleep(SLOW_WRITE_DELAY_MS);
           chunks.push(decoder.decode(bytes, { stream: true }));

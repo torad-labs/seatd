@@ -6,10 +6,10 @@ import type { ExactProcess } from "@seatd/host/process-signals.port";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidIdentity, TreeStop } from "#features/seats/seat-pipe.port.ts";
 import type { ScopeLaunch } from "#features/seats/seat-scopes.port.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
 import {
   endAll,
   hostFacts,
+  launchOf,
   pidsOver,
   programArgv,
   type Started,
@@ -51,17 +51,9 @@ function treeStop(signal = pidsOver(hostFacts).signal): {
   return { trees, logger };
 }
 
-/** What a program is started with in the seat `raw`'s scope, which it carries wherever it then runs. */
-function launchOf(raw: string): ScopeLaunch {
-  const seat = parseSeatName(raw);
-  if (!seat.ok) {
-    throw new Error(`bad seat name ${raw}`);
-  }
-  const launch = sessionScopesOf(`/tmp/seatd-tree-stop-${crypto.randomUUID()}`).prepare(seat.value, {});
-  if (launch === undefined) {
-    throw new Error(`no launch for ${raw}`);
-  }
-  return launch;
+/** What a program is started with in the seat `name`'s scope, which it carries wherever it then runs. */
+function treeLaunchOf(name: string): ScopeLaunch {
+  return launchOf(sessionScopesOf(`/tmp/seatd-tree-stop-${crypto.randomUUID()}`), name);
 }
 
 function identityOf(pid: number): ExactProcess {
@@ -98,7 +90,7 @@ async function refusedFactOf(pid: number): Promise<void> {
 
 describe("the stop of a program and what it started", () => {
   test("ends both, though the program ignores its hangup or its child runs in another session or scope", async () => {
-    const inner = launchOf("tree-inner");
+    const inner = treeLaunchOf("tree-inner");
     const started: Started = { subprocesses: [], pids: [], scopes: new Set([inner.scope]) };
     try {
       for (const [how, argv] of [
@@ -106,7 +98,7 @@ describe("the stop of a program and what it started", () => {
         ["its child in another session", [...STRAY_PROGRAM, "own-session"]],
         ["its child in another scope", programArgv({ kind: "nests", inner })],
       ] as const) {
-        const { leader, child } = await startIn(started, { launch: launchOf("tree"), argv });
+        const { leader, child } = await startIn(started, { launch: treeLaunchOf("tree"), argv });
         expect([leader, child].map(isRunning), how).toEqual([true, true]);
         expect(await treeStop().trees.stopTree(identityOf(leader), noneSpared), how).toBe("stopped");
         expect([leader, child].map(isRunning), how).toEqual([false, false]);
@@ -127,7 +119,7 @@ describe("the stop of a program and what it started", () => {
     };
     try {
       const { leader, child } = await startIn(started, {
-        launch: launchOf("tree-refused"),
+        launch: treeLaunchOf("tree-refused"),
         argv: [...STRAY_PROGRAM, "idle"],
       });
       const { trees, logger } = treeStop(refusingHangup);
@@ -147,7 +139,7 @@ describe("the stop of a program leaves alone", () => {
     const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
     try {
       const { leader, child } = await startIn(started, {
-        launch: launchOf("tree-outer"),
+        launch: treeLaunchOf("tree-outer"),
         argv: [...STRAY_PROGRAM, "nested", "/bin/sh", "-c", '"$@" & wait', "sh"],
       });
       const below = await firstChildOf(child);
@@ -164,7 +156,7 @@ describe("the stop of a program leaves alone", () => {
     const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
     try {
       const { leader, child } = await startIn(started, {
-        launch: launchOf("tree-reused"),
+        launch: treeLaunchOf("tree-reused"),
         argv: [...STRAY_PROGRAM, "idle"],
       });
       const { start } = identityOf(leader);

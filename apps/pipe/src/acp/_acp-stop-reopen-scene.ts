@@ -82,6 +82,12 @@ function scriptedAgy(
   });
 }
 
+/** Desktop's Stop, read and answered. */
+async function pressStop(stdin: LineStream, harness: SessionHarness): Promise<void> {
+  stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+  await waitUntil(() => findControlReply(harness.emitted, "stop-1") !== undefined, "the Stop answered");
+}
+
 const NOT_STARTED: AgentAnswer = { kind: "refused", message: "agy could not be started" };
 
 /** An `agy` that cannot start, which shows once `fails` settles. */
@@ -163,17 +169,13 @@ function startReopenScene(
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
   stdin.push(options.first);
-  const stop = controlLine("stop-1", { subtype: "interrupt" });
   return {
     harness,
     stdin,
     running,
     hasStartedAgain: (): boolean => count > 1,
     reopening: reopening.promise,
-    pressStop: async (): Promise<void> => {
-      stdin.push(stop);
-      await waitUntil(() => findControlReply(harness.emitted, "stop-1") !== undefined, "the Stop answered");
-    },
+    pressStop: (): Promise<void> => pressStop(stdin, harness),
   };
 }
 
@@ -185,6 +187,7 @@ export {
   LOST,
   MODEL_ARG,
   methodsOf,
+  pressStop,
   promptsOf,
   resultsOf,
   scriptedAgy,

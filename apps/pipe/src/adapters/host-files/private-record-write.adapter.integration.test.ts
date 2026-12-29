@@ -10,11 +10,17 @@ import {
   readdirSync,
   readFileSync,
   readSync,
-  rmSync,
   statSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
+import {
+  PRIVATE_FILE,
+  PRIVATE_FOLDER,
+  pipeAt,
+  record,
+  removeAll,
+  scratchIn,
+} from "./_private-record-scene.ts";
 import {
   appendPrivateRecordSync,
   type RecordMaking,
@@ -29,8 +35,6 @@ import {
  * and left as they were, with nothing written in their place.
  */
 
-const PRIVATE_FILE = 0o600;
-const PRIVATE_FOLDER = 0o700;
 /** A mode's remainder by this is its permission bits. */
 const PERMISSION_SPAN = 0o1000;
 const GROUP_READS = 0o640;
@@ -41,30 +45,10 @@ const KEPT = "kept\n";
 const scratchDirs: string[] = [];
 
 // Integration tests run concurrently, so folders are removed once every test is done.
-afterAll(() => {
-  for (const dir of scratchDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+afterAll(() => removeAll(scratchDirs));
 
 function scratch(): string {
-  const dir = `/tmp/seatd-private-record-write-test-${crypto.randomUUID()}`;
-  mkdirSync(dir, { mode: PRIVATE_FOLDER });
-  scratchDirs.push(dir);
-  return dir;
-}
-
-function record(path: string, text: string, mode: number = PRIVATE_FILE): void {
-  writeFileSync(path, text, { mode });
-  // The mode asked for, whatever the process's mask would have left.
-  chmodSync(path, mode);
-}
-
-function pipeAt(path: string): void {
-  const made = Bun.spawnSync(["mkfifo", "-m", "600", path], { stdout: "ignore", stderr: "pipe" });
-  if (made.exitCode !== 0) {
-    throw new Error(`mkfifo ${path}: ${made.stderr.toString().trim()}`);
-  }
+  return scratchIn(scratchDirs);
 }
 
 function append(dir: string, name: string, making: RecordMaking): ReturnType<typeof appendPrivateRecordSync> {

@@ -8,7 +8,7 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { exportEligibility as assessExport } from "./signal-export.policy.ts";
-import { lowerProfile, profileFields } from "./signal-profile.policy.ts";
+import { boundedText, lowerProfile, profileFields } from "./signal-profile.policy.ts";
 import type { Rule, SignalDecision, SignalMapping, SignalRule, SignalSubscription } from "./signals.types.ts";
 
 const MAX_CHANNELS = 32;
@@ -52,13 +52,6 @@ function readIntegerIn(value: unknown, min: number, max: number = Number.MAX_SAF
 function readObject(value: JsonValue | undefined, keys: readonly string[]): JsonObject {
   if (!isJsonObjectValue(value) || Object.keys(value).some((key) => !keys.includes(key))) {
     throw new Error("Invalid signal declaration");
-  }
-  return value;
-}
-
-function boundedText(value: unknown): string {
-  if (typeof value !== "string" || value.trim() === "" || value.length > MAX_TEXT || value.includes("\0")) {
-    throw new Error("Expected bounded signal text");
   }
   return value;
 }
@@ -211,7 +204,7 @@ function parseSignalSubscription(input: RawSignalSubscription): SignalSubscripti
       }
       return field;
     })
-    .toSorted((left, right) => Number(left > right) - Number(left < right));
+    .toSorted();
   const signals = parseSignalRules(input.signals, sortedFields);
   return {
     run: input.run,
@@ -252,35 +245,16 @@ function bindSignals(
   return parseSignalSubscription({ ...input, fields });
 }
 
-interface Deployment {
-  subscribe(request: {
-    id: string;
-    profile: { id: string; reader: string; revision: number; retention: number; fields: readonly string[] };
-  }): Promise<unknown>;
-}
-
-/** Install just the approved grant. The projection and its rules never enter the program. */
-async function attachSignals(
-  deployment: Deployment,
-  subscription: SignalSubscription,
-  reader: string,
-): Promise<void> {
-  const { run, subscriber, revision, retention, fields } = subscription;
-  await deployment.subscribe({ id: run, profile: { id: subscriber, reader, revision, retention, fields } });
-}
-
 const exportEligibility: typeof assessExport = assessExport;
 
 export type { ExportEligibility, ExportGrant, NativeSpan, OutcomeGrant } from "./signal-export.policy.ts";
 export type { Rule } from "./signals.types.ts";
 export type { RawSignalSubscription };
 export {
-  attachSignals,
   bindSignals,
   channelContractDigest,
   exportEligibility,
   parseSignalRules,
   parseSignalSubscription,
   readIntegerIn,
-  readSignalIdentifier,
 };

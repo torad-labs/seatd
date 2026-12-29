@@ -203,6 +203,8 @@ function createJsonRpcChild(): JsonRpcChild {
     life.isStopped = true;
     exit({ isStdoutHeldOpen: false });
   };
+  const print = (frame: JsonRecord): void =>
+    printTo(stdoutSide, encoder.encode(`${JSON.stringify(frame)}\n`));
   return {
     stdin: stdinOf(stdinSide),
     stdout: new ReadableStream<Uint8Array<ArrayBuffer>>({
@@ -226,14 +228,9 @@ function createJsonRpcChild(): JsonRpcChild {
     },
     ...stdinControlsOf(stdinSide),
     printText: (text: string): void => printTo(stdoutSide, encoder.encode(text)),
-    print: (frame: JsonRecord): void => printTo(stdoutSide, encoder.encode(`${JSON.stringify(frame)}\n`)),
+    print,
     answer: (method: string, result: JsonValue): void =>
-      printTo(
-        stdoutSide,
-        encoder.encode(
-          `${JSON.stringify({ jsonrpc: "2.0", id: idIn(framesOf(stdinSide.readText), method), result })}\n`,
-        ),
-      ),
+      print({ jsonrpc: "2.0", id: idIn(framesOf(stdinSide.readText), method), result }),
     exit,
     isStopped: (): boolean => life.isStopped,
     stop,

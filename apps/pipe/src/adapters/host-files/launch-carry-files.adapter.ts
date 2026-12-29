@@ -40,8 +40,6 @@ const PENDING_FILE = /\.tmp$/u;
 const TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 /** The longest a record of this folder can be; a longer file is not one. */
 const RECORD_BYTES = 4096;
-/** The most launches a sweep reads of one folder; one with more is not read whole, and so is not swept. */
-const LAUNCHES_READ = 4096;
 /** What a connection needs of the folder while it runs, and nothing needs after: the hook, the shims, old layouts. */
 const MACHINERY: readonly string[] = [".agents", "bin", "calls", "doubt"];
 
@@ -138,17 +136,17 @@ function listRowIdsSync(dir: string): RecordNames {
   });
 }
 
+/** The launch a record's name is the token of; nothing when it is no token. */
+function launchTokenOf(entry: string): string | undefined {
+  if (TOKEN.test(entry)) {
+    return entry;
+  }
+  return undefined;
+}
+
 /** The launches a folder records, by their tokens, and no record read: at most `limit` of them. */
 function listLaunchTokensSync(dir: string, limit: number): RecordNames {
-  return recordNamesSync(`${dir}/launches`, {
-    limit: Math.min(limit, LAUNCHES_READ),
-    nameOf: (entry: string): string | undefined => {
-      if (TOKEN.test(entry)) {
-        return entry;
-      }
-      return undefined;
-    },
-  });
+  return recordNamesSync(`${dir}/launches`, { limit, nameOf: launchTokenOf });
 }
 
 /** What the launch's own shell appended to its arrival file, as a sweep reads it. */
@@ -238,14 +236,7 @@ function writeDisputedLaunchSync(dir: string, token: string): void {
  * is all it says. Incomplete when they could not be listed or a name there is no launch's.
  */
 function listDisputedLaunchesSync(dir: string): RecordNames {
-  return recordNamesSync(`${dir}/disputed`, {
-    nameOf: (entry: string): string | undefined => {
-      if (TOKEN.test(entry)) {
-        return entry;
-      }
-      return undefined;
-    },
-  });
+  return recordNamesSync(`${dir}/disputed`, { nameOf: launchTokenOf });
 }
 
 /** Removes what only a running connection needs, and leaves the folder's records. */

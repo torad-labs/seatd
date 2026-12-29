@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import {
-  type EncodedFrame,
-  encodeCheckpoint,
-  encodeHello,
-  encodeSpawn,
-} from "@seatd/holder-protocol/holder-encoders";
+import { type EncodedFrame, encodeCheckpoint, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
-import { HOLDER_PROTOCOL_VERSION, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import { OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
 import type { MemoryLogLine } from "@seatd/host/logger.memory";
 import {
   controller,
@@ -16,11 +11,10 @@ import {
   REPLAY_BYTES,
   SPAWN,
   spawnThrough,
-  TOKEN,
 } from "./_holder-server-world.ts";
-import { connectPeer, type MemoryPeer, UNLIMITED_ROOM } from "./_memory-transport.ts";
+import { type MemoryPeer, UNLIMITED_ROOM } from "./_memory-transport.ts";
 
-/* Astra #4: per-terminal flood isolation, fair round-robin draining, control priority, and bounded cleanup. */
+/* Per-terminal flood isolation, fair round-robin draining, control priority, and bounded cleanup. */
 
 const SMALL_TERMINAL_CAP_BYTES = 256;
 const SMALL_QUANTUM_BYTES = 64;
@@ -58,12 +52,10 @@ function connectBackpressuredAfterHandover(world: HolderWorld): {
   readonly peer: MemoryPeer;
   readonly handoverCount: number;
 } {
-  const probe = connectPeer(world.server, UNLIMITED_ROOM);
-  probe.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
+  const probe = controller(world);
   const handoverBytes = probe.writtenBytes();
   const handoverCount = probe.messages().length;
-  const peer = connectPeer(world.server, handoverBytes);
-  peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
+  const peer = controller(world, { room: handoverBytes });
   return { peer, handoverCount };
 }
 
@@ -93,8 +85,7 @@ test.each([
   async ({ capabilities, expected }) => {
     const world = holderWorld({ maxTerminalUnsentBytes: SMALL_QUANTUM_BYTES });
     const term = await spawnThrough(world, controller(world));
-    const stalled = connectPeer(world.server, 0);
-    stalled.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities }));
+    const stalled = controller(world, { room: 0, capabilities });
     const chunks = ["a", "b", "c", "d"].map((value) => value.repeat(FLOOD_PAYLOAD_BYTES));
     for (const chunk of chunks) {
       term.emit(chunk);
@@ -134,8 +125,7 @@ describe("per-terminal flood isolation", () => {
     const setup = controller(world);
     const flooding = await spawnThrough(world, setup, { request: 1 });
     const healthy = await spawnThrough(world, setup, { request: SECOND_REQUEST });
-    const stalled = connectPeer(world.server, 0);
-    stalled.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
+    const stalled = controller(world, { room: 0 });
     healthy.emit("healthy-before");
     for (let index = 0; index < FLOOD_CHUNK_COUNT; index += 1) {
       flooding.emit(floodPayload(index));
@@ -215,10 +205,7 @@ test("drops a flooding terminal's pending queue on exit and delivers exited clea
   });
   const setup = controller(world);
   const flooding = await spawnThrough(world, setup, { request: 1 });
-  const stalled = connectPeer(world.server, 0);
-  stalled.say(
-    encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [OUTPUT_GAP_CAPABILITY] }),
-  );
+  const stalled = controller(world, { room: 0, capabilities: [OUTPUT_GAP_CAPABILITY] });
 
   for (let index = 0; index < FLOOD_CHUNK_COUNT; index += 1) {
     flooding.emit(floodPayload(index));
@@ -236,7 +223,7 @@ test("drops a flooding terminal's pending queue on exit and delivers exited clea
   ]);
 });
 
-test("a retained 80 KiB tail is not discarded at the old 64 KiB threshold", async () => {
+test("a healthy 80 KiB tail is delivered whole, in turns with another terminal, before its exit", async () => {
   const world = holderWorld();
   const setup = controller(world);
   const term = await spawnThrough(world, setup);

@@ -1,6 +1,7 @@
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { RawInitialGrid } from "@seatd/protocol/spawn-options";
 import { launchRefusalOf } from "@seatd/protocol/wire-refusals";
+import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { type GridSize, parseGridSize } from "#kernel/grid-size.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
@@ -9,13 +10,11 @@ import type { SpawnFailure } from "./seat.service.ts";
 import { pipeInputRefusal } from "./seat-pipe-process.service.ts";
 
 /*
- * The wire failures the seat verbs answer with, in the port's own text: what a refused spawn, workDir, write,
+ * The wire failures the seat verbs answer with, in the port's own text: what a refused spawn, path, write,
  * signal or initial grid says to its caller.
  */
 
 function spawnFailureOf(failure: SpawnFailure): WireFailure {
-  // The port's rules for a new name (docs/agent-integration.md section 5): the legacy took a name of any length,
-  // a lone surrogate included.
   if (failure.kind === "nameRefused") {
     return { code: "SPAWN_FAILED", reason: newSeatNameRefusalReason(failure.refusal) };
   }
@@ -25,6 +24,18 @@ function spawnFailureOf(failure: SpawnFailure): WireFailure {
 /** A `workDir` that is neither `.` nor absolute. The port's text. */
 function workDirFailure(): WireFailure {
   return { code: "MALFORMED", reason: "workDir must be an absolute path" };
+}
+
+/** A path a verb may leave out, which must be absolute when it is sent. */
+function optionalAbsolute(path: string | undefined): Result<AbsolutePath | undefined, WireFailure> {
+  if (path === undefined) {
+    return ok(undefined);
+  }
+  const parsed = parseAbsolutePath(path);
+  if (!parsed.ok) {
+    return err({ code: "MALFORMED", reason: "A terminal path must be absolute." });
+  }
+  return parsed;
 }
 
 /** Typing into a pipe seat, whose input belongs to the program that started it (docs/architecture.md). */
@@ -108,6 +119,7 @@ function initialGridOf(raw: RawInitialGrid | undefined): Result<GridSize | undef
 export {
   initialGridOf,
   inputRefusedFailure,
+  optionalAbsolute,
   pipeSeatFailure,
   spawnFailureOf,
   unknownSignalFailure,

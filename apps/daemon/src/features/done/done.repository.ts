@@ -15,10 +15,9 @@ export interface DoneRepository {
   record(entry: DoneRecord): DoneRecord;
   get(episode: EpisodeId): DoneRecord | undefined;
   /**
-   * Makes this the run's current work, replacing any earlier one, and keeps it as its message's work id, with the key
-   * the message was accepted under when it had one.
+   * Makes this the run's current work, replacing any earlier one, and keeps it as its message's work id.
    */
-  setWork(work: RunWork, key?: WorkMessageKey): void;
+  setWork(work: RunWork): void;
   /**
    * The run has no current work: its latest accepted input carried no work id. The work it had is kept as cleared, and
    * each message keeps its own. Returns the cleared active work and its revision when there was active work to clear.

@@ -1,6 +1,7 @@
 import { requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { isPositiveSafePid } from "./verb-seat-process-check.ts";
 
 /** A pipe seat's process lifecycle events sent by its launcher via `pipeReport`. */
 const MAX_REASON_LENGTH = 1024;
@@ -21,10 +22,6 @@ interface PipeReportArguments {
   readonly event: PipeReportEvent;
   /** The replacement generation the launcher reports, absent from older launchers. */
   readonly replacement?: number | undefined;
-}
-
-function isPid(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function optionalString(value: JsonValue | undefined, refusal: string): ParseResult<string | undefined> {
@@ -90,7 +87,7 @@ function parsePipeReportEvent(fields: JsonObject): ParseResult<PipeReportEvent> 
     return event;
   }
   if (event.value === "started" || event.value === "replaced") {
-    if (!isPid(fields.pid)) {
+    if (!isPositiveSafePid(fields.pid)) {
       return malformed(`pipeReport ${event.value} needs a positive safe integer pid`);
     }
     if (event.value === "replaced") {
@@ -115,4 +112,4 @@ function parsePipeReportEvent(fields: JsonObject): ParseResult<PipeReportEvent> 
 }
 
 export type { PipeReportArguments, PipeReportEvent };
-export { isPid, optionalGeneration, optionalString, parsePipeReportEvent };
+export { optionalGeneration, optionalString, parsePipeReportEvent };

@@ -39,7 +39,7 @@ export interface MessagingSubmitBridgeDeps {
  * text, read from its current frame. Every paste is paused once the daemon is no longer ready: a row's turn then
  * writes nothing, so the restart that follows a quiesce drives the row as this daemon found it, and a cycle already
  * running when the quiesce lands pastes nothing more. A daemon that is stopping is not a modal, so the pause neither
- * stamps a modal hold nor runs down its 20 s (docs/cli-reference.md section 4.5).
+ * stamps a modal hold nor runs down its 20 s (docs/cli-reference.md).
  */
 export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): SubmitPort {
   const { seats, screens } = deps;

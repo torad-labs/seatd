@@ -1,6 +1,5 @@
 // How much of the machine the check takes: the test workers, and the static steps that run between the install and
-// the tests. Both were constants written for a check host with 4 GiB -- four workers, two steps -- and on any modern
-// machine the constants, not the machine, were what bound them.
+// the tests.
 //
 // Only the CPUs are read. Memory does not bind: a whole run peaks at a little over 2 GiB across every worker, and
 // the heaviest static step, tsc over the workspace, at 2.7 GiB. Reading memory would mean `node:os`, which
@@ -15,7 +14,7 @@
 //
 // See CONTRIBUTING.md.
 
-/** The workers to run on a machine with few cores: the figure this was for every machine. */
+/** The workers to run on a machine with few cores. */
 const LEAST_WORKERS = 4;
 /**
  * The most to run at once. Measured on a 16-core host, the suite takes 388-415 s on 4 workers, 195-211 s on 8,
@@ -29,9 +28,9 @@ const LEAST_WORKERS = 4;
 const MOST_WORKERS = 8;
 /** The CPUs left for everything else on the machine: other agents, the editor, the daemon under test. */
 const SPARE_CPUS = 4;
-/** The static steps to run at once on a machine with few cores: the figure this was for every machine. */
+/** The static steps to run at once on a machine with few cores. */
 const LEAST_STATIC_STEPS = 2;
-/** The most: there are seven static steps, and the two tsc programs are the only heavy pair. */
+/** The most: the two tsc programs are the only heavy pair. */
 const MOST_STATIC_STEPS = 6;
 /** The CPUs one static step is given: tsc over the whole workspace holds 2.7 GiB and keeps a core busy. */
 const CPUS_PER_STATIC_STEP = 2;

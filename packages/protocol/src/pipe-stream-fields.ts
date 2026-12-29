@@ -1,9 +1,10 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import type { EvidenceKind } from "./pipe-interfaces.types.ts";
+import { isEvidenceKind } from "./pipe-interfaces-catalog.ts";
 import type {
   PipeCatalogFrameBody,
   PipeEntityKind,
-  PipeFactEvidence,
   PipeGapReason,
   PipeGapStream,
   PipeOutcomeStatus,
@@ -18,6 +19,7 @@ import type {
 /** Maximum raw bytes carried by one output frame. Base64 expansion stays well inside 64 KiB. */
 const MAX_PIPE_V2_OUTPUT_BYTES = 16_384;
 const MAX_BASE64_CHARS = 21_848;
+// A padded group has four (==) or two (=) unused low bits. Only these final characters leave them zero.
 const BASE64_PATTERN =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/u;
 const PROCESS_USE_KEYS = 3;
@@ -44,16 +46,6 @@ function isProcessEvent(value: JsonValue | undefined): value is PipeProcessEvent
 
 function isProcessCoverage(value: JsonValue | undefined): value is PipeProcessCoverage {
   return value === "complete" || value === "events" || value === "sampled" || value === "partial";
-}
-
-function isFactEvidence(value: JsonValue | undefined): value is PipeFactEvidence {
-  return (
-    value === "protocol" ||
-    value === "transcript" ||
-    value === "process" ||
-    value === "inferred" ||
-    value === "read"
-  );
 }
 
 function isEntityKind(value: JsonValue | undefined): value is PipeEntityKind {
@@ -102,27 +94,19 @@ function isGapStream(value: JsonValue | undefined): value is PipeGapStream {
   );
 }
 
-function isValidBase64(value: JsonValue | undefined): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= MAX_BASE64_CHARS &&
-    BASE64_PATTERN.test(value)
-  );
+function isBase64(value: JsonValue | undefined, maxChars: number): value is string {
+  return isNonEmptyString(value) && value.length <= maxChars && BASE64_PATTERN.test(value);
+}
+
+function isNonEmptyStringList(value: JsonValue | undefined): value is readonly string[] {
+  return Array.isArray(value) && value.every(isNonEmptyString);
 }
 
 function parseStringList(value: JsonValue | undefined): readonly string[] | undefined {
-  if (!Array.isArray(value)) {
+  if (!isNonEmptyStringList(value)) {
     return undefined;
   }
-  const result: string[] = [];
-  for (const element of value) {
-    if (!isNonEmptyString(element)) {
-      return undefined;
-    }
-    result.push(element);
-  }
-  return result;
+  return value;
 }
 
 function parseSchemaMap(value: JsonValue | undefined): Readonly<Record<string, JsonObject>> | undefined {
@@ -158,17 +142,10 @@ function parseOutputBody(fields: JsonObject, child: number): PipeOutputFrameBody
   if (partial !== undefined && partial !== true) {
     return undefined;
   }
-  const hasText = isNonEmptyString(text);
-  const hasBase64 = isValidBase64(base64);
-  const hasBadText = text !== undefined && !hasText;
-  const hasBadBase64 = base64 !== undefined && !hasBase64;
-  if (hasText === hasBase64 || hasBadText || hasBadBase64) {
-    return undefined;
-  }
-  if (hasText) {
+  if (base64 === undefined && isNonEmptyString(text)) {
     return { kind: "output", descriptor, text, ...(partial === true && { partial: true }) };
   }
-  if (hasBase64) {
+  if (text === undefined && isBase64(base64, MAX_BASE64_CHARS)) {
     return { kind: "output", descriptor, base64, ...(partial === true && { partial: true }) };
   }
   return undefined;
@@ -195,19 +172,6 @@ function parseExitFields(
   };
 }
 
-function parseOptionalProcessUse(
-  use: JsonValue | undefined,
-): { readonly ok: true; readonly value: PipeProcessUse | undefined } | { readonly ok: false } {
-  if (use === undefined) {
-    return { ok: true, value: undefined };
-  }
-  const parsed = parseProcessUse(use);
-  if (parsed === undefined) {
-    return { ok: false };
-  }
-  return { ok: true, value: parsed };
-}
-
 function parseProcessBody(fields: JsonObject, child: number): PipeProcessFrameBody | undefined {
   const { event, pid, parentPid, command, cwd, coverage, use } = fields;
   const isValidHeader =
@@ -221,10 +185,11 @@ function parseProcessBody(fields: JsonObject, child: number): PipeProcessFrameBo
   if (!isValidHeader) {
     return undefined;
   }
-  const parsedUse = parseOptionalProcessUse(use);
+  const parsedUse = parseProcessUse(use);
+  const hasBadUse = use !== undefined && parsedUse === undefined;
   const exitFields = parseExitFields(fields);
   const hasExitOnNonExit = event !== "exited" && (fields.code !== undefined || fields.signal !== undefined);
-  if (!parsedUse.ok || exitFields === undefined || hasExitOnNonExit) {
+  if (hasBadUse || exitFields === undefined || hasExitOnNonExit) {
     return undefined;
   }
   return {
@@ -236,7 +201,7 @@ function parseProcessBody(fields: JsonObject, child: number): PipeProcessFrameBo
     ...(cwd !== undefined && { cwd }),
     coverage,
     ...exitFields,
-    ...(parsedUse.value !== undefined && { use: parsedUse.value }),
+    ...(parsedUse !== undefined && { use: parsedUse }),
   };
 }
 
@@ -253,9 +218,9 @@ function parseCatalogBody(fields: JsonObject): PipeCatalogFrameBody | undefined 
   if (revision !== undefined && !isNonEmptyString(revision)) {
     return undefined;
   }
-  let kinds: readonly PipeFactEvidence[] | undefined;
+  let kinds: readonly EvidenceKind[] | undefined;
   if (evidenceKinds !== undefined) {
-    kinds = parseStringList(evidenceKinds)?.filter(isFactEvidence);
+    kinds = parseStringList(evidenceKinds)?.filter(isEvidenceKind);
     if (kinds === undefined) {
       return undefined;
     }
@@ -273,8 +238,8 @@ function parseCatalogBody(fields: JsonObject): PipeCatalogFrameBody | undefined 
 }
 
 export {
+  isBase64,
   isEntityKind,
-  isFactEvidence,
   isGapReason,
   isGapStream,
   isNonEmptyString,

@@ -23,7 +23,7 @@ const LINE_START = /(?=\{"event":)/u;
 const STEP_UPDATE = '"event":"step_update"';
 const STEP_GOES_ON = '"state":"ACTIVE"';
 const STEP_NAMED = /"step_index":(?<step>\d+)[,}]/u;
-const HOOK_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PreInvocation", "PostInvocation", "Stop"]);
+const HOOK_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PreInvocation", "Stop"]);
 
 function isHookEvent(name: string | undefined): name is AgyHookEvent {
   return name !== undefined && HOOK_EVENTS.has(name);

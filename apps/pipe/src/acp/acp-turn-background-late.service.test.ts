@@ -9,10 +9,9 @@ import {
   written,
 } from "./_acp-background-turn-scene.ts";
 import { closeTurn, nextMessageGoesIn, openTurn, quiet, settled } from "./_acp-background-turn-world.ts";
-import { updateOf } from "./_acp-fake-connection.ts";
+import { said, thought } from "./_acp-fake-connection.ts";
 import { type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * What can still move a person's turn on `agy` once `agy` replied (`acp-turn-reply.service.ts`). Only the transcript
@@ -27,13 +26,6 @@ const SLEEP = "sleep 420";
 const STATUS = "git status --short";
 const CLEAN = "nothing to commit, working tree clean";
 const REPLY = "It is running; I will report when it finishes.";
-function thought(text: string): AgyNews {
-  return updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
-}
-
-function said(text: string): AgyNews {
-  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
-}
 
 /** How many of Desktop's assistant frames hold `text`. */
 function timesDrawn(world: SteerWorld, text: string): number {

@@ -8,7 +8,7 @@ import type { Looks } from "../style/look.policy.ts";
 import { plainText, toned } from "../style/paint.policy.ts";
 import type { Block, Line } from "../style/rich-line.types.ts";
 import type { Output } from "./cli-environment.types.ts";
-import type { CommandName } from "./command-line.policy.ts";
+import type { CommandName } from "./command-spec.policy.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "./exit-codes.policy.ts";
 
 /** The words of a refusal code a person reads: `UNKNOWN_SEAT` is an unknown seat, `USAGE` a bad invocation. */

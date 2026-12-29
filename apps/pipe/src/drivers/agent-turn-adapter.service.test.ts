@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { findFact, hostAct, receiptOf } from "./_agent-turn-host.ts";
 import { createAcpAdapter } from "./acp/acp-adapter.service.ts";
 import { AGENT_TURN_INTERFACE } from "./agent-turn.policy.ts";
 import { type AgentTurnAdapter, createAgentTurnAdapter } from "./agent-turn-adapter.service.ts";
@@ -9,24 +10,12 @@ function rpcLine(payload: Record<string, unknown>): string {
   return `${JSON.stringify({ jsonrpc: "2.0", ...payload })}\n`;
 }
 
-function findFact(facts: readonly AdapterFact[], name: string): AdapterFact | undefined {
-  return facts.find((fact) => fact.name === name);
-}
-
 function parsedRequestId(line: string | undefined): number {
   const parsed: unknown = JSON.parse(line ?? "{}");
   if (!isObject(parsed) || typeof parsed.id !== "number") {
     throw new Error("expected numeric JSON-RPC request id");
   }
   return parsed.id;
-}
-
-function receiptOf(fact: AdapterFact | undefined): Record<string, unknown> {
-  const receipt = fact?.payload.receipt;
-  if (!isObject(receipt)) {
-    throw new Error("expected receipt object on application fact");
-  }
-  return receipt;
 }
 
 async function openAcpSession(
@@ -69,16 +58,12 @@ function acpToolAndTextChunk(sessionId: string): string {
 }
 
 test("ACP session runs correlated prompt, fenced steer, tool facts, and completion receipt", async () => {
-  const adapter = createAgentTurnAdapter(createAcpAdapter({ owner: "host", cwd: "/tmp" }), {
-    model: "gemini-pro",
-  });
+  const adapter = createAgentTurnAdapter(createAcpAdapter({ owner: "host", cwd: "/tmp" }));
   expect(adapter.catalog.interfaces).toContain(AGENT_TURN_INTERFACE);
   expect((await openAcpSession(adapter, "sess-acp-1"))?.payload.status).toBe("ready");
 
-  const prompted = await adapter.driver.act({
-    generation: 1,
+  const prompted = await hostAct(adapter.driver, {
     id: "act-acp-1",
-    actor: "host",
     name: "prompt",
     payload: { brief: "Check status", context: { repo: "seatd" }, expectedSchema: { type: "object" } },
   });
@@ -86,21 +71,16 @@ test("ACP session runs correlated prompt, fenced steer, tool facts, and completi
   expect(findFact(prompted.facts, "turn.started")?.payload).toMatchObject({
     id: "act-acp-1",
     generation: 1,
-    model: "gemini-pro",
     checkpoint: "sess-acp-1",
   });
 
-  const badSteer = await adapter.driver.act({
-    generation: 1,
+  const badSteer = await hostAct(adapter.driver, {
     id: "steer-bad",
-    actor: "host",
     name: "steer",
     payload: { turnActionId: "act-other", guidance: "ignore" },
   });
-  const queuingSteer = await adapter.driver.act({
-    generation: 1,
+  const queuingSteer = await hostAct(adapter.driver, {
     id: "steer-queue",
-    actor: "host",
     name: "steer",
     payload: { turnActionId: "act-acp-1", guidance: "Check untracked" },
   });
@@ -130,21 +110,17 @@ test("ACP session cancels fenced turn without killing seat and refuses launcher 
   expect((await openAcpSession(adapter, "sess-acp-2"))?.payload.status).toBe("ready");
 
   for (const forbidden of ["switchModel", "set_model", "open", "launcherTakeover", "permission", "input"]) {
-    const denied = await adapter.driver.act({
-      generation: 1,
+    const denied = await hostAct(adapter.driver, {
       id: `hijack-${forbidden}`,
-      actor: "host",
       name: forbidden,
       payload: { model: "other", text: "raw" },
     });
     expect(denied.outcome).toBe("refused");
-    expect(denied.reason).toContain("launcher control");
+    expect(denied.reason).toContain("outside agent-turn interface");
   }
 
-  const prompted = await adapter.driver.act({
-    generation: 1,
+  const prompted = await hostAct(adapter.driver, {
     id: "act-acp-2",
-    actor: "host",
     name: "prompt",
     payload: { brief: "Long running task" },
   });
@@ -157,10 +133,8 @@ test("ACP session cancels fenced turn without killing seat and refuses launcher 
   });
   expect(unauthCancel.outcome).toBe("refused");
 
-  const cancelled = await adapter.driver.act({
-    generation: 1,
+  const cancelled = await hostAct(adapter.driver, {
     id: "cancel-acp-2",
-    actor: "host",
     name: "cancelTurn",
     payload: { turnActionId: "act-acp-2", reason: "superseded" },
   });

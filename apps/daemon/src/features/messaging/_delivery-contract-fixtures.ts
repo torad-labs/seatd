@@ -1,16 +1,8 @@
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { DeliveryRepository } from "./delivery.repository.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 
 export type CreateRepository = () => DeliveryRepository;
-
-export function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`contract seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
 
 export interface DeliveryOptions {
   readonly idempotencyKey?: string;
@@ -27,7 +19,7 @@ export function deliveryFor(
   return {
     messageId,
     sender: "host",
-    recipient: seatName(recipient),
+    recipient: seatNamed(recipient),
     text: "host: hello",
     normalizedHash: "host: hello",
     idempotencyKey,

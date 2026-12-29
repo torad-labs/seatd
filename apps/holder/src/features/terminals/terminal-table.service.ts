@@ -1,5 +1,5 @@
 import type { ProcessStart } from "@seatd/host/process-start";
-import { err, ok, type Result } from "#kernel/result.ts";
+import { err, ok, type Result } from "@seatd/host/result";
 import type {
   CheckpointOrder,
   GridSize,
@@ -20,14 +20,13 @@ import {
   isRunning,
   observeInput,
   settleExitWaiters,
-  signalTerminalSafely,
   type TableState,
   type TerminalEntry,
   visibleTerminal,
 } from "./terminal-table-state.service.ts";
 
 /*
- * The terminal table (doc 20 section 2): every terminal the holder keeps, by id, from its spawn to its release.
+ * The terminal table: every terminal the holder keeps, by id, from its spawn to its release.
  * Each terminal's exit goes through its exit gate, which reports it after the terminal's last output.
  */
 
@@ -36,13 +35,6 @@ const MAX_TERMINAL_ID = 0xff_ff_ff_ff;
 
 function _refusal(reason: string): Result<never, TerminalRefusal> {
   return err({ reason });
-}
-
-function _reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 function _chunkRead(state: TableState, id: number, chunk: Uint8Array): void {
@@ -100,8 +92,8 @@ async function _spawn(
     const entry = _register(state, order, { id, exitGate, launched: launched.value });
     if (state.isStopping || !options.canLaunch()) {
       entry.exitGate.cancel();
-      closeTerminal(state, entry);
-      signalTerminalSafely(state, entry, { signal: "SIGKILL" });
+      closeTerminal(entry);
+      entry.launched.signal("SIGKILL");
       entry.isReleased = true;
       return _refusal("the holder stopped while the process was starting");
     }
@@ -177,15 +169,7 @@ async function _stopExact(state: TableState, id: number): Promise<Result<void, T
   if (!isRunning(entry)) {
     return _refusal(`terminal ${id}'s process has ended`);
   }
-  if (entry.launched.stopExact === undefined) {
-    return _refusal(`terminal ${id}'s launcher cannot kill the process by its handle`);
-  }
-  try {
-    return await entry.launched.stopExact();
-  } catch (error: unknown) {
-    state.deps.logger.warn("an exact stop failed", { id, pid: entry.pid, reason: _reasonOf(error) });
-    return _refusal(`the kill failed: ${_reasonOf(error)}`);
-  }
+  return await entry.launched.stopExact();
 }
 
 function _release(state: TableState, id: number): Result<void, TerminalRefusal> {
@@ -194,7 +178,7 @@ function _release(state: TableState, id: number): Result<void, TerminalRefusal> 
     return _refusal(`no terminal ${id} is held`);
   }
   entry.exitGate.cancel();
-  closeTerminal(state, entry);
+  closeTerminal(entry);
   if (isRunning(entry)) {
     entry.isReleased = true;
   } else {
@@ -284,12 +268,12 @@ export function createTerminalTable(deps: TerminalTableDeps): TerminalTable {
     closeAll: (): void => {
       state.isStopping = true;
       for (const entry of state.entries.values()) {
-        closeTerminal(state, entry);
+        closeTerminal(entry);
       }
     },
     killRemaining: (): void => {
       for (const entry of [...state.entries.values()].filter(isRunning)) {
-        signalTerminalSafely(state, entry, { signal: "SIGKILL" });
+        entry.launched.signal("SIGKILL");
       }
     },
     allExited: (): Promise<void> =>

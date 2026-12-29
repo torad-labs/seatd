@@ -1,6 +1,6 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
-import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
-import { parseProcessStart, type StartForm } from "@seatd/host/process-start";
+import type { Read } from "@seatd/host/process-facts.port";
+import type { ProcessStart, StartForm } from "@seatd/host/process-start";
 import type { NamedFile, ProcessOwner, WritableFile } from "./process-observation.types.ts";
 
 /** Entrypoints Claude Code writes for a session another program drives over stream-json: Desktop's and the SDK's. */
@@ -51,32 +51,9 @@ export function seatScopeOf(owner: ProcessOwner): string | undefined {
   return owner.scope;
 }
 
-/**
- * How an observed process's start (its `identity`) reads in the form a program records it in, written by the host's
- * facts, which know its encoding: undefined for text that is no start, or a form the host does not write.
- */
-export function startsWrittenBy(
-  facts: ProcessFacts,
-): (identity: string, form: StartForm) => string | undefined {
-  return (identity: string, form: StartForm): string | undefined => {
-    const start = parseProcessStart(identity);
-    if (start === undefined) {
-      return undefined;
-    }
-    return facts.startAs(start, form);
-  };
-}
-
-/**
- * When an observed process began on the wall clock, in ms: its start's second as the host writes it in UTC ctime
- * (`startAs`), which a record another program stamped with its clock can be compared with. Undefined for text that
- * is no start, or where the host cannot date one.
- */
-export function startedAtMsOf(
-  identity: string,
-  startAs: (identity: string, form: StartForm) => string | undefined,
-): number | undefined {
-  return wallClockMsOf(startAs(identity, "utc-ctime-seconds"));
+/** The key one life of a seat's leader is cached and guarded under. */
+export function ownerKeyOf(owner: ProcessOwner): string {
+  return `${owner.pid}:${owner.startedAtMs ?? ""}:${owner.scope ?? ""}`;
 }
 
 /** A start the host wrote in UTC ctime (`startAs`'s `utc-ctime-seconds`), in ms; undefined for none or no date. */
@@ -101,14 +78,14 @@ export function wallClockMsOf(written: string | undefined): number | undefined {
 export function isStampedStart(
   startedAtMs: unknown,
   process: {
-    readonly identity: string;
-    startAs(identity: string, form: StartForm): string | undefined;
+    readonly identity: ProcessStart;
+    startAs(identity: ProcessStart, form: StartForm): string | undefined;
   },
 ): boolean {
   if (typeof startedAtMs !== "number" || !Number.isFinite(startedAtMs)) {
     return false;
   }
-  const kernelMs = startedAtMsOf(process.identity, process.startAs);
+  const kernelMs = wallClockMsOf(process.startAs(process.identity, "utc-ctime-seconds"));
   return (
     kernelMs !== undefined &&
     kernelMs <= startedAtMs + STAMPED_START_SKEW_MS &&

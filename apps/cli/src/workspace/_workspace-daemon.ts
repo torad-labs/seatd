@@ -270,8 +270,5 @@ class WorkspaceDaemon implements Disposable {
     }
   }
 }
-function startWorkspaceDaemon(): WorkspaceDaemon {
-  return new WorkspaceDaemon();
-}
 
-export { startWorkspaceDaemon };
+export { WorkspaceDaemon };

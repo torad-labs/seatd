@@ -166,7 +166,7 @@ export interface Storage {
   readonly deliveries: DeliveryRepository;
   /** The turn inbox's messages, kept from before their first receipt until seven days after they are over. */
   readonly turnInbox: TurnInboxRepository;
-  /** The renames of running seats, which a later daemon takes up with the seats (docs/architecture.md section 5). */
+  /** The renames of running seats, which a later daemon takes up with the seats. */
   readonly seatNames: SeatNameRepository;
   /** Each run's final result and current work, which a seat's own Done records and `result` reads. */
   readonly results: DoneRepository;

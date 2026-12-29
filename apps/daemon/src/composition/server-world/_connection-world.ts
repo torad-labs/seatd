@@ -2,9 +2,11 @@ import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { AttachAck, ResponseFrame } from "@seatd/protocol/messages.types";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { createServer, parseSocketPath } from "#server/daemon-server.service.ts";
+import type { GridSize } from "#kernel/grid-size.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { createServer } from "#server/daemon-server.service.ts";
 import { createMemoryListener, type MemoryListener } from "#server/socket-listener.memory.ts";
 import {
   attachAckOf,
@@ -23,6 +25,7 @@ import {
   type MemoryFeatures,
   type MemoryFeaturesOptions,
 } from "./feature-ports.memory.ts";
+import type { MemorySpawnOptions } from "./memory-driving.memory.ts";
 
 /*
  * The server over the real feature services, as a test drives it: the memory world's seat, screen
@@ -31,12 +34,6 @@ import {
  */
 
 const decoder = new TextDecoder();
-
-/** A viewport size, in columns and rows. */
-export interface GridSize {
-  readonly cols: number;
-  readonly rows: number;
-}
 
 /** The size a seat's terminal and a viewport start at. */
 export const DEFAULT_GRID: GridSize = { cols: 80, rows: 24 };
@@ -59,14 +56,6 @@ export interface World {
   readonly logger: MemoryLogger;
 }
 
-export function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
 /** The server over the real feature services, sharing their clock, listening on the memory socket. */
 export async function startedWorld(options?: Omit<MemoryFeaturesOptions, "clock">): Promise<World> {
   const clock = createManualClock();
@@ -74,11 +63,7 @@ export async function startedWorld(options?: Omit<MemoryFeaturesOptions, "clock"
   const listener = createMemoryListener();
   const logger = createMemoryLogger();
   const server = createServer({ listener, features: features.ports, clock, logger });
-  const socketPath = parseSocketPath("/tmp/seatd-connection-test.sock");
-  if (!socketPath.ok) {
-    throw new Error("bad socket path in test");
-  }
-  const bound = await server.listen(socketPath.value);
+  const bound = await server.listen(absolute("/tmp/seatd-connection-test.sock"));
   if (!bound.ok) {
     throw new Error(`listen refused: ${bound.error.reason}`);
   }
@@ -89,7 +74,7 @@ export async function startedWorld(options?: Omit<MemoryFeaturesOptions, "clock"
 export async function liveSeat(
   world: World,
   raw: string,
-  options?: { readonly episodeLabel?: string; readonly labels?: Readonly<Record<string, string>> },
+  options?: MemorySpawnOptions,
 ): Promise<{
   readonly seat: SeatName;
   readonly process: SeatProcess;
@@ -126,10 +111,7 @@ export function canonicalOf(world: World, seat: SeatName): GridSize {
 
 /** The open episode the seat runs now. */
 export function openEpisodeOf(world: World, seat: SeatName): EpisodeId | undefined {
-  return world.features.episodes
-    .listOpen()
-    .filter((episode) => episode.seat === seat)
-    .at(-1)?.id;
+  return world.features.episodes.openOf(seat).at(-1)?.id;
 }
 
 /** The seat's episodes that ended, in the order the journal recorded their ends. */

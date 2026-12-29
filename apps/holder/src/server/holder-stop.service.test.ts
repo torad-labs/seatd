@@ -1,19 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { encodeHello, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
-import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
-import {
-  controller,
-  holderWorld,
-  kindsOf,
-  nextTurn,
-  SPAWN,
-  spawnThrough,
-  TOKEN,
-} from "./_holder-server-world.ts";
-import { connectPeer } from "./_memory-transport.ts";
+import { encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
+import { controller, holderWorld, kindsOf, nextTurn, SPAWN, spawnThrough } from "./_holder-server-world.ts";
 import { stopHolder } from "./holder-stop.service.ts";
 
-/* Doc 20 section 3: the holder's stop, over memory terminals and a memory socket. */
+/* The holder's stop, over memory terminals and a memory socket. */
 
 const KILL_AFTER_MS = 10_000;
 const KILLED_GRACE_MS = 2000;
@@ -58,8 +48,7 @@ describe("stopping", () => {
     expect(terminal.isClosed).toBe(true);
     expect(terminal.signals).toEqual([]);
     expect(peer.messages().at(-1)).toEqual({ kind: "stopping", deadlineMs: KILL_AFTER_MS });
-    const late = connectPeer(world.server);
-    late.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
+    const late = controller(world);
     expect(kindsOf(late.messages())).toEqual(["welcome", "terminal", "replayEnd", "heldEnd", "stopping"]);
     late.say(encodeSpawn({ ...SPAWN, request: SECOND_REQUEST }));
     await nextTurn();

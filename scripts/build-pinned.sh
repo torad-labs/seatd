@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # seatd's build (scripts/build.ts) with the bun .tool-versions pins and the Rust release rust-toolchain.toml pins,
-# whatever bun and cargo the machine it runs on has. scripts/rig-build.sh runs it on a build machine, Linux x86_64,
-# Linux arm64 or a Mac with Apple silicon, so the binaries are built off the machine the seats live on, and a Mac's
-# are built on a Mac, whose linker and SDK the screen engine's library needs. A compiled program carries the bun that
-# compiled it, so the pin is what runs.
+# whatever bun and cargo the machine it runs on has. A Mac's programs are built on a Mac, whose linker and SDK the
+# screen engine's library needs. A compiled program carries the bun that compiled it, so the pin is what runs.
 #
 #   scripts/build-pinned.sh [--arch darwin-x86_64|darwin-x64] [--archive NAME [--pipe-archive NAME]] [PROGRAM ...]
 #       Run from the tree's root. Output is dist/rig-build (dist/rig-build-darwin-x86_64 for an Intel Mac build).
 #       --archive packs only this build under dist/rig-archive/. With --pipe-archive, it packs both bundles
 #       for the release manifest; otherwise, it writes a checksum beside the single archive.
 #
-# Both toolchains are fetched once into .toolchain/ in the tree's folder, which git ignores and the build runner keeps between
-# runs, so nothing of the machine's own (its home, its shell files, its system bun) is changed.
+# Both toolchains are fetched once into .toolchain/ in the tree's folder, which git ignores and later runs reuse, so
+# nothing of the machine's own (its home, its shell files, its system bun) is changed.
 set -euo pipefail
 
 say() { printf 'build-pinned: %s\n' "$*" >&2; }

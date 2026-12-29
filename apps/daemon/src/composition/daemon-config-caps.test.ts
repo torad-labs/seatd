@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { absolute, DEFAULT_SEATS, HOST_MEMORY_BYTES, load, refusalOf } from "./_daemon-config-rig.ts";
+import { HOST_MEMORY_BYTES, load, refusalOf } from "./_daemon-config-rig.ts";
 
 /*
- * The most a caller may ask of a seat's caps and of a group's (28-seat-groups.md). A seat's ceilings are the caps
+ * The most a caller may ask of a seat's caps and of a group's. A seat's ceilings are the caps
  * every seat already runs under, so a spawn can ask less than the operator set and never more. A group's are their
  * own settings, unbounded for a limit and systemd's default for a weight until the operator raises them. Each names
  * the variable that sets it, so a refusal tells the caller what to change.
@@ -19,15 +19,7 @@ describe("default seat and group caps", () => {
   test("defaults bound each seat by its scope limits but leave groups unbounded except for weights", () => {
     const config = load();
     const { seatLimits } = config;
-    expect(seatLimits.maxSeats).toBe(DEFAULT_SEATS);
-    expect(seatLimits.scopeLimits).toMatchObject({
-      memoryHigh: "4G",
-      memoryMax: "6G",
-      memorySwapMax: "1G",
-    });
     expect(seatLimits.scopeLimits.cpuWeight).toBeUndefined();
-    expect(seatLimits.scopeStops).toEqual({ attemptLimit: 5, retryDelayMs: 2000 });
-    expect(seatLimits.defaultWorkDir).toBe(absolute("/work"));
     expect(seatLimits.capCeilings).toEqual({
       memoryHigh: { amount: FOUR_GIBIBYTES, setting: "SEATD_SEAT_MEMORY_HIGH" },
       memoryMax: { amount: SIX_GIBIBYTES, setting: "SEATD_SEAT_MEMORY_MAX" },

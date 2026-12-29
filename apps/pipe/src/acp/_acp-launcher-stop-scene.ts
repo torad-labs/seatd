@@ -1,7 +1,8 @@
 import { stopOutgoingChild } from "../pipe/pipe-child-stop.service.ts";
 import type { ChildExit, PipeChild } from "../pipe/pipe-run.types.ts";
-import { type Killer, waitFor } from "./_acp-owned-processes.ts";
-import { isPidAliveOnError } from "./acp-error.policy.ts";
+import { isAbsentBySignal } from "./_acp-job-probe.adapter.ts";
+import { isRunning } from "./_acp-launch-witness-scene.ts";
+import { waitFor } from "./_acp-owned-processes.ts";
 
 /*
  * The parts of `acp-launcher-stop.adapter.integration.test.ts` that stand beside the translator: the launcher's own
@@ -12,15 +13,6 @@ import { isPidAliveOnError } from "./acp-error.policy.ts";
  * before the test learned its pid or after the test ended, is over once the test's folder is removed (`holdingHook`).
  * Nothing is signalled to a pid a hook wrote of itself; the test only asks whether that group is still there.
  */
-
-function isGroupAlive(host: Killer, pid: number): boolean {
-  try {
-    host.kill(-pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return isPidAliveOnError(error);
-  }
-}
 
 /** The translator as the launcher holds its child: its input, how it ended, and a signal for it. */
 function launcherChildOf(child: Bun.Subprocess<"pipe", "ignore", "ignore">): PipeChild {
@@ -42,11 +34,7 @@ function launcherChildOf(child: Bun.Subprocess<"pipe", "ignore", "ignore">): Pip
       return { code: undefined, signal: String(signal) };
     }),
     signal: (signal: string): void => {
-      if (
-        (signal === "SIGTERM" || signal === "SIGKILL") &&
-        child.exitCode === null &&
-        child.signalCode === null
-      ) {
+      if ((signal === "SIGTERM" || signal === "SIGKILL") && isRunning(child)) {
         child.kill(signal);
       }
     },
@@ -72,10 +60,6 @@ async function stopAsLauncher(
 
 type Translator = Bun.Subprocess<"pipe", "ignore", "ignore">;
 
-function isEnded(child: Translator): boolean {
-  return child.exitCode !== null || child.signalCode !== null;
-}
-
 /** The lease a hook runs under: the test's folder holds it, and removing the folder ends every hook that read it. */
 function leaseOf(root: string): string {
   return `${root}/lease`;
@@ -95,13 +79,13 @@ function holdingHook(root: string, pidFile: string): string {
 }
 
 /** A hook's group gone: a reap is not part of a stop, so nothing but the runner's timeout bounds it. */
-async function waitHookGone(host: Killer, pid: number): Promise<void> {
+async function waitHookGone(pid: number): Promise<void> {
   await waitFor(
-    () => !isGroupAlive(host, pid),
+    () => isAbsentBySignal(-pid),
     "the hook's group gone",
     () => false,
   );
 }
 
 export type { Translator };
-export { holdingHook, isEnded, leaseOf, stopAsLauncher, waitHookGone };
+export { holdingHook, leaseOf, stopAsLauncher, waitHookGone };

@@ -1,6 +1,6 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import type { TranscriptStore } from "./acp.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import { mendTranscriptBeforeRead, type TranscriptMendPlaces } from "./acp-transcript-repair.adapter.ts";
 import { currentTranscriptOf } from "./acp-transcript-rewind.policy.ts";
 
@@ -17,7 +17,7 @@ function appendTextWithRetry(
   try {
     appendText(path, text);
   } catch (error: unknown) {
-    const code = errorCode(error);
+    const code = codeOf(error);
     if (code !== undefined && TRANSIENT_APPEND_CODES.has(code)) {
       appendText(path, text);
       return;
@@ -52,8 +52,8 @@ function createTranscriptStore(
       try {
         return currentTranscriptOf(await file.text());
       } catch (error: unknown) {
-        if (errorCode(error) !== "ENOENT") {
-          mend.log(`seatd-pipe: could not read transcript ${path}: ${describeError(error)}`);
+        if (codeOf(error) !== "ENOENT") {
+          mend.log(`seatd-pipe: could not read transcript ${path}: ${messageOf(error)}`);
         }
         return undefined;
       }
@@ -75,7 +75,7 @@ function createTranscriptStore(
         try {
           appendTextWithRetry(path, `${line}\n`, appendText);
         } catch (error: unknown) {
-          mend.log(`seatd-pipe: could not append transcript line to ${path}: ${describeError(error)}`);
+          mend.log(`seatd-pipe: could not append transcript line to ${path}: ${messageOf(error)}`);
           throw error;
         } finally {
           done.resolve();

@@ -1,23 +1,7 @@
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
 import type { DeferredStamp, SeatEffect, SeatLifecycleEvent, SeatState } from "./seat.types.ts";
 import type { ScopeStopLimits } from "./seat-scope-stop.types.ts";
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function scopeNamed(raw: string): ScopeName {
-  const parsed = parseScopeName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad scope name in test: ${raw}`);
-  }
-  return parsed.value;
-}
 
 const LIMITS: ScopeStopLimits = { attemptLimit: 5, retryDelayMs: 2000 };
 const MINUTE_MS = 60_000;

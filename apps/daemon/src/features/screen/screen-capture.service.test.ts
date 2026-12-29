@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { CANONICAL, createHarness, type Harness, seatNamed } from "./_screen-harness.ts";
+import { DEFAULT_CAPTURE_LINES } from "@seatd/protocol/verb-capture";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { CANONICAL, createHarness, type Harness } from "./_screen-harness.ts";
 
 const TWO_ROWS = 2;
 const ONE_HOUR_MS = 3_600_000;
@@ -11,8 +13,8 @@ beforeEach(() => {
   harness.screens.open(seat, CANONICAL);
 });
 
-function capturedText(lines?: number): string | undefined {
-  const captured = harness.screens.capture(seat, lines);
+function capturedText(): string | undefined {
+  const captured = harness.screens.capture(seat, DEFAULT_CAPTURE_LINES);
   if (!captured.ok) {
     return undefined;
   }
@@ -37,7 +39,7 @@ describe("a screen frozen as its process ends", () => {
     harness.screens.freeze(seat);
     expect(capturedText()).toBe(live);
     harness.screens.close(seat);
-    expect(harness.screens.capture(seat).ok).toBe(false);
+    expect(harness.screens.capture(seat, DEFAULT_CAPTURE_LINES).ok).toBe(false);
   });
 
   test("a fresh blank seat does not inherit text or truncation from the frozen run it replaces", () => {
@@ -52,11 +54,17 @@ describe("a screen frozen as its process ends", () => {
       ok: true,
       value: { ...live.value, isTruncated: true },
     });
-    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: true } });
+    expect(harness.screens.capture(seat, DEFAULT_CAPTURE_LINES)).toMatchObject({
+      ok: true,
+      value: { isTruncated: true },
+    });
     harness.screens.open(seat, CANONICAL);
     expect(capturedText()?.trim()).toBe("");
     harness.screens.freeze(seat);
     expect(capturedText()?.trim()).toBe("");
-    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
+    expect(harness.screens.capture(seat, DEFAULT_CAPTURE_LINES)).toMatchObject({
+      ok: true,
+      value: { isTruncated: false },
+    });
   });
 });

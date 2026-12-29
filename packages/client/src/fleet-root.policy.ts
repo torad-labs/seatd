@@ -11,26 +11,10 @@ import {
 /** The pairs a command reads its token from, in the order it reads them. */
 function tokenVariablePairs(mode: "command" | "attach"): VariableNames[] {
   if (mode === "attach") {
-    return [CLI_VARIABLE.attachToken, CLI_VARIABLE.seatToken];
+    return [SEATD_VARIABLE.attachToken, SEATD_VARIABLE.seatToken];
   }
-  return [CLI_VARIABLE.seatToken];
+  return [SEATD_VARIABLE.seatToken];
 }
-
-/**
- * The variables the commands read besides the root's, each under its seatd name and its old one
- * (docs/cli-reference.md section 1.3), as the environment contract's table names them. Two of a pair set to different values is a conflict the command reports.
- */
-export const CLI_VARIABLE: Readonly<{
-  seatToken: VariableNames;
-  attachToken: VariableNames;
-  attachPrefix: VariableNames;
-  attachSizeFile: VariableNames;
-}> = Object.freeze({
-  seatToken: SEATD_VARIABLE.seatToken,
-  attachToken: SEATD_VARIABLE.attachToken,
-  attachPrefix: SEATD_VARIABLE.attachPrefix,
-  attachSizeFile: SEATD_VARIABLE.attachSizeFile,
-});
 
 /**
  * Where a command gets its token. The token itself is never described: `describeTokenSource` names the

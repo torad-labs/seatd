@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { atChangeBoundary } from "./acp-change-boundary.service.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import { warnPerson } from "./acp-person-notice.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -61,7 +61,7 @@ function reconnectNative(
             mcpWatches.set(name, { ...pending, settledAt: 0 });
             warnPerson(
               state,
-              `Gemini could not reconnect ${name}. ${describeError(error)}. Use Reconnect to try again.`,
+              `Gemini could not reconnect ${name}. ${messageOf(error)}. Use Reconnect to try again.`,
             );
           }
         });

@@ -83,17 +83,16 @@ async function runCheckRecorder(args: readonly string[]): Promise<number> {
   for (const name of FORWARDED_SIGNALS) {
     process.on(name, () => child.kill(name));
   }
-  const toAgent = pump(Bun.stdin.stream(), {
+  void pump(Bun.stdin.stream(), {
     file,
     from: "toAgent",
     write: (bytes: Uint8Array): void => {
       child.stdin.write(bytes);
       child.stdin.flush();
     },
-  }).then(
-    () => child.stdin.end(),
-    (error: unknown) => process.stderr.write(`seatd-pipe --check-record: input: ${String(error)}\n`),
-  );
+  })
+    .then(() => child.stdin.end())
+    .catch((error: unknown) => process.stderr.write(`seatd-pipe --check-record: input: ${String(error)}\n`));
   const fromAgent = pump(child.stdout, {
     file,
     from: "fromAgent",
@@ -103,11 +102,7 @@ async function runCheckRecorder(args: readonly string[]): Promise<number> {
   });
   const code = await child.exited;
   await fromAgent;
-  void toAgent.then(
-    () => undefined,
-    (error: unknown) => process.stderr.write(`seatd-pipe --check-record: ${String(error)}\n`),
-  );
   return code;
 }
 
-export { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE, runCheckRecorder };
+export { runCheckRecorder };

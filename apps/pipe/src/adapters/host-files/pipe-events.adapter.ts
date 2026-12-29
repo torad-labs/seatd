@@ -1,16 +1,15 @@
-import { chmodSync, linkSync, lstatSync, mkdirSync, rmdirSync, unlinkSync } from "node:fs";
-import { SEATED_PLATFORMS, socketPathBytesOf } from "@seatd/host/host-platform";
+import { chmodSync, lstatSync, mkdirSync, rmdirSync } from "node:fs";
+import { verifyTrustedAncestors } from "./pipe-journal-dir.adapter.ts";
+import {
+  bindPrivateSocket,
+  checkSocketPath,
+  ownedIdentity,
+  type PrivateSocket,
+} from "./private-socket.adapter.ts";
 
 const SOCKET_NAME = "events.sock";
-// The launcher exposes a path usable on every supported host, including macOS's shorter sun_path.
-const SOCKET_PATH_BYTES = Math.min(...SEATED_PLATFORMS.map(socketPathBytesOf));
 const PRIVATE_DIR = 0o700;
-const PRIVATE_SOCKET = 0o600;
-const STICKY_BIT = 0o1000;
 const GROUP_AND_OTHER = 0o100;
-const OCTAL = 8;
-const WRITE_DIGIT = /[2367]/u;
-const UNSAFE_PATH = /[\p{Cc}\p{Cs}]/u;
 const MAX_OBSERVERS = 16;
 const REPLAY_LINES = 1024;
 const REPLAY_BYTES = 131_072;
@@ -24,74 +23,30 @@ interface PipeEventServer {
   close(): void;
 }
 
-interface Queue {
+/** Bytes a socket has yet to take, the oldest first. */
+interface SocketQueue {
   readonly chunks: Uint8Array[];
-  bytes: number;
-}
-
-/** No ancestor may redirect the bind. A sticky shared folder such as /tmp protects our new leaf. */
-function checkDirectory(directory: string): void {
-  const parts = directory.slice(1).split("/");
-  if (
-    !directory.startsWith("/") ||
-    UNSAFE_PATH.test(directory) ||
-    parts.some((part) => part === "" || part === "." || part === "..")
-  ) {
-    throw new Error("the events directory must be an absolute path without empty, . or .. components");
-  }
-  let parent = "";
-  for (const part of parts.slice(0, -1)) {
-    parent += `/${part}`;
-    const stat = lstatSync(parent);
-    const isSticky = Math.floor(stat.mode / STICKY_BIT) % 2 === 1;
-    const canOthersWrite = WRITE_DIGIT.test((stat.mode % GROUP_AND_OTHER).toString(OCTAL));
-    if (
-      !stat.isDirectory() ||
-      (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
-      (canOthersWrite && !isSticky)
-    ) {
-      throw new Error("the events directory must sit under real directories no other user can replace");
-    }
-  }
-}
-
-function ownedIdentity(path: string, kind: "directory" | "socket"): string | undefined {
-  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (stat === undefined || Number(stat.uid) !== process.getuid?.()) {
-    return undefined;
-  }
-  if ((kind === "directory" && stat.isDirectory()) || (kind === "socket" && stat.isSocket())) {
-    return `${stat.dev}:${stat.ino}`;
-  }
-  return undefined;
+  pendingBytes: number;
 }
 
 function bind(directory: string, socket: Bun.SocketHandler<undefined>): () => void {
-  const path = `${directory}/${SOCKET_NAME}`;
-  if (encoder.encode(path).byteLength > SOCKET_PATH_BYTES) {
-    throw new Error(`--events socket path exceeds ${SOCKET_PATH_BYTES} bytes`);
-  }
-  checkDirectory(directory);
+  checkSocketPath(`${directory}/${SOCKET_NAME}`);
+  // A sticky shared folder such as /tmp above it protects the new leaf.
+  verifyTrustedAncestors(directory, "events");
   mkdirSync(directory, { mode: PRIVATE_DIR });
   const folder = ownedIdentity(directory, "directory");
   if (folder === undefined) {
     throw new Error("--events did not create an owned directory");
   }
 
-  // Bun removes its bind name on stop. Give it a private throwaway name, never a public name
-  // someone could have replaced by then. link(2) publishes only a sealed socket and never clobbers.
-  const staging = `${directory}/.${crypto.randomUUID().slice(0, SOCKET_NAME.length - 1)}`;
-  let listener: Bun.UnixSocketListener<undefined> | undefined;
-  let bound: string | undefined;
+  let bound: PrivateSocket | undefined;
   function stop(): void {
     try {
-      listener?.stop();
+      bound?.stop();
       if (ownedIdentity(directory, "directory") !== folder) {
         return;
       }
-      if (bound !== undefined && ownedIdentity(path, "socket") === bound) {
-        unlinkSync(path);
-      }
+      bound?.unlink();
       rmdirSync(directory);
     } catch (error: unknown) {
       if (
@@ -108,14 +63,7 @@ function bind(directory: string, socket: Bun.SocketHandler<undefined>): () => vo
 
   try {
     chmodSync(directory, PRIVATE_DIR);
-    listener = Bun.listen({ unix: staging, socket });
-    bound = ownedIdentity(staging, "socket");
-    if (bound === undefined) {
-      throw new Error("--events did not bind an owned socket");
-    }
-    chmodSync(staging, PRIVATE_SOCKET);
-    linkSync(staging, path);
-    unlinkSync(staging);
+    bound = bindPrivateSocket({ directory, name: SOCKET_NAME }, socket);
   } catch (error) {
     stop();
     throw error;
@@ -126,7 +74,7 @@ function bind(directory: string, socket: Bun.SocketHandler<undefined>): () => vo
 /** What a subscriber may connect to: this user's own private directory and socket, reached through
  * no link another user could redirect. Anything else may be someone imitating a launcher. */
 function trustedPipeEventSocket(directory: string): string {
-  checkDirectory(directory);
+  verifyTrustedAncestors(directory, "events");
   const folder = lstatSync(directory, { throwIfNoEntry: false });
   if (folder === undefined) {
     throw new Error("there is no events directory at that path");
@@ -141,8 +89,8 @@ function trustedPipeEventSocket(directory: string): string {
 }
 
 /** Keep exactly the unaccepted suffix at the head until Bun signals writable again. */
-function writePending(socket: Bun.Socket, queue: Queue): boolean {
-  while (queue.bytes > 0) {
+function writePending(socket: Bun.Socket, queue: SocketQueue): boolean {
+  while (queue.pendingBytes > 0) {
     const [head] = queue.chunks;
     if (head === undefined) {
       return false;
@@ -151,7 +99,7 @@ function writePending(socket: Bun.Socket, queue: Queue): boolean {
     if (written < 0) {
       return false;
     }
-    queue.bytes -= written;
+    queue.pendingBytes -= written;
     if (written < head.byteLength) {
       queue.chunks[0] = head.subarray(written);
       break;
@@ -162,7 +110,7 @@ function writePending(socket: Bun.Socket, queue: Queue): boolean {
 }
 
 function handlersOf(
-  observers: Map<Bun.Socket, Queue>,
+  observers: Map<Bun.Socket, SocketQueue>,
   hasClosed: () => boolean,
   remove: (socket: Bun.Socket) => void,
 ): { disconnect(socket: Bun.Socket): void; drain(socket: Bun.Socket): void } {
@@ -179,7 +127,7 @@ function handlersOf(
     try {
       if (!writePending(socket, queue)) {
         disconnect(socket);
-      } else if (hasClosed() && queue.bytes === 0) {
+      } else if (hasClosed() && queue.pendingBytes === 0) {
         remove(socket);
         socket.end();
       }
@@ -194,34 +142,34 @@ function handlersOf(
   return { disconnect, drain };
 }
 
-function snapshot(replay: Queue): Queue {
+function snapshot(replay: SocketQueue): SocketQueue {
   const chunks: Uint8Array[] = [];
-  if (replay.bytes > 0) {
+  if (replay.pendingBytes > 0) {
     chunks.push(new Uint8Array(Bun.concatArrayBuffers(replay.chunks)));
   }
-  return { chunks, bytes: replay.bytes };
+  return { chunks, pendingBytes: replay.pendingBytes };
 }
 
-function remember(replay: Queue, bytes: Uint8Array): void {
+function remember(replay: SocketQueue, bytes: Uint8Array): void {
   replay.chunks.push(bytes);
-  replay.bytes += bytes.byteLength;
-  while (replay.bytes > REPLAY_BYTES || replay.chunks.length > REPLAY_LINES) {
-    replay.bytes -= replay.chunks.shift()?.byteLength ?? 0;
+  replay.pendingBytes += bytes.byteLength;
+  while (replay.pendingBytes > REPLAY_BYTES || replay.chunks.length > REPLAY_LINES) {
+    replay.pendingBytes -= replay.chunks.shift()?.byteLength ?? 0;
   }
 }
 
-function enqueue(queue: Queue, bytes: Uint8Array): boolean {
-  if (queue.bytes + bytes.byteLength > PENDING_BYTES || queue.chunks.length >= REPLAY_LINES) {
+function enqueue(queue: SocketQueue, bytes: Uint8Array): boolean {
+  if (queue.pendingBytes + bytes.byteLength > PENDING_BYTES || queue.chunks.length >= REPLAY_LINES) {
     return false;
   }
-  queue.bytes += bytes.byteLength;
+  queue.pendingBytes += bytes.byteLength;
   queue.chunks.push(bytes);
   return true;
 }
 
 function openPipeEventServer(directory: string): PipeEventServer {
-  const observers = new Map<Bun.Socket, Queue>();
-  const replay: Queue = { chunks: [], bytes: 0 };
+  const observers = new Map<Bun.Socket, SocketQueue>();
+  const replay: SocketQueue = { chunks: [], pendingBytes: 0 };
   let isClosed = false;
 
   const drained = Promise.withResolvers<void>();
@@ -273,7 +221,7 @@ function openPipeEventServer(directory: string): PipeEventServer {
       isClosed = true;
       stop();
       replay.chunks.length = 0;
-      replay.bytes = 0;
+      replay.pendingBytes = 0;
       for (const socket of observers.keys()) {
         drain(socket);
       }
@@ -290,4 +238,4 @@ function openPipeEventServer(directory: string): PipeEventServer {
   };
 }
 
-export { openPipeEventServer, trustedPipeEventSocket };
+export { openPipeEventServer, trustedPipeEventSocket, writePending };

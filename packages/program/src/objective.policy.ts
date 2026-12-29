@@ -11,7 +11,7 @@ import type {
 } from "./program.types.ts";
 import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
-import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
+import { isSubprogramCapability } from "./subprogram-binding.policy.ts";
 
 function cleanupsOf(exit: Exit): readonly string[] {
   if ("onExit" in exit) {
@@ -149,7 +149,7 @@ function attachmentPortsOf(source: Source, objective: CheckObjective): Set<strin
     ports.delete(wait.id);
   }
   for (const cap of [...(objective.caps ?? []), ...(source.caps ?? [])]) {
-    if (cap.kind === "pipe-tool" && cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER) {
+    if (isSubprogramCapability(cap)) {
       ports.delete(cap.id);
     }
   }
@@ -236,16 +236,14 @@ function checkDelegation(goal: CheckObjective): void {
 }
 
 function checkStartIntent(start: Controller["intent"] | undefined, action: string): void {
-  if (start === undefined) {
-    throw new Error("Unexpected initial action");
-  }
   const isAllowed =
-    (start.kind === "request" && start.action === action) ||
-    start.kind === "emit" ||
-    start.kind === "match" ||
-    start.kind === "choose" ||
-    start.kind === "awakeable" ||
-    (start.kind === "attach" && start.port === action);
+    start !== undefined &&
+    ((start.kind === "request" && start.action === action) ||
+      start.kind === "emit" ||
+      start.kind === "match" ||
+      start.kind === "choose" ||
+      start.kind === "awakeable" ||
+      (start.kind === "attach" && start.port === action));
   if (!isAllowed) {
     throw new Error("Unexpected initial action");
   }

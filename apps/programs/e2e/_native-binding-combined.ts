@@ -1,19 +1,14 @@
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { PEER } from "./_native-binding-cli.ts";
 import { preview } from "./_program-entry.ts";
-import { cli, isolated, snapshot } from "./_program-session.ts";
+import { cli, isolated, receiptsOf, type Snapshot, snapshot } from "./_program-session.ts";
 
-interface Peers {
-  agent: readonly string[];
-  provider: readonly string[];
-}
-
-function declaration(home: string, namespace: string, peers: Peers): string {
+function declaration(home: string, namespace: string): string {
   const ledger = `${home}/builds`;
-  const peer = (kind: string): string => JSON.stringify([process.execPath, PEER, kind, ledger]);
-  const base = preview(home, namespace)
-    .replace(peer("chat"), JSON.stringify(peers.agent))
-    .replace(peer("lines"), JSON.stringify([...peers.provider, ledger]));
+  const base = preview(home, namespace).replace(
+    JSON.stringify([process.execPath, PEER, "chat", ledger]),
+    JSON.stringify([process.execPath, PEER, "paused", `${home}/prompt.sock`]),
+  );
   const pool = base.slice(base.indexOf("const pool ="), base.indexOf("const Revision"));
   if (namespace === "neighbor") {
     return `
@@ -80,10 +75,7 @@ async function change(daemon: PlainDaemon, id: string, key: string, event = "rev
   }
 }
 
-async function recoverySummary(
-  daemon: PlainDaemon,
-  before: Awaited<ReturnType<typeof snapshot>>,
-): Promise<unknown> {
+async function recoverySummary(daemon: PlainDaemon, before: Snapshot): Promise<unknown> {
   const recovered = await snapshot(daemon, "preview");
   verify(recovered.cut.phase, "waiting", "recovered phase");
   for (const capability of ["server", "checker", "upper", "match"]) {
@@ -100,12 +92,7 @@ async function recoverySummary(
   verify(recovered.endpoint.capLives?.server, terminal, "holder binding");
   const read = await daemon.host.readScreen(terminal.seat);
   verify(read.ok, true, "screen read");
-  const receipts = recovered.history.entries.flatMap(({ input }) => {
-    if (input.kind === "receipt") {
-      return [input.receipt];
-    }
-    return [];
-  });
+  const receipts = receiptsOf(recovered.history);
   verify(
     receipts.map((r) => r.request.action),
     ["upper.convert", "match.find", "server.readScreen", "checker.prompt"],
@@ -128,7 +115,7 @@ async function recoverySummary(
   return summary;
 }
 
-async function settle(daemon: PlainDaemon, ledger: string): Promise<{ drains: string[]; calls: string[] }> {
+async function settle(daemon: PlainDaemon, ledger: string): Promise<void> {
   await change(daemon, "preview", "one");
   await change(daemon, "preview", "two");
   await change(daemon, "preview", "one", "done");
@@ -170,10 +157,9 @@ async function settle(daemon: PlainDaemon, ledger: string): Promise<{ drains: st
   }
   verify((await snapshot(daemon, "preview")).history, settled.history, "replay history");
   verify(await Bun.file(ledger).text(), original, "replay ledger");
-  return { drains, calls };
 }
 
-async function combined(peers: Peers): Promise<{ summary: unknown; drains: string[]; calls: string[] }> {
+async function combined(): Promise<unknown> {
   await using resources = new AsyncDisposableStack();
   const session = await isolated(resources);
   let { daemon } = session;
@@ -192,8 +178,7 @@ async function combined(peers: Peers): Promise<{ summary: unknown; drains: strin
   });
   resources.defer(() => listener.stop(true));
   async function start(id: string): Promise<unknown> {
-    const text = declaration(home, id, { ...peers, agent: [...peers.agent, `${home}/prompt.sock`] });
-    await Bun.write(`${home}/${id}.ts`, text);
+    await Bun.write(`${home}/${id}.ts`, declaration(home, id));
     return cli(place, "run", `${id}.ts`, "orchard", "--id", id);
   }
   await start("neighbor");
@@ -208,13 +193,13 @@ async function combined(peers: Peers): Promise<{ summary: unknown; drains: strin
   const before = await snapshot(daemon, "preview");
   daemon = await restartPrompt(session, before, pending, agent);
   const summary = await recoverySummary(daemon, before);
-  const { drains, calls } = await settle(daemon, ledger);
-  return { summary, drains, calls };
+  await settle(daemon, ledger);
+  return summary;
 }
 
 async function restartPrompt(
   session: Awaited<ReturnType<typeof isolated>>,
-  before: Awaited<ReturnType<typeof snapshot>>,
+  before: Snapshot,
   pending: Promise<unknown>,
   agent: Bun.Socket<undefined>,
 ): Promise<PlainDaemon> {

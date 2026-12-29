@@ -123,5 +123,4 @@ async function runRemoteCommand(words: string[], options: RemoteOptions): Promis
   return programs.call(action, fieldsOf(fields));
 }
 
-export type { RemoteOptions };
 export { fieldsOf, runRemoteCommand };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { recordField, wireObject } from "../acp/acp-json.policy.ts";
@@ -22,6 +22,7 @@ import {
   lastCodex,
   openRestartWorld,
   type RestartWorld,
+  repliesTo,
 } from "./_codex-restart-world.ts";
 import { gate } from "./_codex-send-now-world.ts";
 
@@ -53,10 +54,6 @@ function pressStop(world: RestartWorld, requestId: string, task: string): void {
     ["task_id", task],
   ]);
   world.stdin.push(controlLine(requestId, request));
-}
-
-function repliesTo(world: RestartWorld, id: string): readonly JsonRecord[] {
-  return world.emitted.filter((line) => findControlReply([line], id) !== undefined);
 }
 
 async function replyTo(world: RestartWorld, id: string): Promise<JsonRecord | undefined> {
@@ -213,7 +210,10 @@ test("whatever a subagent still asks or waits for on Desktop goes with its Codex
   await restarted(world);
   expect(await called).toBeUndefined();
   expect(shown.map((words) => timesWithdrawn(world, idOf(words)))).toEqual([1, 1, 1]);
-  expect(first.replies.map(({ id }) => id)).toEqual([APPROVAL_ID, FORM_ID]);
+  expect(first.replies).toEqual([
+    { id: APPROVAL_ID, result: { decision: "decline" } },
+    expect.objectContaining({ id: FORM_ID }),
+  ]);
   // What Desktop still says of them reaches nobody.
   for (const words of shown) {
     const response = wireObject([

@@ -9,7 +9,7 @@ import { actionBlock, named } from "../views/action-view.policy.ts";
 function notSentReason(input: {
   readonly seat: string;
   readonly signal: string;
-  readonly delivery: string;
+  readonly delivery: LeaderDelivery;
 }): string {
   const { seat, signal, delivery } = input;
   switch (delivery) {
@@ -17,10 +17,8 @@ function notSentReason(input: {
       return `${seat}'s leader had already ended, so ${signal} was not sent`;
     case "refused":
       return `the system would not deliver ${signal} to ${seat}'s leader, so nothing was sent`;
-    case "unknown":
-      return `seatd cannot confirm which process is ${seat}'s leader, so ${signal} was not sent`;
     default:
-      return `the daemon answered ${delivery}, which this seatd does not read, so assume ${signal} was not sent`;
+      return `seatd cannot confirm which process is ${seat}'s leader, so ${signal} was not sent`;
   }
 }
 
@@ -45,7 +43,7 @@ export async function signalCommand(command: CommandOf<"signal">, context: Comma
   }
   return reportOutcome(context.report, {
     outcome,
-    view: (value: { readonly delivery: LeaderDelivery | "unknown" }) =>
+    view: (value: { readonly delivery: LeaderDelivery }) =>
       viewOf({
         wire: { seat, signal, delivery: value.delivery },
         out: actionBlock({

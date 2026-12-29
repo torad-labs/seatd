@@ -2,17 +2,18 @@ import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { SCOPE_VARIABLE } from "@seatd/host/scope-variables";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { alterableFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import { seatNamed, withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
+import { withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { codexRoot, holdRollouts, writeRollout } from "#adapters/transcripts/_transcript-rollouts.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 
 /*
- * Whether another seat shares a session, on a host where a process can leave its seat (26-session-identity.md, "Where
- * a process can leave its seat"): real processes and their descriptors, read through the host's own facts, with session
- * membership's evidence over them, which is what macOS composes and which holds no macOS code, so these run on Linux
- * too. Each seat's processes carry its placement variable as the daemon's launch gives it.
+ * Whether another seat shares a session, on a host where a process can leave its seat: real processes and their
+ * descriptors, read through the host's own facts, with session membership's evidence over them, which is what macOS
+ * composes and which holds no macOS code, so these run on Linux too. Each seat's processes carry its placement
+ * variable as the daemon's launch gives it.
  */
 
 /** Who else runs beside the seat that writes both sessions. */

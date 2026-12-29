@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SeatEvent } from "#features/events/event.types.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { ok } from "#kernel/result.ts";
 import {
   answeredAtOnce,
@@ -7,11 +8,9 @@ import {
   CHOICE,
   isAlive,
   kindOf,
-  LOOPBACK_ENDPOINT,
   launchesOf,
   runningAdHoc,
   STOP_RETRY_MS,
-  seatNamed,
   type WorldProcess,
   wasKilled,
 } from "./_declarations-world.ts";
@@ -56,43 +55,9 @@ describe("undeclare on a seat the daemon knows without a declaration", () => {
 });
 
 describe("restart refuses before it kills", () => {
-  test("a live codex seat is not killed until restart has a valid session id", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "codex", workDir: "/x" });
-    const running = await runningAdHoc(world, "builder-a");
-    const result = await answeredAtOnce(world.declarations.restart({ seat: "builder-a" }));
-    expect(kindOf(result)).toBe("resumeRefused");
-    expect(isAlive(world, "builder-a")).toBe(true);
-    expect(running.signals).toEqual([]);
-    expect(launchesOf(world, "builder-a")).toHaveLength(1);
-
-    const restarted = await world.drive(
-      world.declarations.restart({ seat: "builder-a", sessionId: "given" }),
-    );
-    expect(restarted.ok).toBe(true);
-    expect(wasKilled(running)).toBe(true);
-    expect(argsOf(world, "builder-a").slice(1)).toEqual([["resume", "given"]]);
-  });
-
   test("a shell seat restarts fresh without requiring a conversation session", async () => {
     const world = createMemoryFeatures();
     world.declarations.declare({ seat: "builder-a", provider: "shell", workDir: "/x" });
-    const running = await runningAdHoc(world, "builder-a");
-    const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-    expect(result.ok).toBe(true);
-    expect(isAlive(world, "builder-a")).toBe(true);
-    expect(wasKilled(running)).toBe(true);
-    expect(argsOf(world, "builder-a").at(-1)).toEqual([]);
-  });
-
-  test("a local program with no resume recipe restarts fresh with its declared endpoint", async () => {
-    const world = createMemoryFeatures({ hasLocalHarness: true });
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "local",
-      workDir: "/x",
-      endpoint: LOOPBACK_ENDPOINT,
-    });
     const running = await runningAdHoc(world, "builder-a");
     const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
     expect(result.ok).toBe(true);

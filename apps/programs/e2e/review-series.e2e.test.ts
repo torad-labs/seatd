@@ -4,12 +4,12 @@ import { SqliteSignalStore } from "@seatd/signals/sqlite";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../daemon/e2e/_real-holder.ts";
 import { chooseAsEditor } from "./_automatic-credit-projection.ts";
+import { ENV } from "./_native-binding-cli.ts";
 import { reviewPrograms } from "./_review-campaign.ts";
 import { collectSeries } from "./_review-credit.ts";
 import { git } from "./_review-repository.ts";
 import { reviewSeries } from "./_review-series.ts";
 
-const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const LIMIT_MS = 180_000;
 
 async function openSeries(resources: AsyncDisposableStack): Promise<{
@@ -24,8 +24,7 @@ async function openSeries(resources: AsyncDisposableStack): Promise<{
   resources.defer(() => holder.stop());
   const settings = {
     [SEATD_VARIABLE.terminalHolder.current]: "on",
-    [SEATD_VARIABLE.managedLauncher.current]: PIPE,
-    [SEATD_VARIABLE.allowUncapped.current]: "1",
+    ...ENV,
     [SEATD_VARIABLE.roles.current]: "editor",
   };
   const { home } = place;

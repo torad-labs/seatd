@@ -5,10 +5,8 @@ import type { AgentAnswer, AgyConnection } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * No `agy` outlives the bridge that started it. A child still opening is spawned but not yet any live session's, so
- * nothing used to own it: a forced end withdrew the record, the socket and the key, closed the bridge's pipes and left
- * that child running. The session owns every connection from the moment it starts one, and closing a connection ends
- * its child.
+ * No `agy` outlives the bridge that started it: the session owns every connection from the moment it starts one, also
+ * one still opening, which is no live session's yet, and closing a connection ends its child.
  */
 
 const ARGV = ["--model=claude-antigravity--gem-4-neon"];

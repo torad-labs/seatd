@@ -144,7 +144,6 @@ async function runSandboxedReview(options: {
       sandboxExecutable: options.sandbox.executable,
       claudeArgv: options.innerArgv,
       cwd: options.cwdRealPath,
-      homeDir,
       existingClaudeScratchDirs,
       readableTmpPaths,
       ...(scratchTmpDir !== undefined && { scratchTmpDir }),
@@ -280,6 +279,4 @@ if (!import.meta.path.startsWith(COMPILED_FS_PREFIX) && Bun.main === import.meta
   await runReviewWorkerCli(Bun.argv.slice(2));
 }
 
-export type { ReviewWorkerConfig } from "./review-cli.policy.ts";
-export type { ReviewOutcomeEnvelope } from "./review-command.policy.ts";
 export { executeTrainingReview, runReviewWorkerCli };

@@ -1,19 +1,14 @@
 import { managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterAll, afterEach, expect, test } from "@seatd/host/_linux-tests";
-import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { ListResult } from "@seatd/protocol/verb-results-roster";
+import type { Launch } from "../src/extensions/fleet/managed.port.ts";
 import { createCleanups } from "./_cleanups.ts";
+import { PIPE_ENTRY } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
 import { until } from "./_holder-activity-rig.ts";
-import { DEADLINE, launchKey, ready, settle } from "./_managed-pipe.ts";
-import {
-  bootPlainDaemon,
-  type PlainDaemon,
-  type PlainPlace,
-  plainPlace,
-  removePlace,
-} from "./_plain-daemon.ts";
+import { DEADLINE, launchKey, managedFixture, ready, settle } from "./_managed-pipe.ts";
+import { bootPlainDaemon, type PlainDaemon, type PlainPlace } from "./_plain-daemon.ts";
 import { ancestorFolder, cgroupFile, cgroupOf, scopeFolder } from "./_seat-groups-cli.ts";
 import { stopRunSlices } from "./_seat-run-slices.ts";
 
@@ -32,18 +27,11 @@ afterAll(() => stopRunSlices(RUN), DEADLINE);
 const GROUP = `${RUN}-sessions`;
 const SLICE = `app-seatd-${GROUP}.slice`;
 const TWO_GIBIBYTES = 2_147_483_648;
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const SETTINGS: Readonly<Record<string, string>> = { [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER };
+const SETTINGS: Readonly<Record<string, string>> = { [SEATD_VARIABLE.managedLauncher.current]: PIPE_ENTRY };
 const SEAT = "writer";
 const TERMINAL = "writer-tty";
 
-type Launch = Extract<ManagedRequest, { op: "launch" }>;
-
-async function home(): Promise<PlainPlace> {
-  const place = await plainPlace("private");
-  cleanups.add(() => removePlace(place));
-  return place;
-}
+const { home } = managedFixture(cleanups);
 async function boot(place: PlainPlace): Promise<PlainDaemon> {
   const daemon = await bootPlainDaemon(place, SETTINGS);
   cleanups.add(() => daemon.close());

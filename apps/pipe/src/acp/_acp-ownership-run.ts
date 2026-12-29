@@ -295,7 +295,7 @@ function collect(run: Run): readonly JsonRecord[] {
   return fresh;
 }
 
-export type { Answer, Closure, Connection, DeskState, Press, Row, Run, Shell, Use };
+export type { Answer, Connection, DeskState, Press, Row, Run, Shell, Use };
 export {
   CALL_IDS,
   collect,
@@ -306,7 +306,6 @@ export {
   newestUse,
   openConnection,
   rowRecordOf,
-  shellsOf,
   skipped,
   spokenOf,
   stoppableBy,

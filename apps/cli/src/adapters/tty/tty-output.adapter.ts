@@ -1,3 +1,4 @@
+import { isClosedIoError } from "../../cli/closed-io.policy.ts";
 import { escapeControls } from "../../cli/terminal-safe.policy.ts";
 
 /** One of the process's two output streams, as `Bun.stdout` or `Bun.stderr`. */
@@ -14,23 +15,6 @@ interface WriteState {
 
 /** CAN: ends any escape or control sequence in progress, from any state, and prints nothing (ECMA-48). */
 const CANCEL_SEQUENCE = "\u0018";
-const CLOSED_STREAM_CODES: ReadonlySet<string> = new Set([
-  "EPIPE",
-  "EBADF",
-  "EIO",
-  "ECONNRESET",
-  "ENOTTY",
-  "ENXIO",
-  "ENODEV",
-  "ERR_STREAM_DESTROYED",
-]);
-
-function isClosedStreamError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return CLOSED_STREAM_CODES.has(error.code);
-  }
-  return false;
-}
 
 function bunStreamOf(stream: OutputStream): typeof Bun.stdout {
   if (stream === "stdout") {
@@ -126,7 +110,7 @@ export function createOutputQueue(options: {
           () => undefined,
           (error: unknown): void => {
             // A notice nobody can read because stderr is gone is not worth ending the attach for.
-            if (!isClosedStreamError(error)) {
+            if (!isClosedIoError(error)) {
               failLater(error);
             }
           },
@@ -141,7 +125,7 @@ export function createOutputQueue(options: {
           () => undefined,
           (error: unknown): void => {
             // The terminal is gone: there is nothing left to put back.
-            if (!isClosedStreamError(error)) {
+            if (!isClosedIoError(error)) {
               throw error;
             }
           },

@@ -180,7 +180,6 @@ async function refresh() {
   busy = true;
   try {
     const query = new URLSearchParams({
-      overview: "1",
       q: byId("search").value,
       phase: byId("filter").value,
       offset: String(offset),

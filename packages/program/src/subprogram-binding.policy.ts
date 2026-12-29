@@ -1,72 +1,10 @@
-import type { Endpoint, EndpointCapability, RealmPolicy } from "./capability-data.types.ts";
+import type { Capability, Endpoint, EndpointCapability, RealmPolicy } from "./capability-data.types.ts";
 import { endpointOutcomes } from "./native-outcomes.policy.ts";
 
 const SUBPROGRAM_ADAPTER = "seatd:subprogram";
 const DEFAULT_CLEANUP_MS = 5000;
 
-interface SubprogramOperationMap {
-  readonly run: {
-    readonly input: {
-      readonly subRunId: "string";
-      readonly subject: "string";
-      readonly proposal: "string";
-      readonly batch: "string";
-    };
-    readonly outcomes: {
-      readonly subprogramCompleted: {
-        readonly childRunId: "string";
-        readonly disposition: "string";
-        readonly batchStatus: "string";
-        readonly success: "number";
-        readonly loss: "number";
-        readonly valuesJson: "string";
-      };
-      readonly subprogramFailed: {
-        readonly childRunId: "string";
-        readonly reason: "string";
-      };
-    };
-  };
-  readonly spawnLoop: {
-    readonly input: {
-      readonly childRunId: "string";
-      readonly subject: "string";
-      readonly proposal: "string";
-      readonly batch: "string";
-      readonly wakeScope: "string";
-      readonly wakeKey: "string";
-      readonly wakeEvent: "string";
-    };
-    readonly outcomes: {
-      readonly loopSpawned: {
-        readonly childRunId: "string";
-        readonly wakeKey: "string";
-      };
-      readonly loopSpawnFailed: {
-        readonly childRunId: "string";
-        readonly reason: "string";
-      };
-    };
-  };
-  readonly cancelLoop: {
-    readonly input: {
-      readonly childRunId: "string";
-    };
-    readonly outcomes: {
-      readonly loopCancelled: {
-        readonly childRunId: "string";
-      };
-      readonly loopCancelFailed: {
-        readonly childRunId: "string";
-        readonly reason: "string";
-      };
-    };
-  };
-}
-
-type SubprogramOperations = Pick<SubprogramOperationMap, "run" | "spawnLoop" | "cancelLoop">;
-
-const SUBPROGRAM_OPERATIONS: SubprogramOperations = {
+const SUBPROGRAM_OPERATIONS = {
   run: {
     input: {
       subRunId: "string",
@@ -124,13 +62,18 @@ const SUBPROGRAM_OPERATIONS: SubprogramOperations = {
       },
     },
   },
-};
+} as const;
+type SubprogramOperations = typeof SUBPROGRAM_OPERATIONS;
 
 interface SubprogramOptions {
   readonly cwd?: string;
   readonly cleanupMs?: number;
   readonly dependsOn?: readonly string[];
   readonly realmPolicy?: RealmPolicy;
+}
+
+function isSubprogramCapability(cap: Capability): cap is EndpointCapability {
+  return cap.kind === "pipe-tool" && cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER;
 }
 
 function buildSubprogramEndpoint(id: string, config?: SubprogramOptions): Endpoint {
@@ -162,4 +105,4 @@ function buildSubprogramDeclaration(id: string, config?: SubprogramOptions): End
 }
 
 export type { SubprogramOperations, SubprogramOptions };
-export { buildSubprogramDeclaration, SUBPROGRAM_ADAPTER, SUBPROGRAM_OPERATIONS };
+export { buildSubprogramDeclaration, isSubprogramCapability, SUBPROGRAM_ADAPTER, SUBPROGRAM_OPERATIONS };

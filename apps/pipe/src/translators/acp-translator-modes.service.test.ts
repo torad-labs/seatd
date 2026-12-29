@@ -21,11 +21,7 @@ function rpc(id: string, method: string, params: Fields): string {
 test("an editor is told the modes its program takes, and each it sets is answered with what the program said", async () => {
   const { catalog } = claudeStreamAdapter("editor");
   const at = { source: "pipe:acp-mode", sessionId: "s", actor: "editor", generation: 1, catalog };
-  const opened = await openTranslator(acpTranslator(), at);
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const { session } = opened;
+  const { session } = await openTranslator(acpTranslator(), at);
   const described = await session.onClient(rpc("open", "session/new", {}));
   expect(fieldOfFirst(described.frames, "result", "modes")).toMatchObject({
     currentModeId: "default",
@@ -68,11 +64,7 @@ test("an editor that asks before an ACP agent has opened is answered with the mo
     [{ status: "ready", session: "n", modes }, modes],
     [{ status: "failed", reason: "sign in first" }, undefined],
   ] as const) {
-    const opened = await openTranslator(acpTranslator(), at);
-    if (!opened.ok) {
-      throw new Error(opened.negotiation.reason);
-    }
-    const { session } = opened;
+    const { session } = await openTranslator(acpTranslator(), at);
     expect((await session.onClient(rpc("early", "session/new", {}))).frames).toEqual([]);
     const { frames } = await session.onStream(factEvent(makeFact("s1", "session", { payload }), 1));
     expect(fieldOfFirst(frames, "result", "sessionId")).toBe("s");

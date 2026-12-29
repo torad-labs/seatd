@@ -12,7 +12,7 @@ import {
 } from "./declarations-state.service.ts";
 import { parseNewSeat, readDeclaration, validateSessionId } from "./declarations-validation.service.ts";
 import type { ResumeInput } from "./declarations-verbs.types.ts";
-import type { SeatStartOutcome } from "./seat-control.port.ts";
+import type { StartedSeat } from "./seat-control.port.ts";
 import { isGivenSessionId } from "./session-id.policy.ts";
 
 /** The seat a resume or restart names, and the declaration it was declared with. */
@@ -118,7 +118,7 @@ function unheldLaunchFrom(state: DeclarationsState, launchFrom: LaunchFrom): Lau
 export async function resume(
   state: DeclarationsState,
   input: ResumeInput,
-): Promise<Result<SeatStartOutcome, DeclarationsFailure>> {
+): Promise<Result<StartedSeat, DeclarationsFailure>> {
   const found = declaredSeatOf(state, input);
   if (!found.ok) {
     return found;
@@ -137,16 +137,14 @@ export async function resume(
   if (!result.ok) {
     return err(admissionFailure(result.error, { seat, name: "resume" }));
   }
-  const { outcome, warnings: planWarnings } = result.value;
-  // The resume argv's warnings come first, then the seat service's.
-  const warnings = [...planWarnings, ...outcome.warnings];
+  const { outcome, warnings } = result.value;
   return ok({ ...outcome, isWakeSent: sendWake(state, { seat, provider: existing.provider }), warnings });
 }
 
 export async function restart(
   state: DeclarationsState,
   input: ResumeInput,
-): Promise<Result<SeatStartOutcome, DeclarationsFailure>> {
+): Promise<Result<StartedSeat, DeclarationsFailure>> {
   const found = declaredSeatOf(state, input);
   if (!found.ok) {
     return found;
@@ -176,7 +174,6 @@ export async function restart(
   if (!result.ok) {
     return err(admissionFailure(result.error, { seat, name: "restart" }));
   }
-  const { outcome, warnings: planWarnings } = result.value;
-  const warnings = [...planWarnings, ...outcome.warnings];
+  const { outcome, warnings } = result.value;
   return ok({ ...outcome, isWakeSent: sendWake(state, { seat, provider: declaration.provider }), warnings });
 }

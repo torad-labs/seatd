@@ -1,72 +1,33 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type {
-  PipeFactEvidence,
-  PipeGapReason,
-  PipeProcessCoverage,
-  PipeProcessUse,
-} from "@seatd/protocol/pipe-stream.types";
+import type { EvidenceKind } from "@seatd/protocol/pipe-interfaces.types";
+import type { PipeGapReason, PipeProcessCoverage, PipeProcessUse } from "@seatd/protocol/pipe-stream.types";
 
 type PipeJournalHealthKind = "active" | "degraded" | "unhealthy" | "sealing" | "sealed" | "closedUnsealed";
 
 type PipeJournalState =
-  | {
-      readonly kind: "active";
-      readonly openDescriptors: number;
-      readonly consecutiveAppendFailures: number;
-      readonly hasGap: boolean;
-    }
-  | {
-      readonly kind: "degraded";
-      readonly openDescriptors: number;
-      readonly consecutiveAppendFailures: number;
-      readonly lastFailure: string;
-      readonly hasGap: boolean;
-    }
-  | {
-      readonly kind: "unhealthy";
-      readonly openDescriptors: number;
-      readonly reason: string;
-      readonly hasGap: boolean;
-    }
+  | { readonly kind: "active"; readonly openDescriptors: number; readonly hasGap: boolean }
+  | { readonly kind: "degraded"; readonly openDescriptors: number; readonly hasGap: boolean }
+  | { readonly kind: "unhealthy"; readonly openDescriptors: number; readonly hasGap: boolean }
   | {
       readonly kind: "sealing";
       readonly openDescriptors: number;
       readonly isUnhealthy: boolean;
       readonly hasGap: boolean;
-      readonly exitCode: number;
     }
-  | {
-      readonly kind: "sealed";
-      readonly exitCode: number;
-      readonly hasGap: boolean;
-      readonly closedSeq: number;
-    }
-  | {
-      readonly kind: "closedUnsealed";
-      readonly exitCode: number;
-      readonly reason: string;
-      readonly hasGap: boolean;
-      readonly closedSeq: number | undefined;
-    };
+  | { readonly kind: "sealed"; readonly hasGap: boolean }
+  | { readonly kind: "closedUnsealed"; readonly hasGap: boolean };
 
 type PipeJournalInput =
   | { readonly kind: "descriptorOpened" }
   | { readonly kind: "descriptorSettled" }
-  | { readonly kind: "frameCommitted"; readonly seq: number; readonly isGap: boolean }
+  | { readonly kind: "frameCommitted"; readonly isGap: boolean }
   | { readonly kind: "appendFailed"; readonly reason: string; readonly isPersistent: boolean }
-  | { readonly kind: "beginSeal"; readonly exitCode: number }
-  | {
-      readonly kind: "closedCommitted";
-      readonly seq: number;
-      readonly exitCode: number;
-      readonly isSealed: boolean;
-    };
+  | { readonly kind: "beginSeal" }
+  | { readonly kind: "closedCommitted"; readonly isSealed: boolean };
 
 type PipeJournalEffect =
   | { readonly kind: "recordGap"; readonly reason: PipeGapReason; readonly detail: string }
-  | { readonly kind: "stopInputAdmission"; readonly reason: string }
   | { readonly kind: "markPipeUnhealthy"; readonly reason: string }
-  | { readonly kind: "commitClosed"; readonly exitCode: number; readonly isSealed: boolean }
   | {
       readonly kind: "rejected";
       readonly event: PipeJournalInput["kind"];
@@ -116,7 +77,7 @@ interface PipeOpenEntity {
   readonly status: string;
   readonly openedSeq: number;
   readonly updatedSeq: number;
-  readonly evidence: PipeFactEvidence;
+  readonly evidence: EvidenceKind;
   readonly parents: readonly string[];
   readonly payload: JsonObject;
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   drainTransport,
@@ -14,7 +15,7 @@ import {
   untilUnread,
   utf8,
 } from "./_connection-peer.ts";
-import { hostPeer, liveSeat, printed, seatNamed, startedWorld, type World } from "./_connection-world.ts";
+import { hostPeer, liveSeat, printed, startedWorld, type World } from "./_connection-world.ts";
 
 /*
  * `subscribe` with `silentForMs` (`silent-for`): the subscriber hears `silent` once the seat printed nothing that

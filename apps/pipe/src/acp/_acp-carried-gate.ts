@@ -3,7 +3,6 @@ import {
   listRowIdsSync,
   readOwnerSync,
   readRowSync,
-  removeRowSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import type { RecordRead } from "../adapters/host-files/private-record.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
@@ -17,7 +16,7 @@ import type { JsonRecord } from "./acp-json.types.ts";
  * gives a folder's lease, and a folder's records read and changed as the real adapters read and write them.
  *
  * A translator takes a folder's lease and reads its owner record in one turn, and commits what it decided at a later
- * one. So a change made at the next turn of the event loop after the lease was given (`atNextTurn`) lies between the
+ * one. So a change made at the next turn of the event loop after the lease was given (`setImmediate`) lies between the
  * two, whatever the machine's load: it runs after everything the reader does in the turn it took the lease in, and
  * before anything the reader left for a later turn, which waits behind it.
  */
@@ -38,11 +37,6 @@ function tellingLease(dir: string, onGiven: () => void): PathLease {
       return taken;
     },
   };
-}
-
-/** Runs `change` at the next turn of the event loop: after what runs now, before what was left for later. */
-function atNextTurn(change: () => void): void {
-  setImmediate(change);
 }
 
 /** What a private record reads as, to the adapters that read it: its text, or why it is not read. */
@@ -101,9 +95,4 @@ function rowsReadLater(dir: string): readonly string[] {
   return batchesOf(listRowIdsSync(dir).names).slice(1).flat();
 }
 
-/** Removes the record of the row `rowId`, as the folder's own translator removes one. */
-function dropRow(dir: string, rowId: string): void {
-  removeRowSync(dir, rowId);
-}
-
-export { atNextTurn, dropRow, ownerAs, putRow, putSessionId, rowAs, rowsReadLater, tellingLease };
+export { ownerAs, putRow, putSessionId, rowAs, rowsReadLater, tellingLease };

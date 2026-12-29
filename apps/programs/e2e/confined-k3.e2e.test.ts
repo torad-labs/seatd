@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createMemoryConfinement } from "@seatd/host/confinement.memory";
+import { createLinuxConfinement } from "@seatd/host/linux/confinement.adapter";
 import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { runConfinedOs, startConfinedOs } from "../src/run/confined-os.adapter.ts";
@@ -77,12 +77,17 @@ test(
         for (const [label, outcome] of Object.entries(parsed.probes)) {
           expect(outcome, `probe ${label} must be blocked at OS boundary`).not.toBe("LEAKED");
         }
-        expect(broker.boundStatus(binding.launchKey)).toEqual({ state: "committed", isRevoked: false });
+        expect(broker.grants.boundStatus(binding.launchKey)).toEqual({
+          state: "committed",
+          isRevoked: false,
+        });
       }
       using reopenedStore = new WorkflowStore(dbPath);
       const reopenedBroker = new Broker(reopenedStore.db);
-      expect(reopenedBroker.claimBound(binding)?.digest).toBe(expectedDigest);
-      expect(reopenedBroker.boundArtifact(binding.run, binding.operationId)?.digest).toBe(expectedDigest);
+      expect(reopenedBroker.grants.claimBound(binding)?.digest).toBe(expectedDigest);
+      expect(reopenedBroker.grants.boundArtifact(binding.run, binding.operationId)?.digest).toBe(
+        expectedDigest,
+      );
     } finally {
       fixture.cleanup();
     }
@@ -122,7 +127,7 @@ test(
       });
 
       const deadline = Date.now() + CLAIM_WAIT_MS;
-      while (broker.boundStatus(binding.launchKey)?.state !== "claimed") {
+      while (broker.grants.boundStatus(binding.launchKey)?.state !== "claimed") {
         if (Date.now() > deadline) {
           throw new Error("Timed out waiting for confined child to claim operation");
         }
@@ -133,8 +138,8 @@ test(
       const result = await session.done;
       expect(result.exitCode).not.toBe(0);
       expect(result.artifact).toBeUndefined();
-      expect(broker.boundStatus(binding.launchKey)).toEqual({ state: "quarantined", isRevoked: true });
-      expect(broker.boundArtifact(binding.run, binding.operationId)).toBeUndefined();
+      expect(broker.grants.boundStatus(binding.launchKey)).toEqual({ state: "quarantined", isRevoked: true });
+      expect(broker.grants.boundArtifact(binding.run, binding.operationId)).toBeUndefined();
     } finally {
       fixture.cleanup();
     }
@@ -151,9 +156,7 @@ test(
       using store = new WorkflowStore(dbPath);
       const broker = new Broker(store.db);
       const canary = `${fixture.workspace}/must-not-exist.txt`;
-      const unavailable = createMemoryConfinement({
-        availability: { available: false, reason: "user namespaces disabled by kernel policy" },
-      });
+      const unavailable = createLinuxConfinement({ bwrapPath: "" });
 
       await expect(
         runConfinedOs(broker, {
@@ -176,7 +179,7 @@ test(
       ).rejects.toThrow(UNAVAILABLE_RE);
 
       expect(await Bun.file(canary).exists()).toBe(false);
-      expect(broker.boundStatus("launch-c")).toBeUndefined();
+      expect(broker.grants.boundStatus("launch-c")).toBeUndefined();
     } finally {
       fixture.cleanup();
     }

@@ -15,9 +15,9 @@ import { fillDisk, newSeatdFile, refuseWrites } from "./_seatd-file.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 
 /*
- * What follows a seat's rename over `seatd.db` on disk, when the disk refuses a write (33-session-names.md sections
- * 3 to 5): a rename whose fold was refused never moves a seat started again under its old name, a fold the full disk
- * refuses keeps everything as it was, and a rename that took is answered so whatever its workspace panes do.
+ * What follows a seat's rename over `seatd.db` on disk, when the disk refuses a write: a rename whose fold was refused
+ * never moves a seat started again under its old name, a fold the full disk refuses keeps everything as it was, and a
+ * rename that took is answered so whatever its workspace panes do.
  */
 
 /** A launch environment larger than the room left on one of SQLite's 4 KiB pages beside another like it. */

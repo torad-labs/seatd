@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { accepted, createMessagingWorld, seatName, settle } from "./_messaging-world.ts";
-
-/** Far longer than any wait of the daemon's own. */
-const AN_HOUR_MS = 3_600_000;
-
-// A message sent to a claude seat whose program has just started, before it draws its input box: on November 17
-// a writer seat was sent its task the moment it started, the closed loop cleared an input that was not drawn
-// yet, never saw it empty, and failed the message two seconds later, before Claude Code could take it.
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { AN_HOUR_MS, accepted, createMessagingWorld, settle } from "./_messaging-world.ts";
 
 describe("a message to a seat whose program has not drawn its input box yet", () => {
   test("waits for as long as the box is away and goes once it is drawn; the other queues run in order", async () => {
@@ -46,7 +40,7 @@ describe("a message to a seat whose program has not drawn its input box yet", ()
     expect(waiting.state).toBe("queued");
     expect(world.messaging.waitReasonOf(waiting)).toBe("input-not-shown");
     expect(world.typed("builder-c")).toBe("");
-    await world.features.seats.kill(seatName("builder-c"));
+    await world.features.seats.kill(seatNamed("builder-c"));
     await settle();
     await world.pumpThrough();
     expect(world.outbox.get(absent.messageId)).toMatchObject({ state: "failed", failureReason: "seat gone" });
@@ -57,7 +51,7 @@ describe("a message to a seat whose terminal holder is out of reach", () => {
   test("waits, says what for, and goes once the holder is back, and fails only for a terminal that is closed", async () => {
     for (const refusal of ["holderUnreachable", "holderBacklogged", "holderDetached"] as const) {
       const world = await createMessagingWorld(["builder-a"]);
-      const process = world.features.processOf(seatName("builder-a"));
+      const process = world.features.processOf(seatNamed("builder-a"));
       process.refuseInput(refusal);
       const { messageId } = accepted(world.messaging, { recipient: "builder-a", text: "your task" });
       await world.pumpThrough();
@@ -72,7 +66,7 @@ describe("a message to a seat whose terminal holder is out of reach", () => {
       expect(world.pasted, refusal).toHaveLength(1);
     }
     const closed = await createMessagingWorld(["builder-a"]);
-    closed.features.processOf(seatName("builder-a")).refuseInput("terminalClosed");
+    closed.features.processOf(seatNamed("builder-a")).refuseInput("terminalClosed");
     const { messageId } = accepted(closed.messaging, { recipient: "builder-a", text: "your task" });
     await closed.pumpThrough();
     expect(closed.outbox.get(messageId)?.state).toBe("failed");

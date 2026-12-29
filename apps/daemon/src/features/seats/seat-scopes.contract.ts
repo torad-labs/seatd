@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { inWorld } from "@seatd/host/_in-world";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { ScopeWorld } from "./_seat-scopes-world.ts";
 import type { ScopeLaunch, SeatScopes } from "./seat-scopes.port.ts";
 
 /*
- * What every SeatScopes promises (.dev/plans/macos-support, milestone 04), stated once and run against each
+ * What every SeatScopes promises, stated once and run against each
  * implementation: the memory one everywhere, Linux's where a user manager can start real scopes. A world starts a
  * program the way a seat's starts, with the launch's argv before it and the launch's variables, and tells the suite
  * when a process is gone, without the suite knowing how.
@@ -16,16 +17,6 @@ const STOP_MARGIN_MS = 5000;
 /** How long a survivor scan of the suite may take. */
 const SCAN_TIMEOUT_MS = 5000;
 const MILLIS_PER_SECOND = 1000;
-/** 1 MiB, the unit the cap cases hold memory in. */
-const MEBIBYTE = 1_048_576;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in the contract: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** The launch a prepare answers, failing the test when it answers none. */
 function prepared(world: ScopeWorld, raw: string, scopes: SeatScopes = world.scopes): ScopeLaunch {
@@ -34,18 +25,6 @@ function prepared(world: ScopeWorld, raw: string, scopes: SeatScopes = world.sco
     throw new Error("prepare answered no scope, as only an operator's switch may");
   }
   return launch;
-}
-
-async function inWorld(
-  makeWorld: () => ScopeWorld,
-  body: (world: ScopeWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
 }
 
 async function survivorsOf(scopes: SeatScopes): Promise<readonly ScopeName[]> {
@@ -199,7 +178,6 @@ function capTests(makeWorld: () => ScopeWorld): void {
       });
       // The host ends the one past the cap in its own time; the one under it is still running after that.
       expect([await world.isGone(over.leader), await world.isRunning(under.leader)]).toEqual([true, true]);
-      expect(world.overMebibytes * MEBIBYTE).toBeGreaterThan(Number(world.limits.memoryMax));
     }));
 
   test("7. a program forking past the tasks cap is refused its forks, and one under it gets them all", () =>

@@ -19,16 +19,21 @@ const MERGE_STEP = 1240;
 interface FakeWakeupController {
   readonly port: WakeupWatchPort;
   isPaused(): boolean;
+  /** One entry for each look the session asked for. */
+  readonly polls: number[];
+  /** Tells the session of `step`; only a wakeup message is told while the watch is paused. */
   emit(step: WakeupTranscriptStep): void;
 }
 
 function createFakeWakeupPort(): FakeWakeupController {
   let paused = true;
+  const polls: number[] = [];
   let sink: ((step: WakeupTranscriptStep) => void) | undefined;
   return {
     isPaused: (): boolean => paused,
+    polls,
     emit: (step: WakeupTranscriptStep): void => {
-      if (!paused) {
+      if (!paused || step.kind === "wakeup_message") {
         sink?.(step);
       }
     },
@@ -38,6 +43,10 @@ function createFakeWakeupPort(): FakeWakeupController {
         return {
           resumeFromEnd: (): Promise<void> => {
             paused = false;
+            return Promise.resolve();
+          },
+          pollNow: (): Promise<void> => {
+            polls.push(1);
             return Promise.resolve();
           },
           stop: (): void => {
@@ -50,14 +59,11 @@ function createFakeWakeupPort(): FakeWakeupController {
   };
 }
 
-function createBackgroundingAgy(withToolSummary = true): FakeAgy {
-  let rawInput = wireObject([["CommandLine", "git push origin dev"]]);
-  if (withToolSummary) {
-    rawInput = wireObject([
-      ["CommandLine", "git push origin dev"],
-      ["toolSummary", "Pushing dev to origin"],
-    ]);
-  }
+function createBackgroundingAgy(): FakeAgy {
+  const rawInput = wireObject([
+    ["CommandLine", "git push origin dev"],
+    ["toolSummary", "Pushing dev to origin"],
+  ]);
   return createFakeAgy(async (method, _params, self) => {
     if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -147,12 +153,12 @@ async function mergeOnWakeup(
   );
 }
 
-async function runTranscriptWakeupScenario(agyFactory: () => FakeAgy = createBackgroundingAgy): Promise<{
+async function runTranscriptWakeupScenario(): Promise<{
   readonly harness: SessionHarness;
   readonly resultsAfterStray: number;
 }> {
   const wakeup = createFakeWakeupPort();
-  const agy = agyFactory();
+  const agy = createBackgroundingAgy();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
@@ -188,4 +194,5 @@ function taskEventsOf(emitted: readonly JsonRecord[], taskId: string): readonly 
   );
 }
 
+export type { FakeWakeupController };
 export { createBackgroundingAgy, createFakeWakeupPort, runTranscriptWakeupScenario, taskEventsOf };

@@ -1,7 +1,8 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { FRAME_HEADER_BYTES, MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 
-// One framing contract for both daemon and client. A standalone socket only omits the preface.
+// One framing contract for both daemon and client.
 const PROGRAM_FRAME_HEADER_BYTES: number = FRAME_HEADER_BYTES;
 const MAX_PROGRAM_FRAME_BYTES: number = MAX_FRAME_BYTES;
 const PROGRAM_MESSAGE_PIECE_BYTES: number = MAX_FRAME_BYTES / 2;
@@ -14,43 +15,6 @@ const EMPTY_BYTES = new Uint8Array(0);
 const BOM_FIRST = 0xef;
 const BOM_SECOND = 0xbb;
 const BOM_THIRD = 0xbf;
-const BASE64_CHUNK = 8192;
-
-function isRecord(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK) {
-    const slice = bytes.subarray(offset, offset + BASE64_CHUNK);
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
-}
-
-function base64ToBytes(encoded: string): Uint8Array {
-  const binary = atob(encoded);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-
-function concatBytes(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
-  let total = 0;
-  for (const part of parts) {
-    total += part.byteLength;
-  }
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    combined.set(part, offset);
-    offset += part.byteLength;
-  }
-  return combined;
-}
 
 function encodeProgramFrame(value: unknown): Uint8Array<ArrayBuffer> {
   const body = UTF8_ENCODER.encode(JSON.stringify(value));
@@ -70,17 +34,17 @@ function encodeProgramMessage(value: unknown): Uint8Array<ArrayBuffer> {
   }
   const parts: Uint8Array[] = [];
   for (let offset = 0; offset < bytes.length; offset += PROGRAM_MESSAGE_PIECE_BYTES) {
-    const piece = bytesToBase64(bytes.subarray(offset, offset + PROGRAM_MESSAGE_PIECE_BYTES));
+    const piece = bytes.subarray(offset, offset + PROGRAM_MESSAGE_PIECE_BYTES).toBase64();
     const isLast = offset + PROGRAM_MESSAGE_PIECE_BYTES >= bytes.length;
     parts.push(encodeProgramFrame({ piece, offset, last: isLast }));
   }
-  return concatBytes(parts);
+  return new Uint8Array(Bun.concatArrayBuffers(parts));
 }
 
 function decodeChunkPart(piece: string, isLast: boolean): Uint8Array {
   let part: Uint8Array;
   try {
-    part = base64ToBytes(piece);
+    part = Uint8Array.fromBase64(piece);
   } catch (error) {
     throw new Error("malformed workflow message chunk", { cause: error });
   }
@@ -98,8 +62,8 @@ function decodeFrameBody(body: Uint8Array): JsonObject {
   if (body[0] === BOM_FIRST && body[1] === BOM_SECOND && body[2] === BOM_THIRD) {
     throw new Error("invalid workflow message");
   }
-  const parsed: unknown = JSON.parse(UTF8_DECODER.decode(body));
-  if (!isRecord(parsed)) {
+  const parsed: JsonValue = JSON.parse(UTF8_DECODER.decode(body));
+  if (!isJsonObjectValue(parsed)) {
     throw new Error("invalid workflow message");
   }
   return parsed;
@@ -130,14 +94,10 @@ class ProgramMessageReader {
     this.#limit = limit;
   }
 
-  get bufferedByteLength(): number {
-    return this.#carried.byteLength;
-  }
-
   read(bytes: Uint8Array): JsonValue | undefined {
     let view = bytes;
     if (this.#carried.byteLength > 0) {
-      view = concatBytes([this.#carried, bytes]);
+      view = new Uint8Array(Bun.concatArrayBuffers([this.#carried, bytes]));
     }
     let position = 0;
     while (view.byteLength - position >= PROGRAM_FRAME_HEADER_BYTES) {
@@ -167,9 +127,6 @@ class ProgramMessageReader {
   }
 
   #take(payload: JsonObject): JsonValue | undefined {
-    if (!isRecord(payload)) {
-      throw new Error("invalid workflow message");
-    }
     const { piece, offset, last } = payload;
     if (piece === undefined && this.#offset === 0) {
       return payload;
@@ -186,25 +143,17 @@ class ProgramMessageReader {
     if (last === false) {
       return undefined;
     }
-    return JSON.parse(UTF8_DECODER.decode(concatBytes(this.#parts)));
+    return JSON.parse(UTF8_DECODER.decode(Bun.concatArrayBuffers(this.#parts)));
   }
 }
 
 export {
   encodeProgramFrame,
-  encodeProgramFrame as encodeWorkflowFrame,
   encodeProgramMessage,
-  encodeProgramMessage as encodeWorkflowMessage,
   MAX_PROGRAM_FRAME_BYTES,
-  MAX_PROGRAM_FRAME_BYTES as MAX_WORKFLOW_FRAME_BYTES,
   MAX_PROGRAM_PLAN_BYTES,
-  MAX_PROGRAM_PLAN_BYTES as MAX_WORKFLOW_PLAN_BYTES,
   MAX_PROGRAM_REQUEST_BYTES,
-  MAX_PROGRAM_REQUEST_BYTES as MAX_WORKFLOW_REQUEST_BYTES,
   PROGRAM_FRAME_HEADER_BYTES,
-  PROGRAM_FRAME_HEADER_BYTES as WORKFLOW_FRAME_HEADER_BYTES,
   PROGRAM_MESSAGE_PIECE_BYTES,
-  PROGRAM_MESSAGE_PIECE_BYTES as WORKFLOW_MESSAGE_PIECE_BYTES,
   ProgramMessageReader,
-  ProgramMessageReader as WorkflowMessageReader,
 };

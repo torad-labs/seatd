@@ -1,11 +1,11 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 
 /** Wait for durable binding, not for the interactive session to end. */
 export async function launchTerminal(
   ctx: {
     rows: Endpoints;
-    journal: ReturnType<typeof reactions>;
+    journal: ReactionStore;
     openings: Map<string, PromiseWithResolvers<void>>;
   },
   row: Lifetime,

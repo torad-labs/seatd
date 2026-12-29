@@ -1,5 +1,6 @@
 import { HOLDER_ROOT_FILE } from "@seatd/holder-protocol/holder-protocol";
 import { pathInRoot } from "@seatd/protocol/root-folder";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type {
   HolderConnection,
   HolderEvents,
@@ -41,13 +42,6 @@ interface HolderPlace {
 }
 
 type Connected = Result<HolderConnection, HolderRefusal>;
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 async function readToken(tokenPath: string): Promise<Result<string, string>> {
   try {

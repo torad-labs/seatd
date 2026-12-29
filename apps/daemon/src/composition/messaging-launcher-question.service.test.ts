@@ -1,18 +1,15 @@
 import { expect, test } from "bun:test";
-import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
-import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
-import { createMessagingService } from "#features/messaging/messaging.service.ts";
-import { createTranscriptEdgeMemory } from "#features/messaging/messaging-edges.memory.ts";
+import type { MessagingService } from "#features/messaging/messaging.service.ts";
 import { unknownMessageFailure } from "#features/messaging/messaging-verbs.handler.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import type { PipeAsk } from "#features/seats/seat-pipe-input.types.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
 import type { ExtensionWaits } from "#server/verb-extension.port.ts";
 import { createMessageWithdrawal } from "../extensions/message-withdrawal/message-withdrawal.service.ts";
-import { enqueue } from "./_messaging-channel-world.ts";
+import { enqueue, messagingOver } from "./_messaging-channel-world.ts";
+import { lineIn } from "./_pipe-inbox-rig.ts";
 import {
   CALLER_PID,
   HOLDING,
@@ -24,12 +21,11 @@ import {
   started,
 } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
-import { launcherWaitOf, submitPipeTurn } from "./pipe-turn-submit.ts";
 
 /*
- * Messages to a pipe seat whose launcher asks its person whether a /clear may end what the program still runs
- * (32-pipe-seats.md section 2.1). The question can stand for hours, and until it is answered the launcher hands every
- * message back. None fails meanwhile or is told as one that may have gone in, and each goes in once the clear ran.
+ * Messages to a pipe seat whose launcher asks its person whether a /clear may end what the program still runs. The
+ * question can stand for hours, and until it is answered the launcher hands every message back. None fails meanwhile
+ * or is told as one that may have gone in, and each goes in once the clear ran.
  */
 
 const HOUR_MS = 3_600_000;
@@ -42,45 +38,25 @@ const FRESH = { childId: "child-fresh" };
 
 interface Daemon {
   readonly world: SeatWorld;
-  readonly messaging: ReturnType<typeof createMessagingService>;
+  readonly messaging: MessagingService;
   /** The seat's launcher asks, from the program that ran while the question stood unless told another. */
-  asks(sent?: Partial<PipeAsk>): ReturnType<SeatWorld["seats"]["pipes"]["inputs"]["take"]>;
+  asks(sent?: Partial<PipeAsk>): ReturnType<typeof takeLine>;
 }
 
 /** The daemon's messaging over the seats of `world`, and over an outbox the daemon before it may have written. */
 function daemonOver(world: SeatWorld, token: string, repository: DeliveryRepository): Daemon {
-  const { seats, clock, seatInput } = world;
-  const { inputs } = seats.pipes;
-  const harnessOf = (): HarnessProfile => builtInProfileOf("claude");
-  const messaging = createMessagingService({
-    clock,
-    seatInput,
-    channels: undefined,
-    repository,
-    ids: { uuid: (): string => crypto.randomUUID(), token: (): string => "unused" },
-    transcripts: createTranscriptEdgeMemory(),
-    maxClaimKeys: 10,
-    submit: {
-      submit: (
-        recipient: SeatName,
-        text: string,
-        sent?: { readonly session: EpisodeId | undefined },
-      ): ReturnType<typeof submitPipeTurn> =>
-        submitPipeTurn({ inputs, harnessOf }, recipient, { text, session: sent?.session }),
-      sessionOf: (): EpisodeId | undefined => inputs.sessionOf(SEAT),
-      isShellSeat: () => false,
-      isPipeSeat: () => true,
-      takesPipeTurns: () => true,
-      launcherWait: (recipient: SeatName, session: EpisodeId | undefined) =>
-        launcherWaitOf(inputs, recipient, session),
-      liveRun: (seat: SeatName): EpisodeId | undefined => seats.liveRun(seat),
-    },
-  });
   return {
     world,
-    messaging,
+    messaging: messagingOver(world, repository),
     asks: (sent?: Partial<PipeAsk>) =>
-      inputs.take(SEAT, { token, written: undefined, ...OLD, replacement: 0, ...sent }),
+      takeLine(world.seats.pipes.inputs, {
+        seat: SEAT,
+        token,
+        written: undefined,
+        ...OLD,
+        replacement: 0,
+        ...sent,
+      }),
   };
 }
 
@@ -107,11 +83,7 @@ async function handed(
 ): Promise<{ readonly id: string; readonly line: string; readonly looking: Promise<void> }> {
   const asking = daemon.asks(sent);
   const looking = daemon.messaging.pump();
-  const taken = await asking;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  return { ...taken.value, looking };
+  return { ...lineIn(await asking), looking };
 }
 
 async function handsBack(daemon: Daemon, unwritten: string): Promise<void> {
@@ -146,7 +118,7 @@ function withdraws({ messaging, world }: Daemon, messageId: string): Promise<unk
   if (call?.ok !== true || !("wait" in call.value)) {
     throw new Error("the daemon does not serve withdrawMessage");
   }
-  const waits: ExtensionWaits = { ended: never, seat: never, screen: never };
+  const waits: ExtensionWaits = { ended: never, seat: never };
   return call.value.wait({ kind: "host" }, waits);
 }
 
@@ -240,6 +212,6 @@ test("a message handed back to a seat that is then stopped fails, and is not tol
   expect(messaging.deliveryStatus(messageId)).toMatchObject({
     state: "failed",
     attempts: 0,
-    failureReason: expect.stringContaining("the seat runs no process"),
+    failureReason: "seat gone",
   });
 });

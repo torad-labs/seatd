@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { isAccepted, nameOf } from "./_acp-ownership-accepted.ts";
+import { nameOf } from "./_acp-ownership-accepted.ts";
 import { CONTROLS } from "./_acp-ownership-controls.ts";
 import { type Played, playedOver } from "./_acp-ownership-played.ts";
 import { NAMED } from "./_acp-ownership-sequences.ts";
@@ -16,9 +16,8 @@ import { sayWaits } from "./_acp-ownership-waits.ts";
  * invariant and the operation it failed after.
  *
  * Beside them, their controls (`_acp-ownership-controls.ts`): the same plays with nothing unknown, where the Stop
- * must end its own command and no other. A control shows no violation but those it names, and each of those must be
- * an accepted exception (`_acp-ownership-accepted.ts`). The Stop pressed between two batches of a take-over is not an operation the
- * model has; it is in `acp-ownership-between.service.integration.test.ts`.
+ * must end its own command and no other. A control shows no violation either. The Stop pressed between two batches of
+ * a take-over is not an operation the model has; it is in `acp-ownership-between.service.integration.test.ts`.
  */
 
 afterAll(endOwned);
@@ -52,9 +51,7 @@ test.each([...CONTROLS, ...CONTROLS_LATER])(
   async ({ name, ops, origin, comes }) => {
     const played = await playedOver(ops, { host: process, origin });
     const { stops, running, signals } = played;
-    const { accepted = [], ...rest } = comes;
-    const unaccepted = played.violations.filter((violation) => !isAccepted(violation)).map(nameOf);
-    let came: object = { violations: played.violations.map(nameOf), unaccepted, stops, running };
+    let came: object = { violations: played.violations.map(nameOf), stops, running };
     if (comes.signals !== undefined) {
       came = { ...came, signals };
     }
@@ -64,7 +61,7 @@ test.each([...CONTROLS, ...CONTROLS_LATER])(
     if (comes.folders !== undefined) {
       came = { ...came, folders: played.folders };
     }
-    const expected = { violations: accepted, unaccepted: [], ...rest };
+    const expected = { violations: [], ...comes };
     await said(name, played, JSON.stringify(came) === JSON.stringify(expected));
     expect(came).toEqual(expected);
   },

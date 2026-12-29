@@ -17,16 +17,7 @@ function listener(heard: TranslatorStreamEvent[]): TranslatorSession {
   return {
     hasEnded: false,
     name: "listener",
-    negotiation: {
-      ok: true,
-      translator: "listener",
-      adapter: "raw",
-      revision: "1",
-      available: { interfaces: [], actions: [] },
-      unavailable: { interfaces: [], actions: [] },
-    },
     generation: 1,
-    isClosed: false,
     onStream(event: TranslatorStreamEvent): Promise<TranslatorOutput> {
       heard.push(event);
       return answer();
@@ -54,7 +45,7 @@ async function heardLate(
     ...(options.keptBytes !== undefined && { keptBytes: async () => options.keptBytes ?? 0 }),
     failAppend: () => {
       if (options.isDiskFull === true) {
-        return { reason: "ENOSPC", isPersistent: true };
+        return "ENOSPC";
       }
     },
   });

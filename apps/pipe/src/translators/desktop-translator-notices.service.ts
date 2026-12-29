@@ -207,11 +207,7 @@ function notificationOf(host: DesktopHost, payload: JsonRecord): string[] {
   return [framedWire(notificationFrame(host.sessionId, host.nextUuid(), event))];
 }
 
-function answerSdk(host: DesktopHost, response: Fields): TranslatorAction | undefined {
-  const { request_id: requestId } = response;
-  if (!isName(requestId)) {
-    return undefined;
-  }
+function answerSdk(host: DesktopHost, requestId: string, response: Fields): TranslatorAction | undefined {
   const asked = host.sdkCalls.get(requestId);
   if (asked === undefined || !isJsonRecord(response)) {
     return undefined;

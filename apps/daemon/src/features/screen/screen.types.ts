@@ -1,7 +1,7 @@
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
-/** A frame's hash, a u32 inside the daemon; the protocol codec renders it as hex (05-ports.md, Screen). */
+/** A frame's hash, a u32 inside the daemon; the protocol codec renders it as hex. */
 export type ScreenHash = number;
 
 export interface ScreenCapture {
@@ -74,7 +74,7 @@ export type ScreenReplayStep =
   | { readonly kind: "output"; readonly bytes: Uint8Array }
   | { readonly kind: "resize"; readonly size: GridSize };
 
-/** What rebuilds a screen: the size it opens at, then each step in order (docs/architecture.md section 5). */
+/** What rebuilds a screen: the size it opens at, then each step in order. */
 export interface ScreenReplay {
   readonly size: GridSize;
   readonly steps: readonly ScreenReplayStep[];
@@ -155,11 +155,10 @@ export interface ScreenDrawing {
   readonly revision: number;
 }
 
-/** The canonical screen a paint is computed from: the text, its cells, the grid, cursor and modes. */
+/** The canonical screen a paint is computed from: its cells, the grid, cursor and modes. */
 export interface CanonicalScreen {
   /** Canonical input-mode setters; older snapshot fixtures may carry only `modes`. */
   readonly inputModes?: string;
-  readonly frame: string;
   /** One row per grid row, one cell per grid column, for the viewport paint (`screen/Snapshot.kt`). */
   readonly cells: readonly SnapshotRow[];
   readonly grid: GridSize;

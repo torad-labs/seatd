@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import type { Result } from "@seatd/protocol/protocol-result";
-import { CONTROLLER_FIXTURES, concatBytes, HOLDER_FIXTURES, handFrame } from "./_holder-fixtures.ts";
 import {
-  encodeControllerMessage,
-  encodeData,
-  encodeHolderMessage,
-  encodeTerminal,
-  encodeWelcome,
-} from "./holder-encoders.ts";
+  CONTROLLER_FIXTURES,
+  concatBytes,
+  HOLDER_FIXTURES,
+  handFrame,
+  onlyFrame,
+  wireOf,
+} from "./_holder-fixtures.ts";
+import { encodeData, encodeDetach, encodeTerminal, encodeWelcome } from "./holder-encoders.ts";
 import { createHolderFrameDecoder, type RawFrame } from "./holder-frames.ts";
 import { HOLDER_FRAME_KIND, MAX_FRAME_DATA_BYTES } from "./holder-protocol.ts";
 import { readControllerFrame, readHolderFrame } from "./holder-readers.ts";
 
-/** Doc 20's table, numbered in its order. Written out, so a renumbering fails here and never ships. */
+/** holder-protocol.ts's table, in its order. Written out, so a renumbering fails here and never ships. */
 const STABLE_NUMBERS = {
   hello: 1,
   welcome: 2,
@@ -51,22 +51,6 @@ const KIND_COUNT = 256;
 const SHORT_OF_AN_ID = 3;
 const ZERO_ID_AND_TWO_BYTES = 6;
 
-function onlyFrame(bytes: Uint8Array): RawFrame {
-  const pushed = createHolderFrameDecoder().push(bytes);
-  const [frame] = pushed.frames;
-  if (frame === undefined || pushed.frames.length !== 1 || pushed.failure !== undefined) {
-    throw new Error("the bytes are not exactly one frame");
-  }
-  return frame;
-}
-
-function wireOf(encoded: Result<Uint8Array, unknown>): Uint8Array {
-  if (!encoded.ok) {
-    throw new Error("the fixture does not fit a frame");
-  }
-  return encoded.value;
-}
-
 function fragmentedFrames(stream: Uint8Array): RawFrame[] {
   const decoder = createHolderFrameDecoder();
   const frames: RawFrame[] = [];
@@ -77,49 +61,43 @@ function fragmentedFrames(stream: Uint8Array): RawFrame[] {
     }
     frames.push(...result.frames);
   }
-  const end = decoder.finish();
-  if (!end.ok) {
-    throw new Error(end.error.kind);
-  }
   return frames;
 }
 
 describe("every holder frame kind round-trips", () => {
   test("the two directions exercise every assigned kind and keep its number", () => {
     const kinds = new Set<string>(
-      [...CONTROLLER_FIXTURES, ...HOLDER_FIXTURES].map((message) => message.kind),
+      [...CONTROLLER_FIXTURES, ...HOLDER_FIXTURES].map(({ message }) => message.kind),
     );
     expect(kinds).toEqual(new Set(Object.keys(STABLE_NUMBERS)));
     expect<Readonly<Record<string, number>>>(HOLDER_FRAME_KIND).toEqual(STABLE_NUMBERS);
   });
 
   test("the controller stream keeps kind numbers, payloads and order across cuts", () => {
-    const stream = concatBytes(
-      CONTROLLER_FIXTURES.map((message) => wireOf(encodeControllerMessage(message))),
-    );
+    const stream = concatBytes(CONTROLLER_FIXTURES.map(({ wire }) => wire));
     const frames = fragmentedFrames(stream);
     expect(frames.map((frame) => frame.kind)).toEqual(
-      CONTROLLER_FIXTURES.map((message) => STABLE_NUMBERS[message.kind]),
+      CONTROLLER_FIXTURES.map(({ message }) => STABLE_NUMBERS[message.kind]),
     );
     expect(frames.map((frame) => readHolderFrame(frame))).toEqual(
       frames.map(() => ({ ok: true, value: undefined })),
     );
     expect(frames.map((frame) => readControllerFrame(frame))).toEqual(
-      CONTROLLER_FIXTURES.map((message) => ({ ok: true, value: message })),
+      CONTROLLER_FIXTURES.map(({ message }) => ({ ok: true, value: message })),
     );
   });
 
   test("the holder stream keeps kind numbers, payloads and order across cuts", () => {
-    const stream = concatBytes(HOLDER_FIXTURES.map((message) => wireOf(encodeHolderMessage(message))));
+    const stream = concatBytes(HOLDER_FIXTURES.map(({ wire }) => wire));
     const frames = fragmentedFrames(stream);
     expect(frames.map((frame) => frame.kind)).toEqual(
-      HOLDER_FIXTURES.map((message) => STABLE_NUMBERS[message.kind]),
+      HOLDER_FIXTURES.map(({ message }) => STABLE_NUMBERS[message.kind]),
     );
     expect(frames.map((frame) => readControllerFrame(frame))).toEqual(
       frames.map(() => ({ ok: true, value: undefined })),
     );
     expect(frames.map((frame) => readHolderFrame(frame))).toEqual(
-      HOLDER_FIXTURES.map((message) => ({ ok: true, value: message })),
+      HOLDER_FIXTURES.map(({ message }) => ({ ok: true, value: message })),
     );
   });
 });
@@ -217,7 +195,7 @@ describe("what a reader refuses", () => {
     ] as const;
     const messages = invalid.map(([kind, payload]) => handFrame(STABLE_NUMBERS[kind], payload));
     const terminator = { kind: "detach" } as const;
-    const stream = concatBytes([...messages, wireOf(encodeControllerMessage(terminator))]);
+    const stream = concatBytes([...messages, wireOf(encodeDetach())]);
     const responses = fragmentedFrames(stream).map((frame) => readControllerFrame(frame));
     expect(responses.pop()).toEqual({ ok: true, value: terminator });
     expect(responses).toMatchObject(

@@ -98,11 +98,12 @@ function harnessRefusalOf(entry: JsonRecord, shipping: ReadonlyMap<string, Set<s
 function acceptedProfiles(
   profiles: unknown,
   profileNames: ReadonlyMap<string, readonly string[]>,
-): { readonly profiles: readonly unknown[]; readonly problems: readonly string[] } {
+): { readonly profiles: readonly JsonRecord[]; readonly problems: readonly string[] } {
   if (!Array.isArray(profiles)) {
     return { profiles: [], problems: [] };
   }
   const entries: readonly unknown[] = profiles;
+  const accepted: JsonRecord[] = [];
   const known = new Set(BUILT_IN_PROFILES);
   const shipping = new Map([...profileNames].map(([harness, names]) => [harness, new Set(names)]));
   for (const [index, entry] of entries.entries()) {
@@ -112,13 +113,14 @@ function acceptedProfiles(
       for (const name of namesOf(entry)) {
         known.add(name);
       }
+      accepted.push(entry);
     }
     if (refusal !== undefined) {
       const problem = `profile ${String(index + 1)} ${refusal}; the daemon refuses such a file, so none of its check overrides are used`;
       return { profiles: [], problems: [problem] };
     }
   }
-  return { profiles: entries, problems: [] };
+  return { profiles: accepted, problems: [] };
 }
 
 export { acceptedProfiles };

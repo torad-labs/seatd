@@ -20,8 +20,6 @@
     "./seat-naming": "./src/seat-naming.service.ts",
     "./seatd-client": "./src/seatd-client.ts",
     "./workflow-client": "./src/program-client.service.ts",
-    "./workflow-exchange": "./src/program-exchange.adapter.ts",
-    "./workflow-frames": "./src/program-frames.policy.ts",
     "./working-directory": "./src/working-directory.policy.ts",
     "./working-folder": "./src/working-folder.service.ts"
   },

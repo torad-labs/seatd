@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { plainAgy } from "./_acp-brief-scene.ts";
 import {
   controlLine,
   createLineStream,
@@ -6,7 +7,7 @@ import {
   findControlReply,
   type LineStream,
 } from "./_acp-fake.ts";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { type FakeAgy, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import type {
@@ -21,15 +22,6 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const NOTE: PeerWireMessage = { kind: "message", text: "review ready" };
 
-function agent(): FakeAgy {
-  return createFakeAgy((method) => {
-    if (method === "open" || method === "reopen") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: { stopReason: "end_turn" } };
-  });
-}
-
 async function startPeer(): Promise<{
   readonly original: FakeAgy;
   readonly revived: FakeAgy;
@@ -38,8 +30,8 @@ async function startPeer(): Promise<{
   readonly running: Promise<void>;
   send(): Promise<PeerOutcome>;
 }> {
-  const original = agent();
-  const revived = agent();
+  const original = plainAgy();
+  const revived = plainAgy();
   const agents = [original, revived];
   const { deps, emitted } = createSessionHarness({ argv: [], agy: original });
   const inbox = Promise.withResolvers<PeerInboxOptions>();
@@ -56,7 +48,7 @@ async function startPeer(): Promise<{
   const running = runAcpSession(edges, stdin.iterable);
   const { enqueue } = await inbox.promise;
   const send = (): Promise<PeerOutcome> =>
-    deliveries.accept(NOTE, (delivery: PeerDelivery): void => enqueue(NOTE, delivery));
+    deliveries.accept((delivery: PeerDelivery): void => enqueue(NOTE, delivery));
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(emitted, "init") !== undefined);
   return { original, revived, emitted, stdin, running, send };

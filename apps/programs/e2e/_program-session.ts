@@ -8,18 +8,20 @@ import {
 } from "../../daemon/e2e/_plain-daemon.ts";
 import { identityOf, stopSameProcess } from "../../daemon/e2e/_real-holder.ts";
 import type { Lifetime } from "../src/run/lifetime.types.ts";
-import type { Cut, History } from "../src/run/reactions.policy.ts";
+import type { Cut, History, Receipt } from "../src/run/reactions.policy.ts";
+import { ENV } from "./_native-binding-cli.ts";
 
 const CLI = Bun.fileURLToPath(new URL("../../cli/src/cli/seatd-entry.ts", import.meta.url));
 const SETTINGS: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: Bun.fileURLToPath(
-    new URL("../../pipe/src/main.ts", import.meta.url),
-  ),
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
+  ...ENV,
   [SEATD_VARIABLE.roles.current]: "operator",
   [SEATD_VARIABLE.terminalHolder.current]: "on",
 };
 const LIMIT_MS = 120_000;
+const WAIT_TIMEOUT_MS = 45_000;
+const POLL_MS = 25;
+
+type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 
 function cli(place: PlainPlace, ...args: string[]): Promise<unknown> {
   return invoke(place, {}, args);
@@ -55,6 +57,58 @@ async function snapshot(
   return JSON.parse(JSON.stringify(await daemon.host.programs.show({ id })));
 }
 
+function receiptsOf({ entries }: History): Receipt[] {
+  return entries.flatMap(({ input }) => {
+    if (input.kind === "receipt") {
+      return [input.receipt];
+    }
+    return [];
+  });
+}
+
+/** Probes until there is a result. A state that lasts only a moment needs a shorter step. */
+async function waitUntil<T>(
+  label: string,
+  probe: () => Promise<T | undefined>,
+  pollMs: number = POLL_MS,
+): Promise<T> {
+  const deadline = Date.now() + WAIT_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const result = await probe();
+    if (result !== undefined) {
+      return result;
+    }
+    await Bun.sleep(pollMs);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function waitSettledEndpoint(daemon: PlainDaemon, runId: string): Promise<Snapshot> {
+  return await waitUntil(`${runId} settled`, async () => {
+    const snap = await snapshot(daemon, runId);
+    if (
+      snap.endpoint.settled === true &&
+      snap.endpoint.isRetiring !== true &&
+      snap.cut.phase === "closed" &&
+      snap.cut.cleanup !== "pending" &&
+      snap.cut.disposition !== "settling"
+    ) {
+      return snap;
+    }
+  });
+}
+
+/** The state a run ends in: closed and cleaned up, or faulted. */
+async function finished(daemon: PlainDaemon, runId: string): Promise<Snapshot> {
+  return await waitUntil(`${runId} finished`, async () => {
+    const snap = await snapshot(daemon, runId);
+    const { cut, endpoint } = snap;
+    if (endpoint.fault !== undefined || (cut.phase === "closed" && cut.cleanup !== "pending")) {
+      return snap;
+    }
+  });
+}
+
 async function isolated(
   resources: AsyncDisposableStack,
 ): Promise<{ daemon: PlainDaemon; restart(): Promise<PlainDaemon> }> {
@@ -82,4 +136,16 @@ async function isolated(
   };
 }
 
-export { CLI, cli, invoke, isolated, LIMIT_MS, snapshot };
+export type { Snapshot };
+export {
+  CLI,
+  cli,
+  finished,
+  invoke,
+  isolated,
+  LIMIT_MS,
+  receiptsOf,
+  snapshot,
+  waitSettledEndpoint,
+  waitUntil,
+};

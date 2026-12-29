@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { openCodexWorld, userLine } from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
-import type { CodexSessionDeps } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
-import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * Claude Desktop sends a session's program a `set_model` naming the model it was launched on, 1-2 s after the launcher
@@ -21,8 +19,6 @@ const LAUNCH_MODEL = "claude-oai--6.2-sol";
 const TAGGED_MODEL = "claude-oai--6.2-sol[1m]";
 const UPSTREAM_MODEL = "gpt-6.2-sol";
 const BRIEF = "Brief: summarize the open pull requests";
-const CLOCK_START = 1_700_000_000_000;
-const CLOCK_STEP = 50;
 
 type Timing = "before the turn" | "during the turn" | "after the turn";
 
@@ -89,58 +85,18 @@ function createCodex(isTurnHeld: boolean): FakeRpc {
   });
 }
 
-function createDeps(codex: FakeRpc, emitted: JsonRecord[]): CodexSessionDeps {
-  let seq = 0;
-  let clock: number = CLOCK_START;
-  return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
-    launch: parseClaudeArgs([`--model=${LAUNCH_MODEL}`, "--session-id=desktop-codex-same-model"]),
-    now: (): number => {
-      clock += CLOCK_STEP;
-      return clock;
-    },
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (): void => undefined,
-    startCodex: () => Promise.resolve({ connection: codex.connection, reason: "" }),
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:42000/mcp", token: "t", close: (): void => undefined }),
-    openTranscript: () => ({
-      readExisting: () => Promise.resolve(undefined),
-      appendLine: () => Promise.resolve(),
-    }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-    sessionMap: {
-      read: () => Promise.resolve(undefined),
-      write: () => Promise.resolve(),
-    },
-  };
-}
-
 /** Runs the brief's turn on a fake `codex app-server` and sends `set_model` at the given moment of it. */
 async function runWithSetModel(timing: Timing, model: string): Promise<SwitchRun> {
   const codex = createCodex(timing === "during the turn");
-  const emitted: JsonRecord[] = [];
-  const stdin = createLineStream();
-  const running = runCodexSession(createDeps(codex, emitted), stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(emitted, "init-1") !== undefined, "the initialize reply");
+  const launch = parseClaudeArgs([`--model=${LAUNCH_MODEL}`]);
+  const { emitted, stdin, running } = await openCodexWorld([codex], [], { launch });
   const switchModel = async (): Promise<boolean> => {
     stdin.push(controlLine("model-1", { subtype: "set_model", model }));
     await waitUntil(() => findControlReply(emitted, "model-1") !== undefined, "the set_model reply");
     return emitted.some((line) => line.type === "result");
   };
   const brief = (): void => {
-    stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: BRIEF } });
+    stdin.push(userLine("u-1", BRIEF));
   };
   const turnEnded = (): Promise<void> =>
     waitUntil(() => emitted.some((line) => line.type === "result"), "the turn's result");

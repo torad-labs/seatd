@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
@@ -92,33 +91,10 @@ function modeSaid(mode: string): string {
   return `{"type":"system","subtype":"status","status":null,"permissionMode":"${mode}","session_id":"${SESSION_ID}"}`;
 }
 
-test("a program that put itself in plan mode hands plan to its replacement, not the launch's bypass", async () => {
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, BYPASS_ARGS) }, async ({ daemon, host, deps }) => {
-    wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
-    host.send(`${INITIALIZE}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, BYPASS_ARGS), desktop.deps);
-    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
-    const [first] = host.started;
-    first?.say(modeSaid("plan"));
-    await until(() => desktop.seen().includes(modeSaid("plan")), "the program's mode reached Desktop");
-
-    host.send(`${SET_TRANSLATOR}\n`);
-    await until(() => host.started.length === SECOND_LAUNCH, "the translator started");
-    const [, translator] = host.started;
-    expect(translator?.argv.at(-1)).toBe("--permission-mode=plan");
-    expect(translator?.argv).not.toContain("bypassPermissions");
-
-    await acceptSwitch(translator, "r1");
-    translator?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  });
-});
-
 test("whichever spoke last, Desktop or the program, sets the mode in both directions of a swap", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, BYPASS_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, BYPASS_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
@@ -159,7 +135,7 @@ test("a mode the program moves to while it is being stopped for the switch is th
     wireHost(host);
     // This program ends when the test says, not at once on SIGTERM: it has a last word first.
     host.onSignal(() => undefined);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, BYPASS_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");

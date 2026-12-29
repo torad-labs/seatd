@@ -1,13 +1,15 @@
 import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
-import type { InboxAnswer, InboxMessageAnswer, InboxRequest } from "@seatd/protocol/inbox";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { InboxAnswer, InboxMessageAnswer } from "@seatd/protocol/inbox";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { settle as settleTurns } from "#kernel/_settle.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createTurnEntryMemory, type TurnEntryMemory } from "./turn-entry.memory.ts";
 import { createTurnInboxRepositoryMemory } from "./turn-inbox.repository.memory.ts";
 import type { TurnInboxRepository } from "./turn-inbox.repository.ts";
 import type { StoredTurnMessage } from "./turn-inbox.types.ts";
 import { createTurnQueue } from "./turn-queue.service.ts";
-import type { InboxFollower, TurnQueue } from "./turn-queue-state.service.ts";
+import type { InboxFollower, QueueRequest, TurnQueue } from "./turn-queue-state.service.ts";
 
 /* The turn queue as a test drives it: the memory box at the seam, a manual clock, and followers that keep what they hear. */
 
@@ -60,7 +62,6 @@ function breakableInbox(inner: TurnInboxRepository = createTurnInboxRepositoryMe
     listOpen: (): readonly StoredTurnMessage[] => inner.listOpen(),
     openOf: inner.openOf,
     find: inner.find,
-    findByMessageId: inner.findByMessageId,
     prune: inner.prune,
   };
   return inbox;
@@ -91,7 +92,7 @@ interface QueueWorldOptions {
   readonly clock?: ManualClock | undefined;
 }
 
-interface QueueWorld {
+interface QueueWorld extends QueueDriver {
   readonly entry: TurnEntryMemory;
   readonly inbox: BreakableInbox;
   readonly clock: ManualClock;
@@ -100,12 +101,6 @@ interface QueueWorld {
   readonly seat: SeatName;
   /** A new connection's stand-in. */
   listener(): Listener;
-  /** Hands the queue a request from a connection, then lets the queue's work run. */
-  send(request: InboxRequest, listener: Listener): Promise<void>;
-  /** The daemon's once-a-second tick, `times` times, the clock moving each time. */
-  tick(times?: number): Promise<void>;
-  /** Lets the queue's pending work run. */
-  settle(): Promise<void>;
   /** Whether the daemon serves; entries wait while it does not. */
   setReady(isReady: boolean): void;
   /** Whether the seat's run recorded its Done and is ending. */
@@ -116,7 +111,7 @@ interface QueueWorld {
   work(): string | undefined;
 }
 
-function message(id: string, text: string, from = "inbox"): InboxRequest {
+function message(id: string, text: string, from = "inbox"): QueueRequest {
   return { kind: "message", id, text, from };
 }
 
@@ -154,22 +149,40 @@ interface SeatSide {
   work: string | undefined;
 }
 
-/** Lets the queue's pending work run, through the turns its promises take. */
-function settlerOf(queue: TurnQueue): () => Promise<void> {
-  return async (): Promise<void> => {
+/** The calls that move a queue on, alike for a terminal's and a pipe's. */
+interface QueueDriver {
+  /** Hands the queue a request from a connection, then lets the queue's work run. */
+  send(request: QueueRequest, listener: Listener): Promise<void>;
+  /** The daemon's once-a-second tick, `times` times, the clock moving each time. */
+  tick(times?: number): Promise<void>;
+  /** Lets the queue's pending work run. */
+  settle(): Promise<void>;
+}
+
+function driverOf(queue: TurnQueue, clock: ManualClock): QueueDriver {
+  const settle = async (): Promise<void> => {
     await queue.settled();
-    for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-      await Promise.resolve();
-    }
+    await settleTurns(SETTLE_TURNS);
     await queue.settled();
+  };
+  return {
+    settle,
+    send: async (request: QueueRequest, listener: Listener): Promise<void> => {
+      queue.receive(request, listener);
+      await settle();
+    },
+    tick: async (times = 1): Promise<void> => {
+      for (let count = 0; count < times; count += 1) {
+        clock.advance(TICK_MS);
+        queue.tick();
+        await settle();
+      }
+    },
   };
 }
 
 function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
-  const parsed = parseSeatName("builder-a");
-  if (!parsed.ok) {
-    throw new Error("test seat name is not canonical");
-  }
+  const seat = seatNamed("builder-a");
   const clock = options.clock ?? createManualClock(START_MS);
   const inbox = options.inbox ?? breakableInbox();
   const logger = createMemoryLogger();
@@ -177,7 +190,7 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
   const side: SeatSide = { isReady: true, isClosing: false, work: undefined };
   let lastId = 0;
   const queue = createTurnQueue({
-    seat: parsed.value,
+    seat,
     entry,
     clock,
     logger,
@@ -194,27 +207,15 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
       side.work = undefined;
     },
   });
-  const settle = settlerOf(queue);
   return {
     entry,
     inbox,
     clock,
     logger,
     queue,
-    seat: parsed.value,
+    seat,
     listener: listenerOf,
-    send: async (request: InboxRequest, listener: Listener): Promise<void> => {
-      queue.receive(request, listener);
-      await settle();
-    },
-    tick: async (times = 1): Promise<void> => {
-      for (let count = 0; count < times; count += 1) {
-        clock.advance(TICK_MS);
-        queue.tick();
-        await settle();
-      }
-    },
-    settle,
+    ...driverOf(queue, clock),
     setReady: (isNowReady: boolean): void => {
       side.isReady = isNowReady;
     },
@@ -232,10 +233,13 @@ export {
   type BreakableInbox,
   breakableInbox,
   digestOf,
+  driverOf,
   type Listener,
   listenerOf,
   message,
+  type QueueDriver,
   type QueueWorld,
   queueWorld,
+  START_MS,
   TICK_MS,
 };

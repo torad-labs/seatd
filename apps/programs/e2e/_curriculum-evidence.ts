@@ -2,17 +2,10 @@ import { type TrialsPlan, trials } from "../../../packages/gym/src/gym.ts";
 
 interface Course {
   starters: readonly string[];
-  interact?(step: {
-    unit: string;
-    subjects: readonly string[];
-    operation: string;
-    starter?: number;
-  }): Promise<readonly boolean[]>;
   prefix: string;
   units: readonly {
     name: string;
     size: number;
-    recipe?: unknown;
     layout: "ordered" | "shuffled" | "nested";
   }[];
 }

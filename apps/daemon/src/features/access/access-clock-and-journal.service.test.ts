@@ -26,14 +26,14 @@ describe("access service: a wall clock that steps, for leases", () => {
     expect(minted.expiresAt).toBe(startedAt + ONE_HOUR_MS + defaultLimits.lifetimeMs);
     const expiring = expectOk(access.mintAttachToken(mintCommand()));
 
-    clock.advanceBy(FEW_SECONDS_MS);
+    clock.advance(FEW_SECONDS_MS);
     clock.stepWall(ONE_HOUR_MS);
     // Any connection attempt sweeps, so a lease the step had expired would be dropped here.
     expectErr(access.authenticate("no-such-token"));
 
     expect(expectOk(access.authenticate(minted.token)).kind).toBe("attach");
 
-    clock.advanceBy(defaultLimits.lifetimeMs - FEW_SECONDS_MS + 1);
+    clock.advance(defaultLimits.lifetimeMs - FEW_SECONDS_MS + 1);
     clock.stepWall(-2 * ONE_HOUR_MS);
     expect(expectErr(access.authenticate(expiring.token))).toEqual({ kind: "attachTokenExpired" });
   });
@@ -49,7 +49,7 @@ describe("access service: a wall clock that steps, for the issuance cap", () => 
     clock.stepWall(ONE_HOUR_MS);
 
     expect(expectErr(access.mintAttachToken(mintCommand())).kind).toBe("limitReached");
-    clock.advanceBy(defaultLimits.issuanceWindowMs + 1);
+    clock.advance(defaultLimits.issuanceWindowMs + 1);
     clock.stepWall(-2 * ONE_HOUR_MS);
 
     expect(access.mintAttachToken(mintCommand()).ok).toBe(true);

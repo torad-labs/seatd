@@ -1,10 +1,9 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { SeatUsageArguments } from "@seatd/protocol/verb-seat-usage";
-import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
+import { namedSeatsFailure } from "@seatd/protocol/wire-refusals";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
-import type { SeatUsageFailure, SeatUsageReading, SeatUsageService } from "./seat-usage.service.ts";
+import type { SeatUsageReading, SeatUsageService } from "./seat-usage.service.ts";
 
 /** What the usage verb takes from the root: the usage service. */
 interface UsageVerbPorts {
@@ -30,21 +29,13 @@ function readingJson(reading: SeatUsageReading): JsonObject {
   };
 }
 
-/** A named seat refused, in the words every verb that names a seat uses. */
-function usageRefusal(failure: SeatUsageFailure): WireFailure {
-  if (failure.kind === "unknownSeat") {
-    return seatUnknownFailure(failure.seat);
-  }
-  return invalidSeatNameFailure(failure.name);
-}
-
 async function runSeatUsage(
   context: VerbContext<UsageVerbPorts>,
   args: SeatUsageArguments,
 ): Promise<VerbReply> {
   const readings = await context.features.usage.usageOf(args.seats);
   if (!readings.ok) {
-    return { kind: "refused", failure: usageRefusal(readings.error) };
+    return { kind: "refused", failure: namedSeatsFailure(readings.error) };
   }
   const seats = readings.value.map(readingJson);
   // Only a host whose use is summed says so, so a Linux daemon's reply is the one it always was.
@@ -58,7 +49,7 @@ export interface UsageVerbs {
   readonly seatUsage: VerbHandler<SeatUsageArguments, VerbReply>;
 }
 
-/** `seatUsage` (28-seat-groups.md): it reads, and never starts, stops or caps a seat. */
+/** `seatUsage`: it reads, and never starts, stops or caps a seat. */
 export function usageVerbs(features: UsageVerbPorts): UsageVerbs {
   return { seatUsage: handlerOf(features, { run: runSeatUsage }) };
 }

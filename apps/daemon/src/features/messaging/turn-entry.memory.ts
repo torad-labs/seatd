@@ -1,3 +1,4 @@
+import { squeezed } from "#kernel/input-box.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
   TurnActivity,
@@ -8,12 +9,10 @@ import type {
   TurnInterrupt,
   TurnLook,
 } from "./turn-entry.port.ts";
-import { squeezed } from "./turn-queue-text.policy.ts";
 
-/** One message the box took: its text, and whether the seat was idle when it went in. */
+/** One message the box took. */
 interface EnteredText {
   readonly text: string;
-  readonly isSeatIdle: boolean;
 }
 
 /** What the box and the program hold, which the TurnEntry calls and the test's controls both work on. */
@@ -25,7 +24,6 @@ interface World {
   box: string;
   activity: TurnActivity;
   isQuestionShown: boolean;
-  isStarting: boolean;
   isFailing: boolean;
   isFailingAfterEnter: boolean;
   isDialogOnEnter: boolean;
@@ -53,9 +51,6 @@ function heldKeeping(reason: string, request: TurnEntryRequest): Promise<TurnEnt
 function holdOf(world: World, request: TurnEntryRequest): Promise<TurnEntryAnswer> | undefined {
   if (world.isQuestionShown) {
     return heldKeeping("question-open", request);
-  }
-  if (world.isStarting) {
-    return heldKeeping("program-starting", request);
   }
   if (world.box !== "") {
     return held("draft-in-box", world.box);
@@ -112,7 +107,7 @@ function typeInto(world: World, request: TurnEntryRequest): Promise<TurnEntryAns
     world.isFailingAfterEnter = false;
     request.onEnter();
     // The box kept the text past the deadline, and the slow program takes the turn right after the entry gave up.
-    world.entered.push({ text: request.text, isSeatIdle: world.activity === "idle" });
+    world.entered.push({ text: request.text });
     return Promise.resolve({
       kind: "refused",
       reason: "entry-failed",
@@ -125,7 +120,7 @@ function typeInto(world: World, request: TurnEntryRequest): Promise<TurnEntryAns
   }
   request.onEnter();
   const isSeatIdle = world.activity === "idle";
-  world.entered.push({ text: request.text, isSeatIdle });
+  world.entered.push({ text: request.text });
   if (!isSeatIdle) {
     world.queue.push(request.text);
   }
@@ -184,7 +179,6 @@ function controlsOf(world: World): Omit<TurnEntryMemory, keyof TurnEntry> {
     box: (): string => world.box,
     entered: (): readonly EnteredText[] => world.entered,
     resumes: (): readonly number[] => world.resumes,
-    inProgram: (): readonly string[] => world.queue,
     interrupts: (): number => world.interruptCount,
     setBox: (text: string): void => {
       world.box = text;
@@ -195,18 +189,13 @@ function controlsOf(world: World): Omit<TurnEntryMemory, keyof TurnEntry> {
     showQuestion: (isShown: boolean): void => {
       world.isQuestionShown = isShown;
     },
-    setStarting: (isStarting: boolean): void => {
-      world.isStarting = isStarting;
-    },
     openDialogOnNextEnter: (): void => {
       world.isDialogOnEnter = true;
     },
     holdNextEntry: (): ((answer?: TurnEntryAnswer) => void) => {
-      let release: (answer?: TurnEntryAnswer) => void = (): void => undefined;
-      world.hold = new Promise<TurnEntryAnswer | undefined>((resolve) => {
-        release = resolve;
-      });
-      return release;
+      const { promise, resolve } = Promise.withResolvers<TurnEntryAnswer | undefined>();
+      world.hold = promise;
+      return resolve;
     },
     confuseNextEntry: (): void => {
       world.isConfusing = true;
@@ -240,7 +229,7 @@ function controlsOf(world: World): Omit<TurnEntryMemory, keyof TurnEntry> {
 
 /**
  * The box at the seam's edge, in memory, for the queue and connection tests: a seat whose box is empty, holds a
- * draft, shows a question or is still starting, that is working or idle, takes a text as entered, can fail an
+ * draft or shows a question, that is working or idle, takes a text as entered, can fail an
  * entry, and can move the texts it queued back into its box as Claude Code does.
  */
 export interface TurnEntryMemory extends TurnEntry {
@@ -250,14 +239,11 @@ export interface TurnEntryMemory extends TurnEntry {
   entered(): readonly EnteredText[];
   /** The `resumeAt` each entry was asked with, in order, whether or not it typed. */
   resumes(): readonly number[];
-  /** The texts the program holds in its own queue (entered while it was not idle), oldest first. */
-  inProgram(): readonly string[];
   interrupts(): number;
   /** Puts a draft in the box, as he types at the desk; "" clears the box. */
   setBox(text: string): void;
   setActivity(activity: TurnActivity): void;
   showQuestion(isShown: boolean): void;
-  setStarting(isStarting: boolean): void;
   /** The next entry presses Enter and a dialog opens instead of the program taking the message. */
   openDialogOnNextEnter(): void;
   /**
@@ -291,7 +277,6 @@ export function createTurnEntryMemory(): TurnEntryMemory {
     box: "",
     activity: "idle",
     isQuestionShown: false,
-    isStarting: false,
     isFailing: false,
     isFailingAfterEnter: false,
     isDialogOnEnter: false,
@@ -309,5 +294,3 @@ export function createTurnEntryMemory(): TurnEntryMemory {
     ...controlsOf(world),
   };
 }
-
-export type { EnteredText };

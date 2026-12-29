@@ -10,16 +10,16 @@ import {
   runAttach,
 } from "./commands/attach.handler.ts";
 
-async function runCli(argv: readonly string[]): Promise<AttachExitCode | typeof ATTACH_EXIT_BAD_INVOCATION> {
+async function runCli(args: readonly string[]): Promise<AttachExitCode | typeof ATTACH_EXIT_BAD_INVOCATION> {
   const environment = createProcessEnvironment();
-  const invocation = parseAttachInvocation(argv);
+  const invocation = parseAttachInvocation(args);
   if (invocation === undefined) {
     environment.output.err("usage: seatd-attach [--raw] [--safe] <seat>");
     return ATTACH_EXIT_BAD_INVOCATION;
   }
   return await runAttach({
     seat: invocation.seat,
-    attach: { isRawTransport: invocation.isRawTransport, isSafeRender: invocation.isSafeRender },
+    attach: { isSafeRender: invocation.isSafeRender },
     environment,
     rootFlag: undefined,
   });
@@ -31,9 +31,7 @@ async function runAttachEntry(args: readonly string[]): Promise<never> {
     process.exit(0);
   }
   try {
-    const code = await runCli(["seatd-attach", "seatd-attach", ...args]);
-    process.exitCode = code;
-    process.exit(code);
+    process.exit(await runCli(args));
   } catch (error) {
     console.error(uncaughtErrorText(error));
     process.exit(ATTACH_EXIT_LOST);

@@ -14,7 +14,6 @@ function previousRowEnd(text: string, rowEnd: number): number {
 }
 
 export const MAX_CAPTURE_LINES = 10_000;
-export const DEFAULT_CAPTURE_LINES = 1000;
 
 /** Keep the newest UTF-8 text within the same response bound the native engine enforces. */
 export function boundedCapture(rows: readonly string[], lines: number): ScreenCapture {

@@ -1,27 +1,14 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { createMemoryLogger } from "@seatd/host/logger.memory";
-import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
-import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
-import { holderLaunch } from "#composition/own-build.ts";
-import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { type CliRun, seatdAt } from "./_cli.ts";
-import {
-  type BootedDaemon,
-  bootDaemon,
-  drive,
-  makeRealHome,
-  type RealDaemonHome,
-  unwrap,
-} from "./_harness.ts";
-import { isRunning, startRealHolder, waitUntil } from "./_real-holder.ts";
+import { type BootedDaemon, drive, makeRealHome, type RealDaemonHome, unwrap } from "./_harness.ts";
+import { bootOverRealHolder, isRunning, startRealHolder, waitUntil } from "./_real-holder.ts";
 
 /*
- * One `seatd stop` issued across a restart of the feature daemon alone, over the real terminal holder
- * (20-terminal-holder.md section 6.3; 15-fleet-commands.md section 2.4). The holder keeps every seat
- * running through the restart and hands it to the next daemon, so a stop the quiesced daemon refused, or
- * one that found the socket closed, would leave the seat it meant to end running. The stop waits for the
+ * One `seatd stop` issued across a restart of the feature daemon alone, over the real terminal holder. The holder
+ * keeps every seat running through the restart and hands it to the next daemon, so a stop the quiesced daemon
+ * refused, or one that found the socket closed, would leave the seat it meant to end running. The stop waits for the
  * next daemon instead and ends the seat there, and the seat beside it keeps running.
  */
 
@@ -39,27 +26,6 @@ const cleanups = createCleanups();
 
 afterEach(cleanups.runAll);
 
-/** The holder beside the home's root, reached as a daemon outside systemd reaches it. */
-function holderOf(home: RealDaemonHome): () => TerminalHolder {
-  return () =>
-    createTerminalHolderAdapter({
-      rootDir: home.rootDir,
-      isManaged: false,
-      holderMissing: "seatd-holder.service is not running",
-      launch: holderLaunch(home.rootDir, []),
-      clock: createSystemClock(),
-      logger: createMemoryLogger(),
-    });
-}
-
-async function bootOver(home: RealDaemonHome): Promise<BootedDaemon> {
-  const daemon = await bootDaemon(home, { storage: "sqlite-file", holder: holderOf(home) });
-  cleanups.add(async () => {
-    await daemon.stop();
-  });
-  return daemon;
-}
-
 /** A home with a real holder and a first daemon running two seats on it. Answers the seats' pids. */
 async function twoHeldSeats(): Promise<{
   readonly home: RealDaemonHome;
@@ -71,7 +37,7 @@ async function twoHeldSeats(): Promise<{
   cleanups.add(home.remove);
   const holder = await startRealHolder(home.rootDir);
   cleanups.add(() => holder.stop());
-  const first = await bootOver(home);
+  const first = await bootOverRealHolder(cleanups, home);
   const target = unwrap(await first.host.spawn({ seat: TARGET, provider: "claude" })).pid;
   const beside = unwrap(await first.host.spawn({ seat: BESIDE, provider: "claude" })).pid;
   return { home, first, target, beside };
@@ -126,14 +92,14 @@ describe("a seatd stop across a restart of the feature daemon alone", () => {
     cleanups.add(home.remove);
     const holder = await startRealHolder(home.rootDir);
     cleanups.add(() => holder.stop());
-    const first = await bootOver(home);
+    const first = await bootOverRealHolder(cleanups, home);
     const target = unwrap(await first.host.spawn({ seat: TARGET, provider: "claude" })).pid;
     const row = unwrap(await first.host.list()).seats.find((seat) => seat.pid === target);
     if (row?.id === undefined) {
       throw new Error("the disposable terminal had no episode");
     }
     await stopForRelease(first);
-    const next = await bootOver(home);
+    const next = await bootOverRealHolder(cleanups, home);
     expect(await isRunning(target)).toBe(true);
     const result = await next.host.call("killEpisode", {
       args: { episodeId: row.id },
@@ -151,7 +117,7 @@ describe("a seatd stop across a restart of the feature daemon alone", () => {
     // The quiesced daemon refuses the stop: it has to be still waiting when this daemon goes.
     await Bun.sleep(WAITING_MS);
     await stopForRelease(first);
-    const next = await bootOver(home);
+    const next = await bootOverRealHolder(cleanups, home);
 
     const run = await stopAnswered(next, stop);
     expect(JSON.parse(run.stdout.trim())).toMatchObject({ ok: true, result: { killed: true } });
@@ -163,7 +129,7 @@ describe("a seatd stop across a restart of the feature daemon alone", () => {
     const between = stopSeat(home, TARGET);
     // No daemon listens now: the stop has to be still waiting when the next one starts.
     await Bun.sleep(WAITING_MS);
-    const third = await bootOver(home);
+    const third = await bootOverRealHolder(cleanups, home);
     const retried = await stopAnswered(third, between);
     expect(JSON.parse(retried.stdout.trim())).toMatchObject({ ok: true, result: { killed: true } });
     expect(await seatsLeft(third, replacement)).toEqual([{ seat: BESIDE, pid: beside }]);

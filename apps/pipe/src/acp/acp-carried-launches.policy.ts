@@ -8,7 +8,7 @@ import {
   isMachinePidDomain,
 } from "./acp-carried-records.policy.ts";
 import { sessionSelectorsOf } from "./acp-claude-flags.policy.ts";
-import type { WitnessedGroup } from "./acp-command-stop.policy.ts";
+import type { RecordScope, WitnessedGroup } from "./acp-command-stop.policy.ts";
 import { type LaunchIdentity, ownFormOf } from "./acp-launch-identity.policy.ts";
 import type {
   LauncherFlag,
@@ -156,9 +156,7 @@ const MACHINE_START_FORM = ownFormOf("linux");
  * named after a machine a system set (`isMachinePidDomain`), since Linux's is the pid space that names its machine:
  * one named after a placeholder names none, as every Mac's names none.
  */
-type OriginScope = "same" | "rebooted" | "unknown";
-
-function originScopeOf(origin: FolderOrigin, host: FolderOrigin): OriginScope {
+function originScopeOf(origin: FolderOrigin, host: FolderOrigin): RecordScope {
   const recorded = bootIdOf(origin.bootId);
   const here = bootIdOf(host.bootId);
   const space = namedBy(origin.pidDomain);
@@ -182,7 +180,7 @@ function originScopeOf(origin: FolderOrigin, host: FolderOrigin): OriginScope {
 /** What was read of a carried command: its launch record, and what the host says of the recorded process. */
 interface CarriedRead {
   /** Whether the recorded pid and start can be compared with this host's processes at all. */
-  readonly scope: OriginScope;
+  readonly scope: RecordScope;
   /** The launch the folder's witness recorded under the row's name; `ambiguous` or nothing as the record reads. */
   readonly launch: LaunchIdentity | undefined;
   /** The recorded shell's group as the host answers for it; none when the record names no one process. */
@@ -204,8 +202,8 @@ function unresolved(reason: UnresolvedReason): CarriedClass {
  * group is left. A recorded shell that is merely not the one running under its pid now proves nothing of what it
  * left behind. A record that names no one process, or is an older build's, says nothing of which command it was, so
  * it is not called gone after a reboot either: what it is evidence of stays unknown. Nor is one whose start is not
- * in the form the proven machine writes: a start to the second names no one life, and another platform's form was
- * not written on this machine, so neither is evidence of a process this machine's reboot ended.
+ * in the form the proven machine writes: another platform's form was not written on this machine, so it is no evidence
+ * of a process this machine's reboot ended.
  */
 function carriedClassOf(read: CarriedRead): CarriedClass {
   const { launch, group } = read;
@@ -265,7 +263,7 @@ function unresolvedWordsOf(reason: UnresolvedReason): string {
  * or an earlier one, by positive proof. A folder that may be another machine's is kept whatever it records, and
  * though it records nothing: whoever holds it may run where this host cannot see its lease.
  */
-function isRecordedHere(scope: OriginScope): boolean {
+function isRecordedHere(scope: RecordScope): boolean {
   return scope !== "unknown";
 }
 
@@ -386,7 +384,7 @@ function refusedSuccessionOf(started: StartedWith): string | undefined {
   return UNCHECKED_LAUNCHER[life];
 }
 
-export type { AskedSession, CarriedClass, OriginScope };
+export type { AskedSession, CarriedClass };
 export {
   carriedClassOf,
   carriedLabelOf,

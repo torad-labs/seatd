@@ -4,14 +4,13 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readPipeReportResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { childEnvironment } from "./_cli.ts";
+import { childEnvironment, PIPE_ENTRY } from "./_cli.ts";
 import { claim, meterScene, seat } from "./_fleet-meter.ts";
 import { type BootedDaemon, refusalOf, scriptOf, unwrap } from "./_harness.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const desktop = ["CLAUDE_CODE_HOST_SESSION_ID", "local_2c9c7404-6835-4311-8fff-b11ab2550f01"] as const;
-const entry = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const user = '{"type":"user","message":{"role":"user","content":"test"}}';
 const ask =
   '{"type":"control_request","request_id":"ask","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"tool","input":{"questions":[{"question":"private words"}]}}}';
@@ -39,7 +38,7 @@ test("a final turn arriving after reassignment belongs to the original worker at
     harnessProfiles: JSON.stringify([{ provider: "echo", executable: "cat", pipeUsage: "turn" }]),
   });
   const program = "/bin/cat";
-  const child = Bun.spawn([process.execPath, entry, "--name", seat, "--", program], {
+  const child = Bun.spawn([process.execPath, PIPE_ENTRY, "--name", seat, "--", program], {
     env: childEnvironment({ env: [desktop] }, daemon.home.rootDir),
     cwd: daemon.home.dir,
     stdin: "pipe",
@@ -51,8 +50,7 @@ test("a final turn arriving after reassignment belongs to the original worker at
   };
   try {
     await untilQuestions(daemon, 0);
-    const assignment: JsonObject = { action: "assign", seat, goal: "ref", criteria: "test" };
-    await mutate({ ...assignment, id: "first" });
+    await mutate({ ...claim, id: "first" });
     child.stdin.write(`${user}\n${ask}\n`);
     await child.stdin.flush();
     const blocked = await untilQuestions(daemon, 1);
@@ -62,7 +60,7 @@ test("a final turn arriving after reassignment belongs to the original worker at
       interventions: [{ kind: "observed", seat, questions: 1, approvals: 0 }],
     });
     await mutate({ action: "report", id: "first", attempt: 1, artifact: "sha" });
-    await mutate({ ...assignment, id: "second" });
+    await mutate({ ...claim, id: "second" });
     child.stdin.write(`${result}\n`);
     await child.stdin.flush();
     const closed = await untilQuestions(daemon, 0);

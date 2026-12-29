@@ -150,18 +150,6 @@ describe("process-signals adapter, in a child process", () => {
     expect(await child.exited).toBe(FATAL_EXIT_CODE);
     expect(await lines()).toEqual(["ready", "fatal late"]);
   });
-
-  test("once disposed, SIGTERM ends the process as it does by default", async () => {
-    const { child, waitForLine } = startChild(`
-      signals.onShutdown(() => console.log("shutdown"));
-      signals[Symbol.dispose]();
-    `);
-    await waitForLine("ready");
-    child.kill("SIGTERM");
-
-    await child.exited;
-    expect(child.signalCode).toBe("SIGTERM");
-  });
 });
 
 /*

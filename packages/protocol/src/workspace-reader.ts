@@ -1,3 +1,4 @@
+import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
@@ -9,11 +10,8 @@ import {
 } from "./workspace.types.ts";
 
 const UNSAFE_TEXT = /[\p{Cc}\p{Cs}]/u;
-function isObject(value: JsonValue | undefined): value is JsonObject {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 function workspaceObject(value: JsonValue | undefined): JsonObject | undefined {
-  if (isObject(value)) {
+  if (isJsonObjectValue(value)) {
     return value;
   }
   return undefined;

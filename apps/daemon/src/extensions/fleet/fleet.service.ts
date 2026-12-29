@@ -36,7 +36,7 @@ type Observer = ReturnType<typeof createFleetObserver>;
 interface Deps extends Evidence {
   readonly managed?: ManagedService;
   readonly observer: Observer;
-  readonly signals?: FleetSignalsSink;
+  readonly signals: FleetSignalsSink;
   readonly features: Pick<FeatureServices, "seats" | "access" | "messaging">;
   readonly outbox: Outbox;
   now(): number;

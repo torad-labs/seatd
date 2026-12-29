@@ -1,4 +1,5 @@
-import type { AcpSessionMapping } from "./acp.types.ts";
+import type { AcpSessionMapping, JsonValue } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
 import { mappingAfterWrite } from "./acp-pinned-servers.policy.ts";
 import type {
   AgyChunkRead,
@@ -19,6 +20,21 @@ import type {
 const NEWLINE_BYTE = 0x0a;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+/** A step of `agy`'s transcript, as the line `agy` writes. */
+function stepLine(entries: readonly (readonly [string, JsonValue | undefined])[]): string {
+  return `${JSON.stringify(wireObject(entries))}\n`;
+}
+
+/** The step of a message the person sent. */
+function userLine(text: string, createdAt = "2026-12-20T20:00:00Z"): string {
+  return stepLine([
+    ["source", "USER_EXPLICIT"],
+    ["type", "USER_INPUT"],
+    ["created_at", createdAt],
+    ["content", `<USER_REQUEST>\n${text}\n</USER_REQUEST>`],
+  ]);
+}
 
 function readSlicedTail(full: string | undefined, tailBytes: number | undefined): string | undefined {
   if (full === undefined || tailBytes === undefined) {
@@ -126,6 +142,7 @@ function createMirrorWorld(initial: {
       seq += 1;
       return `m-${seq}`;
     },
+    now: () => "2026-12-20T20:00:00Z",
     warn: (message: string): void => {
       warnings.push(message);
     },
@@ -140,4 +157,4 @@ function createMirrorWorld(initial: {
   return { deps, claudeLogs, cursors, sessionMaps, warnings, cursorWrites };
 }
 
-export { createMirrorWorld };
+export { createMirrorWorld, stepLine, userLine };

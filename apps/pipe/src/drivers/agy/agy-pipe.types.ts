@@ -6,7 +6,7 @@ import type { AgyContext, AgySettings } from "../../acp/agy-connection.types.ts"
  * What passes between seatd and an `agy` driven over its own pipe (`agy-pipe.service.ts`).
  */
 
-type AgyHookEvent = "PreToolUse" | "PreInvocation" | "PostInvocation" | "Stop";
+type AgyHookEvent = "PreToolUse" | "PreInvocation" | "Stop";
 
 interface AgyCall {
   readonly id: string;

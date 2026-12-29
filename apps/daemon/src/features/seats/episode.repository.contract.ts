@@ -1,18 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
+import type { LabelMap } from "#kernel/label-map.ts";
+import { KILLED, labelsFor } from "./_episode-fixtures.ts";
 import type { EpisodeRepository, NewEpisode, TerminalStamp } from "./episode.repository.ts";
 import { foundAgainTests, leaderStartTests, processStartTests } from "./episode-process-start.contract.ts";
 import { renameTests } from "./episode-rename.contract.ts";
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in contract: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** Reads a JSON object of string values; `__proto__` stays an own key, as `JSON.parse` makes it. */
 function parseLabels(json: string): LabelMap {
@@ -28,24 +21,6 @@ function parseLabels(json: string): LabelMap {
     entries.push([key, value]);
   }
   return Object.fromEntries(entries);
-}
-
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isInteger(value) && value > 0;
-}
-
-function episodeIdOf(value: number): EpisodeId {
-  if (!isEpisodeId(value)) {
-    throw new Error(`not an episode id: ${value}`);
-  }
-  return value;
-}
-
-function labelsFor(label: string | undefined): LabelMap {
-  if (label === undefined) {
-    return NO_LABELS;
-  }
-  return { episodeLabel: label };
 }
 
 function episodeFor(raw: string, label: string | undefined): NewEpisode {
@@ -65,7 +40,6 @@ const UNCLASSIFIED = { kind: "interactive", isEphemeral: false, tags: {}, termin
 /** A row id no test opens an episode at. */
 const NEVER_OPENED_ROW = 999;
 const UNKNOWN_EPISODE = episodeIdOf(NEVER_OPENED_ROW);
-const KILLED: TerminalStamp = { reason: "killed", at: 2000, exit: undefined, cause: undefined };
 const TRUNCATED: TerminalStamp = {
   reason: "faultTruncated",
   at: 3000,
@@ -85,16 +59,13 @@ function openingTests(create: () => EpisodeRepository): void {
         .flatMap((seat) => repository.openOf(seatNamed(seat)))
         .toSorted((one, other) => one.id - other.id);
     const first = repository.open(labeled);
-    expect(repository.listOpen()).toEqual([
-      { id: first, seat: labeled.seat, label: "ep-1", startedAt: 1000 },
-    ]);
     expect([repository.get(first)]).toEqual([...repository.openOf(labeled.seat)]);
     const neighbor = repository.open({ ...episodeFor("lab-2", undefined), startedAt: 1001 });
     const second = repository.open({ ...episodeFor("lab-1", undefined), startedAt: 1002 });
     expect(second).not.toBe(first);
     expect(repository.stampTerminal(UNKNOWN_EPISODE, KILLED)).toBe(false);
     expect(repository.get(UNKNOWN_EPISODE)).toBeUndefined();
-    expect(repository.listOpen().map(({ id }) => id)).toEqual([first, neighbor, second]);
+    expect(repository.listOpenEpisodes().map(({ id }) => id)).toEqual([first, neighbor, second]);
     expect(repository.openOf(labeled.seat).map(({ id }) => id)).toEqual([first, second]);
     expect(repository.listOpenEpisodes()).toEqual(inFull());
     expect(repository.get(second)?.labels).toEqual({});
@@ -106,13 +77,12 @@ function openingTests(create: () => EpisodeRepository): void {
     expect(repository.stampTerminal(first, TRUNCATED)).toBe(true);
     expect(repository.get(first)?.terminal).toEqual(TRUNCATED);
     expect(repository.get(second)?.terminal).toBeUndefined();
-    expect(repository.listOpen().map(({ id }) => id)).toEqual([neighbor, second]);
+    expect(repository.listOpenEpisodes().map(({ id }) => id)).toEqual([neighbor, second]);
     expect(repository.listOpenEpisodes()).toEqual(inFull());
     expect(repository.stampTerminal(second, KILLED)).toBe(true);
     expect(repository.openOf(labeled.seat)).toEqual([]);
     expect(repository.listOpenEpisodes()).toEqual(repository.openOf(seatNamed("lab-2")));
     expect(repository.stampTerminal(neighbor, KILLED)).toBe(true);
-    expect(repository.listOpen()).toEqual([]);
     expect(repository.listOpenEpisodes()).toEqual([]);
   });
 }
@@ -125,7 +95,7 @@ function labelTests(create: () => EpisodeRepository): void {
     expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.hasLabel("ep-2")).toBe(false);
     expect(() => repository.open(episodeFor("lab-2", "ep-1"))).toThrow();
-    expect(repository.listOpen()).toHaveLength(1);
+    expect(repository.listOpenEpisodes()).toHaveLength(1);
     expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.stampTerminal(id, KILLED)).toBe(true);
     expect(repository.hasLabel("ep-1")).toBe(false);
@@ -137,7 +107,7 @@ function labelTests(create: () => EpisodeRepository): void {
     expect(repository.stampTerminal(id, TRUNCATED)).toBe(false);
     expect(repository.get(id)?.terminal).toEqual(KILLED);
     expect(repository.hasLabel("ep-1")).toBe(true);
-    expect(repository.listOpen().map((episode) => episode.id)).toEqual([next]);
+    expect(repository.listOpenEpisodes().map((episode) => episode.id)).toEqual([next]);
     expect([id, next].map((episode) => repository.get(episode)?.label)).toEqual(["ep-1", "ep-1"]);
     const latest = repository.latestLabeled("ep-1");
     expect(latest).toEqual(repository.get(next));

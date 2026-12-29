@@ -7,6 +7,7 @@ import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { seatdAt } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
+import { until } from "./_holder-activity-rig.ts";
 import { applied, DEADLINE, launchKey, managedFixture, ready, settle } from "./_managed-pipe.ts";
 import type { PlainPlace } from "./_plain-daemon.ts";
 import { isRunning } from "./_real-holder.ts";
@@ -132,13 +133,12 @@ test(
     const template = { ...BASE, cwd: place.home, argv: ["/bin/sh", "-c", "exit 0"] };
     const asked = { ...target, template };
     unwrap(await managed(first.host, asked));
-    const until = Date.now() + DEADLINE;
-    while (unwrap(await managed(first.host, { op: "inspect", launchKey })).status !== "exited") {
-      if (Date.now() > until) {
-        throw new Error("launcher did not exit");
-      }
-      await Bun.sleep(10);
-    }
+    await until(
+      async () =>
+        unwrap(await managed(first.host, { op: "inspect", launchKey })).status === "exited" || undefined,
+      "the launcher to exit",
+      DEADLINE,
+    );
     await first.kill();
     {
       // Recreate the last commit before binding, without inventing a PID or scope.

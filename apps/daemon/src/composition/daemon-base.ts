@@ -41,7 +41,7 @@ import { databaseCheckpointLaunch, holderLaunch, placementWithheld } from "./own
 import { leaseRoot } from "./root-lease.ts";
 import { droppedEnvironmentDenylistDefaultsOf } from "./runtime-settings.ts";
 import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts";
-import { type LeaderStart, leaderStartOfHost, leaderStartOfObserver } from "./seat-process-start.ts";
+import { type LeaderStart, leaderStartOfHost } from "./seat-process-start.ts";
 
 type LauncherFactory = () => SeatLauncher;
 type HolderFactory = () => TerminalHolder;
@@ -78,9 +78,9 @@ function holderOf(
 }
 
 /**
- * A launcher a caller hands in runs the seats in this process, as a test's sim and replay backends do.
+ * A launcher a caller hands in runs the seats in this process, as a test's sim backend does.
  * Otherwise they run in the terminal holder unless the config turns it off, and then in this process's
- * own terminals (docs/architecture.md section 6.5).
+ * own terminals.
  */
 function seatTerminalsOf(
   config: DaemonConfig,
@@ -103,17 +103,6 @@ function seatTerminalsOf(
     processes: createProcessSignals({ facts: edges.host.facts }),
   });
   return { launcher: holding.launcher, holding };
-}
-
-/**
- * How a seat's leader is dated: from the host's facts for that one process, or, when a test gave its own observer and
- * no facts, from that observer, since its processes are scripted and the host's facts would read other ones.
- */
-function leaderStartOf(edges: BaseEdges, processFacts: ProcessFacts): LeaderStart {
-  if (edges.processObserver !== undefined && edges.processFacts === undefined) {
-    return leaderStartOfObserver(edges.processObserver);
-  }
-  return leaderStartOfHost({ facts: processFacts, membership: edges.host.membership });
 }
 
 /**
@@ -174,7 +163,7 @@ export interface RootHost {
   readonly holderMissing: string;
 }
 
-/** The edges a caller may substitute for the real ones, as `DaemonRootParts` names them. */
+/** The edges a caller may substitute for the real ones. */
 export interface BaseEdges {
   readonly host: RootHost;
   /**
@@ -190,8 +179,6 @@ export interface BaseEdges {
   readonly holder?: HolderFactory | undefined;
   /** Where log lines go in place of standard error, as a test's memory logger. */
   readonly logger?: Logger | undefined;
-  /** What the host says about its processes, in place of the platform's own, as a test's memory table. */
-  readonly processFacts?: ProcessFacts | undefined;
 }
 
 /** What the base is built over: the edges, and the stack whose disposal closes what it opens. */
@@ -210,9 +197,7 @@ export interface RootBase {
    * process; the edge's observer when a caller gave one.
    */
   readonly givenObserver: ProcessObserver | undefined;
-  /** What the host says about one process, for the platform the daemon runs on. */
-  readonly processFacts: ProcessFacts;
-  /** When a seat's leader began, read from that one process: a test's observer's when it gave one and no facts. */
+  /** When a seat's leader began, read from that one process. */
   readonly leaderStart: LeaderStart;
   readonly clock: Clock;
   readonly ids: IdSource;
@@ -288,14 +273,12 @@ export async function buildBase(
   });
   const access = createDaemonAccess({ config, ids, journal: storage.journal, clock, logger });
   const host: RootHost = { ...edges.host, lease };
-  const processFacts = edges.processFacts ?? host.facts;
   return ok({
     host,
     processObserver:
-      edges.processObserver ?? createProcessObserver({ facts: processFacts, membership: host.membership }),
+      edges.processObserver ?? createProcessObserver({ facts: host.facts, membership: host.membership }),
     givenObserver: edges.processObserver,
-    processFacts,
-    leaderStart: leaderStartOf(edges, processFacts),
+    leaderStart: leaderStartOfHost(host),
     clock,
     ids,
     logger,

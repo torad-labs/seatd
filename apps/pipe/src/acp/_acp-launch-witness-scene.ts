@@ -3,8 +3,14 @@ import { listenForHooks } from "../adapters/host-files/agy-hook-socket.adapter.t
 import { endGroup, type Leader, startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { generationOf } from "./acp-carried-records.policy.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { createLaunchWitness, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
+import {
+  type LaunchWitness,
+  makeLaunchWitness,
+  newWitnessName,
+  recordedLaunchOf,
+} from "./acp-launch-witness.adapter.ts";
 
 /*
  * One launch-witness test's world (`acp-launch-witness.adapter.integration.test.ts`): a witness of its own, the hook
@@ -17,11 +23,12 @@ const CONVERSATION_VARIABLE = "ANTIGRAVITY_CONVERSATION_ID";
 const PATH_VARIABLE = "PATH";
 const HOOK_COMMAND = /"command":"(?<command>(?:[^"\\]|\\.)*)"/u;
 const STEP = 7;
+/** A command that says each stop signal it is sent, and goes on. */
+const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 
 type Launched = Bun.Subprocess<"ignore", "pipe", "pipe">;
 
 interface LaunchOptions {
-  readonly conversationId?: string | undefined;
   readonly shell?: string | undefined;
   readonly args?: readonly string[] | undefined;
   /** Started in the test runner's own process group, as a backend that makes no group for its command would. */
@@ -39,15 +46,21 @@ interface SceneOptions {
   readonly isScheduleDenied: boolean;
 }
 
-async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<void>): Promise<void> {
-  const witness = createLaunchWitness({
-    env: Bun.env,
-    isScheduleDenied: options.isScheduleDenied,
-    log: (): void => undefined,
-  });
-  if (witness === undefined) {
-    throw new Error("no launch witness could be made");
+/** A witness for one test, whose folder goes whole when it closes. */
+function witnessOfItsOwn(options: SceneOptions): LaunchWitness {
+  const epoch = crypto.randomUUID().replaceAll("-", "");
+  const made = makeLaunchWitness(
+    { root: "/tmp", name: newWitnessName() },
+    { env: Bun.env, isScheduleDenied: options.isScheduleDenied, generation: generationOf(epoch, 1) },
+  );
+  if ("failure" in made) {
+    throw new Error(`no launch witness could be made: ${made.failure}`);
   }
+  return made.witness;
+}
+
+async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<void>): Promise<void> {
+  const witness = witnessOfItsOwn(options);
   // Ended last: the folder goes after every process the scene started.
   const ends: End[] = [own(() => witness.close())];
   const launch = (command: string, how: LaunchOptions = {}): Launched =>
@@ -55,7 +68,7 @@ async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<vo
       env: {
         ...Bun.env,
         [PATH_VARIABLE]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
-        [CONVERSATION_VARIABLE]: how.conversationId ?? CONVERSATION,
+        [CONVERSATION_VARIABLE]: CONVERSATION,
       },
       isUngrouped: how.isUngrouped,
     });
@@ -159,17 +172,20 @@ async function launchCall(
   call: {
     readonly callId: string;
     readonly command: string;
-    readonly conversationId?: string;
     readonly isUngrouped?: boolean;
   },
 ): Promise<Launched> {
   const { witness } = scene;
-  const command = await announcedCommand(
-    witness,
-    commandCall(call.callId, call.command, call.conversationId),
-  );
-  const child = scene.launch(command, { conversationId: call.conversationId, isUngrouped: call.isUngrouped });
+  const command = await announcedCommand(witness, commandCall(call.callId, call.command));
+  const child = scene.launch(command, { isUngrouped: call.isUngrouped });
   await recorded(witness, call.callId);
+  return child;
+}
+
+/** One call as `agy` makes it, once its job has said it is under way. */
+async function serving(scene: Scene, callId: string, command: string): Promise<Launched> {
+  const child = await launchCall(scene, { callId, command });
+  await heard(child).until("ready");
   return child;
 }
 
@@ -266,6 +282,7 @@ export type { Heard, Launched, Scene, SceneOptions };
 export {
   announcedCommand,
   CONVERSATION,
+  COUNTING,
   commandAllowedBySession,
   commandCall,
   heard,
@@ -279,5 +296,7 @@ export {
   runHook,
   runHookOn,
   STEP,
+  serving,
   waitReady,
+  witnessOfItsOwn,
 };

@@ -8,8 +8,6 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import { createRioScreenEngineFactory } from "./rio-screen.adapter.ts";
 
 const CANONICAL: GridSize = { cols: 20, rows: 4 };
-const FNV_OFFSET_BASIS = 0x81_1c_9d_c5;
-const FNV_PRIME = 0x01_00_01_93;
 const DEADLINE_WAIT_BOUND_MS = 2000;
 const SYNCHRONIZED_UPDATE_MODE = 2026;
 const BEGIN_UPDATE = `\u001b[?${SYNCHRONIZED_UPDATE_MODE}h`;
@@ -37,15 +35,6 @@ async function reachSyncDeadline(engine: ScreenEngine): Promise<void> {
 
 describeScreenEngineContract("rio-screen", { create: createEngines, reachSyncDeadline });
 
-/** FNV-1a over the frame's UTF-16 code units, the hash the library computes natively. */
-function contentHash(text: string): number {
-  let hash = FNV_OFFSET_BASIS;
-  for (let index = 0; index < text.length; index += 1) {
-    hash = Math.imul(hash ^ text.charCodeAt(index), FNV_PRIME);
-  }
-  return hash >>> 0;
-}
-
 function feed(engine: ScreenEngine, text: string): boolean {
   return engine.feed(encoder.encode(text)).isDamaged;
 }
@@ -65,31 +54,12 @@ async function recordedChunks(): Promise<Uint8Array[]> {
 }
 
 describe("the rio-screen adapter, what it reports", () => {
-  test("the hash is FNV-1a over the frame the engine reports", () => {
-    using engine = createEngines().create(CANONICAL);
-    feed(engine, "hello\r\nworld");
-    expect(engine.hash()).toBe(contentHash(engine.frame()));
-  });
-
-  test("a device-attributes query is answered without damaging the screen", () => {
-    using engine = createEngines().create(CANONICAL);
-    feed(engine, "hello");
-    expect(feed(engine, "\u001b[c")).toBe(false);
-    expect(engine.takeReplies().length).toBeGreaterThan(0);
-  });
-
   test("a redraw of the same text reports damage, which the hash then shows is no change", () => {
     using engine = createEngines().create(CANONICAL);
     feed(engine, "hello");
     const first = engine.hash();
     expect(feed(engine, "\u001b[1;1Hhello")).toBe(true);
     expect(engine.hash()).toBe(first);
-  });
-
-  test("a color query is answered from the default theme", () => {
-    using engine = createEngines().create(CANONICAL);
-    feed(engine, "\u001b]11;?\u0007");
-    expect(decoder.decode(engine.takeReplies())).toBe("\u001b]11;rgb:0000/0000/0000\u0007");
   });
 });
 

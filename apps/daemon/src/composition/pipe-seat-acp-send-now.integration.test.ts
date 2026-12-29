@@ -5,7 +5,7 @@ import {
   createLineStream,
   createSessionHarness,
   findControlReply,
-  parsedRecord,
+  recordOf,
 } from "../../../pipe/src/acp/_acp-fake.ts";
 import {
   askOf,
@@ -17,10 +17,11 @@ import {
 import { createFakeWakeupWatch } from "../../../pipe/src/acp/_acp-fake-stores.ts";
 import { promptCalls, readStepOf } from "../../../pipe/src/acp/_acp-steer-scene.ts";
 import { waitUntil } from "../../../pipe/src/acp/_acp-wait.ts";
-import type { AgentAnswer, JsonRecord, TranscriptStore } from "../../../pipe/src/acp/acp.types.ts";
+import type { AgentAnswer, TranscriptStore } from "../../../pipe/src/acp/acp.types.ts";
 import { stringField, wireObject } from "../../../pipe/src/acp/acp-json.policy.ts";
 import { runAgyDesktop } from "../../../pipe/src/stream/pipe-agy-desktop.service.ts";
-import { launcherAsks, pipeInboxOf, type Rig, sessionWrites, TICK_MS, withRig } from "./_pipe-inbox-rig.ts";
+import { pipeInboxOf, type Rig, sessionWrites, TICK_MS, withRig } from "./_pipe-inbox-rig.ts";
+import { startRelayPump } from "./_pipe-launcher-relay.ts";
 
 /*
  * End-to-end tests wiring the real `seatd-pipe --agy` bridge (`runAgyDesktop`) to the real daemon pipe turn inbox
@@ -34,14 +35,6 @@ const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelle
 const TURN_REPLY = "Working on turn 1.";
 const SECOND = 2;
 const THIRD = 3;
-
-function recordOf(line: string): JsonRecord {
-  const record = parsedRecord(line);
-  if (record === undefined) {
-    throw new Error("relay line is not a JSON record");
-  }
-  return record;
-}
 
 async function openSleepTool(scene: LiveBridgeScene): Promise<void> {
   scene.agy.emit(
@@ -82,27 +75,6 @@ function createBusyAgy(firstPrompt: PromiseWithResolvers<AgentAnswer>): FakeAgy 
   });
 }
 
-function startRelayPump(rig: Rig, stdin: ReturnType<typeof createLineStream>): () => void {
-  let isStopped = false;
-  const step = async (written?: string): Promise<void> => {
-    if (isStopped) {
-      return;
-    }
-    const taken = await launcherAsks(rig, { ...TARGET, ...(written !== undefined && { written }) });
-    if (isStopped || !taken.ok || taken.value === undefined) {
-      return;
-    }
-    stdin.push(recordOf(taken.value.line));
-    await step(taken.value.id);
-  };
-  void step().catch((error: unknown) => {
-    reportError(error);
-  });
-  return (): void => {
-    isStopped = true;
-  };
-}
-
 async function startBusyAcpScene(rig: Rig): Promise<LiveBridgeScene> {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createBusyAgy(firstPrompt);
@@ -130,7 +102,7 @@ async function startBusyAcpScene(rig: Rig): Promise<LiveBridgeScene> {
   await waitUntil(() => harness.emitted.some((line) => JSON.stringify(line).includes(TURN_REPLY)));
   wakeup.emit(readStepOf(agy, 1));
   const inbox = pipeInboxOf(rig, () => crypto.randomUUID());
-  const stopRelay = startRelayPump(rig, stdin);
+  const stopRelay = startRelayPump(rig, TARGET, stdin);
   rig.again.next.clock.advance(TICK_MS);
   return { rig, inbox, agy, wakeup, stdin, harness, firstPrompt, running, stopRelay };
 }

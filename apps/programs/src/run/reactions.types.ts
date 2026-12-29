@@ -106,7 +106,7 @@ interface AwakeableRecord {
   readonly scopeId?: string;
   readonly scopeKey?: string;
   readonly deadline: number;
-  readonly onExpire?: Exit;
+  readonly onExpire: Exit;
   readonly status: "pending" | "resolved" | "expired" | "cancelled";
   readonly payload?: Fields;
 }

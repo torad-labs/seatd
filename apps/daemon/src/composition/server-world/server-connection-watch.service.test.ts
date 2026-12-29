@@ -11,6 +11,7 @@ import {
   untilUnread,
 } from "./_connection-peer.ts";
 import {
+  attachTokenFor,
   DEFAULT_GRID,
   hostPeer,
   liveSeat,
@@ -145,16 +146,7 @@ test("an attach token may watch only its own seat without changing the terminal 
   const world = await startedWorld();
   const first = await liveSeat(world, "agent-1");
   const second = await liveSeat(world, "agent-2");
-  const minted = world.features.access.mintAttachToken({
-    requester: { kind: "host" },
-    seat: first.seat,
-    isSeatLive: true,
-    isQuiesced: false,
-  });
-  if (!minted.ok) {
-    throw new Error("mint refused");
-  }
-  const peer = await tokenPeer(world, minted.value.token);
+  const peer = await tokenPeer(world, attachTokenFor(world, first.seat));
   peer.verb("watch", { seat: first.seat, viewport: { cols: 100, rows: 30 } });
   await untilUnread(peer, 2);
   expect(attachAckOf(leadingResponse(peer.messages(), "watch ack")).seat).toBe(first.seat);

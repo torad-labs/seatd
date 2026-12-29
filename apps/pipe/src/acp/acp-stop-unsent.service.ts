@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame, resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
@@ -105,7 +105,7 @@ function recordAnswered(state: AcpSessionState, entry: QueuedUserAction): void {
     return;
   }
   presentUserEntry(state, live, entry).catch((error: unknown): void =>
-    state.deps.log(`seatd-pipe: could not write a typed choice's line: ${describeError(error)}`),
+    state.deps.log(`seatd-pipe: could not write a typed choice's line: ${messageOf(error)}`),
   );
 }
 
@@ -216,6 +216,5 @@ export {
   isPersonsMessage,
   priorityNowPlaceOf,
   recordUnshownGone,
-  sendNowBarrierOf,
   stopUnsentMessages,
 };

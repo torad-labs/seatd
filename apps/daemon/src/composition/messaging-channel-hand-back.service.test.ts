@@ -6,7 +6,7 @@ import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import { dispatch, withReceipt } from "../extensions/fleet/fleet-dispatch.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
-import { enqueue, world } from "./_messaging-channel-world.ts";
+import { enqueue, waitsFor, world } from "./_messaging-channel-world.ts";
 import { createMessagingWorld } from "./server-world/_messaging-world.ts";
 
 /*
@@ -21,15 +21,6 @@ import { createMessagingWorld } from "./server-world/_messaging-world.ts";
 const PAST_THE_WINDOW_MS = 20_001;
 const ROUNDS = 3;
 const LATE_NATIVE_RECEIPT_MS = 180_001;
-
-/** What `deliveryStatus` says the message waits for. */
-function waitsFor(messaging: ReturnType<typeof world>["messaging"], id: string): string | undefined {
-  const row = messaging.deliveryStatus(id);
-  if (row === undefined) {
-    throw new Error("the outbox lost the message");
-  }
-  return messaging.waitReasonOf(row);
-}
 
 test("a silent launcher's queue survives the old input window and stays withdrawable", async () => {
   const options: { prepareRefusal?: NonNullable<Parameters<typeof world>[0]>["prepareRefusal"] } = {
@@ -109,7 +100,6 @@ test("a handed-back native brief is not offered again to a replacement under the
   const { liveRun, seatOf } = registry.features.seats;
   const rig = world({
     identity: { liveRun, seatOf },
-    isPipe: true,
     outcome: { kind: "waits", wait: "launcher-busy", reason: "clearing" },
   });
   const sent = enqueue(rig.messaging, {
@@ -121,7 +111,7 @@ test("a handed-back native brief is not offered again to a replacement under the
   expect(waitsFor(rig.messaging, sent)).toBe("launcher-busy");
   await registry.features.seats.kill(rig.seat);
   await registry.seat(rig.seat);
-  const replacement = world({ repository: rig.repository, identity: { liveRun, seatOf }, isPipe: true });
+  const replacement = world({ repository: rig.repository, identity: { liveRun, seatOf } });
   await replacement.messaging.pump();
   expect(replacement.messaging.deliveryStatus(sent)).toMatchObject({
     state: "failed",

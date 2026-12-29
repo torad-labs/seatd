@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { DESKTOP_HOOKS } from "./_acp-desktop-hook.ts";
 import type { JsonRecord, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 
 /*
  * Desktop's SDK bridge as the quiet model's `agy` reaches it: the session starts the bridge with Desktop's
@@ -95,7 +95,7 @@ function callStartSession(bridge: QuietBridge, launch: number): void {
   const approval = approve(SERVER, message, { signal: call.controller.signal });
   void approval.then(settled, (error: unknown): void => {
     settled();
-    bridge.failures.push(`the start-session approval threw: ${describeError(error)}`);
+    bridge.failures.push(`the start-session approval threw: ${messageOf(error)}`);
   });
 }
 

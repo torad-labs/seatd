@@ -6,7 +6,6 @@ import {
   matchesCutBody,
   matchesReadBody,
   type OwnPrompt,
-  ownBodyOf,
   ownIsPlan,
   type ReadMatchOptions,
   type SentPrompt,
@@ -38,9 +37,10 @@ import {
 /** Far more prompts than one conversation has outstanding; a read of one let go is a read no prompt explains. */
 const MAX_SENT = 64;
 
-type PromptMetadata =
-  | readonly string[]
-  | { readonly joined?: readonly string[] | undefined; readonly isPlanMode?: boolean | undefined };
+interface PromptMetadata {
+  readonly joined?: readonly string[] | undefined;
+  readonly isPlanMode?: boolean | undefined;
+}
 
 interface PromptReads {
   readonly sent: readonly SentPrompt[];
@@ -50,30 +50,12 @@ function createPromptReads(): PromptReads {
   return { sent: [] };
 }
 
-function isStringList(meta: PromptMetadata): meta is readonly string[] {
-  return Array.isArray(meta);
-}
-
-function sentPromptOf(
-  uuid: string,
-  prompt: readonly JsonRecord[],
-  meta: PromptMetadata | undefined,
-): SentPrompt {
-  let joined: readonly string[] = [];
-  let isPlanMode = false;
-  if (meta !== undefined) {
-    if (isStringList(meta)) {
-      joined = meta;
-    } else {
-      joined = meta.joined ?? [];
-      isPlanMode = meta.isPlanMode === true;
-    }
-  }
+function sentPromptOf(uuid: string, prompt: readonly JsonRecord[], meta: PromptMetadata = {}): SentPrompt {
   return {
     uuid,
     body: bodyOfPrompt(prompt),
-    joined,
-    ...(isPlanMode && { isPlanMode: true }),
+    joined: meta.joined ?? [],
+    ...(meta.isPlanMode === true && { isPlanMode: true }),
   };
 }
 
@@ -140,7 +122,7 @@ function withRead(
 function withCutRead(
   reads: PromptReads,
   cut: string | undefined,
-  own: readonly (string | OwnPrompt)[] = [],
+  own: readonly OwnPrompt[] = [],
   options?: { readonly isPlanMode?: boolean | undefined },
 ): PromptRead {
   const isPlan = options?.isPlanMode === true;
@@ -148,9 +130,9 @@ function withCutRead(
     (sent) => cut !== undefined && matchesCutBody(sent.body, cut, isPlan || sent.isPlanMode === true),
   );
   const first = own.find(
-    (entry) => cut !== undefined && matchesCutBody(ownBodyOf(entry), cut, ownIsPlan(entry, isPlan)),
+    (entry) => cut !== undefined && matchesCutBody(entry.body, cut, ownIsPlan(entry, isPlan)),
   );
-  if (candidate === undefined || (first !== undefined && ownBodyOf(first) !== candidate.body)) {
+  if (candidate === undefined || (first !== undefined && first.body !== candidate.body)) {
     return { reads, read: undefined, joined: [] };
   }
   return {
@@ -166,7 +148,7 @@ interface UnnamedRead {
   readonly cut: string | undefined;
   readonly oldest: string | undefined;
   /** The texts of the prompts given to this `agy`, in the order given (`ownBodies`). */
-  readonly own?: readonly (string | OwnPrompt)[] | undefined;
+  readonly own?: readonly OwnPrompt[] | undefined;
   /** Whether `plan` mode is active when this read is matched. */
   readonly isPlanMode?: boolean | undefined;
 }
@@ -183,7 +165,7 @@ function isOwnCut(read: UnnamedRead): boolean {
   if (isPlanPrefixCut(cut) && (isPlan || own.some((entry) => ownIsPlan(entry, false)))) {
     return true;
   }
-  return own.some((entry) => matchesCutBody(ownBodyOf(entry), cut, ownIsPlan(entry, isPlan)));
+  return own.some((entry) => matchesCutBody(entry.body, cut, ownIsPlan(entry, isPlan)));
 }
 
 /**

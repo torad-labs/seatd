@@ -7,20 +7,20 @@ import {
   type DeclarationsService,
 } from "#features/declarations/declarations.service.ts";
 import { createRunningSessionMemory } from "#features/declarations/running-session.memory.ts";
-import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
-import { createSeatWorld, type SeatWorld, seatNamed } from "./_seat-world.ts";
-import { createCountingIds, PROVIDER_TRUST } from "./_seat-world-parts.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
+import { builtInHarnesses, PROVIDER_TRUST } from "./_seat-world-parts.ts";
 import { holdWriteLock, newSeatdFile, openDaemonConnection } from "./_seatd-file.ts";
 import { declaredHarnessesOf } from "./fleet-bridges.ts";
-import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { createSeatControlBridge } from "./seat-control-bridge.ts";
+import { createCountingIdSource } from "./server-world/memory-doubles.memory.ts";
 
 /*
- * A declared seat started while the disk refuses the write that records the session it runs onto its declaration
- * (15-fleet-commands.md section 3.3). The seat is up once the seat service started it, so the answer says it started,
- * with a warning that its session was not recorded, never a failure that would invite a second start. The seat
- * service and the declarations service are wired as the root wires them; the declarations are `seatd.db` on disk, and
- * the disk's refusal is another process holding its write lock.
+ * A declared seat started while the disk refuses the write that records the session it runs onto its declaration.
+ * The seat is up once the seat service started it, so the answer says it started, with a warning that its session
+ * was not recorded, never a failure that would invite a second start. The seat service and the declarations service
+ * are wired as the root wires them; the declarations are `seatd.db` on disk, and the disk's refusal is another
+ * process holding its write lock.
  */
 
 const SEAT = seatNamed("lab-1");
@@ -30,14 +30,6 @@ const cleanup = new DisposableStack();
 afterAll(() => {
   cleanup.dispose();
 });
-
-function harnesses(): HarnessCatalog {
-  const catalog = harnessCatalogFrom(undefined);
-  if (!catalog.ok) {
-    throw new Error(catalog.error);
-  }
-  return catalog.value;
-}
 
 interface Rig {
   readonly path: string;
@@ -49,18 +41,18 @@ interface Rig {
 function rigged(): Rig {
   const path = newSeatdFile(cleanup);
   const world = createSeatWorld();
-  const catalog = harnesses();
+  const catalog = builtInHarnesses();
   const declarations = createDeclarationsService({
     repository: createDeclarationRepositorySqlite({ database: openDaemonConnection(path, cleanup).database }),
     seats: createSeatControlBridge({
       seats: world.seats,
       config: { harnesses: catalog, trustSettings: PROVIDER_TRUST.settings, seatEnv: {} },
-      files: PROVIDER_TRUST.files,
     }),
     clock: world.clock,
-    ids: createCountingIds(),
+    ids: createCountingIdSource(),
     runningSessions: createRunningSessionMemory(),
     harnesses: declaredHarnessesOf(catalog),
+    sessionRegistry: { holderOf: (): undefined => undefined },
     logger: world.logger,
   });
   const declared = declarations.declare({ seat: SEAT, provider: "claude", workDir: WORK_DIR });

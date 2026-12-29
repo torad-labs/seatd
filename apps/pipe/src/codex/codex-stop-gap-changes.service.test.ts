@@ -2,18 +2,18 @@ import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { EARLIER_CONVERSATION } from "./_codex-send-now-world.ts";
+import { resultsOf } from "./_codex-events-world.ts";
+import { EARLIER_CONVERSATION, userLine } from "./_codex-send-now-world.ts";
 import {
   callsOf,
   closeWorld,
+  codexStarts,
   completion,
   firstTurnGiven,
   inputOf,
   openStartWorld,
   pressStop,
-  resultsOf,
   type StartWorld,
-  userLine,
 } from "./_codex-turn-start-world.ts";
 import { STOPPED_MARK } from "./codex-owed.policy.ts";
 
@@ -27,12 +27,6 @@ import { STOPPED_MARK } from "./codex-owed.policy.ts";
 
 const NEW_MODEL = "claude-oai--gpt-5.5";
 const NEW_EFFORT = "high";
-
-/** Codex says `turn/started` for `turnId`, and the session has taken it (its lines are handled in one pass). */
-async function codexStarts(world: StartWorld, turnId: string): Promise<void> {
-  world.codex.startTurn(turnId);
-  await Bun.sleep(0);
-}
 
 /** Codex is given turn `turn` (from 1), starts it, and completes it. */
 async function codexRuns(world: StartWorld, turn: number): Promise<void> {

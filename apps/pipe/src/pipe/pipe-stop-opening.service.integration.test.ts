@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import { createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "../acp/_acp-fake-connection.ts";
+import { resultsOf as outcomesOf, stopped } from "../acp/_acp-stop-reopen-scene.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { parseJsonRecordLine, stringField } from "../acp/acp-json.policy.ts";
+import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
-import { GEMINI, INITIALIZE, launchArgsOn, OLD_ID, onSession, typed } from "./_pipe-clear-scene.ts";
+import { GEMINI, launchArgsOn, OLD_ID, onSession, typed } from "./_pipe-clear-scene.ts";
 import { control, feedThrough, type Scene } from "./_pipe-drain-scene.ts";
 import { childInput } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 /*
  * Stop pressed while `agy` is still opening (#119), through the launcher with the real `agy` translator and an
@@ -95,7 +97,7 @@ function translatorOn(scene: Scene): Opening {
     open: allowed.resolve,
     prompts,
     settings,
-    ...childInput(scene, stdin),
+    ...childInput(scene.first, stdin),
     end: (): Promise<void> => {
       ended ??= (async (): Promise<void> => {
         close();
@@ -109,23 +111,14 @@ function translatorOn(scene: Scene): Opening {
   };
 }
 
-interface Outcome {
-  readonly uuid: string | undefined;
-  readonly isError: unknown;
-  readonly stopReason: string | undefined;
-}
-
 /** The results Desktop was given, in order: the message each names, whether it is an error, and its stop reason. */
-function resultsOf(scene: Scene): readonly Outcome[] {
-  return scene
-    .seen()
-    .map((line) => parseJsonRecordLine(line))
-    .filter((line): line is JsonRecord => line?.type === "result")
-    .map((line) => ({
-      uuid: stringField(line, "user_message_uuid"),
-      isError: line.is_error,
-      stopReason: stringField(line, "stop_reason"),
-    }));
+function resultsOf(scene: Scene): ReturnType<typeof outcomesOf> {
+  return outcomesOf(
+    scene
+      .seen()
+      .map((line) => parseJsonRecordLine(line))
+      .filter((frame) => frame !== undefined),
+  );
 }
 
 function isAnswered(scene: Scene, requestId: string): boolean {
@@ -143,11 +136,6 @@ async function stopWhileOpening(scene: Scene, agy: Opening, lines: readonly stri
   scene.host.send([...lines, stop, ""].join("\n"));
   await feedThrough(scene, agy, stop);
   await until(() => isAnswered(scene, "stop"), "the Stop answered while agy opens");
-}
-
-/** A stopped message's result, as a stopped turn's says it. */
-function stopped(uuid: string): Outcome {
-  return { uuid, isError: true, stopReason: "cancelled" };
 }
 
 test("a message sent while agy opens and stopped before it opened, with nothing sent after, is never given to agy, and has one stopped result", async () => {

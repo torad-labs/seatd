@@ -13,7 +13,7 @@ describe("the arguments a verb is sent with", () => {
     expect(withOptIns(args, { ...hello, advertised: [] })).toEqual({ seat: "builder-a" });
     expect(withOptIns({ detail: false }, hello)).toEqual({ detail: false });
     expect(args).toEqual({ seat: "builder-a" });
-    const marker: AddedCapability = { capability: "probe-marker", place: 15, optIn: undefined };
+    const marker: AddedCapability = { capability: "probe-marker", place: 15 };
     expect(withOptIns(undefined, { advertised: ["probe-marker"], added: [DETAIL, marker] })).toBeUndefined();
   });
 });

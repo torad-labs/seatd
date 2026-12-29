@@ -3,7 +3,7 @@ import type { HostPlatform } from "../host-platform.ts";
 import { createAbstractPathLease } from "../linux/abstract-path-lease.adapter.ts";
 import type { PathLeaseHolder, PathLeaseWorld } from "../path-lease.contract.ts";
 import type { PathLease, PathLeaseRefused } from "../path-lease.port.ts";
-import { run, testFolder } from "./_socket-files.ts";
+import { isAlive, run, testFolder } from "./_socket-files.ts";
 
 /*
  * The world for the path lease's suite on Linux and macOS alike: a folder of the test's own with a second link to
@@ -18,29 +18,6 @@ type Answer = PathLeaseRefused["reason"] | "taken";
 interface Said {
   readonly answer: Answer;
   readonly child?: number;
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = errorCodeOf(error);
-    if (code === "ESRCH") {
-      return false;
-    }
-    if (code === "EPERM") {
-      return true;
-    }
-    throw error;
-  }
 }
 
 function leaseOf(options: PathLeaseWorldOptions): PathLease {

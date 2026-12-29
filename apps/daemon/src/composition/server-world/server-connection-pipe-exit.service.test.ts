@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { PIPE_LIVENESS_POLL_MS } from "#features/seats/seat-pipes.service.ts";
-import { okResult, onlyResponse, type Peer, settled, untilUnread } from "./_connection-peer.ts";
-import { endedEpisodes, hostPeer, IDLE_LEASE_MS, seatNamed, startedWorld } from "./_connection-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { type Peer, replyTo, settled } from "./_connection-peer.ts";
+import { endedEpisodes, hostPeer, IDLE_LEASE_MS, startedWorld, type World } from "./_connection-world.ts";
 
 /*
  * A pipe seat whose launcher's connection the server closes as idle, before its program ends or while the daemon
@@ -13,13 +14,6 @@ const seat = seatNamed("desk-1");
 const LAUNCHED_PID = 7100;
 /** Looks on each side of the idle close, so that it falls before the program's end or into the wait for its report. */
 const LOOKS = 3;
-
-type World = Awaited<ReturnType<typeof startedWorld>>;
-
-async function replyTo(peer: Peer): Promise<ReturnType<typeof okResult>> {
-  await untilUnread(peer, 1);
-  return okResult(onlyResponse(peer.messages()));
-}
 
 /** A launch on a connection of its launcher's, whose program the launcher has said it started. */
 async function launched(world: World): Promise<{ launcher: Peer; token: string }> {

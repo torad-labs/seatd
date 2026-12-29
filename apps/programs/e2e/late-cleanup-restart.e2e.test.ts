@@ -9,13 +9,8 @@ import {
   waitForHeldBatchSlot,
 } from "./_late-cleanup-batch.ts";
 import { runDirectCallerDeferredRetirementProbe } from "./_late-cleanup-direct.ts";
-import {
-  buildLateCleanupParentPlan,
-  readPeerEvents,
-  waitForPeerEvent,
-  waitForSettledRun,
-} from "./_late-cleanup-restart.ts";
-import { isolated, LIMIT_MS } from "./_program-session.ts";
+import { buildLateCleanupParentPlan, readPeerEvents, waitForPeerEvent } from "./_late-cleanup-restart.ts";
+import { isolated, LIMIT_MS, waitSettledEndpoint } from "./_program-session.ts";
 
 const CLEANUP_2S_MS = 2000;
 const SHORT_CLEANUP_MS = 400;
@@ -69,7 +64,7 @@ test(
     await waitForPeerEvent(home, "end", { name: "work" });
 
     const reopened = await session.restart();
-    const settled = await waitForSettledRun(reopened, "parent-2s");
+    const settled = await waitSettledEndpoint(reopened, "parent-2s");
     expect(settled.cut.disposition).toBe("success");
     expect(settled.cut.values).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(replay(settled.history)).toEqual(settled.cut);
@@ -124,7 +119,7 @@ test(
     await waitForPeerEvent(home, "end", { name: "work" });
 
     const reopened = await session.restart();
-    const settled = await waitForSettledRun(reopened, "parent-overrun");
+    const settled = await waitSettledEndpoint(reopened, "parent-overrun");
     expect(settled.cut.disposition).toBe("success");
     expect(settled.cut.values).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(replay(settled.history)).toEqual(settled.cut);
@@ -161,7 +156,7 @@ test(
       subject: "live-overrun",
     });
 
-    const settled = await waitForSettledRun(daemon, "parent-live-overrun");
+    const settled = await waitSettledEndpoint(daemon, "parent-live-overrun");
     expect(settled.cut.disposition).toBe("success");
     expect(settled.cut.values).toMatchObject(EXPECTED_PARENT_VALUES);
     expect(replay(settled.history)).toEqual(settled.cut);
@@ -279,7 +274,6 @@ test(
       },
       isCliResolvedWhileSettling: false,
       isReconcileResolvedWhileSettling: false,
-      hasCliPendingDisposition: false,
       cliResult: {
         id: "direct-deferred",
         cut: {
@@ -293,6 +287,7 @@ test(
       finalInspect: { phase: "closed", cleanup: "proven", disposition: "success" },
       isFinalEndpointRetired: true,
     });
+    expect(verdict).not.toHaveProperty("cliResult.cut.pendingDisposition");
   },
   LIMIT_MS,
 );

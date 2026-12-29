@@ -13,26 +13,6 @@ note: >-
   local `const` first before `void pending.then(onFulfilled, onRejected)`.
 files: ["apps/**/*.ts", "packages/**/*.ts", "scripts/**/*.ts"]
 utils:
-  catch-callee:
-    any:
-      - kind: member_expression
-        has: { field: property, kind: property_identifier, regex: "^catch$" }
-      - kind: subscript_expression
-        has:
-          field: index
-          any:
-            - { kind: string, regex: "^[\"']catch[\"']$" }
-            - { kind: template_string, regex: "^`catch`$" }
-  then-callee:
-    any:
-      - kind: member_expression
-        has: { field: property, kind: property_identifier, regex: "^then$" }
-      - kind: subscript_expression
-        has:
-          field: index
-          any:
-            - { kind: string, regex: "^[\"']then[\"']$" }
-            - { kind: template_string, regex: "^`then`$" }
   rethrow-only-block:
     kind: statement_block
     has: { kind: throw_statement }

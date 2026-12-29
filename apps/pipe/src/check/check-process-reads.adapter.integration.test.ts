@@ -10,7 +10,7 @@ import type {
   ProcessSignals,
 } from "@seatd/host/process-signals.port";
 import { hostSignals } from "../composition/platform.ts";
-import { until } from "./_check-run-scene.ts";
+import { isRunning, killIfRunning, until } from "./_check-run-scene.adapter.ts";
 import { type ProcessWatch, watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 
@@ -70,26 +70,6 @@ function failingReads(failing: Failing): ProcessSignals {
     groupPresenceOf: (pgid: number): GroupPresence => real.groupPresenceOf(pgid),
     signalGroup: (group: ProcessGroup, name: string): Delivery => real.signalGroup(group, name),
   };
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
-  }
-}
-
-/** Kills `pid` if it still runs; one already gone is no failure. */
-function killIfRunning(pid: number): void {
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch (error: unknown) {
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-      throw error;
-    }
-  }
 }
 
 /** What ending a stand-in run did. */

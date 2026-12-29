@@ -81,4 +81,4 @@ class ClaudeTools {
   }
 }
 
-export { ClaudeTools };
+export { blocksOf, ClaudeTools };

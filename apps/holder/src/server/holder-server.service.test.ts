@@ -27,7 +27,7 @@ import {
 } from "./_holder-server-world.ts";
 import { connectPeer, UNLIMITED_ROOM } from "./_memory-transport.ts";
 
-/* Doc 20 section 4: one controller at a time, its hand-over, and per-terminal flood isolation, over memory sockets. */
+/* One controller at a time, its hand-over, and per-terminal flood isolation, over memory sockets. */
 
 const HELLO_DEADLINE_MS = 5000;
 const EXITED_ZERO = { code: 0, signal: undefined };
@@ -104,7 +104,7 @@ describe("a newer controller", () => {
     const terminal = await spawnThrough(world, older);
     const before = textEncoder.encode("before".padEnd(REPLAY_BYTES, "."));
     terminal.emit(before);
-    const newer = controller(world, 0);
+    const newer = controller(world, { room: 0 });
 
     expect(kindsOf(older.messages()).slice(-1)).toEqual(["superseded"]);
     expect(older.isEnded).toBe(true);
@@ -148,7 +148,7 @@ describe("a newer controller, after the older's terminals changed", () => {
     terminal.exit(EXITED_ZERO);
     terminal.endOutput();
     await nextTurn();
-    const stalled = controller(world, 0);
+    const stalled = controller(world, { room: 0 });
     stalled.makeRoom(PART_OF_A_FRAME);
     const newer = controller(world);
     stalled.makeRoom(Number.MAX_SAFE_INTEGER);
@@ -196,7 +196,7 @@ const ONE_MIB = 1_048_576;
 test("the default cap bounds a flood without disconnecting, then close settles flushed()", async () => {
   const world = holderWorld();
   const flooding = await spawnThrough(world, controller(world));
-  const stalled = controller(world, 0);
+  const stalled = controller(world, { room: 0 });
   const warnings = (): readonly unknown[] =>
     world.logger.lines().filter((line) => line.message === "a flooding terminal had unread output dropped");
   const chunk = new Uint8Array(ONE_MIB);

@@ -4,8 +4,6 @@ import type {
   SeatProcessCandidate,
   SeatProcessInspection,
   SeatProcessInspector,
-  SeatProcessLineage,
-  SeatProcessObservation,
   SeatProcessObserver,
   SeatProcessOwner,
 } from "#features/seats/seat-process-inspection.port.ts";
@@ -36,40 +34,8 @@ function isSameStat(left: ProcessStat, right: ProcessStat): boolean {
   );
 }
 
-const TRANSIENT_PROCESS_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ESRCH",
-  "EACCES",
-  "EPERM",
-  "ENOTDIR",
-]);
-
-function isTransientProcessError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    TRANSIENT_PROCESS_CODES.has(error.code)
-  );
-}
-
 function unknown(): { readonly state: "unknown"; readonly isForeground: undefined } {
   return { state: "unknown", isForeground: undefined };
-}
-
-function revalidated(
-  observer: SeatProcessObserver,
-  owner: SeatProcessOwner,
-  observation: SeatProcessObservation,
-): boolean {
-  try {
-    return observer.revalidate(owner, observation);
-  } catch (error) {
-    if (isTransientProcessError(error)) {
-      return false;
-    }
-    throw error;
-  }
 }
 
 /** A process as the ownership proof saw it: the identity and terminal a stat read later must still show. */
@@ -140,15 +106,12 @@ function inspectScope(
   if (root === undefined) {
     return unknown();
   }
+  if (!observer.revalidate(owner, observation)) {
+    return unknown();
+  }
   const member = observation.processes.find((process) => process.pid === candidate.pid);
   if (member === undefined || member.identity !== candidate.procStart) {
-    if (!revalidated(observer, owner, observation)) {
-      return unknown();
-    }
     return { state: "not-owned", isForeground: undefined };
-  }
-  if (!revalidated(observer, owner, observation)) {
-    return unknown();
   }
   return owned(
     foregroundOf({
@@ -157,7 +120,7 @@ function inspectScope(
       candidate,
       root,
       member,
-      isStillProven: (): boolean => revalidated(observer, owner, observation),
+      isStillProven: (): boolean => observer.revalidate(owner, observation),
     }),
   );
 }
@@ -171,19 +134,12 @@ function sameChain(left: readonly SeatLineageProcess[], right: readonly SeatLine
 
 /** A second walk that finds the very chain the first one did, so the proof held across the foreground's reads. */
 function lineageHolds(
-  trace: (owner: SeatProcessOwner, candidate: SeatProcessCandidate) => SeatProcessLineage,
+  observer: SeatProcessObserver,
   request: { readonly owner: SeatProcessOwner; readonly candidate: SeatProcessCandidate },
   chain: readonly SeatLineageProcess[],
 ): boolean {
-  try {
-    const again = trace(request.owner, request.candidate);
-    return again.kind === "descendant" && sameChain(chain, again.chain);
-  } catch (error) {
-    if (isTransientProcessError(error)) {
-      return false;
-    }
-    throw error;
-  }
+  const again = observer.lineage(request.owner, request.candidate);
+  return again.kind === "descendant" && sameChain(chain, again.chain);
 }
 
 function inspect(
@@ -191,11 +147,7 @@ function inspect(
   observer: SeatProcessObserver,
   request: { readonly owner: SeatProcessOwner; readonly candidate: SeatProcessCandidate },
 ): SeatProcessInspection {
-  const trace = observer.lineage?.bind(observer);
-  if (trace === undefined) {
-    return inspectScope(facts, observer, request);
-  }
-  const lineage = trace(request.owner, request.candidate);
+  const lineage = observer.lineage(request.owner, request.candidate);
   if (lineage.kind === "unknown") {
     return unknown();
   }
@@ -205,17 +157,13 @@ function inspect(
   if (lineage.kind === "unresolved") {
     return inspectScope(facts, observer, request);
   }
-  const [member] = lineage.chain;
-  if (member === undefined) {
-    return unknown();
-  }
   return owned(
     foregroundOf({
       facts,
       ...request,
       root: lineage.leader,
-      member,
-      isStillProven: (): boolean => lineageHolds(trace, request, lineage.chain),
+      member: lineage.chain[0],
+      isStillProven: (): boolean => lineageHolds(observer, request, lineage.chain),
     }),
   );
 }

@@ -8,25 +8,11 @@ import type { CommandName } from "./command-spec.policy.ts";
  * help-requests.policy.test.ts holds that.
  */
 
-/** The commands that read their request as one JSON object on standard input. */
-type RequestCommand = "spawn" | "respawn" | "legacy";
-
-const REQUEST_EXAMPLES: Readonly<Record<RequestCommand, JsonObject>> = {
+/** The minimal request of each command that reads one JSON object on standard input. */
+const REQUEST_EXAMPLES: Readonly<Partial<Record<CommandName, JsonObject>>> = {
   spawn: { seat: "demo", argv: ["bash"], workDir: "/tmp/work" },
   respawn: { seat: "demo", argv: ["bash", "-l"] },
   legacy: { args: ["list-sessions"] },
 };
 
-function isRequestCommand(command: CommandName): command is RequestCommand {
-  return Object.hasOwn(REQUEST_EXAMPLES, command);
-}
-
-/** The minimal request the command reads from standard input, or undefined for a command that reads none. */
-function requestExampleOf(command: CommandName): JsonObject | undefined {
-  if (isRequestCommand(command)) {
-    return REQUEST_EXAMPLES[command];
-  }
-  return undefined;
-}
-
-export { requestExampleOf };
+export { REQUEST_EXAMPLES };

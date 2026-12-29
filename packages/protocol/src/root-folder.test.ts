@@ -71,9 +71,14 @@ const ROOTS: DefaultRoots = {
   standardRoot: "/home/m/.local/state/seatd",
 };
 
+/** What a failed look at a path throws. */
+function lookError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
 describe("the default root, once the proof is looked at", () => {
   test("a proof that cannot be looked at is refused with its path and reason, never guessed", () => {
-    const failure = findingOfLookFailure("EACCES", "EACCES: permission denied");
+    const failure = findingOfLookFailure(lookError("EACCES", "EACCES: permission denied"));
     const settled = settleRoot(ROOTS, failure);
     expect(settled).toEqual({
       ok: false,
@@ -89,13 +94,13 @@ describe("the default root, once the proof is looked at", () => {
   });
 
   test("a missing file or a path through a non-folder is no proof; any other failure leaves it open", () => {
-    expect(findingOfLookFailure("ENOENT", "no such file")).toEqual({ kind: "none" });
-    expect(findingOfLookFailure("ENOTDIR", "not a directory")).toEqual({ kind: "none" });
-    expect(findingOfLookFailure("EACCES", "permission denied")).toEqual({
+    expect(findingOfLookFailure(lookError("ENOENT", "no such file"))).toEqual({ kind: "none" });
+    expect(findingOfLookFailure(lookError("ENOTDIR", "not a directory"))).toEqual({ kind: "none" });
+    expect(findingOfLookFailure(lookError("EACCES", "permission denied"))).toEqual({
       kind: "unreadable",
       reason: "permission denied",
     });
-    expect(findingOfLookFailure(undefined, "odd")).toEqual({ kind: "unreadable", reason: "odd" });
+    expect(findingOfLookFailure(new Error("odd"))).toEqual({ kind: "unreadable", reason: "odd" });
   });
 });
 

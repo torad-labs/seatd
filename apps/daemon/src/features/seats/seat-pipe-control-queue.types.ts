@@ -62,7 +62,7 @@ interface PipeControlQueue {
     seat: SeatName,
     options: { readonly token: string; readonly outcome: PipeControlOutcomeIn },
   ): void;
-  clearSeat(seat: SeatName, token?: string): void;
+  clearSeat(seat: SeatName, token: string): void;
 }
 
 interface QueueState {

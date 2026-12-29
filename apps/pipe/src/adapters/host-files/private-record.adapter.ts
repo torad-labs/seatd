@@ -8,7 +8,8 @@ import {
   readSync,
   writeSync,
 } from "node:fs";
-import { createOwnedSync, openOwnedSync } from "./append-file.adapter.ts";
+import { hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
+import { createOwnedSync, openOwnedSync, writeAllBytesSync } from "./append-file.adapter.ts";
 
 /*
  * Reads and writes of the records `seatd-pipe` keeps for itself in a folder of its own (a launch witness's folder,
@@ -56,20 +57,6 @@ type FolderRead =
   | { readonly kind: "names"; readonly names: readonly string[] }
   | { readonly kind: "absent" }
   | { readonly kind: "refused"; readonly why: string };
-
-function codeOf(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 const ANOTHER_USERS = "it is another user's";
 const NOT_PRIVATE = "others may read or write it";
@@ -125,7 +112,7 @@ function readPrivateRecordSync(path: string, maxBytes: number): RecordRead {
   try {
     descriptor = openSync(path, READ_FLAGS);
   } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
+    if (hasErrorCode(error, ABSENT)) {
       return { kind: "absent" };
     }
     return { kind: "refused", why: messageOf(error) };
@@ -160,7 +147,7 @@ function privateFolderRefusalSync(path: string): string | "absent" | undefined {
     }
     return strangerOf(stats);
   } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
+    if (hasErrorCode(error, ABSENT)) {
       return "absent";
     }
     return messageOf(error);
@@ -180,7 +167,7 @@ function placeStatSync(path: string): PlaceStat | "absent" | "unread" {
     const stats = lstatSync(path);
     return { isDirectory: stats.isDirectory(), uid: stats.uid, self: process.getuid?.() };
   } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
+    if (hasErrorCode(error, ABSENT)) {
       return "absent";
     }
     return "unread";
@@ -210,14 +197,6 @@ function unwritableOf(descriptor: number): string | undefined {
   return undefined;
 }
 
-function writeWhole(descriptor: number, text: string): void {
-  const bytes = new TextEncoder().encode(text);
-  let written = 0;
-  while (written < bytes.byteLength) {
-    written += writeSync(descriptor, bytes, written, bytes.byteLength - written);
-  }
-}
-
 /**
  * Appends `text` to the record at `path`, which is in the last of `folders`, each inside the one before it. Every
  * folder must be a private one of this user, and the file that was opened a private record of this user's: anything
@@ -240,7 +219,7 @@ function appendPrivateRecordSync(
   try {
     descriptor = OPENERS[write.making](place.path);
   } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
+    if (hasErrorCode(error, ABSENT)) {
       return { kind: "absent" };
     }
     return { kind: "refused", why: messageOf(error) };
@@ -250,7 +229,10 @@ function appendPrivateRecordSync(
     if (unwritable !== undefined) {
       return { kind: "refused", why: unwritable };
     }
-    writeWhole(descriptor, write.text);
+    writeAllBytesSync(new TextEncoder().encode(write.text), {
+      filePath: place.path,
+      writeChunk: (slice: Uint8Array): number => writeSync(descriptor, slice),
+    });
     return { kind: "written" };
   } catch (error: unknown) {
     return { kind: "refused", why: messageOf(error) };
@@ -271,7 +253,7 @@ function listPrivateFolderSync(path: string): FolderRead {
   try {
     return { kind: "names", names: readdirSync(path) };
   } catch (error: unknown) {
-    if (ABSENT.has(codeOf(error) ?? "")) {
+    if (hasErrorCode(error, ABSENT)) {
       return { kind: "absent" };
     }
     return { kind: "refused", why: messageOf(error) };
@@ -286,5 +268,6 @@ export {
   openPrivateReadSync,
   placeStatSync,
   privateFolderRefusalSync,
+  readBounded,
   readPrivateRecordSync,
 };

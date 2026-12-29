@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "./_acp-fake.ts";
-import { commandHook, type HooksScene, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
+import {
+  commandHook,
+  type HooksScene,
+  sendNow,
+  settingsOf,
+  startHooksScene,
+  userLine,
+} from "./_acp-hooks-scene.ts";
 import { openingAfter } from "./_acp-start-hold.ts";
+import { promptsOf } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * Send now twice in one turn with UserPromptSubmit hooks, on the real translator with only its edges faked. The runner
@@ -68,27 +74,6 @@ async function takenWithMovedDeciding(isMovedBlocked: boolean): Promise<Scene> {
   return { scene, openAgy: open.resolve, answerMoved: moved.resolve };
 }
 
-async function sendNow(scene: HooksScene, requestId: string, uuid: string): Promise<string | undefined> {
-  const request = wireObject([
-    ["subtype", "update_queued_message"],
-    ["message_uuid", uuid],
-    ["priority", "now"],
-  ]);
-  scene.stdin.push(controlLine(requestId, request));
-  await waitUntil(
-    () => findControlReply(scene.harness.emitted, requestId) !== undefined,
-    "Send now answered",
-  );
-  const response = recordField(findControlReply(scene.harness.emitted, requestId), "response");
-  return stringField(recordField(response, "response"), "outcome");
-}
-
-function promptsOf(scene: HooksScene): readonly string[] {
-  return scene.agy.calls
-    .filter((call) => call.method === "prompt")
-    .map((call) => JSON.stringify(call.params.prompt));
-}
-
 function stopsOf(scene: HooksScene): number {
   return scene.agy.calls.filter((call) => call.method === "stop").length;
 }
@@ -104,7 +89,7 @@ async function pressTwiceThenAnswer(found: Scene): Promise<readonly (string | un
     await Bun.sleep(SETTLE_MS);
     found.openAgy();
     await waitUntil(
-      () => promptsOf(scene).some((prompt) => prompt.includes(TAKEN)),
+      () => promptsOf(scene.agy).some((prompt) => prompt.includes(TAKEN)),
       "the taken message runs",
     );
   } finally {
@@ -120,13 +105,16 @@ test("Send now twice in one turn with hooks, the moved message admitted first: t
   const found = await takenWithMovedDeciding(false);
   const outcomes = await pressTwiceThenAnswer(found);
   expect(outcomes).toEqual(["applied", "too_late"]);
-  expect(promptsOf(found.scene)).toEqual([expect.stringContaining(MOVED), expect.stringContaining(TAKEN)]);
+  expect(promptsOf(found.scene.agy)).toEqual([
+    expect.stringContaining(MOVED),
+    expect.stringContaining(TAKEN),
+  ]);
 });
 
 test("Send now twice in one turn with hooks, the moved message blocked: the second is too late though its message then runs first", async () => {
   const found = await takenWithMovedDeciding(true);
   const outcomes = await pressTwiceThenAnswer(found);
   expect(outcomes).toEqual(["applied", "too_late"]);
-  expect(promptsOf(found.scene)).toEqual([expect.stringContaining(TAKEN)]);
+  expect(promptsOf(found.scene.agy)).toEqual([expect.stringContaining(TAKEN)]);
   expect(stopsOf(found.scene)).toBe(0);
 });

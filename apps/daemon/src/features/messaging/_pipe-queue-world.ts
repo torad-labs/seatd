@@ -1,38 +1,37 @@
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
-import type { InboxRequest } from "@seatd/protocol/inbox";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import {
   type BreakableInbox,
   breakableInbox,
   digestOf,
+  driverOf,
   type Listener,
   listenerOf,
   message,
+  type QueueDriver,
+  START_MS,
   TICK_MS,
 } from "./_turn-queue-world.ts";
 import { createPipeQueue } from "./pipe-queue.service.ts";
 import { createPipeSessionMemory, type PipeSessionMemory } from "./pipe-session.memory.ts";
+import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
 import type { StoredTurnMessage } from "./turn-inbox.types.ts";
 import type { TurnQueue } from "./turn-queue-state.service.ts";
 
 /* A pipe seat's queue as a test drives it: the memory Claude Code session at the seam, a manual clock, and listeners. */
 
-const START_MS = 1_795_125_845_000;
-const SETTLE_TURNS = 50;
+/** Ticks enough for a cancel's settle time to pass. */
+const SETTLE_TICKS: number = MEMORY_SETTLE_MS / TICK_MS + 1;
 
-interface PipeQueueWorld {
+interface PipeQueueWorld extends QueueDriver {
   readonly session: PipeSessionMemory;
   readonly inbox: BreakableInbox;
   readonly clock: ManualClock;
   readonly queue: TurnQueue;
   readonly seat: SeatName;
   listener(): Listener;
-  /** Hands the queue a request from a connection, then lets the queue's work run. */
-  send(request: InboxRequest, listener: Listener): Promise<void>;
-  /** The daemon's once-a-second tick, `times` times, the clock moving each time. */
-  tick(times?: number): Promise<void>;
-  settle(): Promise<void>;
   setReady(isReady: boolean): void;
 }
 
@@ -46,17 +45,14 @@ interface PipeQueueWorldOptions {
 }
 
 function pipeQueueWorld(options: PipeQueueWorldOptions = {}): PipeQueueWorld {
-  const parsed = parseSeatName("desk");
-  if (!parsed.ok) {
-    throw new Error("test seat name is not canonical");
-  }
+  const seat = seatNamed("desk");
   const clock = createManualClock(START_MS);
   const session = createPipeSessionMemory();
   const inbox = options.inbox ?? breakableInbox();
   let isReady = true;
   let lastId = 0;
   const queue = createPipeQueue({
-    seat: parsed.value,
+    seat,
     session,
     clock,
     logger: createMemoryLogger(),
@@ -70,32 +66,14 @@ function pipeQueueWorld(options: PipeQueueWorldOptions = {}): PipeQueueWorld {
       return `uuid-${lastId}`;
     },
   });
-  const settle = async (): Promise<void> => {
-    await queue.settled();
-    for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-      await Promise.resolve();
-    }
-    await queue.settled();
-  };
   return {
     session,
     inbox,
     clock,
     queue,
-    seat: parsed.value,
+    seat,
     listener: listenerOf,
-    send: async (request: InboxRequest, listener: Listener): Promise<void> => {
-      queue.receive(request, listener);
-      await settle();
-    },
-    tick: async (times = 1): Promise<void> => {
-      for (let count = 0; count < times; count += 1) {
-        clock.advance(TICK_MS);
-        queue.tick();
-        await settle();
-      }
-    },
-    settle,
+    ...driverOf(queue, clock),
     setReady: (isNowReady: boolean): void => {
       isReady = isNowReady;
     },
@@ -112,4 +90,4 @@ async function queuedWorld(): Promise<{ readonly world: PipeQueueWorld; readonly
   return { world, caller };
 }
 
-export { type PipeQueueWorld, pipeQueueWorld, queuedWorld };
+export { type PipeQueueWorld, pipeQueueWorld, queuedWorld, SETTLE_TICKS };

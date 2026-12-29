@@ -57,8 +57,8 @@ test("durable file journal creates 0700 directory and 0600 files, and refuses sy
     const opened = openPipeJournalFiles({ directory: dir, source: "src-perm", seat: "seat-a" });
     try {
       expect(lstatSync(dir).mode % MODE_MASK).toBe(PRIVATE_DIR_MODE);
-      expect(lstatSync(opened.paths.journalFile).mode % MODE_MASK).toBe(PRIVATE_FILE_MODE);
-      expect(lstatSync(opened.paths.identityFile).mode % MODE_MASK).toBe(PRIVATE_FILE_MODE);
+      expect(lstatSync(`${dir}/journal.ndjson`).mode % MODE_MASK).toBe(PRIVATE_FILE_MODE);
+      expect(lstatSync(`${dir}/identity.json`).mode % MODE_MASK).toBe(PRIVATE_FILE_MODE);
       symlinkSync(dir, `${sandbox.root}/link`);
       expect(() => openPipeJournalFiles({ directory: `${sandbox.root}/link/nested` })).toThrow();
       expect(() => openPipeJournalReader(`${sandbox.root}/link`)).toThrow();
@@ -74,6 +74,7 @@ test("durable file journal truncates a torn tail at the last whole LF-terminated
   const sandbox = makeTempRoot();
   try {
     const dir = `${sandbox.root}/torn`;
+    const journalFile = `${dir}/journal.ndjson`;
     const first = openPipeJournalFiles({ directory: dir, source: "src-crash" });
     first.journal.append(
       { kind: "output", descriptor: "stdout", text: "first\n" },
@@ -85,10 +86,10 @@ test("durable file journal truncates a torn tail at the last whole LF-terminated
     );
     first.close();
 
-    const validLength = readFileSync(first.paths.journalFile).byteLength;
+    const validLength = readFileSync(journalFile).byteLength;
     const tornTail = '{"v":2,"source":"src-crash","child":1,"seq":3,"at":30,"kind":"output"';
     const tornBytes = new TextEncoder().encode(tornTail).byteLength;
-    appendFileSync(first.paths.journalFile, tornTail, "utf8");
+    appendFileSync(journalFile, tornTail, "utf8");
 
     const beforeRecovery = openPipeJournalReader(dir);
     expect(beforeRecovery.recovery.truncatedBytes).toBe(tornBytes);
@@ -104,7 +105,7 @@ test("durable file journal truncates a torn tail at the last whole LF-terminated
         stream: "journal",
         lostBytes: tornBytes,
       });
-      expect(readFileSync(first.paths.journalFile).byteLength).toBeGreaterThan(validLength);
+      expect(readFileSync(journalFile).byteLength).toBeGreaterThan(validLength);
       const next = recovered.journal.append(
         { kind: "output", descriptor: "stdout", text: "after-recovery\n" },
         { child: 1, at: TIME_40 },
@@ -164,7 +165,7 @@ test("durable file journal persists unhealthy status in identity.json on simulat
       source: "src-disk",
       failAppend: () => {
         if (isDiskFull) {
-          return { reason: "ENOSPC", isPersistent: true };
+          return "ENOSPC";
         }
       },
       onUnhealthy: (reason: string): void => {

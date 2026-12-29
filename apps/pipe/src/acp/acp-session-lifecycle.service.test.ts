@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { scriptedAgy, turnResults } from "./_acp-config-scene.ts";
 import {
   controlLine,
   createLineStream,
@@ -6,9 +7,9 @@ import {
   findControlReply,
   findMcpRequestId,
 } from "./_acp-fake.ts";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, AgyConnection, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
+import type { AgentAnswer, AgyConnection, SdkMessageForwarder } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -16,23 +17,6 @@ import { runAcpSession } from "./acp-session.service.ts";
  * opened; a failed open closes the agent it started and the next turn tries again; a dead `agy` releases the SDK
  * MCP calls it was waiting on.
  */
-
-function healthyAgy(): FakeAgy {
-  return createFakeAgy((method, _params, self) => {
-    if (method === "open" || method === "reopen") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      self.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } }));
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
-function resultsOf(emitted: readonly JsonRecord[]): readonly JsonRecord[] {
-  return emitted.filter((line) => line.type === "result");
-}
 
 test("writes <pid>.json before agy opens and removes it at EOF though agy never opened", async () => {
   const opened = Promise.withResolvers<AgentAnswer>();
@@ -62,7 +46,7 @@ test("a failed open closes the agent it started, and the next turn starts agy ag
       broken.connection.close();
     },
   };
-  const healthy = healthyAgy();
+  const healthy = scriptedAgy();
   const spawnOrder = [brokenConnection];
   let spawns = 0;
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy: healthy });
@@ -76,15 +60,15 @@ test("a failed open closes the agent it started, and the next turn starts agy ag
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "First" } });
-  await waitUntil(() => resultsOf(harness.emitted).length === 1);
+  await waitUntil(() => turnResults(harness.emitted).length === 1);
   stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Second" } });
-  await waitUntil(() => resultsOf(harness.emitted).length === 2);
+  await waitUntil(() => turnResults(harness.emitted).length === 2);
   stdin.end();
   await running;
 
   expect(isBrokenClosed).toBe(true);
   expect(spawns).toBe(2);
-  expect(resultsOf(harness.emitted).map((line) => line.is_error)).toEqual([true, false]);
+  expect(turnResults(harness.emitted).map((line) => line.is_error)).toEqual([true, false]);
   expect(healthy.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
 });
 
@@ -102,11 +86,11 @@ test("an agy killed in the middle of its answer is said to have been killed, not
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "First" } });
-  await waitUntil(() => resultsOf(harness.emitted).length === 1);
+  await waitUntil(() => turnResults(harness.emitted).length === 1);
   stdin.end();
   await running;
 
-  const said = JSON.stringify(resultsOf(harness.emitted));
+  const said = JSON.stringify(turnResults(harness.emitted));
   expect(said).toContain("killed");
   expect(said).not.toContain("signed in");
 });
@@ -146,7 +130,7 @@ test("an SDK MCP call agy was waiting on is answered when agy dies mid-turn", as
   agy.closeIncoming();
   prompt.resolve({ kind: "ended" });
   await waitUntil(() => isCallSettled);
-  await waitUntil(() => resultsOf(harness.emitted).length === 1);
+  await waitUntil(() => turnResults(harness.emitted).length === 1);
   stdin.end();
   await running;
 

@@ -1,10 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { ASKED, SESSION } from "./_acp-carried-fixtures.ts";
 import { type CarriedWorld, inCarriedWorld, type Translator, taken } from "./_acp-carried-scene.ts";
 import { CONVERSATION, isProcessRunning, type Launched, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
@@ -23,8 +21,6 @@ afterAll(endOwned);
 
 const WAITING_ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 const BOUND_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 const CALL = "call-a";
 /** The task `agy` makes of the call the carried world's hook announces, at that hook's step. */
 const TASK_OF_CALL = `${CONVERSATION}/task-${STEP}`;
@@ -98,7 +94,6 @@ async function leave(disputed: Disputed, rowId: string, left: RowLeft): Promise<
 /** Every state the two rows' records can be left in: none, either or both rewritten, in the order written. */
 const ROWS_LEFT: readonly { readonly waiting: RowLeft; readonly bound: RowLeft }[] = [
   { waiting: "as first written", bound: "as first written" },
-  // The review's replay: the bound row refused and naming no launch, the waiting row back as it first was.
   { waiting: "as first written", bound: "naming no launch" },
   { waiting: "naming no launch", bound: "as first written" },
   { waiting: "naming no launch", bound: "naming no launch" },

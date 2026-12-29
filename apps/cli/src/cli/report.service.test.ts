@@ -1,26 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { err } from "@seatd/protocol/protocol-result";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { sink } from "../commands/_messaging-run-fixtures.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
 import type { Output } from "./cli-environment.types.ts";
 import { tokenUnreadableFailure } from "./exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportOutcome, viewOf } from "./report.service.ts";
-
-function sink(): { readonly output: Output; readonly out: string[]; readonly err: string[] } {
-  const out: string[] = [];
-  const errLines: string[] = [];
-  return {
-    out,
-    err: errLines,
-    output: {
-      out: (line: string): void => {
-        out.push(line);
-      },
-      err: (line: string): void => {
-        errLines.push(line);
-      },
-    },
-  };
-}
 
 const UNKNOWN_SEAT_EXIT = 3;
 const REFUSED_EXIT = 4;

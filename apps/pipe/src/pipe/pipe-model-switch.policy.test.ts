@@ -11,8 +11,8 @@ import {
 } from "./pipe-model-switch.policy.ts";
 
 /*
- * The model switch's decisions (32-pipe-seats.md section 2.1): what a control line asks, which program the chosen
- * model belongs to, recognizing a launch that started on the translator, and the argv either side starts by.
+ * The model switch's decisions: what a control line asks, which program the chosen model belongs to,
+ * recognizing a launch that started on the translator, and the argv either side starts by.
  */
 
 const SET_MODEL =

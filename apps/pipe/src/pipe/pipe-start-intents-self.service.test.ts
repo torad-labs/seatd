@@ -1,15 +1,12 @@
 import { expect, test } from "bun:test";
-import { BROKEN, createBrokenStore } from "./_pipe-start-broken-store.ts";
 import {
   AT_FABLE,
   CARD,
   intentWith,
-  NOTICE_ID,
   OTHER_CARD,
   OTHER_SESSION,
   sceneWith,
   storedIntent,
-  UNSTORED,
   writerOver,
 } from "./_pipe-start-intents-scene.ts";
 import { ASKER, CHILD, FABLE, NOW_MS, OPUS } from "./_pipe-start-scene.ts";
@@ -27,7 +24,7 @@ import {
 
 /*
  * What a session's launcher says about what it runs on while a card of its waits, the records it has open, and that
- * a store that fails is said and changes nothing for the program (32-pipe-seats.md section 2.1).
+ * without a store nothing changes for the program.
  */
 
 const LATER_MS = 5000;
@@ -71,7 +68,7 @@ test("the writer says what it runs on only while it has a card waiting", () => {
 test("a writer has open records while a card, what is addressed or a claim of its is left", () => {
   const { store, writer } = sceneWith();
   expect(hasOpenRecords(writer)).toBe(false);
-  store.write(recordNameOf("notice", ASKER, NOTICE_ID), "x");
+  store.write(recordNameOf("notice", ASKER, "one"), "x");
   store.write(recordNameOf("started", ASKER, "first"), "x");
   const theirs = recordNameOf("self", OTHER_SESSION, "now");
   store.write(theirs, "theirs");
@@ -90,44 +87,26 @@ test("a writer has open records while a card, what is addressed or a claim of it
     expect(hasOpenRecords(writer), kind).toBe(false);
   }
 });
-test("absent and broken stores give the same fallback; only attempted use of a broken store reports errors", () => {
+
+test("without a store nothing is kept, taken or found", () => {
   const intent = intentWith();
-  for (const [what, store, errorsPerFailure] of [
-    ["absent", undefined, 0],
-    ["broken", createBrokenStore(), 1],
-  ] as const) {
-    const errors: string[] = [];
-    const writer = writerOver(store, errors);
-    withdraw(writer, undefined);
-    expect(errors, what).toEqual([]);
-    const answers = {
-      notice: leaveNotice(writer, intent),
-      kept: keepUnder(writer, intent, { kind: "addressed", id: CHILD }),
-      card: keepUnder(writer, intent, { kind: "card", id: CARD }),
-      rivals: rivalCardsOf(writer, intent),
-      taken: takeCard(writer, CARD),
-      isOpen: hasOpenRecords(writer),
-    };
-    expect(answers, what).toEqual({
-      notice: undefined,
-      kept: false,
-      card: false,
-      rivals: 0,
-      taken: undefined,
-      isOpen: false,
-    });
-    const attempts = Object.keys(answers).length;
-    expect(errors, what).toHaveLength(attempts * errorsPerFailure);
-    withdraw(writer, UNSTORED);
-    expect(errors, what).toHaveLength((attempts + 1) * errorsPerFailure);
-    forget(writer, "card", CARD);
-    const beforeSelf = (attempts + 2) * errorsPerFailure;
-    expect(errors, what).toHaveLength(beforeSelf);
-    saySelf(writer, AT_FABLE);
-    expect(errors.length > beforeSelf, what).toBe(store !== undefined);
-    for (const line of errors) {
-      expect(line).toContain("the start records could not be used");
-      expect(line).toContain(BROKEN);
-    }
-  }
+  const writer = writerOver(undefined);
+  withdraw(writer, "not stored");
+  forget(writer, "card", CARD);
+  saySelf(writer, AT_FABLE);
+  expect({
+    notice: leaveNotice(writer, intent),
+    kept: keepUnder(writer, intent, { kind: "addressed", id: CHILD }),
+    card: keepUnder(writer, intent, { kind: "card", id: CARD }),
+    rivals: rivalCardsOf(writer, intent),
+    taken: takeCard(writer, CARD),
+    isOpen: hasOpenRecords(writer),
+  }).toEqual({
+    notice: undefined,
+    kept: false,
+    card: false,
+    rivals: 0,
+    taken: undefined,
+    isOpen: false,
+  });
 });

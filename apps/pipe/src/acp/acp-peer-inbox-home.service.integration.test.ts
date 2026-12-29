@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { inboxKeyPath, peerFolder, peerMessage, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
+import { inboxKeyPath, ownPeerFolder, peerMessage, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
@@ -12,10 +13,7 @@ import { peerSocketHash } from "./acp-peer-return.adapter.ts";
  */
 
 const SENDER_TOKEN = "sender-token-1";
-const roots: string[] = [];
-afterAll(async () => {
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
+afterAll(endOwned);
 
 /** A sender listening where its message says to answer, and the text it was sent. */
 async function listeningSender(path: string): Promise<{ text(): string; close(): void }> {
@@ -33,8 +31,7 @@ async function listeningSender(path: string): Promise<{ text(): string; close():
 }
 
 test("a receipt goes with the sender's key when the sender registered under the home folder's sessions", async () => {
-  const root = await peerFolder();
-  roots.push(root);
+  const root = await ownPeerFolder();
   const home = `${root}/home`;
   const failures: string[] = [];
   const inbox = await openAcpPeerInbox(

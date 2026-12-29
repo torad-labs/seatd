@@ -1,10 +1,10 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "./acp.types.ts";
 import { answerSideQuestion, writeGeneratedTitle } from "./acp-aside.service.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { UNSUPPORTED_CODE } from "./acp-desktop-commands.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
-import { binaryVersionResponse, sessionUsageResponse } from "./acp-frames.policy.ts";
+import { sessionUsageOf } from "./acp-frames.policy.ts";
 import {
   cancelInboxPrompt,
   isInboxEntry,
@@ -14,7 +14,7 @@ import {
 } from "./acp-inbox-cancel.service.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { ServedOn } from "./acp-request-decisions.policy.ts";
-import { withdrawFromQueue } from "./acp-scheduler.service.ts";
+import { removeFromQueue } from "./acp-scheduler.service.ts";
 import { handleUpdateQueuedControl } from "./acp-send-now.service.ts";
 import { answerRewindFiles, reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
@@ -61,7 +61,7 @@ async function cancelQueuedInboxMessage(
       reason: "cleared_on_cancel",
     });
     if (isRecorded) {
-      withdrawFromQueue(state, matched);
+      removeFromQueue(state, matched);
       if (!state.isClosed) {
         for (const id of requests) {
           replyWithdrawn(state, id, messageUuid);
@@ -91,30 +91,26 @@ async function cancelQueuedMessage(
     return;
   }
   recallWaitingSteer(state, messageUuid, "withdraw");
-  const matchIndex = state.queuedActions.findIndex(
-    (entry) => entry.kind === "user" && entry.uuid === messageUuid,
+  const matched = state.queuedActions.find(
+    (entry): entry is QueuedUserAction => entry.kind === "user" && entry.uuid === messageUuid,
   );
-  if (matchIndex === -1) {
+  if (matched === undefined) {
     if (!((await cancelInboxPrompt(state, messageUuid, requestId)) || state.isClosed)) {
       state.deps.writeLine(controlOk(requestId, { cancelled: false }));
     }
     return;
   }
-  const matched = state.queuedActions[matchIndex];
-  if (matched?.kind === "user" && isInboxEntry(matched)) {
+  if (isInboxEntry(matched)) {
     await cancelQueuedInboxMessage(state, matched, requestId);
     return;
   }
-  const cancelled = matched;
-  if (cancelled !== undefined) {
-    withdrawFromQueue(state, cancelled);
-  }
+  removeFromQueue(state, matched);
   state.stoppedMessages?.delete(messageUuid);
   state.interaction.settleInput(messageUuid, { status: "withdrawn", reason: "cancelled" });
-  if (cancelled?.kind === "user" && cancelled.peerDelivery !== undefined) {
-    cancelled.peerDelivery.drop("message cancelled");
-  } else {
+  if (matched.peerDelivery === undefined) {
     recordWithdrawal(state, messageUuid);
+  } else {
+    matched.peerDelivery.drop("message cancelled");
   }
   if (!state.isClosed) {
     replyWithdrawn(state, requestId, messageUuid);
@@ -163,17 +159,20 @@ function handleBackgroundTasksControl(state: AcpSessionState, requestId: string,
 
 async function writeSessionUsage(state: AcpSessionState, requestId: string): Promise<void> {
   await state.wakeup?.reconcileNow().catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not reconcile before get_usage: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not reconcile before get_usage: ${messageOf(error)}`);
   });
   if (state.isClosed) {
     return;
   }
   state.deps.writeLine(
-    sessionUsageResponse(requestId, {
-      usage: state.lastUsage,
-      model: state.currentModel,
-      contextWindow: contextWindowOf(state),
-    }),
+    controlOk(
+      requestId,
+      sessionUsageOf({
+        usage: state.lastUsage,
+        model: state.currentModel,
+        contextWindow: contextWindowOf(state),
+      }),
+    ),
   );
 }
 
@@ -224,13 +223,20 @@ function answeredBy(
   };
 }
 
+/** A request answered before its handler returns. */
+function answeredHere(
+  answer: (state: AcpSessionState, requestId: string, request: JsonRecord) => void,
+): AtOnce {
+  return (state: AcpSessionState, { requestId, request }: Asked): void => answer(state, requestId, request);
+}
+
 /** How each request the table serves `at-once` is served (`acp-request-decisions.policy.ts`). */
 const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
   namingEvery<ServedOn<"at-once">, AtOnce>()([
     [
       "get_binary_version",
       (state: AcpSessionState, { requestId }: Asked): void => {
-        state.deps.writeLine(binaryVersionResponse(requestId, state.deps.launch.version));
+        state.deps.writeLine(controlOk(requestId, { version: state.deps.launch.version }));
       },
     ],
     ["get_usage", answeredBy(writeSessionUsage)],
@@ -238,16 +244,12 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
       "host_sleep_notice",
       (state: AcpSessionState, { requestId }: Asked): void => {
         void state.wakeup?.reconcileNow().catch((error: unknown): void => {
-          state.deps.log(`seatd-pipe: could not reconcile on host_sleep_notice: ${describeError(error)}`);
+          state.deps.log(`seatd-pipe: could not reconcile on host_sleep_notice: ${messageOf(error)}`);
         });
         state.deps.writeLine(controlOk(requestId));
       },
     ],
-    [
-      "set_message_waiting",
-      (state: AcpSessionState, { requestId, request }: Asked): void =>
-        answerMessageWaiting(state, requestId, request),
-    ],
+    ["set_message_waiting", answeredHere(answerMessageWaiting)],
     ["interrupt", (state: AcpSessionState, { requestId }: Asked): void => interruptNow(state, requestId)],
     ["cancel_async_message", answeredBy(cancelQueuedMessage)],
     [
@@ -268,21 +270,13 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
       },
     ],
     ["stop_task", answeredBy(handleStopTaskControl)],
-    [
-      "background_tasks",
-      (state: AcpSessionState, { requestId, request }: Asked): void =>
-        handleBackgroundTasksControl(state, requestId, request),
-    ],
+    ["background_tasks", answeredHere(handleBackgroundTasksControl)],
     [
       "get_hooks_listing",
       (state: AcpSessionState, { requestId }: Asked): void =>
         state.deps.writeLine(controlOk(requestId, state.deps.hooksListing)),
     ],
-    [
-      "set_permission_mode",
-      (state: AcpSessionState, { requestId, request }: Asked): void =>
-        scheduleMode(state, requestId, request),
-    ],
+    ["set_permission_mode", answeredHere(scheduleMode)],
     ["reload_skills", answeredBy(reloadSkills)],
     ["get_task_output", answeredBy(writeTaskOutput)],
     ["get_skills_dialog", answeredBy(writeSkillsDialog)],

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { start, withTapStore } from "./_tap.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import type { TapProfile } from "./tap-fields.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
@@ -26,7 +26,7 @@ const ack: JsonObject = { ...address, action: "ack", through: 4 };
 const revoke: JsonObject = { ...address, action: "revoke" };
 
 function finish(db: WorkflowStore, run: string): void {
-  reactions(db).commit(run, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
+  new ReactionStore(db).commit(run, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
 }
 
 function report(operation: string, score: number): JsonObject {
@@ -80,7 +80,7 @@ test("a stalled reader loses only its own expired prefix and cannot jump deliver
   const slow = { ...profile, id: "slow", retention: 2 };
   taps.submit(subscribe, "host");
   taps.submit({ ...subscribe, profile: slow }, "host");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const enabled = journal.history(id);
   taps.submit(report(operation, 2), "host");
   expect(journal.history(id)).toEqual(enabled);
@@ -200,7 +200,7 @@ test("a delayed contradiction retracts once across reopen and unacknowledged pag
       acknowledged: 7,
       deltas: [],
     });
-    expect(reactions(db).read(id)).toMatchObject({ revision: 4, cut: { disposition: "success" } });
+    expect(new ReactionStore(db).read(id)).toMatchObject({ revision: 4, cut: { disposition: "success" } });
   });
 });
 

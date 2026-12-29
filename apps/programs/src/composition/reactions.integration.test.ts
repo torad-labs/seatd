@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { compileReactions, verifyReactions } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { applications, receiver } from "../adapters/sqlite/_checker.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { type Admission, type Receipt, replay } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
@@ -27,7 +27,7 @@ test("duplicate admission and a stale proposal cannot debit the budget twice", a
   const path = `${dir.path}/workflows.sqlite`;
   const checker = receiver(`${dir.path}/other.sqlite`, { binding, shouldLoseProof: false });
   using store = new WorkflowStore(path);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(admission, 1);
   journal.admit(admission, 2);
   expect(() => journal.admit({ ...admission, input: "changed" }, 2)).toThrow("Conflicting");
@@ -51,13 +51,13 @@ for (const [shouldLoseProof, expected] of [
     const now = (): number => 10;
     {
       using store = new WorkflowStore(path);
-      const journal = reactions(store);
+      const journal = new ReactionStore(store);
       journal.admit(admission, 1);
       await progress(journal, run, { checker: receiver(remote, { binding, shouldLoseProof }), now });
     }
     {
       using store = new WorkflowStore(path);
-      const journal = reactions(store);
+      const journal = new ReactionStore(store);
       await expect(
         progress(journal, run, { checker: receiver(remote, { binding, shouldLoseProof }), now }),
       ).rejects.toThrow("connection lost");
@@ -65,14 +65,14 @@ for (const [shouldLoseProof, expected] of [
     }
     {
       using store = new WorkflowStore(path);
-      const journal = reactions(store);
+      const journal = new ReactionStore(store);
       const checker = receiver(remote, { binding, shouldLoseProof });
       await progress(journal, run, { checker, now });
       expect(journal.read(run).cut.phase).toBe("answered");
     }
     {
       using store = new WorkflowStore(path);
-      const journal = reactions(store);
+      const journal = new ReactionStore(store);
       await progress(journal, run, { checker: receiver(remote, { binding, shouldLoseProof }), now });
       const { cut, revision } = journal.read(run);
       expect(cut.disposition).toBe(expected);
@@ -92,7 +92,7 @@ for (const [shouldLoseProof, expected] of [
 
 test("an old generation cannot claim the request, and an unsent request expires", () => {
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(admission, 1);
   journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 });
   expect(() =>
@@ -106,7 +106,7 @@ test("an old generation cannot claim the request, and an unsent request expires"
 test("receiver refuses different bytes under the same operation", async () => {
   using dir = replayDirectory();
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(admission, 1);
   const checker = receiver(`${dir.path}/app.sqlite`, { binding, shouldLoseProof: false });
   const { request } = journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 }) ?? {};
@@ -123,13 +123,13 @@ test("reopening after claim but before send records uncertainty without applying
   const remote = `${dir.path}/app.sqlite`;
   {
     using store = new WorkflowStore(path);
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     journal.admit(admission, 1);
     journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 });
     journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 3 });
   }
   using store = new WorkflowStore(path);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const checker = receiver(remote, { binding, shouldLoseProof: false });
   const now = (): number => 10;
   await progress(journal, run, { checker, now });
@@ -140,7 +140,7 @@ test("reopening after claim but before send records uncertainty without applying
 
 test("replay rejects a contradictory result appended after closure", () => {
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(admission, 1);
   journal.commit(run, 0, { input: { kind: "reduce" }, at: 2 });
   const { request } = journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 3 }) ?? {};
@@ -188,7 +188,7 @@ test("the independent objective requires every proof and rejects circular or abs
   ).toEqual(settled.plan);
 });
 
-function complete(journal: ReturnType<typeof reactions>): Receipt {
+function complete(journal: ReactionStore): Receipt {
   const { revision } = journal.read(run);
   const claimed = journal.commit(run, revision, { input: { kind: "dispatch", binding }, at: 2 });
   if (!claimed?.request) {
@@ -203,8 +203,8 @@ function complete(journal: ReturnType<typeof reactions>): Receipt {
   return receipt;
 }
 
-function begin(store: WorkflowStore): ReturnType<typeof reactions> {
-  const journal = reactions(store);
+function begin(store: WorkflowStore): ReactionStore {
+  const journal = new ReactionStore(store);
   journal.admit(settled, 1);
   journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 });
   return journal;
@@ -222,7 +222,7 @@ test("one durable result per obligation, including after restart and late repeat
     expect(journal.read(run).cut.request?.action).toBe("validate");
   }
   using store = new WorkflowStore(path);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit({ ...settled, objective: { ...goal, duties: duties.toReversed() } }, 2);
   for (const action of ["validate", "publish", "dispose"]) {
     const { revision } = journal.read(run);
@@ -260,14 +260,14 @@ for (const moment of ["before finish", "while checking", "before terminal"]) {
       }
       const { revision } = journal.read(run);
       using concurrent = new WorkflowStore(path);
-      reactions(concurrent).capture(run, {
+      new ReactionStore(concurrent).capture(run, {
         input: { kind: "invalidate", reason: "superseded", version: 2 },
         at: 2,
       });
       expect(journal.commit(run, revision, { input: { kind: "reduce" }, at: 2 })).toBeUndefined();
     }
     using store = new WorkflowStore(path);
-    expect(replay(reactions(store).history(run))).toMatchObject({
+    expect(replay(new ReactionStore(store).history(run))).toMatchObject({
       disposition: "invalidated",
       owner: "owner",
     });

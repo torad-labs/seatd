@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readListResult } from "@seatd/protocol/verb-results-roster";
 import { readStatusResult } from "@seatd/protocol/verb-results-status";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { parseScopeName } from "#kernel/scope-name.ts";
-import { type Harness, harness, isJsonObject, replyOf, stringAt } from "./_dispatch-world.ts";
+import { type Harness, harness, replyOf, stringAt } from "./_dispatch-world.ts";
 
 /*
  * What `list`, `seatInfo` and `status` say of a seat whose program moved to another scope (docs/architecture.md, "A
@@ -55,7 +56,7 @@ async function answersOf(world: Harness, seat: string): Promise<ReadonlyMap<stri
   if (!Array.isArray(seats)) {
     throw new Error("list answered no seats");
   }
-  const row = seats.filter(isJsonObject).find((listed) => listed.seat === seat);
+  const row = seats.filter(isJsonObjectValue).find((listed) => listed.seat === seat);
   if (row === undefined) {
     throw new Error(`list has no row for ${seat}`);
   }

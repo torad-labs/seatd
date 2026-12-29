@@ -42,7 +42,7 @@ async function startWeb(args: readonly string[]): Promise<void> {
     if (
       active.hostname !== options.hostname ||
       active.port !== options.port ||
-      active.publicOrigin !== new URL(options.publicOrigin).origin
+      active.publicOrigin !== options.publicOrigin
     ) {
       throw new Error(
         `${where} To serve a different daemon, select its --root. Existing viewers remain connected.`,

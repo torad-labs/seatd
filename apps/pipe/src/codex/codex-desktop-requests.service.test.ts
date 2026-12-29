@@ -1,14 +1,11 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
+import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { type CodexEventsWorld, launchCodexWorld, userLine } from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
-import type { CodexSessionDeps } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
-import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * What a person sees of Desktop's control requests on a Codex session while Codex is working: a request is answered
@@ -17,41 +14,8 @@ import { runCodexSession } from "./codex-session.service.ts";
  * told to stop them, or until the test ends them.
  */
 
-interface CodexWorld {
+interface CodexWorld extends CodexEventsWorld {
   readonly codex: FakeRpc;
-  readonly emitted: JsonRecord[];
-  readonly stdin: LineStream;
-  readonly running: Promise<void>;
-}
-
-/** The session's edges; with no `codex`, Codex cannot be started, as when it is not installed. */
-function codexDeps(emitted: JsonRecord[], codex: FakeRpc | undefined): CodexSessionDeps {
-  let seq = 0;
-  return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
-    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-requests"]),
-    now: () => Date.now(),
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (): void => undefined,
-    startCodex: () => Promise.resolve({ connection: codex?.connection, reason: "codex is not installed" }),
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
-    openTranscript: () => ({
-      readExisting: () => Promise.resolve(undefined),
-      appendLine: (): Promise<void> => Promise.resolve(),
-    }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-  };
 }
 
 /** Codex's app-server: each turn runs until `turn/interrupt` stops it or the test ends it. */
@@ -79,10 +43,6 @@ function fakeCodexWithOpenTurns(): FakeRpc {
   });
 }
 
-function userLine(uuid: string, content: string): JsonRecord {
-  return { type: "user", uuid, message: { role: "user", content } };
-}
-
 function endTurn(world: CodexWorld, turnId: string): void {
   world.codex.emit({
     jsonrpc: "2.0",
@@ -105,12 +65,8 @@ function resultsBefore(world: CodexWorld, line: JsonRecord | undefined): number 
 /** A Codex session that has answered `initialize` and is running the person's first message, `u-1`. */
 async function startWorkingCodex(): Promise<CodexWorld> {
   const codex = fakeCodexWithOpenTurns();
-  const emitted: JsonRecord[] = [];
-  const stdin = createLineStream();
-  const running = runCodexSession(codexDeps(emitted, codex), stdin.iterable);
-  const world: CodexWorld = { codex, emitted, stdin, running };
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push(userLine("u-1", "Refactor the parser"));
+  const world: CodexWorld = { ...launchCodexWorld([codex]), codex };
+  world.stdin.push(userLine("u-1", "Refactor the parser"));
   await waitUntil(() => turnStarts(world).length === 1, "Codex given the first message");
   return world;
 }
@@ -152,10 +108,7 @@ test("a request Codex does not serve, sent mid-turn, is refused at once and hold
 });
 
 test("requests waiting for initialize hold the next message until each is answered, even when Codex cannot start", async () => {
-  const emitted: JsonRecord[] = [];
-  const stdin = createLineStream();
-  const running = runCodexSession(codexDeps(emitted, undefined), stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  const { emitted, stdin, running } = launchCodexWorld([]);
   stdin.push(controlLine("model-1", { subtype: "set_model", model: "claude-oai--6.2-astra" }));
   stdin.push(controlLine("model-2", { subtype: "set_model", model: "claude-oai--6.2-sol" }));
   stdin.push(userLine("u-1", "Start"));
@@ -175,5 +128,5 @@ test("requests waiting for initialize hold the next message until each is answer
   const answer = emitted.at(-1);
   expect(stringField(answer, "subtype")).toBe("error_during_execution");
   expect(answer?.is_error).toBe(true);
-  expect(stringField(answer, "result")).toContain("codex is not installed");
+  expect(stringField(answer, "result")).toContain("no more Codex servers in this test");
 });

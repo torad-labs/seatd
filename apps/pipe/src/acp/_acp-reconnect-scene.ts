@@ -5,6 +5,7 @@ import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { own, ownFolder } from "./_acp-owned-processes.ts";
 import { connectionsOver, resumedOver, type SceneConnection } from "./_acp-reconnect-connections.ts";
 import { heldStates, type StateHold } from "./_acp-reconnect-holds.ts";
+import { resultsIn } from "./_acp-stop-frames.ts";
 import { controlOver, type StopTask, stopTaskOver } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
@@ -46,8 +47,6 @@ interface ReconnectScene {
   readonly emitted: readonly JsonRecord[];
   /** True once the scene's `agy`s are ended and its folders closed: what a test waits for will not come. */
   isOver(): boolean;
-  /** How many `agy` connections the session has opened so far. */
-  agysStarted(): number;
   /** The person says something, and `agy` has begun the turn it opens. */
   begin(text: string): Promise<void>;
   /** `agy` ends its turn by itself, and Desktop is given the result. */
@@ -74,11 +73,10 @@ interface ReconnectScene {
   readonly logs: readonly string[];
   /** Holds back what is found of the row's carried command (`_acp-reconnect-holds.ts`). */
   holdStateOf(rowId: string): StateHold;
-  /** The scene's translator lets its folders go, as one that exits does, and a later one of its session has them. */
-  handedOver(): Promise<ConnectionWitnesses>;
   /**
-   * That later translator with a session of its own, as a resumed launcher starts one: what Desktop asks of that
-   * session and is told by it. Its connections are the scene's too, counted after the ones opened before.
+   * The scene's translator lets its folders go, as one that exits does, and a later one of its session has them, with
+   * a session of its own, as a resumed launcher starts one: what Desktop asks of that session and is told by it. Its
+   * connections are the scene's too, counted after the ones opened before.
    */
   resumed(): Promise<ReconnectScene>;
 }
@@ -100,13 +98,8 @@ async function newestAgyIn(root: string): Promise<FakeAgy> {
   return newest;
 }
 
-function resultsIn(emitted: readonly JsonRecord[]): number {
-  return emitted.filter((line) => line.type === "result").length;
-}
-
 /** What the scene's tests drive: the session's input and answers, and what `agy` does. */
 function sceneOver(options: {
-  readonly handedOver: ReconnectScene["handedOver"];
   readonly resumed: ReconnectScene["resumed"];
   readonly root: string;
   readonly made: readonly LaunchWitness[];
@@ -135,9 +128,7 @@ function sceneOver(options: {
     transcriptSays: options.transcriptSays,
     logs: options.logs,
     holdStateOf: options.holdStateOf,
-    handedOver: options.handedOver,
     resumed: options.resumed,
-    agysStarted: (): number => connections.length,
     crashAgy: (index: number): void => {
       const kill = connections[index]?.connection.kill;
       if (kill === undefined) {
@@ -211,8 +202,6 @@ function sessionOver(
 
 /** How a scene differs from the plain one. */
 interface SceneOptions {
-  /** The scene's translator holds its folders by no lease, as on a host that has none to give. */
-  readonly isUnleased?: boolean;
   /** Edges the scene's own session is given beside its own (`_acp-reconnect-schedules.ts`). */
   readonly deps?: Partial<AcpSessionDeps>;
 }
@@ -230,7 +219,7 @@ interface Stage {
 
 /**
  * The scene's own session on its own translator, from which a test asks for the later translator of the same session
- * (`handedOver`) or for that translator with a session of its own (`resumed`).
+ * with a session of its own (`resumed`).
  */
 async function sceneOn(stage: Stage, how: SceneOptions): Promise<ReconnectScene> {
   const ownership = {
@@ -240,7 +229,7 @@ async function sceneOn(stage: Stage, how: SceneOptions): Promise<ReconnectScene>
     },
   };
   const place = { root: stage.root, env: stage.env, conversation: CONVERSATION };
-  const over = await connectionsOver({ ...place, isUnleased: how.isUnleased }, ownership);
+  const over = await connectionsOver(place, ownership);
   stage.translators.push(over.witnesses);
   const handedOver = async (): Promise<ConnectionWitnesses> => {
     const later = await resumedOver(stage.env, over.witnesses);
@@ -254,7 +243,7 @@ async function sceneOn(stage: Stage, how: SceneOptions): Promise<ReconnectScene>
     stage.sessions.push(session.running);
     const { root, connections } = stage;
     const drive = { root, made: made.made, connections, harness: session.harness, stdin, ...session.said };
-    return sceneOver({ ...drive, handedOver, resumed: again, isOver: ownership.isOver });
+    return sceneOver({ ...drive, resumed: again, isOver: ownership.isOver });
   };
   const resumed = async (): Promise<ReconnectScene> =>
     sceneOf(await connectionsOver({ ...place, witnesses: await handedOver() }, ownership), resumed);

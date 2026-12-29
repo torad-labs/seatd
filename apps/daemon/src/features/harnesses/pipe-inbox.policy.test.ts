@@ -6,7 +6,7 @@ import type { PipeInbox, PipeRecordFact } from "./pipe-inbox.types.ts";
 import { isDequeueRecord, pipeRecordFact } from "./pipe-inbox-records.policy.ts";
 
 /*
- * A pipe seat's inbox (34-seat-inbox.md section 14) as profile data: the lines it writes into the program's input,
+ * A pipe seat's inbox as profile data: the lines it writes into the program's input,
  * and the records of the program's transcript it reads to tell what became of each message. The records below are
  * the shapes Claude Code 2.1.328 writes, read from real transcripts under ~/.claude/projects on November 21, 2026,
  * with their values replaced, and written as JSON as the transcript holds them.
@@ -186,13 +186,13 @@ test("a program mark must be an object and cannot take the message text", () => 
   }
 });
 
-test("both inbox durations must be positive safe integers, with the offending field named", () => {
+test("both inbox durations must be whole numbers above 0, with the offending field named", () => {
   const fraction = 1.5;
   for (const key of ["cancelSettleMs", "queuedAfterMs"]) {
     for (const value of [-1, 0, fraction, Number.MAX_SAFE_INTEGER + 1, "1"]) {
       expect(readPipeInbox({ ...ANOTHER_INBOX, [key]: value })).toEqual({
         ok: false,
-        error: `pipeInbox.${key} must be a whole number of milliseconds above 0`,
+        error: `pipeInbox.${key} must be a whole number above 0`,
       });
     }
     expect(readPipeInbox({ ...ANOTHER_INBOX, [key]: 1 }).ok).toBe(true);

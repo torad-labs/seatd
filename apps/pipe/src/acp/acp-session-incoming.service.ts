@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyConnection } from "./acp.types.ts";
 import { askQuestions } from "./acp-elicitation.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { handlePermissionRequest } from "./acp-permission-request.service.ts";
 import { warnPerson } from "./acp-person-notice.service.ts";
 import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach.service.ts";
@@ -75,7 +75,7 @@ function drainIncoming(state: AcpSessionState, wakeup: WakeupCoordinator, connec
         step();
       },
       (error: unknown) => {
-        state.deps.log(`seatd-pipe: could not follow agy: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe: could not follow agy: ${messageOf(error)}`);
         detachDeadAcpSession(state, connection);
       },
     );

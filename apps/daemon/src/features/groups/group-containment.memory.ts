@@ -46,10 +46,6 @@ const NO_CAPS: HeldCaps = {
   ioWeight: undefined,
 };
 
-function isInGroup(scopeGroup: SeatGroup, group: SeatGroup): boolean {
-  return scopeGroup === group || scopeGroup.startsWith(`${group}-`);
-}
-
 function createGroupContainmentMemory(): GroupContainmentMemory {
   const caps = new Map<SeatGroup, HeldCaps>();
   const running = new Set<SeatGroup>();
@@ -77,7 +73,7 @@ function createGroupContainmentMemory(): GroupContainmentMemory {
       if (refusal !== undefined) {
         return Promise.resolve(err(refusal));
       }
-      const inGroup = [...scopes].filter(([, placed]) => isInGroup(placed.group, group));
+      const inGroup = [...scopes].filter(([, placed]) => groupLineage(placed.group).includes(group));
       const held: GroupedScope[] = inGroup.map(([scope, placed]) => ({ scope, group: placed.group }));
       return Promise.resolve(
         ok({

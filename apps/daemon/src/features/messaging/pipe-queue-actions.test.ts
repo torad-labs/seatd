@@ -1,17 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { pipeQueueWorld, queuedWorld } from "./_pipe-queue-world.ts";
-import { message, TICK_MS } from "./_turn-queue-world.ts";
-import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
+import { pipeQueueWorld, queuedWorld, SETTLE_TICKS } from "./_pipe-queue-world.ts";
+import { message } from "./_turn-queue-world.ts";
 
 /*
- * Cancel, Send now and Stop on a pipe seat (34-seat-inbox.md section 14), as Claude Desktop does them for a message
+ * Cancel, Send now and Stop on a pipe seat, as Claude Desktop does them for a message
  * already in Claude Code's queue: a cancel is Claude Code's cancel_async_message for the message's uuid, Send now is
  * that cancel and then the same words again at priority now under a new uuid, and Stop is an interrupt. seatd never
  * reads the program's answer, so the transcript decides: a message it never shows taken within the settle time was
  * taken back, and one it shows taken is entered, never sent twice.
  */
-
-const SETTLE_TICKS: number = MEMORY_SETTLE_MS / TICK_MS + 1;
 
 test("cancel that crosses the turn taking the message in is refused already-entered, and the message is entered", async () => {
   const { world, caller } = await queuedWorld();

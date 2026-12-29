@@ -2,11 +2,10 @@ import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { ScreenHash, WaitFailure as ScreenWaitFailure } from "#features/screen/screen.types.ts";
 import { readInputLine } from "#features/submit/input-line.policy.ts";
 import type { ScreenObserver, WaitFailure, WaitOptions } from "#features/submit/screen-observer.port.ts";
-import type { InputCells, InputLine, SeatGone } from "#features/submit/submit.types.ts";
+import type { InputCells, InputLine } from "#features/submit/submit.types.ts";
 import type { InputBox, InputComposer } from "#kernel/input-box.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
 
 /** How long one screen wait slice lasts before the abort signal is re-read. */
 const WAIT_SLICE_MS = 100;
@@ -23,35 +22,17 @@ type SliceVerdict =
  * is not cancelled (the screen service has no such lever); it settles on its own timer and its
  * answer is dropped.
  */
-function raceAbort<T>(
-  waiting: Promise<T>,
-  signal: AbortSignal,
-  onFailure: (error: unknown) => void,
-): Promise<AbortOutcome<T>> {
+function raceAbort<T>(waiting: Promise<T>, signal: AbortSignal): Promise<AbortOutcome<T>> {
   if (signal.aborted) {
     return Promise.resolve({ kind: "aborted" });
   }
-  return new Promise<AbortOutcome<T>>((resolve) => {
-    let isSettled = false;
-    const settle = (outcome: AbortOutcome<T>): void => {
-      if (isSettled) {
-        return;
-      }
-      isSettled = true;
-      signal.removeEventListener("abort", onAbort);
-      resolve(outcome);
-    };
-    const onAbort = (): void => settle({ kind: "aborted" });
+  return new Promise<AbortOutcome<T>>((resolve, reject) => {
+    const onAbort = (): void => resolve({ kind: "aborted" });
     signal.addEventListener("abort", onAbort, { once: true });
-    void waiting.then(
-      (result: T): void => settle({ kind: "settled", result }),
-      (error: unknown): void => {
-        // The screen wait answers with Results and never rejects. A rejection here is a defect
-        // below the seam; log it and answer as an abort so submit's poll tick judges the seat's state.
-        onFailure(error);
-        settle({ kind: "aborted" });
-      },
-    );
+    void waiting.then((result: T): void => {
+      signal.removeEventListener("abort", onAbort);
+      resolve({ kind: "settled", result });
+    }, reject);
   });
 }
 
@@ -85,7 +66,6 @@ async function waitForChange(
   screens: ScreenService,
   seat: SeatName,
   options: WaitOptions,
-  logger: Logger | undefined,
 ): Promise<Result<ScreenHash, WaitFailure>> {
   let sinceHash: ScreenHash | undefined;
   while (!options.signal.aborted) {
@@ -93,9 +73,6 @@ async function waitForChange(
     const outcome = await raceAbort(
       screens.waitForChange(seat, { sinceHash, timeoutMs: WAIT_SLICE_MS }),
       options.signal,
-      (error: unknown): void => {
-        logger?.error("screen waitForChange rejected unexpectedly", { seat, error });
-      },
     );
     if (outcome.kind === "aborted") {
       break;
@@ -115,7 +92,6 @@ async function waitForChange(
  */
 export interface ScreenObserverBridgeDeps {
   readonly screens: ScreenService;
-  readonly logger?: Logger | undefined;
   boxOf(seat: SeatName): InputBox | undefined;
   composerOf(seat: SeatName): InputComposer | undefined;
 }
@@ -162,6 +138,6 @@ export function createScreenObserverBridge(deps: ScreenObserverBridgeDeps): Scre
       return err({ kind: "seatGone", seat });
     },
     waitForChange: (seat: SeatName, options: WaitOptions): Promise<Result<ScreenHash, WaitFailure>> =>
-      waitForChange(screens, seat, options, deps.logger),
+      waitForChange(screens, seat, options),
   };
 }

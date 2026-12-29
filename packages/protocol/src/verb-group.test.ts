@@ -1,21 +1,19 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { accepts, refusal, without } from "./_verb-result-rows.ts";
 import type { JsonObject } from "./json-value.types.ts";
-import { SEAT_GROUPS_CAPABILITY } from "./seat-placement.ts";
 import {
   GROUP_SET_VERB,
   GROUP_STATUS_VERB,
   readGroupSetResult,
   readGroupStatusResult,
 } from "./verb-group.ts";
-import { VERB_TABLE } from "./verbs.ts";
 import { parseDeclare, parseStart } from "./verbs-lifecycle.ts";
 import { parseSpawn } from "./verbs-spawn-labels.ts";
 
 /*
- * Seat groups on the wire (28-seat-groups.md): `spawn`, `declare` and `start` name a group, a spawn may carry its
- * seat's own caps, `groupSet` sets a group's caps and `groupStatus` reads its use. Whether a group's name or a cap is
- * one the daemon accepts is the daemon's to judge; the wire only holds each field to its type.
+ * Seat groups on the wire: `spawn`, `declare` and `start` name a group, a spawn may carry its seat's own caps,
+ * `groupSet` sets a group's caps and `groupStatus` reads its use. Whether a group's name or a cap is one the daemon
+ * accepts is the daemon's to judge; the wire only holds each field to its type.
  */
 
 const NO_CAPS = {
@@ -80,14 +78,6 @@ test("a caps reply ignores future fields, not missing caps or string-valued limi
       refusal(`reply has no ${key}`),
     );
   }
-});
-
-describe("seat-groups", () => {
-  test("both verbs are offered behind seat-groups", () => {
-    for (const verb of [VERB_TABLE.groupSet, VERB_TABLE.groupStatus]) {
-      expect(verb.capability).toBe(SEAT_GROUPS_CAPABILITY);
-    }
-  });
 });
 
 test("group status ignores added counters but requires memory and every member's scope", () => {

@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { CALLER_PID, SEAT, scopeNamed } from "./_pipe-seat-world.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
+import { CALLER_PID, SEAT } from "./_pipe-seat-world.ts";
 import { createSeatWorld, spawnRequest } from "./_seat-world.ts";
 
 /*
- * A pipe seat registered again at the seat ceiling (32-pipe-seats.md section 4), over the real seat service wired as
- * the daemon root wires it (`_seat-world.ts`). After a restart its running process's scope is a survivor that already
- * holds a slot, so registering it again moves that slot to the seat rather than asking for a new one; a seat that
- * asks for a new slot at the same ceiling is still refused.
+ * A pipe seat registered again at the seat ceiling, over the real seat service wired as the daemon root wires it
+ * (`_seat-world.ts`). After a restart its running process's scope is a survivor that already holds a slot, so
+ * registering it again moves that slot to the seat rather than asking for a new one; a seat that asks for a new slot
+ * at the same ceiling is still refused.
  */
 
 const MAX_SEATS = 3;

@@ -1,3 +1,4 @@
+import { callsOf } from "./_acp-brief-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -125,10 +126,6 @@ function startSkillsWorld(options: {
   return { agy: options.agy, harness, stdin, running };
 }
 
-function callsOf(agy: FakeAgy, method: string): readonly JsonRecord[] {
-  return agy.calls.filter((call) => call.method === method).map((call) => call.params);
-}
-
 function promptCallsOf(agy: FakeAgy): readonly JsonRecord[] {
   return callsOf(agy, "prompt");
 }
@@ -152,10 +149,10 @@ function blocksOfPrompt(params: JsonRecord | undefined): readonly JsonValue[] {
 }
 
 /** Sends Desktop's `initialize` and waits for its reply, which comes after `agy` has opened. */
-async function initializeSkills(world: SkillsWorld, requestId = "init-1"): Promise<JsonRecord | undefined> {
-  world.stdin.push(controlLine(requestId, { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(world.harness.emitted, requestId) !== undefined);
-  return findControlReply(world.harness.emitted, requestId);
+async function initializeSkills(world: SkillsWorld): Promise<JsonRecord | undefined> {
+  world.stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(world.harness.emitted, "init-1") !== undefined);
+  return findControlReply(world.harness.emitted, "init-1");
 }
 
 /** Sends `reload_skills` and waits for its reply. */
@@ -184,12 +181,10 @@ async function finishSkills(world: SkillsWorld): Promise<void> {
   await world.running;
 }
 
-export type { SkillsWorld };
 export {
   AUDIT_DISCOVERY,
   blocksOfPrompt,
   briefGivenTo,
-  callsOf,
   commandRowsOf,
   createSkillsAgy,
   finishSkills,

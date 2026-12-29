@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createProgram, createSeat, handed, settle } from "./_pipe-watch-seat.ts";
-import { shownEchoOf } from "./pipe-replayed-echo.policy.ts";
+import { shownEchoOfFrame } from "./pipe-replayed-echo.policy.ts";
 
 /*
  * Child stdout lines are decoded once as whole JSON objects, using the same own-frame rules across turn opening,
@@ -65,8 +65,8 @@ test("an admitted empty-uuid user message is paid by its echo and closes cleanly
   const second = createProgram(2);
   const sentEmpty = `{"type":"user","uuid":"",${BODY}}`;
   const echoEmpty = `{"type":"user","uuid":"","isReplay":true,${BODY}}`;
-  expect(shownEchoOf('{"type":"user","uuid":""}', "")).toBeUndefined();
-  expect(shownEchoOf(echoEmpty, "")).toBeUndefined();
+  expect(shownEchoOfFrame({ type: "user", uuid: "" }, "")).toBeUndefined();
+  expect(shownEchoOfFrame({ type: "user", uuid: "", isReplay: true }, "")).toBeUndefined();
   const legacyResult = '{"type":"result","subtype":"success"}';
   seat.attach(first);
   seat.admit(sentEmpty);

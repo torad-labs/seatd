@@ -1,4 +1,4 @@
-import type { EpisodeId } from "#kernel/episode-id.ts";
+import { type EpisodeId, episodeIdOf } from "#kernel/episode-id.ts";
 import { classificationOf } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeRepository, NewEpisode, StoredEpisode, TerminalStamp } from "./episode.repository.ts";
@@ -24,10 +24,6 @@ function isRebootableSince(stamp: TerminalStamp | undefined, at: number): boolea
     return true;
   }
   return stamp.reason === "signaled" && (stamp.exit?.signal === "SIGHUP" || stamp.exit?.signal === "SIGTERM");
-}
-
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isInteger(value) && value > 0;
 }
 
 /** Each seat's newest episode, in the order those episodes opened. */
@@ -95,10 +91,7 @@ function openEpisodeIn(
     throw new Error(`episode label already used: ${episode.label}`);
   }
   counter.lastId += 1;
-  const id = counter.lastId;
-  if (!isEpisodeId(id)) {
-    throw new Error(`not an episode id: ${id}`);
-  }
+  const id = episodeIdOf(counter.lastId);
   const { kind, isEphemeral, tags } = classificationOf(episode);
   episodes.set(id, { ...episode, kind, isEphemeral, tags, id, terminal: undefined });
   return id;
@@ -121,10 +114,6 @@ export function createEpisodeRepositoryMemory(): EpisodeRepository & MemoryCheck
       episodes.set(id, { ...episode, terminal: stamp });
       return true;
     },
-    listOpen: () =>
-      [...episodes.values()]
-        .filter((episode) => episode.terminal === undefined)
-        .map(({ id, seat, label, startedAt }) => ({ id, seat, label, startedAt })),
     listOpenEpisodes: () => [...episodes.values()].filter((episode) => episode.terminal === undefined),
     openOf: (seat: SeatName): readonly StoredEpisode[] =>
       [...episodes.values()].filter((episode) => episode.terminal === undefined && episode.seat === seat),
@@ -136,8 +125,6 @@ export function createEpisodeRepositoryMemory(): EpisodeRepository & MemoryCheck
       [...episodes.values()].findLast((episode) => episode.pipeOrigin === origin),
     latestLabeled: (label: string): StoredEpisode | undefined =>
       [...episodes.values()].findLast((episode) => episode.label === label),
-    latestEndOf: (seat: SeatName): EpisodeEnd | undefined =>
-      newestPerSeat(episodes).find((episode) => episode.seat === seat)?.terminal?.reason,
     processStartOf: (seat: SeatName, process: Pick<NewEpisode, "pid" | "scope">): number | undefined =>
       processStartIn(episodes, { ...process, seat }),
     listShutDownSince: (at: number): readonly SeatName[] =>

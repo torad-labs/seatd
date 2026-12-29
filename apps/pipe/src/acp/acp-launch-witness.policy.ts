@@ -1,6 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { numberField, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { ARRIVAL_ANSWERS } from "./acp-launch-identity.policy.ts";
 
 /*
  * A PreToolUse hook knows the foreground call ID and the native task's conversation/step. It attaches one fresh
@@ -134,41 +133,22 @@ function shellWord(text: string): string {
 
 /**
  * The shim only has the arrival of the binding its own hook attached recorded, strips the comment, and execs the
- * original argv. Where its helper answers it writes no record itself: a shell cannot look at what it has opened. It
- * has the translator's own program write it (`helper`, `acp-launch-start.adapter.ts`), and passes that program its
- * own pid, its witness's folder and the invocation's token while it still runs and waits. That program reads the
- * start of the pid's life
+ * original argv. It writes no record itself: a shell cannot look at what it has opened. It has the translator's own
+ * program write it (`helper`, `acp-launch-start.adapter.ts`), and passes that program its own pid, its witness's
+ * folder and the invocation's token while it still runs and waits. That program reads the start of the pid's life
  * from the host, in the form the host itself writes one (`acp-launch-identity.policy.ts`), and appends the arrival to
  * the record the hook made, as a private record is written. `exec` keeps the pid and its start, so what is recorded
- * is the command's shell. A stop compares such a start for equality and never by time. A shim with no helper, or
- * whose helper refused, leaves no arrival, and the command runs all the same.
- *
- * The helper is named by the path of the translator that wrote the shim, and the file at that path can be replaced
- * by a build that has no such helper while the translator still runs. The helper says in one word what it did; a
- * program that says neither word is not it. Then, and only then, the shim records its arrival as that earlier
- * build's own shim did, itself: its pid and the second, appended to the record the hook made. That is the one record
- * a shell writes here. It is read by that build's proof alone (`acp-command-stop-earlier.adapter.ts`), and never
- * where the helper answered.
+ * is the command's shell. A stop compares such a start for equality and never by time. Where the helper refused, or
+ * could not run, the launch has no arrival, and the command runs all the same.
  */
 function launchShimOf(options: {
   readonly dir: string;
   readonly realShell: string;
   readonly scope: string;
-  /** The words that run this program to record a shim's arrival; none where it cannot be run. */
-  readonly helper?: readonly string[] | undefined;
+  /** The words that run this program to record a shim's arrival. */
+  readonly helper: readonly string[];
 }): string {
-  let record = ":";
-  if (options.helper !== undefined && options.helper.length > 0) {
-    record = `__seatd_said=$(${options.helper.map(shellWord).join(" ")} "$$" "$__seatd_d" "$__seatd_id" </dev/null 2>/dev/null)
-          case $__seatd_said in
-            ${ARRIVAL_ANSWERS.recorded} | ${ARRIVAL_ANSWERS.refused}) ;;
-            *)
-              __seatd_file="$__seatd_d/launches/$__seatd_id"
-              if [ -f "$__seatd_file" ]; then
-                (now=$(/bin/date +%s) && printf '%s %s\\n' "$$" "$now" >> "$__seatd_file") </dev/null >/dev/null 2>&1
-              fi ;;
-          esac`;
-  }
+  const helper = options.helper.map(shellWord).join(" ");
   return `#!/bin/sh
 __seatd_d=${shellWord(options.dir)}
 __seatd_mark=${shellWord(launchPrefix(options.scope))}
@@ -191,14 +171,14 @@ if [ "\${1-}" = -c ] && [ "$#" -ge 2 ]; then
       case $__seatd_id in
         '' | *[!0-9a-f-]*) ;;
         *)
-          ${record}
+          ${helper} "$$" "$__seatd_d" "$__seatd_id" </dev/null >/dev/null 2>&1
           __seatd_body=\${2#*"$__seatd_lf"}
           shift 2
           set -- -c "$__seatd_body" "$@" ;;
       esac ;;
   esac
 fi
-unset __seatd_d __seatd_p __seatd_lf __seatd_mark __seatd_head __seatd_id __seatd_body __seatd_said __seatd_file
+unset __seatd_d __seatd_p __seatd_lf __seatd_mark __seatd_head __seatd_id __seatd_body
 exec ${shellWord(options.realShell)} "$@"
 `;
 }

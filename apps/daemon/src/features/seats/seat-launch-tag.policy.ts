@@ -10,18 +10,17 @@ import {
   isByteCount,
   isFields,
   isString,
-  type LaunchFields,
   optionalOf,
   optionalPath,
   stringMapOf,
   stringsOf,
+  type TagFields,
 } from "./launch-tag-fields.policy.ts";
 import type { HeldTag, SpawnRequest } from "./seat.types.ts";
 
 /*
  * The launch a seat's tag carries, so that the daemon that takes the seat over keeps what its caller asked
- * for (docs/architecture.md section 6.2): the program a respawn starts again, whether the exit stays
- * readable, the diagnostic file and its budget, the grid, the group and caps it ran under, its work label, and
+ * for: the program a respawn starts again, whether the exit stays readable, the diagnostic file and its budget, the grid, the group and caps it ran under, its work label, and
  * the harness session it resumes, which no verb answers. It sits under the tag's `launch` field, which an earlier
  * release of this tag ignores, so the tag keeps its version. Its fields are read by `launch-tag-fields.policy.ts`.
  */
@@ -29,7 +28,7 @@ import type { HeldTag, SpawnRequest } from "./seat.types.ts";
 /** One optional field as the tag writes it: present only when the launch had it. */
 type Written = readonly [string, HeldTag] | undefined;
 
-function sizeOf(fields: LaunchFields): Result<GridSize | undefined, string> {
+function sizeOf(fields: TagFields): Result<GridSize | undefined, string> {
   const { cols, rows } = fields;
   if (cols === undefined && rows === undefined) {
     return ok(undefined);
@@ -41,11 +40,11 @@ function sizeOf(fields: LaunchFields): Result<GridSize | undefined, string> {
   return ok(size.value);
 }
 
-function unsetEnvOf(fields: LaunchFields): Result<readonly string[] | undefined, string> {
+function unsetEnvOf(fields: TagFields): Result<readonly string[] | undefined, string> {
   if (fields.unsetEnv === undefined) {
     return ok(undefined);
   }
-  return stringsOf(fields.unsetEnv, "unsetEnv");
+  return stringsOf(fields.unsetEnv, "launch unsetEnv names");
 }
 
 function written(name: string, value: HeldTag | undefined): Written {
@@ -74,7 +73,7 @@ type LaunchPlacement = Pick<SeatLaunch, "group" | "limits" | "work" | "session">
 
 type LaunchClassification = Pick<SeatLaunch, "kind" | "isEphemeral" | "tags">;
 
-function classificationFieldOf(fields: LaunchFields): Result<LaunchClassification, string> {
+function classificationFieldOf(fields: TagFields): Result<LaunchClassification, string> {
   const result: { kind?: SeatKind; isEphemeral?: boolean; tags?: Readonly<Record<string, string>> } = {};
   if (fields.kind !== undefined) {
     const kind = parseSeatKind(fields.kind);
@@ -100,7 +99,7 @@ function classificationFieldOf(fields: LaunchFields): Result<LaunchClassificatio
   return ok(result);
 }
 /** The work label the launch carried, so the daemon that takes the seat over shows the work it is part of. */
-function workOf(fields: LaunchFields): Result<WorkLabel | undefined, string> {
+function workOf(fields: TagFields): Result<WorkLabel | undefined, string> {
   const raw = optionalOf(fields, { name: "work", isKind: isString });
   if (!raw.ok) {
     return raw;
@@ -119,7 +118,7 @@ function workOf(fields: LaunchFields): Result<WorkLabel | undefined, string> {
  * Where the seat ran, the caps it asked for and the work it is part of, so a respawn puts it back in its group under
  * its own caps, with its label.
  */
-function placementOf(fields: LaunchFields): Result<LaunchPlacement, string> {
+function placementOf(fields: TagFields): Result<LaunchPlacement, string> {
   let group: SeatGroup | undefined;
   if (fields.group !== undefined) {
     if (typeof fields.group !== "string") {
@@ -151,7 +150,7 @@ function placementOf(fields: LaunchFields): Result<LaunchPlacement, string> {
 }
 
 /** What the launch runs, and as whom. */
-function programOf(fields: LaunchFields): Result<LaunchProgram, string> {
+function programOf(fields: TagFields): Result<LaunchProgram, string> {
   const { requester: rawRequester, provider } = fields;
   if (typeof rawRequester !== "string" || typeof provider !== "string") {
     return err("its launch names no requester or provider");
@@ -160,11 +159,11 @@ function programOf(fields: LaunchFields): Result<LaunchProgram, string> {
   if (!requester.ok) {
     return err("its launch requester is not a principal");
   }
-  const extraArgs = stringsOf(fields.extraArgs, "extraArgs");
+  const extraArgs = stringsOf(fields.extraArgs, "launch extraArgs");
   if (!extraArgs.ok) {
     return extraArgs;
   }
-  const env = stringMapOf(fields.env);
+  const env = stringMapOf(fields.env, "launch env");
   if (!env.ok) {
     return env;
   }
@@ -192,7 +191,7 @@ function programOf(fields: LaunchFields): Result<LaunchProgram, string> {
 }
 
 /** What the daemon keeps for the seat beyond its program: the exit, the diagnostic file and the grid. */
-function keepingOf(fields: LaunchFields): Result<LaunchKeeping, string> {
+function keepingOf(fields: TagFields): Result<LaunchKeeping, string> {
   const remainOnExit = optionalOf(fields, { name: "remainOnExit", isKind: isBoolean });
   if (!remainOnExit.ok) {
     return remainOnExit;

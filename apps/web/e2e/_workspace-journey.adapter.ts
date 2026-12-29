@@ -1,4 +1,5 @@
 import type { Locator, Page } from "playwright";
+import { credentialOf } from "./_browser-navigation.adapter.ts";
 
 const POLL_MS = 100;
 const TIMEOUT_MS = 15_000;
@@ -52,17 +53,9 @@ export async function waitUntil(read: () => Promise<boolean>, description: strin
 export async function pairWorkspaceViewer(page: Page, invitation: string): Promise<string> {
   const pairing = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/pair");
   await page.goto(invitation);
-  const grant: unknown = await (await pairing).json();
-  if (
-    typeof grant !== "object" ||
-    grant === null ||
-    !("credential" in grant) ||
-    typeof grant.credential !== "string"
-  ) {
-    throw new Error("Workspace pairing returned no credential.");
-  }
+  const credential = credentialOf(await (await pairing).json());
   await page.locator("#activity").filter({ hasText: LIVE_ACTIVITY }).waitFor();
-  return grant.credential;
+  return credential;
 }
 
 export async function enterProgram(
@@ -90,13 +83,6 @@ export async function enterProgram(
   }
 }
 
-export async function screenshotWorkspace(page: Page, state: string): Promise<void> {
-  const prefix = Bun.env.SEATD_WORKSPACE_SCREENSHOT_PREFIX;
-  if (prefix !== undefined) {
-    await page.screenshot({ path: `${prefix}-${state}.png` });
-  }
-}
-
 export class WorkspaceEvidence {
   readonly failures: string[] = [];
   check(isSatisfied: boolean, description: string): void {
@@ -115,10 +101,8 @@ export async function inspectPhoneDialog(
 ): Promise<boolean> {
   await page.setViewportSize(options.phone);
   const dialog = await page.locator("#workspace-dialog").boundingBox();
-  await screenshotWorkspace(page, "phone-conflict");
   await page.getByLabel("Variable name", { exact: true }).scrollIntoViewIfNeeded();
   const field = await page.getByLabel("Variable name", { exact: true }).boundingBox();
-  await screenshotWorkspace(page, "phone-environment");
   await page.setViewportSize(options.desktop);
   return (
     dialog !== null &&

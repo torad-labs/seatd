@@ -7,7 +7,7 @@ import {
 } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { type HelperOptions, HelperProcess } from "./helper-process.adapter.ts";
-import type { PipeAdapter, PipeDriver, PipeObserver } from "./pipe-adapter.port.ts";
+import type { PipeAdapter, PipeDriver } from "./pipe-adapter.port.ts";
 import { refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { UnreadLines } from "./unread-lines.service.ts";
@@ -43,7 +43,7 @@ function isOutcome(value: unknown): value is DriverResult["outcome"] {
   return OUTCOMES.has(value);
 }
 
-class Executable implements PipeDriver, PipeObserver {
+class Executable implements PipeDriver {
   readonly helper: HelperProcess;
   readonly catalog: AdapterCatalog;
   readonly unread = new UnreadLines("facts");
@@ -141,17 +141,6 @@ class Executable implements PipeDriver, PipeObserver {
     );
   }
 
-  async observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
-    if (output.generation !== this.generation) {
-      return [];
-    }
-    const result = await this.receive(output);
-    if (result.input.length > 0 || result.outcome !== "accepted") {
-      throw new Error("observer needs an active driver");
-    }
-    return result.facts;
-  }
-
   close(): Promise<void> {
     return this.helper.close();
   }
@@ -165,8 +154,7 @@ async function executableAdapter(options: Omit<HelperOptions, "what">): Promise<
     }
     return value;
   });
-  const driver = new Executable(helper, catalog);
-  return { catalog, driver, observers: [{ observe: (output: ProgramOutput) => driver.observe(output) }] };
+  return { catalog, driver: new Executable(helper, catalog) };
 }
 
 export { executableAdapter };

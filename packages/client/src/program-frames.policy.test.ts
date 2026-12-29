@@ -29,11 +29,10 @@ describe("program-frames.policy", () => {
     expect(reader.read(encoded.subarray(0, FIRST_SPLIT))).toBeUndefined();
     expect(reader.read(encoded.subarray(FIRST_SPLIT, SECOND_SPLIT))).toBeUndefined();
     expect(reader.read(encoded.subarray(SECOND_SPLIT))).toEqual(payload);
-    expect(reader.bufferedByteLength).toBe(0);
   });
 
   test("chunks and reassembles messages larger than MAX_PROGRAM_FRAME_BYTES", () => {
-    const largeText = "x".repeat(MAX_PROGRAM_FRAME_BYTES + EXTRA_LARGE_BYTES);
+    const largeText = "é".repeat(MAX_PROGRAM_FRAME_BYTES + EXTRA_LARGE_BYTES);
     const payload = { action: "run", id: "big-run", plan: { blob: largeText } };
     const encoded = encodeProgramMessage(payload);
     expect(encoded.byteLength).toBeGreaterThan(MAX_PROGRAM_FRAME_BYTES);

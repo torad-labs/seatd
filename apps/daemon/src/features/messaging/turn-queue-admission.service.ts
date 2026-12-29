@@ -1,4 +1,10 @@
-import type { InboxAnswer, InboxMessageAnswer, InboxRequest } from "@seatd/protocol/inbox";
+import {
+  INBOX_ACTION_REFUSAL,
+  INBOX_REFUSAL,
+  type InboxAnswer,
+  type InboxMessageAnswer,
+  type InboxRequest,
+} from "@seatd/protocol/inbox";
 import type { StoredTurnMessage, TurnInboxStage } from "./turn-inbox.types.ts";
 import { answerOf } from "./turn-inbox-answers.service.ts";
 import { deliver, replay, tell } from "./turn-queue-answers.service.ts";
@@ -12,13 +18,9 @@ import { insertRow, STORE_FAILED } from "./turn-queue-store.service.ts";
 
 /*
  * How both turn queues take a message line in, and answer for an id they do not hold in memory, from the turn inbox's
- * store (35-durable-turn-inbox.md section 3.3): within its seven days an id is idempotent across daemons and across
+ * store: within its seven days an id is idempotent across daemons and across
  * processes of the seat.
  */
-
-const UNKNOWN_ID = "unknown-id";
-const ALREADY_ENTERED = "already-entered";
-const ALREADY_FINAL = "already-final";
 
 /** The stages at which Enter was pressed or the program took the message: an action on it comes too late. */
 const ENTERED_STAGES: ReadonlySet<TurnInboxStage> = new Set(["afterEnter", "entered", "returned"]);
@@ -44,8 +46,8 @@ interface Admission<Message extends AnsweredMessage> {
 }
 
 /**
- * SHA-256 of his words and his files' paths as admitted (35-durable-turn-inbox.md section 3.1), which stays after the
- * words go, so the same id with other words is still refused `id-conflict`. No message carries files yet (section 7).
+ * SHA-256 of his words and his files' paths as admitted, which stays after the
+ * words go, so the same id with other words is still refused `id-conflict`. No message carries files yet.
  */
 function textHashOf(state: AnsweringState, text: string): string {
   return state.sha256(JSON.stringify({ text, paths: [] }));
@@ -120,7 +122,7 @@ function replayFromStore(
 
 function statusFromStore(state: AnsweringState, id: string, follower: InboxFollower): void {
   if (!replayFromStore(state, { id, follower })) {
-    deliver(state, follower, { id, receipt: "refused", reason: UNKNOWN_ID, durable: true });
+    deliver(state, follower, { id, receipt: "refused", reason: INBOX_REFUSAL.unknownId, durable: true });
   }
 }
 
@@ -128,18 +130,18 @@ function statusFromStore(state: AnsweringState, id: string, follower: InboxFollo
 function unheldReason(
   state: AnsweringState,
   id: string,
-): typeof UNKNOWN_ID | typeof STORE_FAILED | typeof ALREADY_ENTERED | typeof ALREADY_FINAL {
+): (typeof INBOX_ACTION_REFUSAL)["unknownId" | "alreadyEntered" | "alreadyFinal"] | typeof STORE_FAILED {
   const found = lookUp(state, id);
   if (found.kind === "none") {
-    return UNKNOWN_ID;
+    return INBOX_ACTION_REFUSAL.unknownId;
   }
   if (found.kind === "failed") {
     return STORE_FAILED;
   }
   if (ENTERED_STAGES.has(found.message.stage)) {
-    return ALREADY_ENTERED;
+    return INBOX_ACTION_REFUSAL.alreadyEntered;
   }
-  return ALREADY_FINAL;
+  return INBOX_ACTION_REFUSAL.alreadyFinal;
 }
 
 /**

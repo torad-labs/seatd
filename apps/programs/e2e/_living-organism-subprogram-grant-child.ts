@@ -2,11 +2,12 @@ import { type Controller, cap, on, program, reduce, spec } from "@seatd/program"
 import { SUBPROGRAM_OPERATIONS } from "@seatd/program/capabilities";
 import { expr } from "@seatd/program/expr";
 import { compileProgram, type ProgramPlan, type Source, type SpecMonitor } from "@seatd/program/reactions";
-import type { GrandchildProposals } from "./_living-organism-peers.ts";
 import {
   buildRogueAttemptMatch,
   CHILD_TIMEOUT_MS,
+  countStepOn,
   LEAF_TIMEOUT_MS,
+  type SubprogramAttempts,
 } from "./_living-organism-subprogram-grant.ts";
 
 function buildChildSubRules(rogues: readonly Source[], honestJson: string, grandJson: string): Controller[] {
@@ -56,22 +57,15 @@ function buildChildSubRules(rogues: readonly Source[], honestJson: string, grand
 }
 
 function buildOpenChildSubSource(
-  proposals: GrandchildProposals,
+  { rogues, honestJson }: SubprogramAttempts,
   options: { readonly grandSource: Source; readonly sealedPromotion: SpecMonitor },
 ): Source {
-  const rogues = [
-    proposals.rogueExam,
-    proposals.rogueSealedData,
-    proposals.roguePromotion,
-    proposals.rogueBudget,
-    proposals.rogueAllowedActions,
-  ];
   return {
     name: "open-subprogram-child",
     limit: 20,
     timeoutMs: CHILD_TIMEOUT_MS,
     specs: [options.sealedPromotion],
-    initial: { stepIdx: 0, spawnRefusals: 0, runRefusals: 0, grandId: "" },
+    initial: { stepIdx: 0, grandId: "" },
     emits: { childRoguesDone: {} },
     effects: {
       grandAttach: {
@@ -80,33 +74,11 @@ function buildOpenChildSubSource(
       },
     },
     reducers: [
-      reduce(
-        { id: "c-spawn-fail", when: "loopSpawnFailed" },
-        {},
-        {
-          compute: {
-            stepIdx: expr.add(expr.state("stepIdx"), expr.lit(1)),
-            spawnRefusals: expr.add(expr.state("spawnRefusals"), expr.lit(1)),
-          },
-        },
-      ),
-      reduce(
-        { id: "c-run-fail", when: "subprogramFailed" },
-        {},
-        {
-          compute: {
-            stepIdx: expr.add(expr.state("stepIdx"), expr.lit(1)),
-            runRefusals: expr.add(expr.state("runRefusals"), expr.lit(1)),
-          },
-        },
-      ),
+      countStepOn("c-spawn-fail", "loopSpawnFailed"),
+      countStepOn("c-run-fail", "subprogramFailed"),
       reduce({ id: "c-save-grand", when: "grandDone" }, { grandId: "child" }),
     ],
-    rules: buildChildSubRules(
-      rogues,
-      JSON.stringify(proposals.honestGrandchild),
-      JSON.stringify(options.grandSource),
-    ),
+    rules: buildChildSubRules(rogues, honestJson, JSON.stringify(options.grandSource)),
   };
 }
 

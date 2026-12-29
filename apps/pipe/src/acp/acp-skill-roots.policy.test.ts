@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  absolutePathOf,
-  ancestorDirsOf,
-  commandDirsOf,
-  namedDirOf,
-  workspaceDirsOf,
-} from "./acp-skill-roots.policy.ts";
+import { logicalPathOf } from "./acp-memory.policy.ts";
+import { ancestorDirsOf, commandDirsOf, namedDirOf, workspaceDirsOf } from "./acp-skill-roots.policy.ts";
 
 test("the workspace walk never includes home, even if a repository reaches it", () => {
   expect(
@@ -57,9 +52,8 @@ test("a configured folder keeps its text as written, and a blank or relative one
   expect(namedDirOf("../cfg")).toBeUndefined();
 });
 
-test("a path is made absolute against a base, free of dot segments", () => {
-  expect(absolutePathOf("a/../b", "/base")).toBe("/base/b");
-  expect(absolutePathOf("/x/./y", "/base")).toBe("/x/y");
-  expect(absolutePathOf("..", "/")).toBe("/");
-  expect(absolutePathOf("/a//b/", "/base")).toBe("/a/b");
+test("a path is resolved by its text alone, free of dot segments", () => {
+  expect(logicalPathOf("/x/./a/../y")).toBe("/x/y");
+  expect(logicalPathOf("/..")).toBe("/");
+  expect(logicalPathOf("/a//b/")).toBe("/a/b");
 });

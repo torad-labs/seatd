@@ -1,5 +1,5 @@
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { AdapterCatalog, Fields, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type {
   AgentTurnActionClassification,
@@ -8,26 +8,6 @@ import type {
   AgentTurnPromptPayload,
   AgentTurnSteerPayload,
 } from "./agent-turn.types.ts";
-
-function isJsonValue(value: unknown): value is JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
-    return true;
-  }
-  if (typeof value === "number") {
-    return Number.isFinite(value);
-  }
-  if (Array.isArray(value)) {
-    return value.every(isJsonValue);
-  }
-  return (
-    typeof value === "object" &&
-    Object.values(value).every((entry) => entry === undefined || isJsonValue(entry))
-  );
-}
-
-function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && isJsonValue(value);
-}
 
 const AGENT_TURN_INTERFACE = "seatd/agent-turn@1" as const;
 const MAX_BOUNDED_TEXT = 4096;
@@ -109,28 +89,19 @@ const AGENT_TURN_FACT_SCHEMAS: Readonly<Record<string, PayloadSchema>> = {
   },
 };
 
-/**
- * Raw launcher-control and session-hijack verbs that must never be reachable through the
- * managed `seatd/agent-turn@1` surface.
- */
-const LAUNCHER_CONTROL_ACTIONS: ReadonlySet<string> = new Set(
-  [
-    "switchModel pipeSetModel desktopSetModel set_model set_effort set_mode",
-    "open adopt replace register launcherTakeover interrupt_session stop_carried_task",
-    "stop_task reply_mcp reply_hook permission question answer_prompt answer_question input interrupt",
-  ]
-    .join(" ")
-    .split(" "),
-);
-
 function classifyAgentTurnAction(name: string): AgentTurnActionClassification {
   if (name === "prompt" || name === "steer" || name === "cancelTurn") {
     return name;
   }
-  if (LAUNCHER_CONTROL_ACTIONS.has(name)) {
-    return "launcher_control";
-  }
   return "unsupported";
+}
+
+/** The schema `name` alone, of those the inner adapter has. */
+function onlyNamed(
+  schemas: Readonly<Record<string, PayloadSchema>>,
+  name: string,
+): Readonly<Record<string, PayloadSchema>> {
+  return Object.fromEntries(Object.entries(schemas).filter(([key]) => key === name));
 }
 
 function agentTurnCatalogOf(inner: AdapterCatalog): AdapterCatalog {
@@ -142,25 +113,13 @@ function agentTurnCatalogOf(inner: AdapterCatalog): AdapterCatalog {
   if (!evidenceKinds.includes("protocol")) {
     evidenceKinds.unshift("protocol");
   }
-  const facts: Record<string, PayloadSchema> = { ...AGENT_TURN_FACT_SCHEMAS };
-  for (const [name, schema] of Object.entries(inner.facts)) {
-    if (name === "session") {
-      facts.session = schema;
-    }
-  }
-  const actions: Record<string, PayloadSchema> = { ...AGENT_TURN_ACTION_SCHEMAS };
-  for (const [name, schema] of Object.entries(inner.actions)) {
-    if (name === "drain") {
-      actions.drain = schema;
-    }
-  }
   return {
     adapter: `agent-turn:${inner.adapter}`,
     revision: inner.revision,
     interfaces,
     evidenceKinds,
-    facts,
-    actions,
+    facts: { ...AGENT_TURN_FACT_SCHEMAS, ...onlyNamed(inner.facts, "session") },
+    actions: { ...AGENT_TURN_ACTION_SCHEMAS, ...onlyNamed(inner.actions, "drain") },
   };
 }
 
@@ -168,10 +127,10 @@ function parsePromptPayload(payload: Fields): AgentTurnPromptPayload | undefined
   if (typeof payload.brief !== "string" || payload.brief.length === 0) {
     return undefined;
   }
-  if (payload.context !== undefined && !isJsonObject(payload.context)) {
+  if (payload.context !== undefined && !isObject(payload.context)) {
     return undefined;
   }
-  if (payload.expectedSchema !== undefined && !isJsonObject(payload.expectedSchema)) {
+  if (payload.expectedSchema !== undefined && !isObject(payload.expectedSchema)) {
     return undefined;
   }
   return {
@@ -216,8 +175,8 @@ function formatPromptText(prompt: AgentTurnPromptPayload): string {
   return parts.join("\n\n");
 }
 
-function boundText(text: string, maxChars: number = MAX_BOUNDED_TEXT): string {
-  return text.slice(0, maxChars);
+function boundText(text: string): string {
+  return text.slice(0, MAX_BOUNDED_TEXT);
 }
 
 function nonEmptyString(value: unknown): string | undefined {
@@ -237,7 +196,7 @@ function mapTurnOutcome(status: string, isCancelRequested: boolean): AgentTurnOu
   return "failed";
 }
 
-function parseStructuredResult(reply: string | null, expectedSchema?: JsonObject): JsonObject | undefined {
+function parseStructuredResult(reply: string | null, expectedSchema?: Fields): Fields | undefined {
   if (reply === null) {
     return undefined;
   }
@@ -248,29 +207,24 @@ function parseStructuredResult(reply: string | null, expectedSchema?: JsonObject
   if (expectedSchema !== undefined) {
     try {
       const parsed: unknown = JSON.parse(trimmed);
-      if (isJsonObject(parsed)) {
+      if (isObject(parsed)) {
         return parsed;
       }
     } catch (error) {
       if (!(error instanceof SyntaxError)) {
         throw error;
       }
-      return { reply: boundText(reply) };
     }
   }
   return { reply: boundText(reply) };
 }
 
 export {
-  AGENT_TURN_ACTION_SCHEMAS,
-  AGENT_TURN_FACT_SCHEMAS,
   AGENT_TURN_INTERFACE,
   agentTurnCatalogOf,
   boundText,
   classifyAgentTurnAction,
   formatPromptText,
-  LAUNCHER_CONTROL_ACTIONS,
-  MAX_BOUNDED_TEXT,
   mapTurnOutcome,
   nonEmptyString,
   parseCancelTurnPayload,

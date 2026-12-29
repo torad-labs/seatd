@@ -1,6 +1,6 @@
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import type { Contract, Controller, Exit, Reducer, ScopeSpec } from "./program-data.types.ts";
-import { destinations } from "./proof-events.policy.ts";
+import { destinations, isSuccessfulStop } from "./proof-events.policy.ts";
 import { seedQueue } from "./scopes.policy.ts";
 
 interface RouteBank {
@@ -47,7 +47,7 @@ function shortestGap(
       return;
     }
     for (const exit of possibleFromIntent(rule.intent, bank.reducers[event], rule.id)) {
-      if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
+      if (isSuccessfulStop(exit)) {
         return [...trace, `stop(${exit.disposition})`];
       }
       for (const next of withoutReceipt(exit, receipt, spec)) {

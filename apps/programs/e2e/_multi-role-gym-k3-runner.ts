@@ -1,4 +1,3 @@
-import { connectPrograms } from "@seatd/client/program-client";
 import { ProgramClientError } from "@seatd/client/program-exchange";
 import { SqliteSignalStore } from "@seatd/signals/sqlite";
 import type { TapAckRequest, TapDeltaPage, TapDeltaRequest, TapDeltaSource } from "@seatd/signals/types";
@@ -6,28 +5,15 @@ import { GymViewProjector, type GymViewSnapshot } from "../../../packages/gym/sr
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import type { BrokerGrantStatus } from "../src/adapters/sqlite/broker-grants.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { Cut, History } from "../src/run/reactions.policy.ts";
 import type { Menu, Receipt, Selection } from "../src/run/reactions.types.ts";
+import { wire } from "./_curriculum-attachment.ts";
 import type { buildGymK3Campaign } from "./_multi-role-gym-k3.ts";
 import type { GymK3Paths } from "./_multi-role-gym-k3-env.ts";
 
 const RUN_ID = "gate2-school-k3";
-
-async function wire<T>(daemon: PlainDaemon, payload: Record<string, unknown>): Promise<T> {
-  const { action, role, ...fields } = payload;
-  if (typeof action !== "string") {
-    throw new Error("Missing program operation");
-  }
-  let { programs } = daemon.host;
-  if (typeof role === "string") {
-    const token = (await Bun.file(`${daemon.place.root}/${role}.token`).text()).trim();
-    programs = connectPrograms(daemon.socketPath, { role, token });
-  }
-  const reply = await programs.call(action, JSON.parse(JSON.stringify(fields)), { timeoutMs: 180_000 });
-  return JSON.parse(JSON.stringify(reply));
-}
 
 function makeTapSource(daemon: PlainDaemon, reader: string): TapDeltaSource {
   return {
@@ -132,7 +118,7 @@ async function startAndCheckDuplicate(
     subject: "curriculum-k3",
   });
   await wire(daemon, { action: "subscribe", id: RUN_ID, profile: campaign.tapProfile });
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const thirdReceipt = journal
     .history(RUN_ID)
     .entries.filter(
@@ -196,7 +182,7 @@ async function runLiveGymK3Campaign(
   const [grant] = store.db
     .query<{ launchKey: string }, [string]>("SELECT launch_key AS launchKey FROM broker_grants WHERE run=?")
     .all(RUN_ID);
-  const fullHistory = reactions(store).history(RUN_ID);
+  const fullHistory = new ReactionStore(store).history(RUN_ID);
   const firstPracticeOp = practiceOperation(fullHistory);
   const views = await runViewsProjection(daemon, campaign, { selection, firstPracticeOp });
   const tables = store.db
@@ -206,7 +192,7 @@ async function runLiveGymK3Campaign(
   const examinerRows = await readJsonLines(paths.examinerLedger);
   let builderGrantStatus: BrokerGrantStatus | undefined;
   if (grant !== undefined) {
-    builderGrantStatus = new Broker(store.db).boundStatus(grant.launchKey);
+    builderGrantStatus = new Broker(store.db).grants.boundStatus(grant.launchKey);
   }
   return {
     ...start,
@@ -240,7 +226,7 @@ async function replayGymK3Campaign(
 }> {
   using reopenedStore = new WorkflowStore(`${paths.root}/workflows.sqlite`);
   const replayed = await wire<Cut>(daemon, { action: "replay", id: RUN_ID });
-  const afterHistory: History = reactions(reopenedStore).history(RUN_ID);
+  const afterHistory: History = new ReactionStore(reopenedStore).history(RUN_ID);
   return {
     replayed,
     dispatches: afterHistory.entries.filter((entry) => entry.input.kind === "dispatch").length,

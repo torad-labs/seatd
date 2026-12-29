@@ -1,4 +1,5 @@
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { textPartsOf } from "./acp-brief.policy.ts";
 
 /*
  * What `seatd-pipe --codex` gives Codex as `developerInstructions` (Desktop's `appendSystemPrompt`, the connected
@@ -6,32 +7,9 @@ import type { JsonRecord, JsonValue } from "./acp.types.ts";
  * (`acp-brief.policy.ts`).
  */
 
-function textPartsOf(value: JsonValue | undefined): readonly string[] {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed.length > 0) {
-      return [trimmed];
-    }
-    return [];
-  }
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const parts: string[] = [];
-  for (const entry of value) {
-    if (typeof entry === "string") {
-      const trimmed = entry.trim();
-      if (trimmed.length > 0) {
-        parts.push(trimmed);
-      }
-    }
-  }
-  return parts;
-}
-
 /** Extracts non-empty `appendSystemPrompt` strings (or string arrays) from Desktop's `initialize`, for Codex alone. */
 function desktopGuidanceOf(request: JsonRecord): string | undefined {
-  const parts = textPartsOf(request.appendSystemPrompt);
+  const parts = textPartsOf(request.appendSystemPrompt).map((part) => part.trim());
   if (parts.length === 0) {
     return undefined;
   }
@@ -49,9 +27,8 @@ function codexDeveloperInstructionsOf(options: {
   readonly gatewayModelsNote?: string | undefined;
 }): string | undefined {
   const sections: string[] = [];
-  const desktop = options.desktopGuidance?.trim();
-  if (desktop !== undefined && desktop.length > 0) {
-    sections.push(desktop);
+  if (options.desktopGuidance !== undefined) {
+    sections.push(options.desktopGuidance);
   }
   if (options.sdkServerNames.length > 0) {
     const listed = sortedNamesOf(options.sdkServerNames).join(", ");
@@ -59,7 +36,7 @@ function codexDeveloperInstructionsOf(options: {
       `Claude Desktop in-app MCP servers are connected (${listed}). Using these Desktop tools is recommended whenever the task calls for Desktop panes, turn plans/wrap-up, PR tracking, visible terminal tabs, scheduled tasks, or managing Desktop sessions.`,
     );
   }
-  if (options.gatewayModelsNote !== undefined && options.gatewayModelsNote.length > 0) {
+  if (options.gatewayModelsNote !== undefined) {
     sections.push(options.gatewayModelsNote);
   }
   if (sections.length === 0) {

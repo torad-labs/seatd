@@ -1,15 +1,7 @@
 import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { ViewportInput, ViewportPaintPhase } from "@seatd/protocol/viewport-input";
-import {
-  createOutbound,
-  createReplier,
-  encodingOf,
-  fieldsOf,
-  gridOf,
-  requestOf,
-  textOf,
-} from "./_stand-in-wire.ts";
+import { createOutbound, createReplier, encodingOf, fieldsOf, gridOf, textOf } from "./_stand-in-wire.ts";
 
 /**
  * A few lines that speak protocol 1 on a real unix socket, for attach tests: the handshake, `attach`,
@@ -28,14 +20,13 @@ const BYTE_VALUES = 256;
 /** A frame body that parses to `null`, which no client can read as a message. */
 const NULL_BODY = new TextEncoder().encode("null");
 
+/** What the client sent, kept for the test to read. */
+type Recording = Pick<StandInDaemon, "attaches" | "attachRequests" | "writes" | "resizes">;
+
 /** What answering a request needs: where to record what the client sent, how to reply, and the test's script. */
-interface Exchange {
+interface Exchange extends Recording {
   readonly options: StandInDaemonOptions;
   readonly writeEncodings: string[];
-  readonly attaches: StandInDaemon["attaches"];
-  readonly attachRequests: JsonObject[];
-  readonly writes: RecordedWrite[];
-  readonly resizes: RecordedResize[];
   attachedSeat: string | undefined;
   reply(outcome: JsonValue | Promise<JsonValue>): void;
   markAttached(): void;
@@ -160,17 +151,6 @@ function outputFields(chunk: string, options: StandInOutputOptions | undefined):
   return frame;
 }
 
-function recordingOf(
-  exchange: Exchange,
-): Pick<StandInDaemon, "attaches" | "attachRequests" | "writes" | "resizes"> {
-  return {
-    attaches: exchange.attaches,
-    attachRequests: exchange.attachRequests,
-    writes: exchange.writes,
-    resizes: exchange.resizes,
-  };
-}
-
 export interface RecordedWrite {
   readonly bytes: string;
   readonly encoding: string | undefined;
@@ -234,16 +214,21 @@ export function bytesOfWrite(write: RecordedWrite): Uint8Array {
   return Uint8Array.from(carriedText(write), (unit) => unit.charCodeAt(0) % BYTE_VALUES);
 }
 
+/** The text the seat was sent: every write's bytes joined before they are decoded, so a character may span two. */
+export function inputOf(daemon: StandInDaemon): string {
+  return new TextDecoder().decode(
+    Uint8Array.from(daemon.writes.flatMap((write) => Array.from(bytesOfWrite(write)))),
+  );
+}
+
 export function startStandInDaemon(socketPath: string, options: StandInDaemonOptions = {}): StandInDaemon {
   const outbound = createOutbound();
   const attachment = Promise.withResolvers<void>();
+  const recording: Recording = { attaches: [], attachRequests: [], writes: [], resizes: [] };
   const exchange: Exchange = {
+    ...recording,
     options,
     writeEncodings: [...(options.writeEncodings ?? DEFAULT_WRITE_ENCODINGS)],
-    attaches: [],
-    attachRequests: [],
-    writes: [],
-    resizes: [],
     attachedSeat: undefined,
     reply: createReplier(outbound),
     markAttached: attachment.resolve,
@@ -263,7 +248,7 @@ export function startStandInDaemon(socketPath: string, options: StandInDaemonOpt
       data(_socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
         for (const frame of decoder.push(chunk).frames) {
           if (frame.kind === "payload" && typeof frame.payload === "object" && frame.payload !== null) {
-            answerRequest(requestOf(frame.payload), exchange);
+            answerRequest(fieldsOf(frame.payload), exchange);
           }
         }
       },
@@ -276,7 +261,7 @@ export function startStandInDaemon(socketPath: string, options: StandInDaemonOpt
   };
   return {
     socketPath,
-    ...recordingOf(exchange),
+    ...recording,
     attached: (): Promise<void> => attachment.promise,
     output(chunk: string, seat?: string, paint?: StandInOutputOptions): void {
       event(outputFields(chunk, paint), seat ?? exchange.attachedSeat);

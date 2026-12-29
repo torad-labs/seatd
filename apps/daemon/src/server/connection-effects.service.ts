@@ -35,7 +35,7 @@ type VerbEffect = Extract<
 
 type SocketEffect = Extract<
   ConnectionEffect,
-  { readonly kind: "endSocket" | "destroy" | "releaseConnection" | "bindSession" | "rejected" }
+  { readonly kind: "endSocket" | "destroy" | "releaseConnection" | "rejected" }
 >;
 
 function runLeaseEffect(ctx: ConnectionContext, effect: LeaseEffect): void {
@@ -99,11 +99,7 @@ function launchActiveVerb(ctx: ConnectionContext, isStreamVerb: boolean): void {
     ctx.logger.error("active verb execution failed unexpectedly", { verb, isStreamVerb, error });
     ctx.activeEntry = undefined;
     ctx.isPumping = false;
-    try {
-      ctx.control.destroy();
-    } catch (destroyError) {
-      ctx.logger.error("destroying connection after verb failure threw", { verb, error: destroyError });
-    }
+    ctx.control.destroy();
   });
 }
 
@@ -119,16 +115,8 @@ function runVerbEffect(ctx: ConnectionContext, effect: VerbEffect): void {
       const late = ctx.pendingStream;
       ctx.pendingStream = undefined;
       if (late !== undefined) {
-        try {
-          late.subscription?.unsubscribe();
-        } catch (error) {
-          ctx.logger.warn("unsubscribing late observer threw", { error });
-        }
-        try {
-          removeStream(ctx, late);
-        } catch (error) {
-          ctx.logger.warn("removing late stream threw", { error });
-        }
+        late.subscription?.unsubscribe();
+        removeStream(ctx, late);
       }
       return;
     }
@@ -168,7 +156,6 @@ function runSocketEffect(ctx: ConnectionContext, effect: SocketEffect): void {
         ctx.logger.error("releasing connection resources threw", { error });
       }
       return;
-    case "bindSession":
     case "rejected":
       return;
     default: {
@@ -202,7 +189,6 @@ function runEffect(ctx: ConnectionContext, effect: ConnectionEffect): void {
     case "endSocket":
     case "destroy":
     case "releaseConnection":
-    case "bindSession":
     case "rejected":
       runSocketEffect(ctx, effect);
       return;

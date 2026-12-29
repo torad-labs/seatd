@@ -41,5 +41,4 @@ function summedUseOf(facts: ProcessFacts, pids: readonly number[]): SummedUse {
   return sum;
 }
 
-export type { SummedUse };
-export { NOTHING, summedUseOf };
+export { summedUseOf };

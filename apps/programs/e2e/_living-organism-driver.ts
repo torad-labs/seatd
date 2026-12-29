@@ -5,10 +5,13 @@ import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { capLaunchKey } from "../src/run/cluster-order.policy.ts";
 import { command } from "../src/run/managed.adapter.ts";
 import type { History } from "../src/run/reactions.policy.ts";
-import { type isolated, snapshot } from "./_program-session.ts";
-
-const WAIT_TIMEOUT_MS = 40_000;
-const POLL_MS = 25;
+import {
+  type isolated,
+  type Snapshot,
+  snapshot,
+  waitSettledEndpoint,
+  waitUntil,
+} from "./_program-session.ts";
 
 interface CapturedLoopKeys {
   readonly rootWorkerKey: string;
@@ -20,23 +23,7 @@ interface CapturedLoopKeys {
   readonly betaServiceKey: string;
 }
 
-async function waitUntil<T>(label: string, probe: () => Promise<T | undefined>): Promise<T> {
-  const deadline = Date.now() + WAIT_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const result = await probe();
-    if (result !== undefined) {
-      return result;
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-async function waitPhase(
-  daemon: PlainDaemon,
-  runId: string,
-  targetPhase: string,
-): Promise<Awaited<ReturnType<typeof snapshot>>> {
+async function waitPhase(daemon: PlainDaemon, runId: string, targetPhase: string): Promise<Snapshot> {
   return await waitUntil(`${runId} phase=${targetPhase}`, async () => {
     try {
       const snap = await snapshot(daemon, runId);
@@ -51,24 +38,7 @@ async function waitPhase(
   });
 }
 
-async function waitSettledEndpoint(
-  daemon: PlainDaemon,
-  runId: string,
-): Promise<Awaited<ReturnType<typeof snapshot>>> {
-  return await waitUntil(`${runId} settled`, async () => {
-    const snap = await snapshot(daemon, runId);
-    if (
-      snap.endpoint.settled === true &&
-      snap.endpoint.isRetiring !== true &&
-      snap.cut.cleanup !== "pending" &&
-      snap.cut.disposition !== "settling"
-    ) {
-      return snap;
-    }
-  });
-}
-
-function workerLaunchKeyOf(snap: Awaited<ReturnType<typeof snapshot>>, capId: string): string {
+function workerLaunchKeyOf(snap: Snapshot, capId: string): string {
   if (!snap.endpoint.capLives?.[capId]) {
     throw new Error(`Missing live capability ${capId}`);
   }
@@ -215,12 +185,10 @@ function reasonsForOutcome(history: History, outcome: string): string[] {
   return reasons;
 }
 
-export type { CapturedLoopKeys };
 export {
   captureLiveLoopKeys,
   inspectStatuses,
   pruneAlphaBranch,
   reasonsForOutcome,
   restartTickAndSettleRoot,
-  waitSettledEndpoint,
 };

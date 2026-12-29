@@ -9,8 +9,8 @@ import {
   type MemoryProcess,
   type ProcessFactsMemory,
 } from "@seatd/host/process-facts.memory";
-import type { ProcessFact, ProcessFacts } from "@seatd/host/process-facts.port";
-import { parseProcessStart } from "@seatd/host/process-start";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { sleepingFact } from "./_sleeping-process.ts";
 import {
   createProcessObserver,
   type ProcessObserver,
@@ -18,9 +18,9 @@ import {
 } from "./process-observation.adapter.ts";
 
 /*
- * The observation core over a scripted process table and a scripted scope (.dev/plans/macos-support, milestone 03):
- * what a seat's processes are, every budget, every change during a read, the cache, and a lineage's proofs. What the
- * host itself answers is the contract suites' to state.
+ * The observation core over a scripted process table and a scripted scope: what a seat's processes are, every budget,
+ * every change during a read, the cache, and a lineage's proofs. What the host itself answers is the contract suites'
+ * to state.
  */
 
 const SCOPE = "seatd-spawn-observed-0001.scope";
@@ -29,7 +29,7 @@ const LEADER = 100;
 const CHILD = 101;
 const DETACHED = 200;
 const FIRST_START = 5000;
-/** The scan's budgets (process-observation.adapter.ts): processes in a scope or a tree, and their threads together. */
+/** The scan's budgets (observed-processes.ts): processes in a scope or a tree, and their threads together. */
 const SCAN_PROCESS_BUDGET = 64;
 const SCAN_THREAD_BUDGET = 256;
 const OWNER_CHURN = 300;
@@ -46,25 +46,6 @@ interface World {
   put(pid: number, holds: Holding): void;
 }
 
-function factOf(pid: number, options: { readonly parent: number; readonly start: number }): ProcessFact {
-  const start = parseProcessStart(String(options.start));
-  if (start === undefined) {
-    throw new Error(`no start ${options.start}`);
-  }
-  return {
-    pid,
-    start,
-    parent: options.parent,
-    group: pid,
-    terminal: 0,
-    foregroundGroup: 0,
-    isSessionLeader: false,
-    run: "sleeping",
-    cpuTicks: 0,
-    command: "process",
-  };
-}
-
 /** A table with a leader, its child and a process the leader did not start, and a scope that holds all three. */
 function world(
   edges: {
@@ -75,7 +56,7 @@ function world(
   const facts = createProcessFactsMemory();
   const membership = createContainmentMembershipMemory();
   const put = (pid: number, holds: Holding): void =>
-    facts.put(factOf(pid, { parent: holds.parent, start: holds.start ?? FIRST_START + pid }), holds);
+    facts.put(sleepingFact(pid, { parent: holds.parent, start: holds.start ?? FIRST_START + pid }), holds);
   put(INIT, { parent: 0 });
   put(LEADER, { parent: INIT });
   put(CHILD, { parent: LEADER });
@@ -199,7 +180,7 @@ function cacheTests(): void {
   test("a cached reading can lag CPU use, but not a change of membership or leader", () => {
     const { observer, facts, membership, put } = world();
     const first = observer.observe(scoped, { isFresh: true });
-    facts.put({ ...factOf(CHILD, { parent: LEADER, start: FIRST_START + CHILD }), cpuTicks: LATER_TICKS });
+    facts.put(sleepingFact(CHILD, { parent: LEADER, start: FIRST_START + CHILD, cpuTicks: LATER_TICKS }));
     expect(observer.observe(scoped)).toBe(first);
     const before = observer.observe(scoped, { isFresh: true });
     expect(before).toMatchObject({

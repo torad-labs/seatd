@@ -5,8 +5,8 @@ import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
+import { codexDeps } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -116,24 +116,9 @@ function fakeCodex(given: string[], ended: Set<string>, edges: Edges): FakeRpc {
 }
 
 function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): CodexSessionDeps {
-  let seq = 0;
   let starts = 0;
-  return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
+  return codexDeps(world.emitted, {
     launch: parseClaudeArgs(edges.argv),
-    now: () => Date.now(),
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      world.emitted.push(line);
-    },
-    log: (): void => undefined,
     startCodex: async (): ReturnType<CodexSessionDeps["startCodex"]> => {
       starts += 1;
       if (starts > 1) {
@@ -143,8 +128,6 @@ function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): Cod
       const started = await edges.startCodex(starts, world.codex);
       return { connection: started?.connection, reason: "codex is not installed" };
     },
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
     openTranscript: () => ({
       readExisting: () => Promise.resolve(edges.existingTranscript),
       appendLine: (): Promise<void> => Promise.resolve(),
@@ -157,7 +140,7 @@ function sessionDeps(edges: Edges, world: Omit<World, "running" | "stdin">): Cod
       },
       remove: () => Promise.resolve(),
     }),
-  };
+  });
 }
 
 function openWorld(edges: Edges): World {

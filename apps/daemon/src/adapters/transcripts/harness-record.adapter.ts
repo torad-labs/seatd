@@ -1,34 +1,25 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ProcessRecordsLayout, SeatProcess, TranscriptLookup } from "./transcript-locator.adapter.ts";
+import { tellRunningSession } from "./seat-rollout.adapter.ts";
+import {
+  findTranscriptOfProcess,
+  type ProcessRecordsLayout,
+  readProcessRecord,
+  type SeatProcess,
+  type TranscriptLookup,
+} from "./transcript-locator.adapter.ts";
 import type { RecordedSession, RolloutState } from "./transcript-seats.types.ts";
 
 function isSameProcess(left: RecordedSession["process"], right: SeatProcess): boolean {
   return left.pid === right.pid && left.startedAtMs === right.startedAtMs;
 }
 
-/** Hands the session on to be recorded. A failure to record it costs the lookup nothing. */
-function tellRecordedSession(state: RolloutState, seat: SeatName, recorded: RecordedSession): void {
-  try {
-    state.deps.recordRunningSession?.(seat, recorded.sessionId, recorded.process);
-  } catch (error) {
-    // The recorder reports its own failures; locate never throws.
-    state.deps.logger?.warn("recording running session from harness record failed", {
-      seat,
-      sessionId: recorded.sessionId,
-      error,
-    });
-  }
-}
-
 /**
  * The process whose record names the session a seat runs. A harness that records its session under its pid
  * (Claude Code's `~/.claude/sessions/<pid>.json`) does so under its own pid, which is the seat's leader only when the
  * seat launched it directly. A seat whose leader is a wrapper that runs the harness as a child, as a seat shell
- * wrapper does through `bash -ic`, has the record under that child's pid, and a look by the leader's pid alone found
- * none, so every message to such a seat ended `transcript-missing` (thirteen lead seats on November 19, 2026). The
- * leader's own record wins. Failing that, the one direct child in the seat's
- * scope whose record passes the same checks is the harness. None, or more than one, is no answer: the lookup then goes
- * on as before, never guessing between two.
+ * wrapper does through `bash -ic`, has the record under that child's pid. The leader's own record wins. Failing that,
+ * the one direct child in the seat's scope whose record passes the same checks is the harness. None, or more than one,
+ * is no answer: the lookup then goes on as before, never guessing between two.
  */
 export function harnessProcessOf(
   state: RolloutState,
@@ -40,7 +31,7 @@ export function harnessProcessOf(
 ): SeatProcess {
   const { layout, lookup, process } = query;
   const recordOf = (candidate: SeatProcess): boolean =>
-    state.locator.readProcessRecord(layout, {
+    readProcessRecord(layout, {
       homeDir: lookup.homeDir,
       workDir: lookup.workDir,
       process: candidate,
@@ -83,7 +74,7 @@ export function recordedTranscriptOf(
 ): string | undefined {
   const { layout, lookup, process } = query;
   const known = state.recordedSessions.get(seat);
-  const found = state.locator.findTranscriptOfProcess(layout, {
+  const found = findTranscriptOfProcess(layout, {
     homeDir: lookup.homeDir,
     workDir: lookup.workDir,
     process: harnessProcessOf(state, query),
@@ -110,7 +101,7 @@ export function recordedTranscriptOf(
   // A layout that is no longer the process's puts it off to the next look too: the record names this very process, so
   // its session is kept and answered, and the caller asks once more before it uses the path.
   if (found.sessionId !== lookup.sessionId && query.isCurrent()) {
-    tellRecordedSession(state, seat, recorded);
+    tellRunningSession(state.deps, { seat, sessionId: recorded.sessionId, process: recorded.process });
   }
   return found.path;
 }

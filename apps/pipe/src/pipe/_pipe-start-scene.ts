@@ -1,11 +1,11 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { TRANSLATOR } from "./_pipe-switch-scene.ts";
+import { CLAIM_TTL_MS, type StartClaim, type StartIntent } from "./pipe-start-intent.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * What the `start_session` model tests share (docs/architecture.md section 2.1): two Desktop sessions, the one that asks
- * and the one it starts, the launch Desktop gives each, the picker's list, and an intent as the asking session's
- * launcher leaves it.
+ * What the `start_session` model tests share: two Desktop sessions, the one that asks and the one it starts, the
+ * launch Desktop gives each, the picker's list, and an intent as the asking session's launcher leaves it.
  */
 
 const ASKER = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
@@ -84,9 +84,45 @@ function askedBy(more: JsonObject): JsonObject {
   };
 }
 
+/** What a direct call for OPUS asked, as a new session's launcher reads it, changed by `more`. */
+function askedIntent(more: Partial<StartIntent> = {}): StartIntent {
+  return {
+    asker: ASKER,
+    family: [ASKER],
+    askerModel: FABLE,
+    askerEffort: "high",
+    canApply: true,
+    title: TITLE,
+    model: OPUS,
+    effort: undefined,
+    isFromCard: false,
+    madeAtMs: NOW_MS,
+    expiresAtMs: NOW_MS + INTENT_LIFE_MS,
+    ...more,
+  };
+}
+
+/** What a new session's launcher claims once it put OPUS in place of FABLE, changed by `more`. */
+function claimWith(more: Partial<StartClaim> = {}): StartClaim {
+  return {
+    asker: ASKER,
+    child: CHILD,
+    runsOn: OPUS,
+    runsAt: "high",
+    setModel: OPUS,
+    setEffort: undefined,
+    insteadOf: FABLE,
+    canApply: true,
+    askedModel: OPUS,
+    askedEffort: undefined,
+    expiresAtMs: NOW_MS + CLAIM_TTL_MS,
+    ...more,
+  };
+}
+
 /** Leaves in `store` what a call asked, addressed to the new session as its caller's launcher addresses it. */
-function leaveAddressed(store: StartRecordStore, more: JsonObject = {}, asker: string = ASKER): void {
-  store.write(`a.${asker}.${CHILD}.json`, JSON.stringify(askedBy({ asker, family: [asker], ...more })));
+function leaveAddressed(store: StartRecordStore, more: JsonObject): void {
+  store.write(`a.${ASKER}.${CHILD}.json`, JSON.stringify(askedBy(more)));
 }
 
 /** Leaves in `store` what a proposal asked, kept under `card` as the proposing session's launcher keeps it. */
@@ -128,12 +164,14 @@ function claimIn(store: StartRecordStore): Readonly<Record<string, unknown>> | u
 
 export {
   ASKER,
+  askedIntent,
   CARBON,
   CARBON_MAX_EFFORT,
   CARD,
   CHILD,
   CODEX_ARGS,
   claimIn,
+  claimWith,
   desktopArgs,
   FABLE,
   FABLE_LAUNCH,

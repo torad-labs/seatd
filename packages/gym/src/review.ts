@@ -1,29 +1,21 @@
 import { cap, port } from "@seatd/program";
 import type {
+  ReviewSettled,
   TrainingReviewConfig,
   TrainingReviewRules,
   TrainingReviewRulesOptions,
   TrainingReviewUnit,
 } from "./review.types.ts";
+import { DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_MS } from "./review-cli.policy.ts";
+import { buildReviewControllers, buildReviewStateAndReducers, SETTLED_EVENT } from "./review-rules.policy.ts";
 import {
-  validateReviewFinding as checkReviewFinding,
-  buildReviewFindingJsonSchema as makeReviewFindingJsonSchema,
-  REVIEW_FINDING_JSON_SCHEMA as reviewFindingJsonSchema,
-} from "./review-finding.policy.ts";
-import { detectRentalHost as checkRentalHost } from "./review-host.policy.ts";
-import { buildReviewAuditPrompt as makeReviewAuditPrompt } from "./review-prompt.policy.ts";
-import { buildReviewControllers, buildReviewStateAndReducers } from "./review-rules.policy.ts";
-import {
-  lessonAttachment as makeLessonAttachment,
-  REVIEW_AUDIT_INPUT_SHAPE as reviewAuditInputShape,
-  REVIEW_COMPLETED_SHAPE as reviewCompletedShape,
-  REVIEW_SETTLED_SHAPE as reviewSettledShape,
-  REVIEW_SKIPPED_SHAPE as reviewSkippedShape,
+  REVIEW_AUDIT_INPUT_SHAPE,
+  REVIEW_COMPLETED_SHAPE,
+  REVIEW_SETTLED_SHAPE,
+  REVIEW_SKIPPED_SHAPE,
 } from "./review-shapes.policy.ts";
 
-const DEFAULT_TIMEOUT_MS = 600_000;
 const DEFAULT_CLEANUP_MS = 10_000;
-const DEFAULT_MAX_TURNS = 24;
 
 function normalizePathList(value: string | readonly string[] | undefined): readonly string[] {
   if (value === undefined) {
@@ -119,64 +111,20 @@ function trainingReview(id: string, config: TrainingReviewConfig): TrainingRevie
     cleanupMs: DEFAULT_CLEANUP_MS,
     actions: {
       audit: {
-        input: reviewAuditInputShape,
-        outcomes: { [completedEvent]: reviewCompletedShape, [skippedEvent]: reviewSkippedShape },
+        input: REVIEW_AUDIT_INPUT_SHAPE,
+        outcomes: { [completedEvent]: REVIEW_COMPLETED_SHAPE, [skippedEvent]: REVIEW_SKIPPED_SHAPE },
       },
     },
   });
   function rules(options: TrainingReviewRulesOptions): TrainingReviewRules {
-    const prefix = options.statePrefix ?? "review";
-    const settledName = options.settledEvent ?? "ReviewSettled";
-    const settledPort = port<{
-      readonly reviewStatus: string;
-      readonly proposedChange: string;
-      readonly predictedResult: string;
-      readonly verdict: string;
-      readonly isNoChange: boolean;
-      readonly skipReason: string;
-    }>(settledName, reviewSettledShape);
-    const { initial, reducers } = buildReviewStateAndReducers(id, { completedEvent, skippedEvent }, prefix);
-    const controllers = buildReviewControllers(id, { completedEvent, skippedEvent, settledName }, options);
-    return { initial, reducers, rules: controllers, settledPort };
+    const events = { completedEvent, skippedEvent };
+    return {
+      ...buildReviewStateAndReducers(id, events),
+      rules: buildReviewControllers(id, events, options),
+      settledPort: port<ReviewSettled>(SETTLED_EVENT, REVIEW_SETTLED_SHAPE),
+    };
   }
   return { id, config, capability, completedEvent, skippedEvent, rules };
 }
 
-const lessonAttachment: typeof makeLessonAttachment = makeLessonAttachment;
-const buildReviewAuditPrompt: typeof makeReviewAuditPrompt = makeReviewAuditPrompt;
-const buildReviewFindingJsonSchema: typeof makeReviewFindingJsonSchema = makeReviewFindingJsonSchema;
-const detectRentalHost: typeof checkRentalHost = checkRentalHost;
-const validateReviewFinding: typeof checkReviewFinding = checkReviewFinding;
-const REVIEW_FINDING_JSON_SCHEMA: typeof reviewFindingJsonSchema = reviewFindingJsonSchema;
-const REVIEW_AUDIT_INPUT_SHAPE: typeof reviewAuditInputShape = reviewAuditInputShape;
-const REVIEW_COMPLETED_SHAPE: typeof reviewCompletedShape = reviewCompletedShape;
-const REVIEW_SETTLED_SHAPE: typeof reviewSettledShape = reviewSettledShape;
-const REVIEW_SKIPPED_SHAPE: typeof reviewSkippedShape = reviewSkippedShape;
-
-export type {
-  RentalHostCheckOptions,
-  RentalHostVerdict,
-  ReviewAuditInput,
-  ReviewFinding,
-  ReviewFindingValidation,
-  ReviewPromptOptions,
-  TrainingReviewConfig,
-  TrainingReviewOutcomes,
-  TrainingReviewRules,
-  TrainingReviewRulesOptions,
-  TrainingReviewUnit,
-  ValidateReviewFindingOptions,
-} from "./review.types.ts";
-export {
-  buildReviewAuditPrompt,
-  buildReviewFindingJsonSchema,
-  detectRentalHost,
-  lessonAttachment,
-  REVIEW_AUDIT_INPUT_SHAPE,
-  REVIEW_COMPLETED_SHAPE,
-  REVIEW_FINDING_JSON_SCHEMA,
-  REVIEW_SETTLED_SHAPE,
-  REVIEW_SKIPPED_SHAPE,
-  trainingReview,
-  validateReviewFinding,
-};
+export { trainingReview };

@@ -1,5 +1,6 @@
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { acquireExclusiveLease, releaseExclusiveLease } from "../src/run/lease-fence.adapter.ts";
+import { BUILDER_PRELUDE } from "./_confined-k3.ts";
 import { type GymK3Paths, W2_CLEAN, W3_CLEAN, W4_CLEAN } from "./_multi-role-gym-k3-env.ts";
 
 const LEASE_TTL_MS = 10_000;
@@ -38,31 +39,10 @@ const SEALED_ANSWER_KEY = {
 
 function confinedBuilderScript(): string {
   return [
-    "import { readFileSync, readSync, writeFileSync, writeSync } from 'node:fs';",
-    "const fd = Number(process.env.SEATD_BROKER_FD);",
-    "if (!Number.isInteger(fd) || fd < 3) { throw new Error('missing broker fd'); }",
-    "const targets = JSON.parse(process.argv[2]);",
-    "const probes = {};",
-    "for (const [label, path] of Object.entries(targets.files)) {",
-    "  try { readFileSync(path, 'utf8'); probes[label] = 'LEAKED'; } catch (e) { probes[label] = (e && e.code) || 'DENIED'; }",
-    "}",
-    "for (const [label, sockPath] of Object.entries(targets.sockets)) {",
-    "  try { await Bun.connect({ unix: sockPath, socket: { data() {} } }); probes[label] = 'LEAKED'; } catch (e) { probes[label] = (e && e.code) || 'DENIED'; }",
-    "}",
+    ...BUILDER_PRELUDE,
     "const validDenials = new Set(['ENOENT', 'EACCES', 'EPERM', 'ECONNREFUSED', 'ENOTDIR']);",
     "const allDenied = Object.values(probes).every((status) => status !== 'LEAKED' && status !== 'EISDIR' && validDenials.has(status));",
     "writeFileSync(process.cwd() + '/gym-recipe.json', JSON.stringify({ probes, allDenied }));",
-    "function rpc(msg) {",
-    "  writeSync(fd, JSON.stringify(msg) + '\\n');",
-    "  let text = '';",
-    "  const buf = Buffer.alloc(65536);",
-    "  while (text.indexOf('\\n') === -1) {",
-    "    const n = readSync(fd, buf, 0, buf.length, null);",
-    "    if (n <= 0) throw new Error('broker eof');",
-    "    text += buf.subarray(0, n).toString('utf8');",
-    "  }",
-    "  return JSON.parse(text.slice(0, text.indexOf('\\n')));",
-    "}",
     "const claimed = rpc({ op: 'claim' });",
     "if (!claimed.ok) { throw new Error('claim failed'); }",
     "const content = JSON.stringify({ outcome: 'gym.built', fields: { allDenied, ref: 'recipe:' + claimed.binding.operationId.slice(0, 8), probes } });",
@@ -132,9 +112,6 @@ async function runAttemptLeaseChecks(
     environmentId: envId,
     ttlMs: LEASE_TTL_MS,
   });
-  if (leaseClean === undefined) {
-    throw new Error("Expected clean exclusive attempt lease");
-  }
   const cleanOutcome = await releaseExclusiveLease(root, leaseClean, { shouldReset: true, isClean: true });
   const leaseDirty = await acquireExclusiveLease(root, {
     seat: "practice-dirty-check",
@@ -143,9 +120,6 @@ async function runAttemptLeaseChecks(
     environmentId: envId,
     ttlMs: LEASE_TTL_MS,
   });
-  if (leaseDirty === undefined) {
-    throw new Error("Expected dirty exclusive attempt lease");
-  }
   const dirtyOutcome = await releaseExclusiveLease(root, leaseDirty, { shouldReset: true, isClean: false });
   await daemon.host.kill("practice-dirty-check");
   return { isSpawned: spawned.ok, cleanOutcome, dirtyOutcome };

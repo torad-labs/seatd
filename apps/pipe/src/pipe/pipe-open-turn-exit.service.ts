@@ -1,4 +1,4 @@
-import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { errorResultFrame } from "../acp/acp-frames.policy.ts";
 import { unwrittenFrame } from "./pipe-held-input.policy.ts";
 import type { InputKey } from "./pipe-open-turn.policy.ts";
 import type { Ledger } from "./pipe-open-turn-inputs.service.ts";
@@ -6,13 +6,12 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 interface ExitOutput {
   readonly stdout: StdoutRelay;
-  readonly frames: DesktopTurnFrames;
   uuid(): string;
 }
 
 function failMessage(output: ExitOutput, key: InputKey, reason: string): void {
   const context = { sessionId: output.stdout.sessionId() ?? "", uuid: output.uuid };
-  const result = output.frames.errorResultFrame(context, reason);
+  const result = errorResultFrame(context, reason);
   if (typeof key === "string") {
     output.stdout.insertLine(
       JSON.stringify({ ...result, ...Object.fromEntries([["user_message_uuid", key]]) }),
@@ -41,7 +40,7 @@ function settleUnwritten(
   line: string,
   isTerminal: boolean,
 ): void {
-  const frame = unwrittenFrame(line, output.frames, {
+  const frame = unwrittenFrame(line, {
     isTerminal,
     sessionId: output.stdout.sessionId() ?? "",
     uuid: output.uuid,

@@ -1,7 +1,8 @@
 import { awaitValue } from "./_awaits.ts";
-import { childEnvironment } from "./_cli.ts";
-import type { FleetDaemon } from "./_fleet.ts";
-import { claudeTranscriptPath, unwrap } from "./_harness.ts";
+import { bootWithWorkDir, childEnvironment, PIPE_ENTRY } from "./_cli.ts";
+import type { FleetDaemon, FleetWorld } from "./_fleet.ts";
+import { claudeTranscriptPath, scriptOf, unwrap } from "./_harness.ts";
+import { connectInbox, type InboxSocket } from "./_inbox-socket.ts";
 
 /*
  * Claude Desktop's side of a pipe seat, for the e2e tests: `seatd-pipe` runs the Claude Code stand-in
@@ -9,11 +10,11 @@ import { claudeTranscriptPath, unwrap } from "./_harness.ts";
  * and wrote.
  */
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const STAND_IN = Bun.fileURLToPath(new URL("./_pipe-claude.ts", import.meta.url));
 const DESKTOP_FIRST =
   '{"type":"control_request","request_id":"desktop-1","request":{"subtype":"initialize"}}';
 const START_TURN = '{"type":"stand_in","do":"startTurn"}';
+const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 /** Owner may read, write and run it; the rest may read and run it. */
 const EXECUTABLE = "755";
 
@@ -23,6 +24,8 @@ interface DesktopScene {
   readonly workDir: string;
   readonly transcriptHome: string;
   readonly events?: string;
+  /** The name the launcher gives the seat. Default: `desk`. */
+  readonly seat?: string;
 }
 
 interface DesktopSession {
@@ -52,7 +55,7 @@ function hostSessionEnv(hostSession: string | undefined): ReadonlyArray<readonly
 }
 
 /**
- * Desktop's start of a Code session as seat `desk`, with Desktop's first line written. `hostSession`, a `local_…` id,
+ * Desktop's start of a Code session in a pipe seat, with Desktop's first line written. `hostSession`, a `local_…` id,
  * is the Desktop session that started it, as Desktop names it in the environment; absent, the seat has none.
  */
 async function desktopSession(
@@ -67,7 +70,7 @@ async function desktopSession(
     transcript,
     sessionId,
   ]);
-  const options = ["--name", "desk"];
+  const options = ["--name", scene.seat ?? "desk"];
   if (scene.events !== undefined) {
     options.push("--events", scene.events);
   }
@@ -105,6 +108,30 @@ function desktopInbox(daemon: Parameters<typeof awaitValue>[0]): Promise<string>
   );
 }
 
+/** A Desktop session over a daemon of its own, and a connection to its seat's inbox. */
+interface InboxScene {
+  readonly daemon: FleetDaemon;
+  readonly desktop: DesktopSession;
+  readonly inbox: InboxSocket;
+}
+
+/** Boots a daemon with a Desktop session, `hostSession` its Desktop id, and connects to the seat's inbox. */
+async function desktopInboxScene(
+  world: FleetWorld,
+  sessionId: string,
+  hostSession?: string,
+): Promise<InboxScene> {
+  const booted = await bootWithWorkDir(world, { scriptFor: scriptOf([]), execPolicy: "any" });
+  const { daemon } = booted;
+  const desktop = await desktopSession(booted, sessionId, hostSession);
+  world.onCleanup(() => {
+    desktop.process.kill();
+  });
+  const inbox = await connectInbox(await desktopInbox(daemon));
+  world.onCleanup(() => inbox.close());
+  return { daemon, desktop, inbox };
+}
+
 /** The records the stand-in wrote to its transcript, parsed. */
 async function transcriptRecords(path: string): Promise<readonly Readonly<Record<string, unknown>>[]> {
   const file = Bun.file(path);
@@ -138,12 +165,7 @@ async function startDesktopTurn(
 
 /** The lines the stand-in read, in order, parsed, from what it wrote out. */
 function linesRead(stdout: string): readonly Readonly<Record<string, unknown>>[] {
-  return stdout
-    .trim()
-    .split("\n")
-    .map((answer) => JSON.parse(answer))
-    .filter((answer) => answer.type === "read")
-    .map((answer) => JSON.parse(answer.line));
+  return linesReadAt(stdout).map(({ line }) => line);
 }
 
 /** The lines the stand-in read, in order, parsed, each with when it read it. */
@@ -158,13 +180,16 @@ function linesReadAt(
     .map((answer) => ({ at: Number(answer.at), line: JSON.parse(answer.line) }));
 }
 
-export type { DesktopSession };
+export type { DesktopSession, InboxScene };
 export {
   DESKTOP_FIRST,
   desktopInbox,
+  desktopInboxScene,
   desktopSession,
+  END_TURN,
   linesRead,
   linesReadAt,
+  START_TURN,
   startDesktopTurn,
   transcriptRecords,
 };

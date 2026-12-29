@@ -1,12 +1,13 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { GroupedScope } from "#features/groups/group-containment.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { isScopeName } from "#kernel/scope-name.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
-import { type CpuTime, cgroupCount, cpuTimeOf, messageOf } from "./cgroup-files.adapter.ts";
+import { type CpuTime, cgroupCount, cpuTimeOf } from "./cgroup-files.adapter.ts";
 import { groupOfSlice, sliceOfGroup } from "./group-slice-name.ts";
-import { isScopeName } from "./seat-scope-units.ts";
 
 /*
- * What a running group slice uses, read from its cgroup folder (28-seat-groups.md): memory.current, cpu.stat and
+ * What a running group slice uses, read from its cgroup folder: memory.current, cpu.stat and
  * pids.current, and every seat scope in it or in a slice inside it.
  */
 
@@ -61,5 +62,4 @@ async function readSliceUse(folder: string, group: SeatGroup): Promise<Result<Sl
   return ok({ memoryBytes: memory.value, ...cpu.value, tasks: tasks.value, scopes: scopes.value });
 }
 
-export type { SliceUse };
 export { readSliceUse };

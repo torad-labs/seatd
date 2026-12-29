@@ -53,7 +53,7 @@ code is written and checked:
 - [`.dependency-cruiser.mjs`](.dependency-cruiser.mjs): layer boundaries, module
   isolation, and which runtime APIs may be used where.
 - [`biome.jsonc`](biome.jsonc), [`knip.json`](knip.json) and
-  [`sgconfig.yml`](sgconfig.yml) (`ast-grep/rules/`): formatting, lint, unused
+  [`sgconfig.yml`](sgconfig.yml) (`ast-grep/rules/`, `ast-grep/utils/`): formatting, lint, unused
   code, role suffixes and naming conventions.
 
 ## Prerequisites
@@ -253,7 +253,7 @@ with whole-tree Biome on both. Each platform splits the suite across runners.
 Every shard checks its own JUnit report for skipped and todo tests. Pull
 requests whose entire diff against their merge base touches only unconsumed
 prose guides validate the prose diff and satisfy both required `Check (…)`
-verdicts without launching the 13-part matrix; Markdown files read by tests
+verdicts without launching the matrix; Markdown files read by tests
 or packed into archives (`README.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
 `docs/harness-profiles.md`) and any ambiguous diff keep the full matrix.
 Both platform checks must pass before merging.

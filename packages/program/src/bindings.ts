@@ -1,15 +1,17 @@
 import type {
+  BindingRule,
   Endpoint,
   EndpointCapability,
   RealmPolicy,
   ServiceCapability,
+  StdioMapping,
   StreamCapability,
 } from "./capability-data.types.ts";
 import type { Shape } from "./field-schema.policy.ts";
 import { endpointOutcomes, type NativeOperation } from "./native-outcomes.policy.ts";
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
-import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
-import { type StdioMapping, stdioFor } from "./stdio.policy.ts";
+import { bindingRules } from "./signal-profile.policy.ts";
+import { stdioFor } from "./stdio.policy.ts";
 import {
   buildSubprogramDeclaration,
   SUBPROGRAM_OPERATIONS,
@@ -61,7 +63,6 @@ type Actions<A extends Operations> = {
 };
 interface Launch {
   readonly cmd?: string | readonly string[];
-  readonly argv?: readonly string[];
   readonly cwd?: string;
   readonly io?: "stdio" | "jsonl" | "pty" | "agent";
   readonly workspace?: "isolated" | "shared";
@@ -118,8 +119,8 @@ function catalogFor(config: Launch, adapter: string): Endpoint["catalog"] {
   return { adapter, revision: "1" };
 }
 function buildEndpoint(id: string, config: Launch, operations: Operations): Endpoint {
-  const cmd = config.cmd ?? config.argv;
-  if (!cmd) {
+  const { cmd } = config;
+  if (cmd === undefined || cmd === "") {
     throw new Error(`${id}: missing cmd`);
   }
   const io = config.io ?? "stdio";
@@ -198,7 +199,7 @@ type SharedOptions<A extends Operations> = Omit<ServiceCapability, "id" | "kind"
 type ServiceOptions = Omit<ServiceCapability, "id" | "kind">;
 function withStdio(provider: Endpoint | undefined, config: SharedOptions<Operations>): Endpoint | undefined {
   const { actions } = config;
-  if (provider || (config.cmd ?? config.argv) === undefined) {
+  if (provider || config.cmd === undefined) {
     const { stdio } = stdioFor(actions, provider?.template.io === "stdio");
     if (provider && stdio) {
       if (provider.stdio) {
@@ -219,10 +220,10 @@ function serviceProvider(id: string, config: SharedOptions<Operations>): Endpoin
     }
     provider = { ...provider, signals: bindingRules(id, config.signals, actions) };
   }
-  if (config.signals !== undefined && !provider && (config.cmd ?? config.argv) === undefined) {
+  if (config.signals !== undefined && !provider && config.cmd === undefined) {
     throw new Error("Binding observations require a provider");
   }
-  if (provider === undefined && (config.cmd ?? config.argv) !== undefined) {
+  if (provider === undefined && config.cmd !== undefined) {
     provider = buildEndpoint(id, config, config.actions);
   }
   return provider;

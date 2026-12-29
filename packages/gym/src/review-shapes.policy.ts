@@ -1,4 +1,3 @@
-import type { ProgramPlan } from "@seatd/program";
 import { compileProgram } from "@seatd/program/reactions";
 import type { LessonPlan } from "./gym.types.ts";
 
@@ -44,14 +43,8 @@ const REVIEW_SETTLED_SHAPE = {
  * The parent rule spends 1 request while Seatd's `BatchRunner` executes all slots of `lessonPlan.batch`
  * concurrently with zero outside driver.
  */
-function lessonAttachment(
-  lessonPlan: LessonPlan,
-  compiledSlotPlan?: ProgramPlan,
-): {
-  readonly proposal: string;
-  readonly batch: string;
-} {
-  const slotPlan = compiledSlotPlan ?? compileProgram(lessonPlan.source, lessonPlan.objective);
+function lessonAttachment(lessonPlan: LessonPlan): { readonly proposal: string; readonly batch: string } {
+  const slotPlan = compileProgram(lessonPlan.source, lessonPlan.objective);
   const batchManifest = {
     completion: {},
     ...lessonPlan.batch,

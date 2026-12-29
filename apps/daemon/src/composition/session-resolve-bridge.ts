@@ -8,14 +8,13 @@ import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { ServerSeats } from "#server/feature-ports.port.ts";
 
 /*
- * The seats `resolveSession` reads (35-durable-turn-inbox.md section 8), filled from the seat service, the inbox's
- * socket paths and the session evidence: seatd's own seat table, and nothing of the machine's processes or panes.
+ * The seats `resolveSession` reads, filled from the seat service, the inbox's socket paths and the session evidence:
+ * seatd's own seat table, and nothing of the machine's processes or panes.
  */
 
 /** What the resolver's seats are read from. */
 interface SessionResolveSeatsDeps {
-  readonly seats: Pick<ServerSeats, "list" | "isAlive" | "isShellSeat"> &
-    Partial<Pick<ServerSeats, "seatOf">>;
+  readonly seats: Pick<ServerSeats, "list" | "isAlive" | "isShellSeat" | "seatOf">;
   /** Absent, no seat's conversation can be told. */
   readonly sessions: Pick<SessionIdentity, "inspectSession"> | undefined;
   /** Absent, no seat has a socket. */
@@ -86,10 +85,9 @@ function sessionResolveSeatsOf(deps: SessionResolveSeatsDeps): SessionResolveSea
       if (!parsed.ok) {
         return undefined;
       }
-      return deps.seats.seatOf?.(parsed.value);
+      return deps.seats.seatOf(parsed.value);
     },
   };
 }
 
-export type { SessionResolveSeatsDeps };
 export { sessionResolveSeatsOf };

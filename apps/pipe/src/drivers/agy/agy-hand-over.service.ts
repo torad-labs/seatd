@@ -51,7 +51,6 @@ class AgyHandOver {
     return {
       beside: background.names().filter((name) => name !== conversation),
       isInTurn: !background.isHolding(),
-      isParked: false,
     };
   }
 

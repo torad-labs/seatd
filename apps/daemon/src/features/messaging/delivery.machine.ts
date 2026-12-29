@@ -1,80 +1,72 @@
-import type {
-  DeliveryEvent,
-  DeliveryState,
-  DeliveryStateKind,
-  DeliveryTransition,
-} from "./delivery.types.ts";
+import type { DeliveryEvent, DeliveryState, DeliveryStateKind } from "./delivery.types.ts";
 
 const TERMINAL: ReadonlySet<DeliveryStateKind> = new Set(["confirmed", "unverifiable", "failed"]);
-
-function isTerminal(kind: DeliveryStateKind): boolean {
-  return TERMINAL.has(kind);
-}
-
-function rejected(state: DeliveryState, event: DeliveryEvent): DeliveryTransition {
-  return { state, effects: [{ kind: "rejected", event: event.kind, state: state.kind }] };
-}
 
 function failed(reason: string): DeliveryState {
   return { kind: "failed", reason };
 }
 
-function fromQueued(state: DeliveryState, event: DeliveryEvent): DeliveryTransition {
+function fromQueued(state: DeliveryState, event: DeliveryEvent): DeliveryState {
   if (event.kind === "actuationStarted") {
-    return { state: { kind: "actuating" }, effects: [] };
+    return { kind: "actuating" };
   }
-  return rejected(state, event);
+  return state;
 }
 
-function fromActuating(state: DeliveryState, event: DeliveryEvent): DeliveryTransition {
+function fromActuating(state: DeliveryState, event: DeliveryEvent): DeliveryState {
   if (event.kind === "actuationUncertain") {
-    return { state: { kind: "unverifiable" }, effects: [] };
+    return { kind: "unverifiable" };
   }
   if (event.kind === "actuationDeferred") {
-    return { state: { kind: "queued" }, effects: [] };
+    return { kind: "queued" };
   }
   if (event.kind === "actuationOk") {
-    return { state: { kind: "actuated" }, effects: [] };
+    return { kind: "actuated" };
   }
   if (event.kind === "actuationRefused") {
-    return { state: failed(event.reason), effects: [] };
+    return failed(event.reason);
   }
-  return rejected(state, event);
+  return state;
 }
 
-function fromActuated(state: DeliveryState, event: DeliveryEvent): DeliveryTransition {
+function fromActuated(state: DeliveryState, event: DeliveryEvent): DeliveryState {
   if (event.kind === "tooShort") {
     if (event.isSubmitSeen) {
-      return { state: { kind: "confirmed" }, effects: [] };
+      return { kind: "confirmed" };
     }
-    return { state: { kind: "unverifiable" }, effects: [] };
+    return { kind: "unverifiable" };
   }
   if (event.kind === "providerNotConfirmable") {
-    return { state: { kind: "unverifiable" }, effects: [] };
+    return { kind: "unverifiable" };
   }
   if (event.kind === "transcriptMatch") {
-    return { state: { kind: "confirmed" }, effects: [] };
+    return { kind: "confirmed" };
   }
   if (event.kind === "confirmExpired") {
-    return { state: { kind: "unverifiable" }, effects: [] };
+    return { kind: "unverifiable" };
   }
-  return rejected(state, event);
+  return state;
+}
+
+/** Whether a message is over, so nothing more is sent of it. */
+export function isTerminal(kind: DeliveryStateKind): boolean {
+  return TERMINAL.has(kind);
 }
 
 /**
- * The pure delivery machine (docs/cli-reference.md §4.2). Every row of the state table is a test.
- * Pure: no clock, no I/O, no randomness. Total: every state handles every event, rejections stay.
+ * The pure delivery machine (docs/cli-reference.md). Every row of the state table is a test.
+ * Pure: no clock, no I/O, no randomness. Total: every state handles every event, and one it rejects leaves it as it was.
  */
-export function transitionDelivery(state: DeliveryState, event: DeliveryEvent): DeliveryTransition {
+export function transitionDelivery(state: DeliveryState, event: DeliveryEvent): DeliveryState {
   if (state.kind === "unverifiable" && event.kind === "lateNativeTranscriptMatch") {
-    return { state: { kind: "confirmed" }, effects: [] };
+    return { kind: "confirmed" };
   }
   if (isTerminal(state.kind)) {
-    return rejected(state, event);
+    return state;
   }
 
   if (event.kind === "seatGone") {
-    return { state: failed("seat gone"), effects: [] };
+    return failed("seat gone");
   }
 
   switch (state.kind) {
@@ -85,6 +77,6 @@ export function transitionDelivery(state: DeliveryState, event: DeliveryEvent): 
     case "actuated":
       return fromActuated(state, event);
     default:
-      return rejected(state, event);
+      return state;
   }
 }

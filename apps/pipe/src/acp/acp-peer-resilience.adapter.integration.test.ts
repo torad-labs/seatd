@@ -1,9 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import {
-  peerPathExists,
-  preparePeerFolder,
-  writePeerKey,
-} from "../adapters/host-files/peer-files.adapter.ts";
+import { peerPathExists, preparePeerFolder } from "../adapters/host-files/peer-files.adapter.ts";
+import { writePeerKey } from "../adapters/host-files/peer-key-files.adapter.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -19,7 +16,6 @@ import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
  * - `openAcpPeerSocket` keeps delivering after a competing probe and logs receipt failures.
  */
 
-const PROBE_TIMEOUT_MS = 100;
 const KEY_DELAY_MS = 10;
 const SHORT_ID_CHARS = 8;
 const PID_SOCKET = 999_002;
@@ -113,8 +109,7 @@ test("a live inbox survives a competing probe, delivers despite missing receipts
     throw new Error("no peer inbox");
   }
   const keyPath = `${root}/sessions/${PID_SOCKET}.${peerSocketHash(inbox.socketPath)}.key`;
-  const probe = (): Promise<void> | undefined =>
-    reapExistingPeerSocket(inbox.socketPath, keyPath, { probeTimeoutMs: PROBE_TIMEOUT_MS });
+  const probe = (): Promise<void> | undefined => reapExistingPeerSocket(inbox.socketPath, keyPath);
   try {
     const auth = await validPeerAuth(keyPath);
     await expect(probe()).rejects.toThrow("in use");
@@ -123,7 +118,6 @@ test("a live inbox survives a competing probe, delivers despite missing receipts
     await sendPeerLines(inbox.socketPath, [auth, peerMessage(root, "m-no-listener", "hello"), ""]);
     await waitUntil(() => logs.some((line) => line.includes("peer receipt")));
     expect(delivered).toEqual(["hello"]);
-    expect(logs.some((line) => line.includes("peer receipt"))).toBe(true);
   } finally {
     await inbox.close();
   }

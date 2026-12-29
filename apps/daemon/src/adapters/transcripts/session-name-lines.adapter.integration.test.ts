@@ -3,8 +3,8 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { createSessionNameLines } from "./session-name-lines.adapter.ts";
 
 /*
- * The files a harness keeps its sessions' names in, read as they grow and written as the harness writes them
- * (33-session-names.md section 2), over real files.
+ * The files a harness keeps its sessions' names in, read as they grow and written as the harness writes them, over
+ * real files.
  */
 
 /** A first read's stretch that starts inside a long line, so the read must start at the next one. */

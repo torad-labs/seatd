@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, rmSync } from "node:fs";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 import { createOwnedSync } from "./append-file.adapter.ts";
 
 /*
@@ -14,7 +15,6 @@ import { createOwnedSync } from "./append-file.adapter.ts";
 const PRIVATE_FOLDER = 0o700;
 /** Far more than any hook exports; a larger file is not read past it. */
 const MAX_ENV_FILE_BYTES = 1_048_576;
-const READ_CHUNK_BYTES = 16_384;
 const decoder = new TextDecoder();
 
 function folderOf(path: string): string {
@@ -43,39 +43,21 @@ const UNREADABLE_ENV_FILE_CODES: ReadonlySet<string> = new Set([
   "ENXIO",
 ]);
 
-function isUnreadableEnvFileError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    UNREADABLE_ENV_FILE_CODES.has(error.code)
-  );
-}
-
+/** The text `readChunk` gives, read until it has no more or `maxBytes` are in. */
 function readBoundedTextSync(
   readChunk: (buffer: Uint8Array, offset: number, length: number) => number,
   maxBytes: number,
 ): string {
-  const chunks: Uint8Array[] = [];
+  const buffer = new Uint8Array(maxBytes);
   let total = 0;
   while (total < maxBytes) {
-    const remaining = maxBytes - total;
-    const chunkSize = Math.min(READ_CHUNK_BYTES, remaining);
-    const buffer = new Uint8Array(chunkSize);
-    const bytesRead = readChunk(buffer, 0, chunkSize);
-    if (bytesRead <= 0) {
+    const bytesRead = readChunk(buffer, total, maxBytes - total);
+    if (bytesRead === 0) {
       break;
     }
-    chunks.push(buffer.subarray(0, bytesRead));
     total += bytesRead;
   }
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return decoder.decode(combined);
+  return decoder.decode(buffer.subarray(0, total));
 }
 
 /** The file's text when it is still this user's regular file; empty when a hook removed or replaced it. */
@@ -85,7 +67,7 @@ function readHookEnvFileSync(path: string): string {
     const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
     fd = openSync(path, O_RDONLY + O_NOFOLLOW + O_NONBLOCK);
   } catch (error: unknown) {
-    if (isUnreadableEnvFileError(error)) {
+    if (hasErrorCode(error, UNREADABLE_ENV_FILE_CODES)) {
       return "";
     }
     throw error;

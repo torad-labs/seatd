@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { piecesOf } from "./_pipe-relay-pieces.ts";
 import { CONTROL_PREFIXES, isInitializeControlLine } from "./pipe-model-switch.policy.ts";
 import {
   type ControlDecision,
@@ -32,18 +33,6 @@ function program(): { readonly sink: RelaySink; read(): string; close(): void } 
       isClosed = true;
     },
   };
-}
-
-async function* piecesOf(
-  texts: readonly string[],
-  afterFirst: () => Promise<void>,
-): AsyncGenerator<Uint8Array> {
-  const [first, ...rest] = texts;
-  yield encoder.encode(first ?? "");
-  await afterFirst();
-  for (const text of rest) {
-    yield encoder.encode(text);
-  }
 }
 
 /** The caller's bytes cut as `texts`, with seatd's turn asked for once the first piece went on: what the program read, and whether the turn was written. */
@@ -103,7 +92,6 @@ test("a program that closed its input before the turn's write says it unwritten,
   expect(target.read()).toBe("half a line");
 });
 
-const INITIALIZE = '{"type":"initialize","request_id":"init"}';
 const DESKTOP_VERSION =
   '{"request_id":"v1","type":"control_request","request":{"subtype":"get_binary_version"}}';
 const DESKTOP_INIT = '{"request_id":"i1","type":"control_request","request":{"subtype":"initialize"}}';
@@ -163,7 +151,7 @@ test("a large user line streams immediately and the next control still swaps wit
   const reorderedSetModel =
     '{"extra":1,"request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"},"request_id":"r9","type":"control_request"}';
   const relay = createRelay(old.sink, switchingTo(next.sink));
-  const partial = `${INITIALIZE}\n{"type":"user","message":"${"x".repeat(ONE_MIB)}`;
+  const partial = `${DESKTOP_INIT}\n{"type":"user","message":"${"x".repeat(ONE_MIB)}`;
   const held = reorderedSetModel.slice(0, SPLIT_MID_PREFIX);
   const pieces = piecesOf([partial, `"}\n${held}`], () => {
     expect(old.read()).toBe(partial);
@@ -180,7 +168,7 @@ test("a large user line streams immediately and the next control still swaps wit
   }
   await relay.pump(typed());
   expect(old.read()).toBe(`${partial}"}\n`);
-  expect(next.read()).toBe(`${INITIALIZE}\n${reorderedSetModel}\n`);
+  expect(next.read()).toBe(`${DESKTOP_INIT}\n${reorderedSetModel}\n`);
 });
 
 test("a chunk that arrives mid-swap waits for the new program and never crosses to the old one", async () => {
@@ -191,6 +179,7 @@ test("a chunk that arrives mid-swap waits for the new program and never crosses 
   let isOriginalChild = true;
   const relay = createRelay(old.sink, {
     controlPrefixes: CONTROL_PREFIXES,
+    isInitLine: isInitializeControlLine,
     onControlLine: () => ({
       swap: async (): Promise<RelaySink> => {
         started.resolve();
@@ -208,19 +197,19 @@ test("a chunk that arrives mid-swap waits for the new program and never crosses 
   const pumping = relay.pump(source);
   const opened = await controller.promise;
   // The caller's next line arrives before the swap triggered by the split control finishes.
-  opened.enqueue(encoder.encode(`${INITIALIZE}\n${SET_MODEL.slice(0, SPLIT_MID_PREFIX)}`));
+  opened.enqueue(encoder.encode(`${DESKTOP_INIT}\n${SET_MODEL.slice(0, SPLIT_MID_PREFIX)}`));
   opened.enqueue(encoder.encode(`${SET_MODEL.slice(SPLIT_MID_PREFIX)}\n`));
   opened.enqueue(encoder.encode('{"type":"user","message":"after"}\n'));
   opened.close();
   await started.promise;
-  expect(old.read()).toBe(`${INITIALIZE}\n`);
+  expect(old.read()).toBe(`${DESKTOP_INIT}\n`);
   expect(next.read()).toBe("");
   const relayedBeforeSwap = relay.insert(TURN, (): boolean => isOriginalChild);
   gate.resolve();
   await pumping;
   expect(await relayedBeforeSwap).toBe("replaced");
-  expect(old.read()).toBe(`${INITIALIZE}\n`);
-  expect(next.read()).toBe(`${INITIALIZE}\n${SET_MODEL}\n{"type":"user","message":"after"}\n`);
+  expect(old.read()).toBe(`${DESKTOP_INIT}\n`);
+  expect(next.read()).toBe(`${DESKTOP_INIT}\n${SET_MODEL}\n{"type":"user","message":"after"}\n`);
 });
 
 test("a turn whose own write fails may have reached the program in part, so it is said uncertain", async () => {

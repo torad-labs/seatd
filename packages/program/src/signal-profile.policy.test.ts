@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { CompilerError, compile } from "./_compiler.ts";
 import { cap } from "./bindings.ts";
-import { type BindingRule, bindingRules } from "./signal-profile.policy.ts";
+import type { BindingRule } from "./capability-data.types.ts";
+import { bindingRules } from "./signal-profile.policy.ts";
 
 const missingEvidence =
   /grader\.verified.*unassisted.*completeContributors.*applied.*proposed.*baselineClean/u;

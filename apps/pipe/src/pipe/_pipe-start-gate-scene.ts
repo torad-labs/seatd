@@ -1,5 +1,3 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { mcpCallLine, mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
@@ -14,9 +12,9 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * The session that asks for another, driven through its whole launcher (docs/architecture.md section 2.1): its program
- * writes `ccd_session` calls, Claude Desktop reads what the launcher lets through and answers, and the new session's
- * launcher runs its own first step on the same records.
+ * The session that asks for another, driven through its whole launcher: its program writes `ccd_session` calls,
+ * Claude Desktop reads what the launcher lets through and answers, and the new session's launcher runs its own first
+ * step on the same records.
  */
 
 const SESSION_SERVER = "ccd_session";
@@ -27,8 +25,6 @@ interface AskerScene {
   readonly program: FakeProcess;
   readonly host: Host;
   readonly store: StartRecordStore;
-  /** What the launcher wrote on its standard error. */
-  readonly said: readonly string[];
   /** Every line Desktop has read from the launcher. */
   seen(): readonly string[];
   /** The records kept at the moment Desktop read the first `start_session` call. */
@@ -74,32 +70,9 @@ function errorAnswer(requestId: string, text: string): string {
   return JSON.stringify({ type: "control_response", response });
 }
 
-/** A control request of Desktop's own, such as `set_model`. */
-function desktopControl(requestId: string, request: JsonObject): string {
-  return JSON.stringify(
-    Object.fromEntries([
-      ["type", "control_request"],
-      ["request_id", requestId],
-      ["request", request],
-    ]),
-  );
-}
-
 /** The arguments of a call the launcher makes on the new session, with `more`. */
 function onChild(more: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
   return Object.fromEntries([["session_id", CHILD], ...Object.entries(more)]);
-}
-
-/** The names `store` holds; none when it cannot say, as a store that fails cannot. */
-function namesIn(store: StartRecordStore): readonly string[] {
-  try {
-    return store.names();
-  } catch (error: unknown) {
-    if (error instanceof Error) {
-      return [];
-    }
-    throw error;
-  }
 }
 
 /** Desktop's answer to a direct start of the session `child`, titled `title`. */
@@ -126,12 +99,9 @@ async function launchChild(
     ["CLAUDE_CODE_HOST_SESSION_ID", launch.child ?? CHILD],
     ["CLAUDE_CODE_SESSION_NAME", launch.title ?? TITLE],
   ]);
-  const said: string[] = [];
   const deps = {
     env,
-    err: (line: string): void => {
-      said.push(line);
-    },
+    err: (): void => undefined,
     now: (): number => NOW_MS,
     sleep: (milliseconds: number): Promise<void> => {
       launch.waited?.push(milliseconds);
@@ -154,16 +124,14 @@ async function startAnswered(
     readonly model: string;
     readonly effort?: string;
     readonly child?: string;
-    readonly title?: string;
   },
 ): Promise<string> {
-  const { child, title, model } = launch;
-  scene.host.send(`${mcpReplyLine(requestId, startedText(child ?? CHILD, title))}\n`);
+  scene.host.send(`${mcpReplyLine(requestId, startedText(launch.child ?? CHILD))}\n`);
   await until(
     () => kept(scene.store, "a").length > 0 || kept(scene.store, "n").length === 0,
     "the caller's launcher read Desktop's answer",
   );
-  return (await launchChild(scene.store, model, launch)).join(" ");
+  return (await launchChild(scene.store, launch.model, launch)).join(" ");
 }
 
 /** Desktop answers every call the launcher itself made on the session it manages, saying `text`. */
@@ -190,24 +158,23 @@ async function inAskerScene(
   const args = desktopArgs(launch);
   const store = launch.store ?? createMemoryStartRecords();
   const plan = switchPlan(PROGRAM, args, { modelSwitches: SWITCHES });
-  await inScene({ pipeSpawn: plan }, async ({ daemon, host, deps, lines }) => {
+  await inScene({ pipeSpawn: plan }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: ASKER, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: ASKER });
     const decoder = new TextDecoder();
     let keptAtStartCall: readonly string[] | undefined;
-    const bridge = desktop.deps.desktop;
+    const output = desktop.deps.desktop;
     const askerDeps = {
       ...desktop.deps,
       startRecords: store,
       now: (): number => NOW_MS,
-      ...(bridge !== undefined && {
+      ...(output !== undefined && {
         desktop: {
-          ...bridge,
           write: (bytes: Uint8Array): void | Promise<void> => {
             if (keptAtStartCall === undefined && decoder.decode(bytes).includes('"start_session"')) {
-              keptAtStartCall = namesIn(store);
+              keptAtStartCall = store.names();
             }
-            return bridge.write(bytes);
+            return output.write(bytes);
           },
         },
       }),
@@ -219,8 +186,7 @@ async function inAskerScene(
     if (program === undefined) {
       throw new Error("the asking session's program never started");
     }
-    const scene = { program, host, store, said: lines, seen: desktop.seen };
-    await body({ ...scene, keptAtStartCall: () => keptAtStartCall });
+    await body({ program, host, store, seen: desktop.seen, keptAtStartCall: () => keptAtStartCall });
     for (const process of host.started) {
       process.end({ code: 0, signal: undefined });
     }
@@ -232,7 +198,6 @@ export type { AskerScene };
 export {
   answerRecording,
   cardStartCall,
-  desktopControl,
   dismissCall,
   errorAnswer,
   inAskerScene,

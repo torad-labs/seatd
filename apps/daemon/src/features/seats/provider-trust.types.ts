@@ -24,11 +24,10 @@ export interface ProviderTrustSettings {
   readonly homeDir: string;
 }
 
-/** What the rules need to know about the filesystem. `ExecutableLookup` satisfies it. */
+/** What the rules need to know about the filesystem. */
 export interface ProviderFileFacts {
   isRegularFile(path: AbsolutePath): boolean;
-  /** Executable regular file; optional for existing in-memory filesystem implementations. */
-  isExecutableFile?(path: AbsolutePath): boolean;
+  isExecutableFile(path: AbsolutePath): boolean;
   isDirectory(path: AbsolutePath): boolean;
   /** The path with every symlink in it followed; undefined when it cannot be followed to something. */
   realPathOf(path: AbsolutePath): AbsolutePath | undefined;

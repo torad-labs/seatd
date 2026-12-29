@@ -4,7 +4,7 @@ import { on, program } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
-import { applications, applied, launch, observed, setup, subject } from "./_settlement.ts";
+import { applications, applied, launch, observation, observed, setup, subject } from "./_settlement.ts";
 
 const WINDOW_MS = 60_000;
 const CLEANUP_MS = 30_000;
@@ -152,22 +152,13 @@ test(
       { timeoutMs: LIMIT_MS },
     );
     await observed(daemon, id, "waiting", true);
-    const observation = {
-      id: "permit",
-      producer: "permit",
-      generation: 1,
-      sequence: 1,
-      subject,
-      version: 1,
-      reference: "ready",
-      isPositive: true,
-    };
-    await programs.observe({ id, slotId, observation });
+    const permit = observation("permit");
+    await programs.observe({ id, slotId, observation: permit });
     await applied(home, "grade");
     const withdraw = programs.withdraw({ id, slotId }, { timeoutMs: LIMIT_MS });
     await observed(daemon, id, "invalidated", true);
     await Bun.write(`${home}/resume`, "return");
-    await programs.observe({ id, slotId: "second", observation });
+    await programs.observe({ id, slotId: "second", observation: permit });
     await Promise.all([batch, withdraw]);
     const recovered = await session.restart();
     const reader = recovered.host.programs;

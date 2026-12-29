@@ -32,21 +32,11 @@ async function messageWaits(world: SteerWorld, id: string, isWaiting: boolean): 
   await waitUntil(() => findControlReply(world.harness.emitted, id) !== undefined, `${id} answered`);
 }
 
-/** A turn whose first prompt `agy` holds, and a second it is given by a steer and holds too until `second` ends. */
-async function steeredTurn(second: PromiseWithResolvers<AgentAnswer>): Promise<{
-  readonly world: SteerWorld;
-  readonly first: PromiseWithResolvers<AgentAnswer>;
-}> {
-  const first = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(first, () => {
-    first.resolve(END_TURN);
-    return second.promise;
-  });
-  const world = await startTurn(agy, {
-    firstPrompt: first,
-    replySettleMs: NEVER_SETTLES_MS,
-  });
-  return { world, first };
+/** A turn whose prompt `agy` holds, and with it whatever is steered in. */
+async function heldTurn(): Promise<SteerWorld> {
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
+  return await startTurn(agy, { firstPrompt, replySettleMs: NEVER_SETTLES_MS });
 }
 
 /**
@@ -60,13 +50,8 @@ async function repliesOverBoth(world: SteerWorld, text: string): Promise<void> {
   await settled(world);
 }
 
-async function endSteeredTurn(
-  world: SteerWorld,
-  prompts: readonly PromiseWithResolvers<AgentAnswer>[],
-): Promise<void> {
-  for (const prompt of prompts) {
-    prompt.resolve(END_TURN);
-  }
+async function endHeldTurn(world: SteerWorld): Promise<void> {
+  world.firstPrompt.resolve(END_TURN);
   world.stdin.end();
   await world.running;
 }
@@ -76,8 +61,7 @@ async function endSteeredTurn(
  * Says how many results Desktop was given by the reply.
  */
 async function resultsAtTheReplyAfter(line: JsonRecord, reply: string): Promise<number> {
-  const second = Promise.withResolvers<AgentAnswer>();
-  const { world, first } = await steeredTurn(second);
+  const world = await heldTurn();
   try {
     await messageWaits(world, "wait-1", true);
     world.stdin.push(line);
@@ -86,7 +70,7 @@ async function resultsAtTheReplyAfter(line: JsonRecord, reply: string): Promise<
     await repliesOverBoth(world, reply);
     return resultsOf(world.harness.emitted).length;
   } finally {
-    await endSteeredTurn(world, [first, second]);
+    await endHeldTurn(world);
   }
 }
 

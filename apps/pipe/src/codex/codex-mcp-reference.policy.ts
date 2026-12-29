@@ -12,16 +12,6 @@ const MAX_GUIDE_TOOL_DESC_CHARS = 240;
 const MAX_GUIDE_PARAM_DESC_CHARS = 240;
 const MAX_PARAM_DEPTH = 3;
 
-function requiredSetOf(schema: JsonRecord | undefined): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const entry of arrayField(schema, "required")) {
-    if (typeof entry === "string") {
-      names.add(entry);
-    }
-  }
-  return names;
-}
-
 function unionVariantsOf(rawProp: JsonRecord): readonly JsonRecord[] {
   const anyOf = arrayField(rawProp, "anyOf").filter(isJsonRecord);
   if (anyOf.length > 0) {
@@ -125,7 +115,7 @@ function paramNoteLinesOf(inputSchema: JsonRecord | undefined, depth = 1): reado
     return [];
   }
   const indent = "  ".repeat(depth);
-  const required = requiredSetOf(inputSchema);
+  const required = new Set(arrayField(inputSchema, "required"));
   const lines: string[] = [];
   for (const [propName, rawProp] of Object.entries(props)) {
     if (isJsonRecord(rawProp)) {

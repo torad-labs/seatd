@@ -2,7 +2,8 @@
 /**
  * Sweeps the `agy` session model's property (`apps/pipe/src/acp/acp-session-model.service.test.ts`) far past what one
  * check draws: the defects it has found show up about once in several hundred thousand orderings, which no check's run
- * count reaches. Run it before merging a change to the model or to the translator it drives (CONTRIBUTING.md):
+ * count reaches. Run it once before the next release when the model or the translator it drives has changed, not on
+ * each pull request (CONTRIBUTING.md):
  *
  *   bun run sweep:acp-model
  *
@@ -36,11 +37,6 @@ interface ActiveSweep {
 }
 
 type SeedOutcome = "passed" | "failed" | "aborted";
-
-interface SeedCounts {
-  readonly passed: number;
-  readonly failed: number;
-}
 
 /** The positive whole number `name` gives, its default when unset, or none when it gives anything else. */
 function countOf(name: string, fallback: number): number | undefined {
@@ -196,30 +192,23 @@ async function main(): Promise<number> {
     hasFailed: false,
   };
   const waiting = drawDistinctSeeds(seeds).values();
-  const worker = async (counts: SeedCounts): Promise<SeedCounts> => {
+  const worker = async (held: number): Promise<number> => {
     if (active.hasFailed && !active.shouldKeepGoing) {
-      return counts;
+      return held;
     }
     const next = waiting.next();
     if (next.done === true) {
-      return counts;
+      return held;
     }
     const kind = await sweepAndReport(next.value, runs, { active });
-    let { passed, failed } = counts;
-    if (kind === "passed") {
-      passed += 1;
-    } else if (kind === "failed") {
-      failed += 1;
-    }
-    return await worker({ passed, failed });
+    return await worker(held + Number(kind === "passed"));
   };
   const cpus = Math.max(1, navigator.hardwareConcurrency);
   const width = Math.min(seeds, cpus, workerCountOf({ asked: undefined, cpus }));
-  const results = await Promise.all(Array.from({ length: width }, () => worker({ passed: 0, failed: 0 })));
-  const passed = results.reduce((sum, counts) => sum + counts.passed, 0);
-  const failed = results.reduce((sum, counts) => sum + counts.failed, 0);
+  const results = await Promise.all(Array.from({ length: width }, () => worker(0)));
+  const passed = results.reduce((sum, held) => sum + held, 0);
   console.log(`${passed} of ${seeds} seeds held at ${runs} orderings each`);
-  if (failed > 0 || active.hasFailed || passed !== seeds) {
+  if (passed !== seeds) {
     return EXIT_FAILED;
   }
   return EXIT_CLEAN;

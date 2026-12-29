@@ -1,4 +1,5 @@
-import type { ProcessFacts, Read } from "../process-facts.port.ts";
+import { known } from "../_process-facts-run.ts";
+import type { ProcessFacts } from "../process-facts.port.ts";
 import type { LeftGroup, SignalChild, SignalWorld } from "../process-signals.contract.ts";
 import type { ExactProcess, ProcessSignals } from "../process-signals.port.ts";
 import { createProcessSignals } from "./process-signals.adapter.ts";
@@ -64,11 +65,6 @@ async function linesUntil(
   return lines;
 }
 
-async function firstLine(child: Piped): Promise<string> {
-  const [line = ""] = await linesUntil(child, (lines) => lines.length > 0);
-  return line;
-}
-
 async function waitUntil(isDone: () => boolean, withinMs: number): Promise<boolean> {
   const until = Date.now() + withinMs;
   while (!isDone()) {
@@ -78,13 +74,6 @@ async function waitUntil(isDone: () => boolean, withinMs: number): Promise<boole
     await Bun.sleep(POLL_MS);
   }
   return true;
-}
-
-function known<Value>(read: Read<Value>): Value {
-  if (read.kind !== "known") {
-    throw new Error(`expected a known read, read ${JSON.stringify(read)}`);
-  }
-  return read.value;
 }
 
 /** A process that is not this test's child: it has ended once its life is no longer alive. */
@@ -194,6 +183,12 @@ async function endLab(lab: Lab): Promise<void> {
     child.kill("SIGKILL");
   }
   await Promise.all(lab.owned.map((child) => child.exited));
+}
+
+/** The first line `child` writes, empty when it writes none. */
+export async function firstLine(child: Piped): Promise<string> {
+  const [line = ""] = await linesUntil(child, (lines) => lines.length > 0);
+  return line;
 }
 
 /** The running kernel's world over `facts`; everything it starts is ended by `end`. */

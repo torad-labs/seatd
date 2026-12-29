@@ -1,11 +1,11 @@
 import { describeFailure } from "@seatd/client/client-failure";
 import type { ClientEvent, SeatdClient, WriteRequest } from "@seatd/client/seatd-client";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { ViewportInput } from "@seatd/protocol/viewport-input";
 import type { WorkspacePaneRect } from "@seatd/protocol/workspace-geometry";
 import { RioScreen } from "@seatd/screen-engine";
-import { detailOf } from "../session/attach-end.policy.ts";
 import { chooseInputCodec, type InputCodec } from "../session/input-codec.policy.ts";
-import type { WorkspaceInputTarget } from "./workspace-input.policy.ts";
+import type { WorkspaceInputTarget } from "./workspace-input.types.ts";
 import { attachWorkspaceViewport, resizeWorkspaceViewport } from "./workspace-viewport.service.ts";
 
 const RECONNECT_MS = 1000;
@@ -171,7 +171,7 @@ class WorkspacePaneView implements Disposable {
     void this.pump.then(
       (): void => this.screen[Symbol.dispose](),
       (error: unknown): void => {
-        this.error = detailOf(error);
+        this.error = messageOf(error);
         this.screen[Symbol.dispose]();
       },
     );
@@ -180,7 +180,7 @@ class WorkspacePaneView implements Disposable {
     try {
       await this.connectAndObserve();
     } catch (error) {
-      this.error = detailOf(error);
+      this.error = messageOf(error);
     }
     this.isReady = false;
     this.epoch += 1;

@@ -15,7 +15,7 @@ import type {
 } from "./attach-token.types.ts";
 import {
   createMintCaps,
-  type IssuanceRequest,
+  type IssuanceKey,
   type MintCapLimits,
   type MintCaps,
   type OutstandingLeases,
@@ -40,7 +40,7 @@ function applyEffect(context: LedgerContext, effect: AttachTokenEffect): void {
   const { tokens, journal, logger } = context.deps;
   switch (effect.kind) {
     case "issueToken":
-      tokens.issue(effect.token, { principal: effect.principal, expiresAt: effect.expiresAt });
+      tokens.issue(effect.token, effect.principal);
       return;
     case "recordMinted":
       journal.append({
@@ -63,7 +63,6 @@ function applyEffect(context: LedgerContext, effect: AttachTokenEffect): void {
     case "acceptConnection":
     case "refuseConnection":
     case "closeConnection":
-    case "releaseSession":
       // Outcomes: the caller reads them off the effect list, and the state below decides whether
       // this token stays tracked.
       return;
@@ -167,7 +166,7 @@ function mintAttach(context: LedgerContext, request: MintRequest): Result<Minted
 /**
  * A seat's attach tokens die with the seat: an outstanding one is purged, a live session is closed.
  * The legacy's revoke of the seat principal reaches neither (`Dispatch.kt:579`, `Auth.kt:306-314`);
- * 05-ports.md makes revoke close them, and the machine's `seatExited` rows are where that happens.
+ * here revoke closes them, in the machine's `seatExited` rows.
  */
 function closeSessionsOf(context: LedgerContext, seat: SeatName): readonly Principal[] {
   const closing: Principal[] = [];
@@ -226,7 +225,7 @@ export interface AttachLedger {
   /** Ages out expired leases and empty issuance windows. */
   sweepExpired(now: number): void;
   /** Which cap, if any, this mint would break, with the legacy's reason text (`MintCaps.breachOf`). */
-  breachOf(request: IssuanceRequest): MintLimitBreach | undefined;
+  breachOf(request: IssuanceKey): MintLimitBreach | undefined;
   /** Runs a mint request through the machine, and counts it against both windows when it is accepted. */
   mint(request: MintRequest): Result<MintedToken, MintRefusal>;
   /** Spends the presentation of an attach token. */
@@ -247,7 +246,7 @@ export function createAttachLedger(deps: AttachLedgerDeps): AttachLedger {
 
   return {
     sweepExpired: (now: number): void => sweepExpired(context, now),
-    breachOf: (request: IssuanceRequest): MintLimitBreach | undefined => caps.breachOf(request),
+    breachOf: (request: IssuanceKey): MintLimitBreach | undefined => caps.breachOf(request),
     mint: (request: MintRequest): Result<MintedToken, MintRefusal> => mintAttach(context, request),
     present: (grant: AttachGrant, now: number): Result<Principal, AttachPresentationFailure> =>
       presentAttach(context, grant, now),

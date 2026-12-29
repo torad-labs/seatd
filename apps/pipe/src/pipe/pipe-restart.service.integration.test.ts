@@ -5,11 +5,11 @@ import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * A Claude Desktop session's launcher across a restart of seatd (32-pipe-seats.md sections 2 and 4), as at 22:48 on
- * November 23, 2026: the program runs on in its scope, Desktop's input reaches it whatever the daemon is doing, a line
- * seatd handed over before the restart goes in once, at the caller's next line boundary, and the next daemon holds the
- * seat again and sends its own lines. The daemon is a stand-in that goes away and comes back as a new one
- * (`_pipe-stand-in.ts`); the program is the host's process table (`_pipe-host.ts`).
+ * A Claude Desktop session's launcher across a restart of seatd: the program runs on in its scope, Desktop's input
+ * reaches it whatever the daemon is doing, a line seatd handed over before the restart goes in once, at the caller's
+ * next line boundary, and the next daemon holds the seat again and sends its own lines. The daemon is a stand-in that
+ * goes away and comes back as a new one (`_pipe-stand-in.ts`); the program is the host's process table
+ * (`_pipe-host.ts`).
  */
 
 const REGISTERED_AGAIN = `seatd-pipe: seat ${SEAT} registered again with seatd`;

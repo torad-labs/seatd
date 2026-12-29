@@ -10,9 +10,10 @@ import {
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { createStartGate, openingAfter, type StartGate, type StartHold } from "./_acp-start-hold.ts";
+import { promptCalls, promptTextOf, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
+import { recordField } from "./acp-json.policy.ts";
 
 /*
  * The scene the steered-message read tests share, on the real translator with only its edges faked. A message given to
@@ -25,8 +26,6 @@ import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
 const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-const READ_NOTE =
-  "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-17T06:49:04-06:00.\n</ADDITIONAL_METADATA>";
 /** Turns of the event loop with nothing new that count as the translator having done all it will. */
 const QUIET_TURNS = 5;
 const MAX_TURNS = 5000;
@@ -39,26 +38,6 @@ interface SeenAgy {
   finish(nth: number, answer: AgentAnswer): void;
   /** `agy` exits: the turn it is in ends unanswered, and nothing more comes of it. */
   exit(): void;
-}
-
-function promptsOf(agy: FakeAgy): readonly JsonRecord[] {
-  return agy.calls.filter((call) => call.method === "prompt").map((call) => call.params);
-}
-
-function promptTextOf(agy: FakeAgy, nth: number): string {
-  return arrayField(promptsOf(agy)[nth - 1], "prompt")
-    .filter(isJsonRecord)
-    .filter((block) => block.type === "text")
-    .map((block) => stringField(block, "text") ?? "")
-    .join("");
-}
-
-/** The step `agy` writes when it reads its `nth` prompt, in a real one's shape. */
-function readStepOf(agy: FakeAgy, nth: number): WakeupTranscriptStep {
-  return {
-    kind: "user_input",
-    content: `<USER_REQUEST>\n${promptTextOf(agy, nth)}\n</USER_REQUEST>\n${READ_NOTE}`,
-  };
 }
 
 function seenAgy(): SeenAgy {
@@ -272,11 +251,42 @@ async function startReadScene(
   };
   await scene.control("init-1", { subtype: "initialize" });
   scene.send(first.uuid, first.text);
-  await waitUntil(() => promptsOf(opener.agy).length === 1, "the first message given to agy");
+  await waitUntil(() => promptCalls(opener.agy).length === 1, "the first message given to agy");
   scene.read(0, 1);
   await scene.quiet();
   return scene;
 }
 
+/** The scene's `agy` number `at`, from 0. */
+function agyAt(scene: ReadScene, at: number): SeenAgy {
+  const seen = scene.agys[at];
+  if (seen === undefined) {
+    throw new Error(`the scene has no agy ${at}`);
+  }
+  return seen;
+}
+
+/** How many prompts, to any `agy`, gave `text`. */
+function givenCount(scene: ReadScene, text: string): number {
+  return scene.agys
+    .flatMap((seen) => promptCalls(seen.agy).map((_, at) => promptTextOf(seen.agy, at + 1)))
+    .filter((given) => given.includes(text)).length;
+}
+
+/** The body of Desktop's answer to a control request. */
+function answerOf(reply: JsonRecord | undefined): JsonRecord | undefined {
+  return recordField(recordField(reply, "response"), "response");
+}
+
+/** How many times `agy` was asked to stop. */
+function stopsOf(seen: SeenAgy): number {
+  return seen.agy.calls.filter((call) => call.method === "stop").length;
+}
+
+/** How many turns Desktop was given a result for. */
+function resultCount(scene: ReadScene): number {
+  return scene.harness.emitted.filter((line) => line.type === "result").length;
+}
+
 export type { ReadScene, SeenAgy };
-export { CANCELLED, END_TURN, promptsOf, promptTextOf, startReadScene };
+export { agyAt, answerOf, CANCELLED, END_TURN, givenCount, resultCount, startReadScene, stopsOf };

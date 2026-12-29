@@ -24,7 +24,7 @@ export interface DeclareInput extends WorkLabelChange {
   readonly harnessSessionId?: string | undefined;
   /** Optional for a profile that describes one; absent keeps the same provider's stored endpoint. */
   readonly endpoint?: string | undefined;
-  /** The group the seat starts in from now on (28-seat-groups.md); absent keeps the stored one. */
+  /** The group the seat starts in from now on; absent keeps the stored one. */
   readonly group?: SeatGroup | undefined;
 }
 
@@ -36,10 +36,9 @@ export interface StartInput extends WorkLabelChange {
   readonly effort?: string | undefined;
   readonly extraArgs?: readonly string[] | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
-  /** Never used: a fresh start does not resume, so a given id is dropped with a warning (§3.3). */
+  /** Never used: a fresh start does not resume, so a given id is dropped with a warning. */
   readonly resumeSessionId?: string | undefined;
-  readonly harnessSessionId?: string | undefined;
-  /** The group the seat starts in, this time and from now on (28-seat-groups.md); absent keeps the stored one. */
+  /** The group the seat starts in, this time and from now on; absent keeps the stored one. */
   readonly group?: SeatGroup | undefined;
   /** Aborts when the caller's connection closes, which ends the start while it waits for the seat before it to end. */
   readonly connectionLost?: AbortSignal | undefined;
@@ -52,7 +51,7 @@ export interface ResumeInput {
   readonly connectionLost?: AbortSignal | undefined;
 }
 
-/** A seat `recover` started, and whether its wake turn reached it, as a start's answer says (§3.3). */
+/** A seat `recover` started, and whether its wake turn reached it, as a start's answer says. */
 export interface RecoveredSeat {
   readonly seat: SeatName;
   readonly pid: number;
@@ -73,12 +72,9 @@ export interface UnresumedSeat {
 }
 
 /**
- * What resuming the seats a graceful drain stopped came to (docs/cli-reference.md section 2.5): the seats
- * resumed in their own sessions, the ones left stopped for a reason that is no fault, and the ones whose
- * resume failed.
+ * What resuming one seat a graceful drain stopped came to: resumed in its own session, left stopped for a reason
+ * that is no fault (`skipped`), or failed.
  */
-export interface DrainResumeResult {
-  readonly resumed: readonly RecoveredSeat[];
-  readonly skipped: readonly UnresumedSeat[];
-  readonly failed: readonly UnresumedSeat[];
-}
+export type DrainedStep =
+  | { readonly kind: "resumed"; readonly resumed: RecoveredSeat }
+  | { readonly kind: "skipped" | "failed"; readonly unresumed: UnresumedSeat };

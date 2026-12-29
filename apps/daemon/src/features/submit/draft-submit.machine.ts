@@ -4,11 +4,9 @@ import type {
   DraftSubmitState,
   DraftSubmitTransition,
 } from "./draft-submit.types.ts";
-import { INPUT_UNAVAILABLE, isInputEmpty } from "./input-line.policy.ts";
+import { ENTER, INPUT_UNAVAILABLE, isInputEmpty } from "./input-line.policy.ts";
 import type { InputLine } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
-
-const ENTER = "\r";
 
 type StateOf<Kind extends DraftSubmitState["kind"]> = Extract<DraftSubmitState, { kind: Kind }>;
 
@@ -130,7 +128,7 @@ function awaitingCleared(state: StateOf<"awaitingCleared">, event: DraftSubmitIn
 }
 
 /**
- * The draft-submit machine (06-state-machines.md). It submits text already in a seat's input box, which seatd did not
+ * The draft-submit machine. It submits text already in a seat's input box, which seatd did not
  * type, in two calls: a look reports the box's text and its id and presses nothing; a press given that id looks at the
  * frame once and presses Enter only when that frame showed the box drawn, holding that same text, with no dialog, then
  * watches the box for the closed loop's wait. It presses Enter at most once and sends no other key, so it never types,

@@ -4,16 +4,10 @@ import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
 import type { DeclarationRead, StoredDeclaration } from "#features/declarations/declaration.types.ts";
 import type { SeatNameFold } from "#features/seats/seat.service.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { type DaemonConnection, openDaemonConnection, seatStoresOver } from "./_seatd-file.ts";
 import { foldRenamedSeat } from "./seat-renames.ts";
 

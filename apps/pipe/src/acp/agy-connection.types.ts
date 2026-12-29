@@ -96,8 +96,6 @@ interface SubagentPlace {
   readonly beside: readonly string[];
   /** Whether that process is in a turn. */
   readonly isInTurn: boolean;
-  /** The process no longer has the conversation: nothing said to `agy` reaches it. */
-  readonly isParked: boolean;
 }
 
 /** The actual owner and work a setting change would interrupt. Never infer idleness from a task list. */
@@ -139,9 +137,9 @@ interface AgyConnection {
    */
   act(text: string): void;
   /** Publish settings only at the boundary where a new owner can take them up. */
-  atIdle?(apply: () => void): void;
-  workAtRisk?(): AgyWork;
-  endForChange?(ended: (task: string) => void): void;
+  atIdle(apply: () => void): void;
+  workAtRisk(): AgyWork;
+  endForChange(ended: (task: string) => void): void;
   reopenNative?(now: () => number): Promise<number>;
   configure(settings: AgySettings): void;
   /** The session's instructions as they are now; `agy` is given what of them it does not hold. */

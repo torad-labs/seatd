@@ -1,34 +1,14 @@
 /**
- * Pure transcript helpers: Fleet normalization, slugification, turn extraction, and the records a
- * harness keeps about its own session. No I/O. Every I/O boundary lives in the adapter.
+ * Pure transcript helpers: Fleet normalization, slugification, and the records a harness keeps about its own session.
+ * No I/O. Every I/O boundary lives in the adapter.
  */
+import { isJsonRecord } from "#kernel/json-shape.ts";
 
 /** A session id that names a file: no separator and no leading dot, so it never leaves its folder. */
 const SESSION_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const WHITESPACE_RUN = /\s+/gu;
 const NOT_ALPHANUMERIC = /[^A-Za-z0-9]/gu;
 const TRAILING_SLASHES = /\/+$/u;
-
-/** An object as JSON reads one, or a fixture writes one: its fields are looked up by name and checked where used. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function parseObject(text: string): Record<string, unknown> | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  if (isRecord(parsed) && !Array.isArray(parsed)) {
-    return parsed;
-  }
-  return undefined;
-}
 
 function wallMsOf(timestamp: unknown): number | undefined {
   if (typeof timestamp !== "string") {
@@ -39,6 +19,23 @@ function wallMsOf(timestamp: unknown): number | undefined {
     return undefined;
   }
   return parsed;
+}
+
+/** The object one line of JSON holds; undefined for a line that is not JSON, or holds none. */
+export function parseObject(text: string): Readonly<Record<string, unknown>> | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
+  }
+  if (isJsonRecord(parsed)) {
+    return parsed;
+  }
+  return undefined;
 }
 
 /** The path without trailing slashes, which name the same directory; the root stays `/`. */
@@ -135,7 +132,7 @@ export function parseSessionMeta(line: string): SessionMeta | undefined {
     return undefined;
   }
   const { payload } = record;
-  if (!isRecord(payload)) {
+  if (!isJsonRecord(payload)) {
     return undefined;
   }
   const { cwd, timestamp, id } = payload;

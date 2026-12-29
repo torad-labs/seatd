@@ -53,7 +53,7 @@ function withUpgradedRig(run: (rig: ReturnType<typeof world>, repository: Delive
   withSchema21Store(OLD_STORE, (path) => {
     using seatd = openSeatdDatabase({ path });
     const repository = createDeliveryRepositorySqlite({ database: seatd.database });
-    run(world({ repository, hasChannel: false, startMs: UPGRADED_AT }), repository);
+    run(world({ repository, isPipe: false, startMs: UPGRADED_AT }), repository);
   });
 }
 
@@ -63,7 +63,7 @@ test("only new keys distinguish a pinned episode from a name after upgrade", () 
       ["k-16", "reached-16"],
       ["k-17", "reached-17"],
     ] as const) {
-      const request = { recipient: rig.seat, text: "the brief", idempotencyKey };
+      const request = { recipient: rig.seat, sender: "host", text: "the brief", idempotencyKey };
       const pinned = rig.messaging.sendMessage({ ...request, recipientEpisode: episode("seat_17") });
       expect(pinned).toMatchObject({ ok: false, error: { kind: "keyUncertain", messageId } });
       if (pinned.ok) {
@@ -83,6 +83,7 @@ test("only new keys distinguish a pinned episode from a name after upgrade", () 
     const pinned = rig.messaging.sendMessage({
       recipient: rig.seat,
       recipientEpisode: episode("seat_17"),
+      sender: "host",
       text: "the brief",
       idempotencyKey: "k-new",
     });

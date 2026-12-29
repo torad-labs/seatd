@@ -2,16 +2,18 @@ import { expect, test } from "bun:test";
 import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
-import { seatNamed, withHome, writeTranscript } from "./_transcript-adapter-fixtures.ts";
+import { writeTranscript } from "./_transcript-adapter-fixtures.ts";
+import { withHome } from "./_transcript-locator-fixtures.ts";
 import { findSessionFile, isSessionFilesCandidate } from "./session-files-layout.adapter.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { slugifyWorkDir } from "./transcript.policy.ts";
 import { resolveTranscriptLayout } from "./transcript-layout.adapter.ts";
 
 /*
- * A `sessionFiles` layout read with the values a seat's launch environment gives it (16-provider-profiles.md,
- * Transcripts): what a launch value may bring into the path, and how a path names the file the kernel names.
+ * A `sessionFiles` layout read with the values a seat's launch environment gives it: what a launch value may bring
+ * into the path, and how a path names the file the kernel names.
  */
 
 const ENV_SIGIL = "$";

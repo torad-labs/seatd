@@ -7,7 +7,7 @@ import {
 } from "../session/_stand-in-daemon.ts";
 import type { ReconnectTiming } from "../session/attach-reconnect.service.ts";
 import { TERMINAL_RESTORE } from "../session/terminal-restore.policy.ts";
-import { attachRun, type Cleanups, ESC, isolated, SEAT, VIEWPORT } from "./_attach-run-fixtures.ts";
+import { attachRun, type Cleanups, ESC, INTERACTIVE, isolated, SEAT } from "./_attach-run-fixtures.ts";
 
 /**
  * `seatd attach` when the daemon goes away under it, against a stand-in daemon on a real unix socket. The
@@ -27,7 +27,7 @@ const BUSY = { error: "BACKEND_DENIED", reason: "the holder is busy" };
 
 /** An attach on the seat's own token, which a reconnect can show again, at the fast pacing. */
 function attachFast(cleanups: Cleanups): ReturnType<typeof attachRun> {
-  return attachRun({ cleanups, attach: VIEWPORT, reconnectTiming: FAST, credential: "SEATD_SEAT_TOKEN" });
+  return attachRun({ cleanups, attach: INTERACTIVE, reconnectTiming: FAST, credential: "SEATD_SEAT_TOKEN" });
 }
 
 /** A daemon started again on the socket the first one listened on, as a restart leaves it. */
@@ -64,7 +64,7 @@ describe("an attach the daemon goes away under", () => {
       expect(daemon.attachRequests[1]).toEqual(daemon.attachRequests[0]);
       expect(saysReconnecting(tty.notices)).toBe(true);
       // Keys are dropped until the new attach's reply is in, and on a loaded host that comes well after the daemon has
-      // the request (whole check, 21:03 CT November 17, 2026), so the key is typed until one reaches the seat.
+      // the request, so the key is typed until one reaches the seat.
       await untilRetrying(() => daemon.writes.length > 0, {
         attempt: () => tty.type("back"),
         label: "the keys after the reconnect",
@@ -110,7 +110,7 @@ describe("an attach made with a minted attach token", () => {
     isolated(async (cleanups) => {
       const { daemon, tty, exit, errLines } = await attachRun({
         cleanups,
-        attach: VIEWPORT,
+        attach: INTERACTIVE,
         reconnectTiming: FAST,
         credential: "SEATD_ATTACH_TOKEN",
       });

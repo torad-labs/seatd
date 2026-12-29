@@ -1,9 +1,18 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import { answer, askedOf, onlyAsk, type Scene, withdrawnIn, working } from "./_codex-asks-world.ts";
+import {
+  answer,
+  answerTo,
+  askedOf,
+  onlyAsk,
+  rowEndsOf,
+  type Scene,
+  withdrawnIn,
+  working,
+} from "./_codex-asks-world.ts";
 import { notifyFrom, resultsOf } from "./_codex-events-world.ts";
 
 /*
@@ -34,21 +43,12 @@ function pressStop({ world }: Scene, requestId: string): void {
   world.stdin.push(controlLine(requestId, request));
 }
 
-async function answerTo({ world }: Scene, requestId: string): Promise<JsonRecord | undefined> {
-  await waitUntil(() => findControlReply(world.emitted, requestId) !== undefined, `${requestId} answered`);
-  return findControlReply(world.emitted, requestId);
-}
-
 function choose(scene: Scene, id: string, question: string, choice: string): void {
   answer(scene, id, { behavior: "allow", updatedInput: { answers: { [question]: choice } } });
 }
 
 function interruptsOf({ server }: Scene): readonly JsonRecord[] {
   return server.calls.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params);
-}
-
-function rowEndsOf({ world }: Scene): readonly unknown[] {
-  return world.emitted.filter((line) => line.subtype === "task_notification").map((line) => line.status);
 }
 
 async function finish(scene: Scene, status: string): Promise<void> {

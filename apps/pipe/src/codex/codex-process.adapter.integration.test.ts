@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { isAbsentBySignal } from "../acp/_acp-job-probe.adapter.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
+import { linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { readUntil } from "./_codex-bridge-lines.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const CREDENTIALS = [
@@ -89,18 +91,8 @@ async function startBridge(home: string, mode: FixtureMode): Promise<Bun.Subproc
   });
 }
 
-async function waitForOutput(lines: AsyncIterator<string>, text: string): Promise<void> {
-  const next = await lines.next();
-  if (next.done === true) {
-    throw new Error(`Codex bridge ended before writing ${text}`);
-  }
-  if (!next.value.includes(text)) {
-    await waitForOutput(lines, text);
-  }
-}
-
 function outputOf(bridge: BridgeTest["bridge"]): AsyncIterator<string> {
-  return linesOfBytes(bytesOfReadable(bridge.stdout));
+  return linesOfBytes(bridge.stdout);
 }
 
 interface BridgeTest {
@@ -122,7 +114,7 @@ async function withBridge(mode: FixtureMode, run: (testBridge: BridgeTest) => Pr
     }
     if (mode === "hold" && (await Bun.file(`${home}/env.json`).exists())) {
       const child = await readChild(home);
-      if (isAlive(child.pid)) {
+      if (!isAbsentBySignal(child.pid)) {
         process.kill(child.pid, "SIGKILL");
       }
     }
@@ -146,22 +138,6 @@ async function readChild(home: string): Promise<ChildEnv> {
   return await Bun.file(`${home}/env.json`).json();
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error) {
-      if (error.code === "ESRCH") {
-        return false;
-      }
-      if (error.code === "EPERM") {
-        return true;
-      }
-    }
-    throw error;
-  }
-}
-
 test.each([
   ["EOF", 0],
   ["SIGTERM", SIGTERM_EXIT],
@@ -171,7 +147,7 @@ test.each([
 ] as const)("%s declines a waiting approval and removes the session record", async (end, code) => {
   await withBridge("respond", async ({ bridge, home, record }) => {
     sendUser(bridge);
-    await waitForOutput(outputOf(bridge), '"subtype":"can_use_tool"');
+    await readUntil(outputOf(bridge), '"subtype":"can_use_tool"');
     const env = await readChild(home);
     expect(env.path).toBe(FIXTURE_PATH);
     expect(env.keys).toContain("PATH");
@@ -228,19 +204,18 @@ test.each(["deadline", "second signal"] as const)(
     await withBridge("hold", async ({ bridge, home, record }) => {
       sendUser(bridge);
       const output = outputOf(bridge);
-      await waitForOutput(output, '"subtype":"can_use_tool"');
+      await readUntil(output, '"subtype":"can_use_tool"');
       const { pid } = await readChild(home);
-      expect(isAlive(pid)).toBe(true);
+      expect(isAbsentBySignal(pid)).toBe(false);
       expect(await Bun.file(record).exists()).toBe(true);
       bridge.kill("SIGTERM");
       if (force === "second signal") {
-        await waitForOutput(output, '"type":"control_cancel_request"');
+        await readUntil(output, '"type":"control_cancel_request"');
         bridge.kill("SIGINT");
       }
       expect(await bridge.exited).toBe(SIGTERM_EXIT);
       expect(await Bun.file(record).exists()).toBe(false);
-      await waitUntil(() => !isAlive(pid));
-      expect(isAlive(pid)).toBe(false);
+      await waitUntil(() => isAbsentBySignal(pid));
     });
   },
 );

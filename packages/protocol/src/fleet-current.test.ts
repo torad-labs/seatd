@@ -66,15 +66,12 @@ test("the capability and request name one version, and nothing else is a request
   }
 });
 
-test("a reply carries exactly the eleven allowlisted fields, rebuilt in contract order", () => {
+test("a reply of the eleven allowlisted fields reads in whatever order they come", () => {
   const shuffled = jsonOf(Object.fromEntries(Object.entries(current).reverse()));
-  const read = readFleetCurrentReply({ version: 1, current: shuffled });
-  expect(read).toEqual({ ok: true, value: { version: 1, current } });
-  let keys: string[] = [];
-  if (read.ok) {
-    keys = Object.keys(read.value.current);
-  }
-  expect(keys).toEqual(FIELDS);
+  expect(readFleetCurrentReply({ version: 1, current: shuffled })).toEqual({
+    ok: true,
+    value: { version: 1, current },
+  });
 });
 
 test("the failed subset can cover all pending prerequisites at the highest safe revision", () => {

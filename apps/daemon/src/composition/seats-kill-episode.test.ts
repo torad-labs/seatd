@@ -4,10 +4,11 @@ import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/hel
 import { EXIT_EVIDENCE_WAIT_MS } from "#features/seats/seat-control.service.ts";
 import type { MemoryTerminal } from "#features/seats/terminal-holder.memory.ts";
 import type { HolderEvents, TerminalHolder } from "#features/seats/terminal-holder.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { ok } from "#kernel/result.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
-import { createSeatWorld, type SeatWorld, seatNamed } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 
 /*
  * A Stop by episode of a seat the terminal holder kept, taken over by a next daemon. The holder's terminal is the

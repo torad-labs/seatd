@@ -12,19 +12,16 @@ import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import {
   connect,
   controllerOf,
-  freshHome,
   outputOf,
-  type RunningHolder,
   spawned,
   spawnOf,
-  startHolder,
   type TestController,
-  WAIT_MS,
-  within,
 } from "./_holder-controller.ts";
+import { cleanups, holderForTest, releaseHolders } from "./_holder-for-test.ts";
+import { freshHome, startHolder, WAIT_MS, within } from "./_running-holder.ts";
 
 /*
- * Doc 20 sections 3 and 4, end to end: a real holder, started by its `main.ts` on a root of its own, driven over its
+ * End to end: a real holder, started by its `main.ts` on a root of its own, driven over its
  * real socket by a test controller, with real processes on real pseudo-terminals.
  */
 
@@ -41,24 +38,7 @@ const OWNER_ONLY_SOCKET_MODE = 0o600;
 const PERMISSION_BITS = 0o777;
 const textEncoder = new TextEncoder();
 
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) {
-    await cleanup();
-  }
-});
-
-async function holderForTest(): Promise<RunningHolder> {
-  const home = freshHome();
-  const holder = await startHolder(home.root);
-  cleanups.push(home.remove);
-  cleanups.push(async (): Promise<number> => {
-    holder.signal("SIGKILL");
-    return await holder.exited;
-  });
-  return holder;
-}
+afterEach(releaseHolders);
 
 function kindsOf(controller: TestController): HolderMessage["kind"][] {
   return controller.messages.map((message: HolderMessage): HolderMessage["kind"] => message.kind);

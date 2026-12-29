@@ -1,8 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { err, ok, type Result } from "#kernel/result.ts";
 
 /*
- * The cgroup v2 files a slice or a scope is read from (28-seat-groups.md): a count such as memory.current or
- * pids.current, a limit such as memory.high that holds `max` when there is none, and cpu.stat's times.
+ * The cgroup v2 files a slice or a scope is read from: a count such as memory.current or pids.current,
+ * a limit such as memory.high that holds `max` when there is none, and cpu.stat's times.
  */
 
 const WHOLE_NUMBER = /^\d+$/u;
@@ -15,13 +16,6 @@ interface CpuTime {
   readonly cpuUsec: number;
   readonly cpuUserUsec: number;
   readonly cpuSystemUsec: number;
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 async function cgroupText(folder: string, name: string): Promise<Result<string, string>> {
@@ -85,4 +79,4 @@ async function cpuTimeOf(folder: string): Promise<Result<CpuTime, string>> {
 }
 
 export type { CpuTime };
-export { cgroupCount, cgroupLimit, cgroupText, cpuTimeOf, messageOf };
+export { cgroupCount, cgroupLimit, cgroupText, cpuTimeOf };

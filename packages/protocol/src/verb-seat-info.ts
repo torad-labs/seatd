@@ -19,7 +19,7 @@ import {
 import { readSeatClassificationFields, type SeatClassificationResult } from "./seat-classification.ts";
 import { readSeatLaunchSection, type SeatLaunchSection } from "./seat-launch.ts";
 import type { VerbShape as SeatInfoVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { parseSeatOnly, type SeatArguments } from "./verbs-seat-or-nothing.ts";
 
 declare module "./verb-set.types.ts" {
@@ -144,8 +144,8 @@ export interface SeatInfoResult
    */
   readonly inbox?: string | undefined;
   /**
-   * Claude Desktop's id for the Code session that started a pipe seat (docs/architecture.md section 3), appended last;
-   * undefined for every other seat and from a daemon that predates it.
+   * Claude Desktop's id for the Code session that started a pipe seat, appended last; undefined for every other seat
+   * and from a daemon that predates it.
    */
   readonly hostSession?: string | undefined;
 }
@@ -187,17 +187,11 @@ export function readSeatInfoResult(result: JsonValue): ParseResult<SeatInfoResul
 
 /** The host, a role and a seat ask about any seat; an attach principal may not. */
 export const SEAT_INFO_VERB: VerbSpec<SeatArguments, SeatInfoResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: "seat",
   capability: SEAT_INFO_CAPABILITY,
-  addedCapabilities: [{ capability: SEAT_INFO_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: SEAT_INFO_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseSeatOnly,
   readResult: readSeatInfoResult,
 };

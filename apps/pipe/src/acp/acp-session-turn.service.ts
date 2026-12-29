@@ -1,9 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { closeOpenCardsForHuman } from "./acp-card-settle.service.ts";
 import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
 import { waitsForCard } from "./acp-elicitation.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { arrivalStopOf } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
 import {
@@ -82,9 +82,6 @@ async function resolveLiveAfterCancel(
   return revived;
 }
 
-/** A turn's prompt, and whether it is given again to an `agy` opened in place of a lost one. */
-type TurnPrompt = Parameters<typeof beginPromptTurn>[2];
-
 interface SentTurnPrompt {
   readonly answered: Promise<AgentAnswer>;
   /** The messages given in the prompt after the turn's own (`takeHeldBehind`). */
@@ -123,7 +120,7 @@ async function dispatchTurnPrompt(
   } else if (pending !== undefined) {
     pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
     void presentUserEntry(state, live, { ...entry, isProvisional: true }).catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: provisional user entry failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: provisional user entry failed: ${messageOf(error)}`);
     });
   }
   if (state.isClosed || !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry)) {
@@ -188,8 +185,6 @@ async function executePromptTurn(
         pending,
         saved,
         answered,
-        beginTurn: (revived: LiveSession, prompt: TurnPrompt): void =>
-          beginPromptTurn(state, revived, prompt),
       });
       if (retried !== undefined) {
         ({ live: currentLive, answered, answer } = retried);

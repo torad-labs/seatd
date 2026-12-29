@@ -5,7 +5,7 @@ import {
   createLineStream,
   createSessionHarness,
   findControlReply,
-  parsedRecord,
+  recordOf,
 } from "../../../pipe/src/acp/_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "../../../pipe/src/acp/_acp-fake-connection.ts";
 import { promptCalls } from "../../../pipe/src/acp/_acp-steer-scene.ts";
@@ -29,14 +29,6 @@ const WORDS = "Run the report";
 const PAST_SETTLE_MS = 2500;
 const INIT = "desktop-init";
 const TOOL_USE_ID = "tool_use_id";
-
-function recordOf(line: string): JsonRecord {
-  const record = parsedRecord(line);
-  if (record === undefined) {
-    throw new Error("the relay line is not a JSON record");
-  }
-  return record;
-}
 
 interface OpeningBridge {
   readonly agy: ReturnType<typeof createFakeAgy>;

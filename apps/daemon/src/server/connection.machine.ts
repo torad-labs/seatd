@@ -60,11 +60,10 @@ function presentToken(limits: ConnectionLimits, outcome: TokenOutcome): Connecti
     };
   }
   return {
-    state: { kind: "authenticated", limits, principal: outcome.principal, isVerbRunning: false },
+    state: { kind: "authenticated", limits, isVerbRunning: false },
     effects: [
       { kind: "cancelAuthDeadline" },
       { kind: "releaseUnauthenticatedSlot" },
-      { kind: "bindSession", principal: outcome.principal, token: outcome.token },
       { kind: "sendHello" },
       { kind: "armIdleLease", ms: limits.idleTimeoutMs },
     ],
@@ -95,12 +94,7 @@ function authenticated(
     case "observerRegistered":
       // The lease stays suspended past the verb now that an observer exists (`SocketServer.kt:1255-1257`).
       return {
-        state: {
-          kind: "streaming",
-          limits: state.limits,
-          principal: state.principal,
-          isVerbRunning: state.isVerbRunning,
-        },
+        state: { kind: "streaming", limits: state.limits, isVerbRunning: state.isVerbRunning },
         effects: [{ kind: "suspendIdleLease" }],
       };
     case "observerRegistrationFailed":
@@ -170,7 +164,6 @@ function lastObserverGone(state: Extract<ConnectionState, { kind: "streaming" }>
   const authenticatedState: ConnectionState = {
     kind: "authenticated",
     limits: state.limits,
-    principal: state.principal,
     isVerbRunning: state.isVerbRunning,
   };
   if (state.isVerbRunning) {
@@ -248,12 +241,12 @@ function rejected(state: ConnectionState, event: ConnectionInput): ConnectionTra
 }
 
 /**
- * One socket connection (06-state-machines.md section 5, `server/SocketServer.kt`): a token frame
- * first, then verbs in order, a stream while an observer is registered, and an idle lease that only
- * runs while nothing streams and no verb is being answered. Traffic in either direction renews the
- * lease. A verb holds it from its arrival until it settles, so a long one such as `recover` is never
- * cut off as idle before its reply. An attach or subscribe holds it past its own run only once the
- * observer is registered, never on the request alone.
+ * One socket connection (`server/SocketServer.kt`): a token frame first, then verbs in order, a
+ * stream while an observer is registered, and an idle lease that only runs while nothing streams and
+ * no verb is being answered. Traffic in either direction renews the lease. A verb holds it from its
+ * arrival until it settles, so a long one such as `recover` is never cut off as idle before its
+ * reply. An attach or subscribe holds it past its own run only once the observer is registered,
+ * never on the request alone.
  */
 export function transitionConnection(state: ConnectionState, event: ConnectionInput): ConnectionTransition {
   switch (state.kind) {

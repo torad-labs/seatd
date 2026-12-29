@@ -3,6 +3,7 @@ import { taskRowId } from "./_acp-fake.ts";
 import { commandRun, endedInForeground, inSessionScene } from "./_acp-launch-session-scene.ts";
 import {
   announcedCommand,
+  COUNTING,
   commandCall,
   heard,
   isProcessRunning,
@@ -25,8 +26,6 @@ afterAll(endOwned);
 const REUSED = "call-x";
 /** The face the second use of `call-x` is shown under, and the id `agy` itself gave another call. */
 const SHARED_FACE = "call-x_r2";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** Long enough for a signal that was sent to have been said by the job. */
 const SETTLE_MS = 300;
 

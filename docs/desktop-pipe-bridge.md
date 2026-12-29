@@ -312,8 +312,7 @@ Streamable HTTP server with static authentication headers through the bridge (`b
 
 For a routed server the pipe keeps the server name, exposes only the local bearer to agy, and sends
 the configured upstream headers only to that upstream. Leave the opt-in off for servers needing
-interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`dispatcher`,
-`toolBytes`, `eager`, `guide`) do nothing now, and a file that still has one is told so.
+interactive OAuth, raw stdio or legacy SSE. A key the share does not know is named in the log and ignored.
 
 The bridge was started as `seatd-pipe --acp` before it was `--agy`. The old flag is no alias: a launcher that still
 asks for it is told that the command was not found, that the bridge for `agy` is `--agy`, and that it speaks no ACP.
@@ -399,8 +398,7 @@ document and of a linked image, and is given an attached image as an image (`cod
 
 The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
 Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or
-at a place), take one to run, put one back where it was, revise a waiting one, reorder the queue, or
-withdraw one. A reorder that would drop, add or repeat a member is refused. The ast-grep rule
+at a place), revise a waiting one, reorder the queue, or remove one. The ast-grep rule
 `queue-written-by-its-owner` refuses a direct write to `queuedActions` anywhere else: a mutating method, an
 assignment, `delete`, `Object.assign` and the like, or a mutating array method borrowed by `call`. It follows no
 alias, and the queue stays a plain array, since it is read on every turn.
@@ -521,17 +519,13 @@ folders, model, effort, settings), in its place in the queue (`initialize`, rena
 anything else is refused
 at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
 for that turn; a request waits only when it is queued, and then holds the messages sent after it
-until it is answered. Send now, and a message sent at priority "now", is decided by
-`codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
-moment before the message starts, a turn running, the ended turn being
-recorded, Codex restarting with a message waiting, idle with or without waiting work) and where the
-message stands (being given, next,
-behind messages only, behind a request, unknown). Any message still waiting is answered `applied` and
+until it is answered. Send now, and a message sent at priority "now", is served by
+`codex-send-now.service.ts`. Any message still waiting is answered `applied` and
 becomes the next one Codex is given; requests sent before it move up with it, so they are still served
 first and in their order. A running turn is stopped for it, and a message still being
 prepared is stopped as soon as Codex names its own turn. Only a message that is no longer waiting is
 answered `too_late`, and nothing is stopped. Stop is
-decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
+decided by the phase the session is in (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
 Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
 `errors` starting `[ede_diagnostic]`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
 reason `cancelled`. A message being prepared (Codex starting, the moment before its

@@ -12,7 +12,7 @@ import type {
   ScreenMode,
 } from "./rio-screen.types.ts";
 import { decodeCells, decodeCheckpoint, decodePen } from "./rio-screen-cells.ts";
-import { type NativeScreenApi, NativeScreenPanicError, openLibrary } from "./rio-screen-ffi.ts";
+import { type NativeScreenApi, openLibrary } from "./rio-screen-ffi.ts";
 import { screenLibraryLookupOf } from "./rio-screen-library.ts";
 
 // Bits of sd_mode.
@@ -74,7 +74,6 @@ export const findScreenLibrary = (lookup: ScreenLibraryLookup): string => openLi
 export class RioScreen implements Disposable {
   readonly #native: NativeScreenApi;
   #screen: Pointer | undefined;
-  #state: "live" | "poisoned" = "live";
   #buffer = new Uint8Array(INITIAL_BUFFER_BYTES);
 
   constructor(options: RioScreenOptions) {
@@ -97,7 +96,7 @@ export class RioScreen implements Disposable {
     if (bytes.length === 0) {
       return false;
     }
-    return this.#runNative(screen, (ptr) => this.#native.feed(ptr, bytes) === 1);
+    return this.#native.feed(screen, bytes) === 1;
   }
 
   /** Feeds PTY bytes and always marks the text changed. The reference path for benchmarks. */
@@ -106,7 +105,7 @@ export class RioScreen implements Disposable {
     if (bytes.length === 0) {
       return;
     }
-    this.#runNative(screen, (ptr) => this.#native.feedNoDamage(ptr, bytes));
+    this.#native.feedNoDamage(screen, bytes);
   }
 
   /** FNV-1a over the UTF-16 code units of frame(). The library rebuilds it only after damage. */
@@ -250,24 +249,10 @@ export class RioScreen implements Disposable {
     if (this.#screen === undefined) {
       throw new Error("the screen is disposed");
     }
-    if (this.#state === "poisoned") {
-      throw new Error("the screen engine is poisoned after a native panic");
-    }
     return this.#screen;
   }
 
   #call<Result>(run: (screen: Pointer) => Result): Result {
-    return this.#runNative(this.#live(), run);
-  }
-
-  #runNative<Result>(screen: Pointer, run: (ptr: Pointer) => Result): Result {
-    try {
-      return run(screen);
-    } catch (error) {
-      if (error instanceof NativeScreenPanicError) {
-        this.#state = "poisoned";
-      }
-      throw error;
-    }
+    return run(this.#live());
   }
 }

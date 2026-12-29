@@ -3,7 +3,7 @@ import { type PipeQueueWorld, pipeQueueWorld } from "./_pipe-queue-world.ts";
 import { type Listener, message } from "./_turn-queue-world.ts";
 
 /*
- * A command Claude Code runs itself, as `/compact` (34-seat-inbox.md section 14). It queues and dequeues the message
+ * A command Claude Code runs itself, as `/compact`. It queues and dequeues the message
  * within milliseconds and writes its record only once the command is over, minutes later (read from a real transcript
  * of December 25, 2026, where a Send now on such a message cancelled the compaction it asked for). The program's word
  * that it began the message says it does not wait.

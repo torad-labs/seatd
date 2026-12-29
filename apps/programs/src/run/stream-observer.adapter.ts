@@ -12,15 +12,10 @@ import { DEFAULT_MAX_EVENTS, makeGap, pollChannels } from "./stream-channels.ada
 import type {
   ObserveStreamOptions,
   StreamCursorRecord,
-  StreamCursorStore,
   StreamObservation,
   StreamPollBatch,
 } from "./stream-observer.types.ts";
-
-import {
-  releaseDaemonStreams as closeSubscriptions,
-  pollDaemonEvents,
-} from "./stream-subscription.adapter.ts";
+import { pollDaemonEvents } from "./stream-subscription.adapter.ts";
 
 const PROCESS_POLL_MS = 250;
 
@@ -74,8 +69,7 @@ function collectProcessObservations(
 }
 
 async function pollProcessEvents(root: string, options: ObserveStreamOptions): Promise<StreamPollBatch> {
-  const { run, capability, store, limit, rootPid = process.pid } = options;
-  const shouldAutoSave = options.shouldAutoSaveCursor ?? true;
+  const { run, capability, store, limit } = options;
   const saved = store.readStreamCursor(run, capability.id);
   const observations: StreamObservation[] = [];
   let cursorUpdate: StreamCursorRecord | undefined;
@@ -93,7 +87,7 @@ async function pollProcessEvents(root: string, options: ObserveStreamOptions): P
       const timeoutMs = Math.min(PROCESS_POLL_MS, Math.max(1, limit.deadline - Date.now()));
       const reply = await client.call(PROCESS_EVENTS_VERB, {
         args: {
-          root: rootPid,
+          root: process.pid,
           ...(saved?.watch !== undefined && { watch: saved.watch, after: saved.cursor }),
           timeoutMs,
         },
@@ -112,9 +106,6 @@ async function pollProcessEvents(root: string, options: ObserveStreamOptions): P
       checkTime(limit);
       const page = { saved, maxEvents: options.maxEvents ?? DEFAULT_MAX_EVENTS };
       cursorUpdate = { ...collectProcessObservations(capability, page, reply.value, observations), run };
-      if (shouldAutoSave) {
-        store.saveStreamCursor(cursorUpdate);
-      }
     },
     limit,
   );
@@ -140,19 +131,6 @@ async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions
   };
 }
 
-/** Poll an authenticated stream with durable cursors and explicit gaps on reset. */
-async function observeDaemonStream(
-  root: string,
-  options: ObserveStreamOptions,
-): Promise<readonly StreamObservation[]> {
-  const batch = await pollDaemonStreamBatch(root, options);
-  return batch.observations;
-}
-
-function releaseDaemonStreams(store: StreamCursorStore, run?: string): void {
-  closeSubscriptions(store, run);
-}
-
 export type {
   ChannelRead,
   StreamCursorRecord,
@@ -161,4 +139,4 @@ export type {
   StreamPollBatch,
 } from "./stream-observer.types.ts";
 
-export { observeDaemonStream, pollDaemonStreamBatch, releaseDaemonStreams };
+export { pollDaemonStreamBatch };

@@ -8,8 +8,8 @@ import { isString, type OrUnknown, requireNullable, requireString } from "./resu
  */
 
 /**
- * The part of the stored declaration `status` shows (§5). The extra arguments and the harness session never
- * leave the daemon through it, because a seat may call `status` on itself.
+ * The part of the stored declaration `status` shows. The extra arguments and the harness session never leave the
+ * daemon through it, because a seat may call `status` on itself.
  */
 interface StatusDeclaration {
   readonly provider: string;

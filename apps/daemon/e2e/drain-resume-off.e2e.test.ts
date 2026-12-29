@@ -12,14 +12,14 @@ import {
   waitQuietly,
 } from "./_drain-machine.ts";
 import { SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
-import { type BootedDaemon, unwrap } from "./_harness.ts";
-import { pendingRecovery, recoveryCancellation } from "./_memory-holder-rig.ts";
+import { type BootedDaemon, putExecutable, unwrap } from "./_harness.ts";
+import { pendingRecovery, recoveryCancellation, stopGracefully } from "./_memory-holder-rig.ts";
 
 /**
- * A graceful drain with `SEATD_RESUME_AFTER_DRAIN` off, the product's default (15-fleet-commands.md section 2.5): no
- * conversation comes back unasked, and everything else does. A seat whose profile resumes a session, or is woken
- * with a text when it starts, stays stopped and its pending restoration is cancelled, until it is asked for. A shell
- * or a program, which the daemon types nothing to, restarts from its declaration.
+ * A graceful drain with `SEATD_RESUME_AFTER_DRAIN` off, the product's default: no conversation comes back unasked,
+ * and everything else does. A seat whose profile resumes a session, or is woken with a text when it starts, stays
+ * stopped and its pending restoration is cancelled, until it is asked for. A shell or a program, which the daemon
+ * types nothing to, restarts from its declaration.
  */
 
 const cleanups = createCleanups();
@@ -29,14 +29,6 @@ const BUILDER = "builder-a";
 const CLAW = "claw-a";
 
 const newMachine = (): Promise<Machine> => newDrainMachine(cleanups);
-
-/** Stops a daemon; a stop that was not graceful fails the test that set this up. */
-async function stopGracefully(daemon: BootedDaemon): Promise<void> {
-  const code = await daemon.stop();
-  if (code !== 0) {
-    throw new Error(`the daemon's stop ended with ${code}, not gracefully`);
-  }
-}
 
 /** A machine whose first daemon, with the resume off, started the claude seat and stopped gracefully. */
 async function builderStopped(): Promise<Machine> {
@@ -57,8 +49,7 @@ async function afterClawStopped(added: {
   readonly harnessProfiles?: string;
 }): Promise<{ readonly machine: Machine; readonly after: BootedDaemon }> {
   const machine = await newMachine();
-  await Bun.write(`${machine.home.providerBinDir}/openclaw`, "");
-  await Bun.spawn(["chmod", "755", `${machine.home.providerBinDir}/openclaw`]).exited;
+  await putExecutable(`${machine.home.providerBinDir}/openclaw`);
   const options = { resumeAfterDrain: "off", ...added } as const;
   const before = await machine.boot(options);
   unwrap(await before.host.declare({ seat: CLAW, provider: "openclaw", workDir: machine.workDir }));

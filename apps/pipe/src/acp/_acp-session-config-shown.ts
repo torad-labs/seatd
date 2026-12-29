@@ -27,13 +27,6 @@ function shownModelsOf(line: JsonRecord): readonly string[] {
   return [];
 }
 
-const FRAME = "frame ";
-
-/** What a violation about the line at `at` is about: the line's place in the trace, so its condition can find it. */
-function frameAbout(at: number): string {
-  return `${FRAME}${String(at)}`;
-}
-
 /** The running launch, and for each launch the models it took since its current turn began. */
 interface Running {
   launch: number | undefined;
@@ -95,7 +88,7 @@ function heldShownViolations(trace: Trace): readonly Violation[] {
       found.push({
         invariant: "what Desktop is shown names the model agy holds",
         subject: "a line naming a model the running agy does not hold",
-        about: frameAbout(at),
+        about: `frame ${at}`,
       });
     }
   }

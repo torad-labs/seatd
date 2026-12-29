@@ -46,7 +46,7 @@ export const guardRows: readonly Row[] = [
     from: spawning,
     event: { kind: "spawnSucceeded", at: SPAWNED_AT, pid: 4242, scope: undefined },
     to: liveBare,
-    effects: [{ kind: "openEpisode" }, { kind: "openScreen" }, { kind: "extendEpisode" }],
+    effects: [{ kind: "openEpisode" }, { kind: "openScreen" }],
   },
   {
     name: "live, processExited by a signal, has scope: stamped signaled at once, nothing deferred (SeatAttach.kt:357-377)",

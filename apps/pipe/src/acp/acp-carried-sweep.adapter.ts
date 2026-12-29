@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   listLaunchTokensSync,
   listRowIdsSync,
@@ -13,8 +14,6 @@ import { isOwnerAsWritten } from "./acp-carried-owner.policy.ts";
 import { ownerIn, rowIn, rowOfRead } from "./acp-carried-reads.adapter.ts";
 import { type FolderOrigin, type FolderOwner, rowTextOf } from "./acp-carried-records.policy.ts";
 import { eachBatch, nextTurn } from "./acp-carried-turns.adapter.ts";
-import { type GroupReads, groupReadsOfOnePass } from "./acp-command-group.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 
 /*
@@ -38,9 +37,8 @@ import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.pol
 /** The most one start sweeps: folders, and the records it reads of them all (row records and launch records). */
 const SWEEP: SweepBounds = { folders: 64, reads: 4096 };
 
-/** What one start's sweep shares over its folders: the host's reads, and how many records it may still read. */
+/** What one start's sweep shares over its folders: how many records it may still read. */
 interface SweepPass {
-  readonly reads: GroupReads;
   readsLeft: number;
 }
 
@@ -134,9 +132,7 @@ async function launchesIn(
       return isWhole;
     });
   } catch (error: unknown) {
-    runtime.options.log(
-      `seatd-pipe: a runtime folder's launches could not be read (${describeError(error)})`,
-    );
+    runtime.options.log(`seatd-pipe: a runtime folder's launches could not be read (${messageOf(error)})`);
     return undefined;
   }
   if (!isWhole) {
@@ -149,13 +145,11 @@ async function launchesIn(
 async function areAllGone(
   runtime: Runtime,
   origin: FolderOrigin,
-  asked: { readonly launches: readonly (LaunchIdentity | undefined)[]; readonly reads: GroupReads },
+  launches: FolderLaunches["launches"],
 ): Promise<boolean> {
   let isGone = true;
-  await eachBatch(asked.launches, async (batch): Promise<boolean> => {
-    const commands = await Promise.all(
-      batch.map((launch) => classOf(runtime, origin, { launch, reads: asked.reads })),
-    );
+  await eachBatch(launches, async (batch): Promise<boolean> => {
+    const commands = await Promise.all(batch.map((launch) => classOf(runtime, origin, launch)));
     isGone = maySweep(commands);
     return isGone;
   });
@@ -192,7 +186,7 @@ async function sweep(runtime: Runtime, dir: string, pass: SweepPass): Promise<vo
     if (found === undefined) {
       return;
     }
-    if (!(await areAllGone(runtime, origin, { launches: found.launches, reads: pass.reads }))) {
+    if (!(await areAllGone(runtime, origin, found.launches))) {
       return;
     }
     if (!isAsRead(runtime, folder, found.records)) {
@@ -228,7 +222,7 @@ function sweptOf(unheld: readonly string[], most: number): readonly string[] {
  */
 async function sweepEach(runtime: Runtime, unheld: readonly string[], epoch: number): Promise<void> {
   const bounds = runtime.options.sweep ?? SWEEP;
-  const pass: SweepPass = { reads: groupReadsOfOnePass(), readsLeft: bounds.reads };
+  const pass: SweepPass = { readsLeft: bounds.reads };
   await sweptOf(unheld, bounds.folders).reduce(async (before: Promise<void>, dir): Promise<void> => {
     await before;
     if (runtime.epoch === epoch) {

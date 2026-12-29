@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PORT_CAPABILITIES } from "./capabilities.ts";
 import {
   buildAttachExitFrame,
   buildAttachOutputFrame,
@@ -47,7 +48,7 @@ describe("the handshake", () => {
         '"writeEnc":["latin1","base64"]}}',
     );
 
-    expect(JSON.stringify(buildHelloFrame())).toBe(
+    expect(JSON.stringify(buildHelloFrame(PORT_CAPABILITIES))).toBe(
       '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc",' +
         '"fleet-lifecycle","fleet-messaging","fleet-status","token-identify","exit-detail",' +

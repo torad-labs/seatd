@@ -1,202 +1,51 @@
-import { type CheckObjective, cap, scope, spec } from "@seatd/program";
+import { spec } from "@seatd/program";
+import {
+  type CheckObjective,
+  deriveObjective,
+  type ExtensionPort,
+  type Source,
+} from "@seatd/program/reactions";
 
-const ORGANISM_TIMEOUT_MS = 86_400_000;
 const CHILD_TIMEOUT_MS = 600_000;
 const PORT_RESERVE_MS = 5000;
-const ORGANISM_CWD = "/workspace/organism";
+const FAST_GATE_EFFECT = "fastGate.check";
 
-const fastGate = cap.program("fastGate", {
-  cmd: ["bun", "fast-gate.ts"],
-  cwd: ORGANISM_CWD,
-  io: "jsonl",
-  actions: {
-    check: {
-      input: { era: "number" },
-      outcomes: {
-        gateClean: { score: "number" },
-        gateStalled: { gap: "string" },
-      },
-    },
-  },
-});
+function effectsWhere(source: Source, isKept: (name: string) => boolean): NonNullable<Source["effects"]> {
+  return Object.fromEntries(Object.entries(source.effects ?? {}).filter(([name]) => isKept(name)));
+}
 
-const architect = cap.program("architect", {
-  cmd: ["bun", "topology-architect.ts"],
-  cwd: ORGANISM_CWD,
-  io: "jsonl",
-  actions: {
-    synthesize: {
-      input: { gap: "string" },
-      outcomes: {
-        topologyProposed: {
-          childPlanJson: "string",
-          loopPlanJson: "string",
-          loopId: "string",
-        },
-      },
-    },
-  },
-});
+/** What the example's own declarations leave to its launcher: its two ports, and what a child of either may do. */
+function livingOrganismObjective(source: Source): CheckObjective {
+  const { contract, ...derived } = deriveObjective(source);
+  const child: CheckObjective = {
+    action: FAST_GATE_EFFECT,
+    timeoutMs: CHILD_TIMEOUT_MS,
+    caps: (source.caps ?? []).filter(({ id }) => id === "fastGate"),
+    specs: source.specs ?? [],
+    contract: spec({
+      scope: "evolve-branch-envelope",
+      limit: 8,
+      proof: "gateClean",
+      effects: effectsWhere(source, (name) => name === FAST_GATE_EFFECT),
+    }),
+  };
+  const ports = ["evolveBranch", "loops"].map(
+    (id): ExtensionPort => ({
+      id,
+      isOpenTopology: true,
+      actions: [FAST_GATE_EFFECT],
+      reserveMs: PORT_RESERVE_MS,
+      child,
+    }),
+  );
+  return {
+    ...derived,
+    extension: { maxProposals: 16, maxChildren: 8, maxActions: 64, maxDepth: 2, ports },
+    // The example never runs a subprogram to its end, so it has no rule for how one ends.
+    ...(contract && {
+      contract: { ...contract, effects: effectsWhere(source, (name) => name !== "loops.run") },
+    }),
+  };
+}
 
-const examiner = cap.program("examiner", {
-  cmd: ["bun", "sealed-examiner.ts"],
-  cwd: ORGANISM_CWD,
-  io: "jsonl",
-  actions: {
-    certify: {
-      input: { child: "string" },
-      outcomes: {
-        certified: { isPromoted: "boolean" },
-      },
-    },
-  },
-});
-
-const loops = cap.subprogram("loops", { cwd: ORGANISM_CWD });
-
-const sealedPromotion = spec("sealed-promotion", {
-  isSealed: true,
-  observes: ["gateClean", "certified"],
-  state: {},
-  initial: "watching",
-  states: {
-    watching: {
-      kind: "cold",
-      on: { gateClean: "watching", certified: "watching" },
-    },
-  },
-});
-
-const loopScope = scope.keyed("loops", {
-  keyField: "wakeKey",
-  policy: "reject-duplicate",
-  events: ["loopSettled"],
-});
-
-const CHILD_ENVELOPE: CheckObjective = {
-  action: "fastGate.check",
-  timeoutMs: CHILD_TIMEOUT_MS,
-  caps: [fastGate.declaration],
-  specs: [sealedPromotion],
-  contract: spec({
-    scope: "evolve-branch-envelope",
-    limit: 8,
-    proof: "gateClean",
-    effects: {
-      "fastGate.check": {
-        cap: "fastGate",
-        input: { era: "number" },
-        outcomes: {
-          gateClean: { score: "number" },
-          gateStalled: { gap: "string" },
-        },
-      },
-    },
-  }),
-};
-
-const LIVING_ORGANISM_OBJECTIVE: CheckObjective = {
-  action: "fastGate.check",
-  timeoutMs: ORGANISM_TIMEOUT_MS,
-  caps: [fastGate.declaration, architect.declaration, examiner.declaration, loops.declaration],
-  scopes: [loopScope],
-  specs: [sealedPromotion],
-  extension: {
-    maxProposals: 16,
-    maxChildren: 8,
-    maxActions: 64,
-    maxDepth: 2,
-    ports: [
-      {
-        id: "evolveBranch",
-        isOpenTopology: true,
-        actions: ["fastGate.check"],
-        reserveMs: PORT_RESERVE_MS,
-        child: CHILD_ENVELOPE,
-      },
-      {
-        id: "loops",
-        isOpenTopology: true,
-        actions: ["fastGate.check"],
-        reserveMs: PORT_RESERVE_MS,
-        child: CHILD_ENVELOPE,
-      },
-    ],
-  },
-  contract: spec({
-    scope: "living-organism",
-    limit: 32,
-    proof: "gateClean",
-    proofAlternatives: ["loopCancelled"],
-    emits: {
-      loopSettled: {
-        childRunId: "string",
-        disposition: "string",
-        batchStatus: "string",
-        success: "number",
-        loss: "number",
-        valuesJson: "string",
-        wakeKey: "string",
-      },
-    },
-    effects: {
-      "fastGate.check": {
-        cap: "fastGate",
-        input: { era: "number" },
-        outcomes: {
-          gateClean: { score: "number" },
-          gateStalled: { gap: "string" },
-        },
-      },
-      "architect.synthesize": {
-        cap: "architect",
-        input: { gap: "string" },
-        outcomes: {
-          topologyProposed: {
-            childPlanJson: "string",
-            loopPlanJson: "string",
-            loopId: "string",
-          },
-        },
-      },
-      "loops.spawnLoop": {
-        cap: "loops",
-        input: {
-          childRunId: "string",
-          subject: "string",
-          proposal: "string",
-          batch: "string",
-          wakeScope: "string",
-          wakeKey: "string",
-          wakeEvent: "string",
-        },
-        outcomes: {
-          loopSpawned: { childRunId: "string", wakeKey: "string" },
-          loopSpawnFailed: { childRunId: "string", reason: "string" },
-        },
-      },
-      "loops.cancelLoop": {
-        cap: "loops",
-        input: { childRunId: "string" },
-        outcomes: {
-          loopCancelled: { childRunId: "string" },
-          loopCancelFailed: { childRunId: "string", reason: "string" },
-        },
-      },
-      evolveBranch: {
-        input: { proposal: "string" },
-        outcomes: {
-          branchDone: { child: "string" },
-          branchRefused: { reason: "string" },
-        },
-      },
-      "examiner.certify": {
-        cap: "examiner",
-        input: { child: "string" },
-        outcomes: { certified: { isPromoted: "boolean" } },
-      },
-    },
-  }),
-};
-
-export { LIVING_ORGANISM_OBJECTIVE };
+export { livingOrganismObjective };

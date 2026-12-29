@@ -2,7 +2,7 @@ import type { Clock } from "@seatd/host/clock.port";
 import type { Logger } from "@seatd/host/logger.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { ProcessStart } from "@seatd/host/process-start";
-import type { Result } from "#kernel/result.ts";
+import type { Result } from "@seatd/host/result";
 import type {
   CheckpointOrder,
   GridSize,
@@ -42,8 +42,7 @@ export interface TerminalTable {
   signal(id: number, signal: TerminalSignal): Result<void, TerminalRefusal>;
   /**
    * Kills the exact process terminal `id` holds, never by its pid. Ok only when the launcher saw that process end by
-   * this kill; refused when no such terminal is held, its process has ended, the launcher cannot kill by handle, the
-   * kill failed, or no end was seen. A kill that throws or rejects is a refusal, never an escape.
+   * this kill; refused when no such terminal is held, its process has ended, the kill failed, or no end was seen.
    */
   stopExact(id: number): Promise<Result<void, TerminalRefusal>>;
   checkpoint(id: number, order: CheckpointOrder): Result<void, TerminalRefusal>;

@@ -230,8 +230,6 @@ test("a sandbox or delegated realm cannot disappear when selecting a driver", as
   await expect(build(shared)).rejects.toThrow("shared services");
 });
 
-const location = /example\.ts:\d+:\d+:/u;
-
 test("closed helper collections cannot conceal host calls, recursion, a captured value or a sealed read", async () => {
   const context = declaration.replace("state.remaining-1", "score(state.remaining)");
   for (const helper of [
@@ -243,7 +241,7 @@ test("closed helper collections cannot conceal host calls, recursion, a captured
     "const score=n=>ctx.state.key;",
     "const score=async n=>n;",
   ]) {
-    await expect(build(`${helper}\n${context}`)).rejects.toThrow(location);
+    await expect(build(`${helper}\n${context}`)).rejects.toThrow(sourceLocation);
   }
 });
 

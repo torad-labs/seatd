@@ -29,6 +29,7 @@ function containmentOver(table: SessionTable, holder: () => HolderProcess | unde
       },
     },
     parts: {},
+    plan: { kind: "session" },
   });
 }
 

@@ -15,14 +15,6 @@ interface PeerOutcome {
   readonly detail?: string | undefined;
 }
 
-interface PeerWireReceipt {
-  readonly kind: "receipt";
-  readonly id: string | undefined;
-  readonly address: string | undefined;
-  readonly status: PeerStatus | "held" | "expired";
-  readonly detail: string | undefined;
-}
-
 interface PeerDelivery {
   isDropped(): boolean;
   onDrop(observe: (detail: string) => void): void;
@@ -39,7 +31,7 @@ interface PeerInbox {
   beginShutdown(): void;
   close(): Promise<void>;
   /** Stops listening and removes the socket and key synchronously, waiting for no receipt, for a forced exit. */
-  closeSync?(): void;
+  closeSync(): void;
 }
 
 interface PeerInboxOptions {
@@ -52,14 +44,4 @@ interface PeerEdges {
   openPeerInbox?(env: PeerEnv, options: PeerInboxOptions): Promise<PeerInbox | undefined>;
 }
 
-export type {
-  PeerDelivery,
-  PeerEdges,
-  PeerEnv,
-  PeerInbox,
-  PeerInboxOptions,
-  PeerOutcome,
-  PeerStatus,
-  PeerWireMessage,
-  PeerWireReceipt,
-};
+export type { PeerDelivery, PeerEdges, PeerEnv, PeerInbox, PeerInboxOptions, PeerOutcome, PeerWireMessage };

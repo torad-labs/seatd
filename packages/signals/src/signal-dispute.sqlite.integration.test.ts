@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { ingest, read, receipt, rule, subscription } from "./_signal-credit.ts";
+import { withLedger } from "./_signal-ledger-file.ts";
 import { MemorySignalStore } from "./signal-store.memory.ts";
 import { SqliteSignalStore } from "./signal-store.sqlite.ts";
 import type { ReactionTapDelta, SignalChange, SignalStore } from "./signals.types.ts";
@@ -70,13 +71,8 @@ test("a counter-report seen first prevents credit and survives replay", () => {
   ]);
 });
 
-test("a reopened subscriber persists exactly one withdrawal per view across replay", () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-dispute.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing temporary directory");
-  }
-  const path = `${directory}/ledger.sqlite`;
-  try {
+test("a reopened subscriber persists exactly one withdrawal per view across replay", () =>
+  withLedger((path) => {
     {
       using store = new SqliteSignalStore(path);
       store.register(subscription);
@@ -91,7 +87,4 @@ test("a reopened subscriber persists exactly one withdrawal per view across repl
     using reopened = new SqliteSignalStore(path);
     ingest(reopened, { ...conflict, cursor: fourth + 1 });
     expect(read(reopened, after).changes).toEqual([]);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
-});
+  }));

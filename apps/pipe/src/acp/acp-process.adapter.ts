@@ -102,7 +102,7 @@ function ownMcpServersOfBridge(
   if (override !== undefined && !override.startsWith("/")) {
     path = `${cwd}/${override}`;
   }
-  return readOwnMcpServers(agy, path);
+  return readOwnMcpServers(agy, path, log);
 }
 
 /** The person's own Claude setup: the MCP share and settings hooks, read once at start, skills and their folders. */
@@ -274,7 +274,8 @@ async function runAcp(argv: readonly string[], host: { readonly canSeeWrites: bo
     await runAcpProcess(bridge, signals, launcher, host);
     // Each `agy` was asked to end: the process stays until each is seen gone, and kills one that outstays the grace.
     await processAgyChildren.settle();
-    return signals.exitStatus();
+    // A shutdown that ran its course exits cleanly; only a forced end exits with the signal's status.
+    return 0;
   } finally {
     // Whatever a step still waiting at the end made (a SessionStart hook's env file among them) goes with the process.
     signals.cleanup.runSync();

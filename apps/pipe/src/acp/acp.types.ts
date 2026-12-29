@@ -195,6 +195,9 @@ type WakeupTranscriptStep =
   /** `agy`'s note that a model call or a reply attempt failed. It may try again after it, or give up. */
   | { readonly kind: "retry_note"; readonly stepIndex?: number | undefined };
 
+type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
+type ToolResultStep = Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>;
+
 interface WakeupWatcher {
   resumeFromEnd(): Promise<void>;
   pollNow?(): Promise<void>;
@@ -231,10 +234,10 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readAgyRoster(options?: { readonly isFresh: boolean }): Promise<AgyRoster>;
   readAgyUsage?(agySessionId: string): Promise<TurnUsage | undefined>;
   /**
-   * A path's real form, symbolic links followed through its longest existing part; undefined when it cannot be read.
-   * Without it no path is proven, so no path or folder rule lets a call through (`acp-permission-rules.policy.ts`).
+   * A path's real form, symbolic links followed through its longest existing part; undefined when it cannot be read,
+   * and then no path or folder rule lets a call that names it through (`acp-permission-rules.policy.ts`).
    */
-  realPlaceOf?(path: string): string | undefined;
+  realPlaceOf(path: string): string | undefined;
   /** The home folder `~/` rules and folders name; without it they are not understood. */
   readonly home?: string | undefined;
   discoverSkills?(): Promise<DiscoveredSkills>;
@@ -250,8 +253,8 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
   readonly retryWaitMs?: number | undefined;
   /**
-   * The rows Send now is decided by (`acp-send-now.policy.ts`); its one table, `SEND_NOW_ROWS`, when unset. The table's
-   * own test gives a copy with one row changed, decided by the same code.
+   * The rows Send now is decided by (`acp-send-now.policy.ts`); its one table, `SEND_NOW_ROWS`, when unset. A test of
+   * the Send now checker gives a copy with one row changed, decided by the same code.
    */
   readonly sendNowRows?: SendNowRows | undefined;
   observeSendNow?(id: string, snapshot: PressQueue): void;
@@ -289,11 +292,13 @@ export type {
   AgyRoster,
   ClaudeLaunchArgs,
   ParsedMcpServers,
+  PlannerStep,
   RequestedMcpServers,
   SessionLook,
   SessionRecord,
   SessionRecordStore,
   SessionWork,
+  ToolResultStep,
   TranscriptStore,
   TurnEnd,
   TurnUsage,

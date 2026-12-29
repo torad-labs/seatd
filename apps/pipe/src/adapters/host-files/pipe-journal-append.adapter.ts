@@ -1,20 +1,14 @@
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { clippedFactBody } from "@seatd/protocol/pipe-stream-facts";
+import { isAllowedInJournal, isEndedJournal, isSealable } from "../../stream/pipe-journal.machine.ts";
 import type { PipeJournalAppendResult } from "../../stream/pipe-journal.port.ts";
 import {
   applyStoreTransition,
-  isAllowedStoreClosedFrame,
-  isTerminalStoreState,
   type LiveJournalStore,
   syncStoreIdentity,
 } from "./pipe-journal-facade.adapter.ts";
-import {
-  rollWhenFull,
-  trimToBudget,
-  type WriteFailure,
-  writeFrameBytes,
-} from "./pipe-journal-files.adapter.ts";
+import { rollWhenFull, trimToBudget, writeFrameBytes } from "./pipe-journal-files.adapter.ts";
 
 /*
  * Durable filesystem journal for Pipe Stream v2: `journal.ndjson` and its later files, `identity.json` and
@@ -53,24 +47,20 @@ function frameOf(
   return { reason: encoded.error.reason };
 }
 
-function noteFrame(store: LiveJournalStore, frame: PipeStreamV2Frame, byteLength: number): void {
-  const { at, child, seq } = frame;
+function noteFrame(store: LiveJournalStore, frame: PipeStreamV2Frame): void {
+  const { at, child } = frame;
   const shouldPersist = frame.kind === "closed" || frame.kind === "catalog" || child > store.identity.child;
   if (frame.kind === "closed") {
-    applyStoreTransition(
-      store,
-      { kind: "closedCommitted", seq, exitCode: frame.code, isSealed: frame.isSealed },
-      at,
-    );
+    applyStoreTransition(store, { kind: "closedCommitted", isSealed: frame.isSealed }, at);
   } else if (store.lost === undefined) {
-    applyStoreTransition(store, { kind: "frameCommitted", seq, isGap: frame.kind === "gap" }, at);
+    applyStoreTransition(store, { kind: "frameCommitted", isGap: frame.kind === "gap" }, at);
   }
   syncStoreIdentity(
     store,
     { child, ...(frame.kind === "catalog" && { catalogRev: frame.catalogRev }) },
     { at, isPersisted: shouldPersist },
   );
-  store.broker.publish(frame, byteLength);
+  store.broker.publish(frame);
 }
 
 function isBestEffort(store: LiveJournalStore): boolean {
@@ -82,12 +72,12 @@ interface MadeFrame {
   readonly bytes: Uint8Array;
 }
 
-/** Writes a frame, then publishes it. */
-function commitFrame(store: LiveJournalStore, { frame, bytes }: MadeFrame): WriteFailure | undefined {
+/** Writes a frame, then publishes it. Gives why it could not be written, or nothing. */
+function commitFrame(store: LiveJournalStore, { frame, bytes }: MadeFrame): string | undefined {
   const failure = store.options.failAppend?.() ?? writeFrameBytes(store, bytes, frame);
   if (failure === undefined) {
     store.frames.committed(frame, bytes.byteLength);
-    noteFrame(store, frame, bytes.byteLength);
+    noteFrame(store, frame);
   }
   return failure;
 }
@@ -109,7 +99,7 @@ function publishUnsaved(store: LiveJournalStore, made: MadeFrame, reason: string
   applyStoreTransition(store, { kind: "appendFailed", reason, isPersistent: false }, frame.at);
   store.pendingGapDetail = undefined;
   store.frames.seen(frame, bytes.byteLength);
-  noteFrame(store, frame, bytes.byteLength);
+  noteFrame(store, frame);
   if (isFirst) {
     trimToBudget(store, true);
   }
@@ -132,7 +122,7 @@ function writeOneStoreFrame(
   }
   const { frame } = made;
   // After a loss the next frame in the file has to be the gap that stands for it.
-  const failure = store.lost ?? commitFrame(store, made);
+  const failure = store.lost?.reason ?? commitFrame(store, made);
   if (failure === undefined) {
     const { catalog } = store.frames.tip;
     // Nothing follows the end, and a catalog has just been written where a file begins with one.
@@ -144,18 +134,10 @@ function writeOneStoreFrame(
     return { ok: true, frame };
   }
   if (isBestEffort(store)) {
-    return { ok: true, frame: publishUnsaved(store, made, failure.reason) };
+    return { ok: true, frame: publishUnsaved(store, made, failure) };
   }
-  applyStoreTransition(
-    store,
-    {
-      kind: "appendFailed",
-      reason: failure.reason,
-      isPersistent: "isPersistent" in failure && failure.isPersistent,
-    },
-    options.at,
-  );
-  return { ok: false, reason: failure.reason };
+  applyStoreTransition(store, { kind: "appendFailed", reason: failure, isPersistent: true }, options.at);
+  return { ok: false, reason: failure };
 }
 
 /** Says what the disk did not take, as soon as it takes anything again. */
@@ -187,10 +169,10 @@ function appendToStore(
   appendOptions?: { readonly child?: number; readonly at?: number },
 ): PipeJournalAppendResult {
   const at = appendOptions?.at ?? store.clock();
-  if (isTerminalStoreState(store.state) || store.isClosed) {
+  if (isEndedJournal(store.state) || store.isClosed) {
     return { ok: false, reason: "journal is closed" };
   }
-  if (!isAllowedStoreClosedFrame(store, body)) {
+  if (!isAllowedInJournal(store.state, body)) {
     return { ok: false, reason: "closed frame requires validated seal transition" };
   }
   recordLoss(store, at);
@@ -217,20 +199,22 @@ function sealStore(
   sealOptions?: { readonly at?: number },
 ): PipeJournalAppendResult {
   const at = sealOptions?.at ?? store.clock();
-  if (isTerminalStoreState(store.state)) {
+  if (isEndedJournal(store.state)) {
     return { ok: false, reason: "journal is closed" };
   }
   if (store.state.kind !== "sealing") {
-    applyStoreTransition(store, { kind: "beginSeal", exitCode }, at);
+    applyStoreTransition(store, { kind: "beginSeal" }, at);
   }
   // What the disk lacks is settled first: a journal that ends without part of its frames is not sealed.
   recordLoss(store, at);
   if (store.lost !== undefined) {
     applyStoreTransition(store, { kind: "appendFailed", reason: store.lost.reason, isPersistent: true }, at);
   }
-  const isSealed =
-    store.state.kind === "sealing" && store.state.openDescriptors === 0 && !store.state.isUnhealthy;
-  return appendToStore(store, { kind: "closed", code: exitCode, isSealed }, { child: 0, at });
+  return appendToStore(
+    store,
+    { kind: "closed", code: exitCode, isSealed: isSealable(store.state) },
+    { child: 0, at },
+  );
 }
 
 export { appendToStore, sealStore };

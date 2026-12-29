@@ -1,6 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readStatusResult } from "@seatd/protocol/verb-results-status";
 import { SESSION_INSPECT_VERB, type SessionInspection } from "@seatd/protocol/verb-session-identity";
-import { activityDetails, failureText } from "./browser-labels.policy.ts";
+import { activityDetails } from "./browser-labels.policy.ts";
 import type { BrowserSessionLifecycle } from "./browser-session-lifecycle.service.ts";
 import { requiredElement } from "./browser-view.adapter.ts";
 import type { BrowserWire } from "./browser-wire.adapter.ts";
@@ -148,7 +149,7 @@ export class BrowserInspector {
       this.#showInspection(inspection.value);
     } catch (error) {
       if (this.#isCurrent(target, generation)) {
-        this.#state.textContent = failureText(error);
+        this.#state.textContent = messageOf(error);
       }
     }
   }
@@ -193,7 +194,7 @@ export class BrowserInspector {
     } catch (error) {
       if (this.#isCurrent(target, generation)) {
         this.#inspection = undefined;
-        this.#state.textContent = `${failureText(error)} Refresh before choosing again.`;
+        this.#state.textContent = `${messageOf(error)} Refresh before choosing again.`;
       }
     }
   }

@@ -1,3 +1,4 @@
+import { scopeText } from "@seatd/protocol/changed-scope";
 import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type {
   StatusActivity,
@@ -12,7 +13,7 @@ import { toned } from "../style/paint.policy.ts";
 import type { Block, Line, Piece } from "../style/rich-line.types.ts";
 import { stateWord } from "../style/state-tone.policy.ts";
 import { launchFields } from "./launch-view.policy.ts";
-import { scopeText } from "./scope-text.policy.ts";
+import { classificationFields } from "./seat-facts-view.policy.ts";
 
 /** How far the last assistant text sits in from the rows' labels. */
 const LAST_TEXT_INDENT = "    ";
@@ -166,16 +167,7 @@ function statusFields(result: StatusResult, now: number | undefined): Field[] {
   if (result.work !== undefined) {
     fields.push({ label: "work", value: [result.work] });
   }
-  if (result.kind !== undefined && result.kind !== "interactive") {
-    fields.push({ label: "kind", value: [result.kind] });
-  }
-  if (result.isEphemeral === true) {
-    fields.push({ label: "ephemeral", value: ["yes"] });
-  }
-  const tagEntries = Object.entries(result.tags ?? {});
-  if (tagEntries.length > 0) {
-    fields.push({ label: "tags", value: [tagEntries.map(([key, value]) => `${key}=${value}`).join(", ")] });
-  }
+  fields.push(...classificationFields(result));
   if (result.launch !== undefined) {
     fields.push(...launchFields(result.launch, now));
   }

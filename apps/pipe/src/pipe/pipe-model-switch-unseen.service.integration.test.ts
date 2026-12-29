@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
 import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
@@ -18,11 +17,11 @@ import {
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * What a model switch leaves Desktop when the program had not yet shown its turn, or no replacement could be started
- * (32-pipe-seats.md section 2.1), driven through the whole launcher. A turn is open from the moment a user line goes
- * to the program, whether Desktop sent it or seatd put it in, so a swap before the program echoed it still ends it.
- * A replacement that ends before its scope leaves Desktop told, after the stopped program's lines, that the switch
- * was refused and the turn ended, before the launcher ends.
+ * What a model switch leaves Desktop when the program had not yet shown its turn, or no replacement could be
+ * started, driven through the whole launcher. A turn is open from the moment a user line goes to the program,
+ * whether Desktop sent it or seatd put it in, so a swap before the program echoed it still ends it. A replacement
+ * that ends before its scope leaves Desktop told, after the stopped program's lines, that the switch was refused
+ * and the turn ended, before the launcher ends.
  */
 
 const SEATD_LINE = '{"type":"user","message":{"role":"user","content":"A message from another seat"}}';
@@ -45,7 +44,7 @@ test.each([
       { pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS), pipeInput: [...pipeInput] },
       async ({ daemon, host, deps }) => {
         wireHost(host);
-        const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+        const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
         host.send(`${lines.join("\n")}\n`);
         const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
         await until(
@@ -83,7 +82,7 @@ test("a replacement that ends before its scope leaves Desktop told the switch fa
       }
       process.end({ code: REPLACEMENT_EXIT, signal: undefined });
     });
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n${BRIEF}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");

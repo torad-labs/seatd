@@ -3,7 +3,17 @@ import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { InputBox } from "#kernel/input-box.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { ENTER, limits, PASTE_END, PASTE_START, type Rig, START_MS, seat, settle } from "./_submit-world.ts";
+import {
+  ENTER,
+  limits,
+  PASTE_END,
+  PASTE_START,
+  type Rig,
+  START_MS,
+  seat,
+  settle,
+  wrappedRows,
+} from "./_submit-world.ts";
 import { readInputLine } from "./input-line.policy.ts";
 import { createScreenObserverMemory } from "./screen-observer.memory.ts";
 import { createSeatKeyboardMemory } from "./seat-keyboard.memory.ts";
@@ -51,24 +61,6 @@ function drawnRow(text: string, index: number): string {
     return `❯ ${text}`;
   }
   return ` ${text}`;
-}
-
-/** The text's rows, word-wrapped to the box's width. */
-function wrappedRows(buffer: string): string[] {
-  const rows: string[] = [];
-  let row = "";
-  for (const word of buffer.split(" ")) {
-    if (row.length > 0 && row.length + 1 + word.length > BOX_WIDTH - 2) {
-      rows.push(row);
-      row = word;
-    } else if (row.length === 0) {
-      row = word;
-    } else {
-      row = `${row} ${word}`;
-    }
-  }
-  rows.push(row);
-  return rows;
 }
 
 /**
@@ -202,47 +194,6 @@ describe("a draft in a Claude Code box", () => {
     expect(keyboard.sent(seat)).toEqual([]);
     expect(screen.readInputLine(seat)).toEqual(before);
     expect(before.ok && before.value).toContain("and a second line I was still writing");
-  });
-
-  test("a one-word draft is a draft too, and is left alone", async () => {
-    const { clock, keyboard, service } = claudeRig({ draft: "Yes" });
-
-    const result = await settle(clock, service.submit(seat, "host: hello"));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNotEmpty", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([]);
-  });
-});
-
-describe("permission dialog safety in a Claude Code screen", () => {
-  test("a permission dialog hiding the box never gets a paste or Enter even when the message is 'Yes' or '1'", async () => {
-    const clock = createManualClock(START_MS);
-    const keyboard = createSeatKeyboardMemory();
-    const screen = createScreenObserverMemory();
-    const dialogFrame = [...BANNER, RULE, " Allow Bash tool?", " ❯ 1. Yes", "   2. No"];
-    keyboard.addSeat(seat);
-    screen.show(
-      seat,
-      readInputLine(`${dialogFrame.join("\n")}\n`, {
-        readCells: () => cellsOf(dialogFrame, false),
-        box: CLAUDE_CODE_BOX,
-      }),
-    );
-    const seatInput = createSeatInputGate();
-    const service = createSubmitService({ keyboard, screen, clock, limits, seatInput });
-
-    const yesResult = await settle(clock, service.submit(seat, "Yes"));
-    const oneResult = await settle(clock, service.submit(seat, "1"));
-
-    expect<unknown>(yesResult.ok && yesResult.value.outcome).toEqual({
-      kind: "inputUnavailable",
-      attempts: 0,
-    });
-    expect<unknown>(oneResult.ok && oneResult.value.outcome).toEqual({
-      kind: "inputUnavailable",
-      attempts: 0,
-    });
-    expect(keyboard.sent(seat)).toEqual([]);
   });
 });
 

@@ -1,13 +1,12 @@
 import type { ProcessFact, ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { type Visited, walkTree } from "@seatd/host/process-tree";
-import type { ObservedProcess } from "./process-observation.types.ts";
+import type { SeatObservedProcess } from "#features/seats/seat-process-inspection.port.ts";
 import { knownValue } from "./process-reads.policy.ts";
 
 /*
- * The processes a scan of a seat keeps (process-observation.adapter.ts, .dev/plans/macos-support, milestones 03 and
- * 10): each one's fact, threads and children, read once, within the scan's budgets, which count processes and threads
- * and never time, over the scope's members or, for a
- * seat with no scope, its leader's tree, walked by @seatd/host's one tree walk.
+ * The processes a scan of a seat keeps (process-observation.adapter.ts): each one's fact, threads and children, read
+ * once, within the scan's budgets, which count processes and threads and never time, over the scope's members or, for
+ * a seat with no scope, its leader's tree, walked by @seatd/host's one tree walk.
  *
  * A process's children are listed thread by thread (proc(5), task/<tid>/children), so reading them costs one file per
  * thread, and a harness runs dozens. A scope's members are every process in it, each naming its parent in the stat
@@ -21,7 +20,7 @@ const MAX_TASKS = 256;
 
 /** One process as the scan keeps it, before its children are known, and the parent its stat line names. */
 interface OwnRead {
-  readonly process: Omit<ObservedProcess, "children">;
+  readonly process: Omit<SeatObservedProcess, "children">;
   readonly parent: number;
 }
 
@@ -57,7 +56,7 @@ function ownReadOf(facts: ProcessFacts, pid: number): Read<OwnRead> {
 }
 
 /** One process as the scan keeps it, its children read from each of its threads' lists: a tree's walk. */
-function topologyOf(facts: ProcessFacts, pid: number): Read<ObservedProcess> {
+function topologyOf(facts: ProcessFacts, pid: number): Read<SeatObservedProcess> {
   const own = ownReadOf(facts, pid);
   if (own.kind !== "known") {
     return own;
@@ -76,7 +75,7 @@ interface Parentage {
 }
 
 /** Each of `kept` with its children among `scope`, the processes whose stat line names it their parent, in pid order. */
-function withChildrenAmong(kept: readonly OwnRead[], scope: readonly Parentage[]): ObservedProcess[] {
+function withChildrenAmong(kept: readonly OwnRead[], scope: readonly Parentage[]): SeatObservedProcess[] {
   const sorted = scope.toSorted((left, right) => left.pid - right.pid);
   return kept.map((member) => ({
     ...member.process,
@@ -101,9 +100,9 @@ function countingTasks<Value>(
 }
 
 /** The leader's tree, for a seat with no scope: the one walk @seatd/host keeps (process-tree.ts). */
-function walkedTree(facts: ProcessFacts, root: number): readonly ObservedProcess[] {
+function walkedTree(facts: ProcessFacts, root: number): readonly SeatObservedProcess[] {
   const tasks = { count: 0 };
-  const visit = (pid: number): Read<Visited<ObservedProcess>> => {
+  const visit = (pid: number): Read<Visited<SeatObservedProcess>> => {
     const counted = knownValue(countingTasks(tasks, topologyOf(facts, pid), (each) => each.tasks));
     return { kind: "known", value: { node: counted, children: counted.children } };
   };
@@ -124,7 +123,7 @@ function scopeMembers(
   facts: ProcessFacts,
   pids: readonly number[],
   coverage: "scope" | "tree",
-): readonly ObservedProcess[] {
+): readonly SeatObservedProcess[] {
   if (pids.length > MAX_PROCESSES) {
     throw new Error("process observation budget exceeded");
   }
@@ -141,16 +140,4 @@ function scopeMembers(
   );
 }
 
-function collectProcesses(
-  facts: ProcessFacts,
-  pending: number[],
-  options: { readonly isTree: boolean; readonly coverage: "scope" | "tree" },
-): readonly ObservedProcess[] {
-  if (options.isTree) {
-    const [root = 0] = pending;
-    return walkedTree(facts, root);
-  }
-  return scopeMembers(facts, pending, options.coverage);
-}
-
-export { collectProcesses, MAX_PROCESSES, ownReadFrom, ownReadOf, topologyOf, withChildrenAmong };
+export { MAX_PROCESSES, ownReadFrom, ownReadOf, scopeMembers, topologyOf, walkedTree, withChildrenAmong };

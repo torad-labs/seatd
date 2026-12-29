@@ -283,5 +283,4 @@ function endpointFor(
   return endpoint;
 }
 
-export type { ConfinedInput };
 export { endpointFor, pin, pinConfined };

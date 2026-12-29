@@ -1,4 +1,4 @@
-import { describeError } from "./pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   isOfferTaken,
   proposedTaskOf,
@@ -43,7 +43,7 @@ function hasAsk(intent: StartIntent): boolean {
 /** Writes `line` to the program, saying so when it could not be written. */
 function writeToProgram(state: GateState, line: string, isCurrent?: () => boolean): void {
   void state.insertToChild?.(line, isCurrent).catch((error: unknown) => {
-    state.options.onError?.(`seatd-pipe: start_session answer was not written: ${describeError(error)}`);
+    state.options.onError(`seatd-pipe: start_session answer was not written: ${messageOf(error)}`);
   });
 }
 
@@ -68,7 +68,6 @@ async function answerStarted(
       // Its first launch is over, and what the app asks the user about first is never put in place after it.
       forget(state.options, "addressed", child);
     }
-    const asked = { model: intent.model, effort: intent.effort };
     const ranOn = state.options.follow.ranOn(child);
     const said = {
       claim: outcome?.claim,
@@ -79,9 +78,9 @@ async function answerStarted(
       canApply: intent.canApply,
       isBriefOnly: started.isBriefOnly,
     };
-    noted = withAnswerNote(line, startNoteOf(asked, said));
+    noted = withAnswerNote(line, startNoteOf(intent, said));
   } catch (error: unknown) {
-    state.options.onError?.(`seatd-pipe: start_session follow-up failed: ${describeError(error)}`);
+    state.options.onError(`seatd-pipe: start_session follow-up failed: ${messageOf(error)}`);
   }
   const isCurrent = (): boolean => !state.isStopped && state.generation === started.generation;
   if (isCurrent()) {
@@ -113,8 +112,7 @@ function takeProposed(
   if (!hasAsk(intent) || state.insertToChild === undefined) {
     return false;
   }
-  const asked = { model: intent.model, effort: intent.effort };
-  const note = cardNoteOf(asked, { canApply: intent.canApply, isKept, rivals });
+  const note = cardNoteOf(intent, { canApply: intent.canApply, isKept, rivals });
   writeToProgram(state, withAnswerNote(line, note));
   return true;
 }
@@ -206,8 +204,7 @@ function takeNamed(
   withdraw(state.options, notice);
   if (child !== undefined && !isAddressed && hasAsk(intent) && state.insertToChild !== undefined) {
     // What was asked could not be left for the session: the program is told, not left to think it was.
-    const asked = { model: intent.model, effort: intent.effort };
-    writeToProgram(state, withAnswerNote(line, unkeptNoteOf(asked)));
+    writeToProgram(state, withAnswerNote(line, unkeptNoteOf(intent)));
     return true;
   }
   if (child === undefined || !isAddressed) {
@@ -225,7 +222,7 @@ function takeNamed(
     return false;
   }
   void answerStarted(state, { line, child, intent, generation, isBriefOnly }).catch((error: unknown) => {
-    state.options.onError?.(`seatd-pipe: start_session answer was not written: ${describeError(error)}`);
+    state.options.onError(`seatd-pipe: start_session answer was not written: ${messageOf(error)}`);
   });
   return true;
 }

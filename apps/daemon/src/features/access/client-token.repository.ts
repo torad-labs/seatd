@@ -4,18 +4,16 @@ import type { Result } from "#kernel/result.ts";
 
 /** Why a client's token did not reach its file. The daemon logs it and never becomes ready. */
 export interface ClientTokenWriteFailure {
-  /** Which step of the atomic owner-only write failed (`server/auth/HostToken.kt:55-72`). */
-  readonly step: "prepareRoot" | "writeTemp" | "rename";
   /** The live path the token was meant to land on, `<root>/<client>.token`. */
   readonly path: AbsolutePath;
-  /** What the step reported. */
+  /** What the step of the write that failed reported. */
   readonly reason: string;
 }
 
 /**
- * The token files of the daemon's standing clients, the host and each configured role (05-ports.md,
- * docs/architecture.md section 2.3). The daemon writes them at each start and never reads them
- * back. The attach app reads the host's, and a role's client reads its own.
+ * The token files of the daemon's standing clients, the host and each configured role. The daemon
+ * writes them at each start and never reads them back. The attach app reads the host's, and a
+ * role's client reads its own.
  */
 export interface ClientTokenRepository {
   /**

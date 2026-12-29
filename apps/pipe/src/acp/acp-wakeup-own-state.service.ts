@@ -1,6 +1,7 @@
-import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { JsonRecord, ToolResultStep } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
+import { isTerminalToolStatus } from "./acp-turn-tasks.service.ts";
 import { closeSelfTurn, settleOwnTool, type WakeupState } from "./acp-wakeup-state.service.ts";
 
 /*
@@ -9,7 +10,7 @@ import { closeSelfTurn, settleOwnTool, type WakeupState } from "./acp-wakeup-sta
  * text no step records yet, and whether all of the reply that ends the turn was told.
  */
 
-const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }> = {
+const SYNTHETIC_DONE_STEP: ToolResultStep = {
   kind: "tool_result",
   status: "DONE",
   content: "",
@@ -17,12 +18,9 @@ const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_
   backgroundDescription: undefined,
 };
 
-const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
-
 /** Follows which `agy` tool calls are open and what text the unsolicited step has said so far. */
 function trackOwnUpdate(state: WakeupState, kind: string, update: JsonRecord): void {
   const toolCallId = stringField(update, "toolCallId");
-  const status = stringField(update, "status") ?? "";
   if (kind === "tool_call" && toolCallId !== undefined) {
     state.openOwnTools.set(toolCallId, openToolOf(update));
     state.hasOwnText = false;
@@ -32,7 +30,7 @@ function trackOwnUpdate(state: WakeupState, kind: string, update: JsonRecord): v
   if (
     kind === "tool_call_update" &&
     toolCallId !== undefined &&
-    TERMINAL_STATUSES.has(status) &&
+    isTerminalToolStatus(stringField(update, "status")) &&
     state.openOwnTools.delete(toolCallId)
   ) {
     // What `agy` said while the call ran is in no step yet: a later step records it.

@@ -4,17 +4,12 @@ import type { Logger } from "#kernel/logger.port.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { AdmissionTarget } from "./pipe-queue-targets.policy.ts";
-import type { PipeMark, PipeSession } from "./pipe-session.port.ts";
-import type { PipeFacts } from "./turn-inbox.types.ts";
-import type {
-  AnsweredMessage,
-  AnsweringState,
-  InboxFollower,
-  StoringDeps,
-} from "./turn-queue-state.service.ts";
+import type { PipeSession } from "./pipe-session.port.ts";
+import type { PipeFacts, TranscriptMark } from "./turn-inbox.types.ts";
+import type { AnsweredMessage, AnsweringState, StoringDeps } from "./turn-queue-state.service.ts";
 
 /**
- * Where a pipe seat's message is (docs/harness-profiles.md section 14). `waiting`: in seatd, not yet written. `sending`: its
+ * Where a pipe seat's message is (docs/harness-profiles.md). `waiting`: in seatd, not yet written. `sending`: its
  * line is being handed to the launcher. `inSession`: written into the program's input, and not yet seen taken.
  * `cancelling`: the program was asked to take it back, and the transcript is being read for what it did. `done`: it
  * was entered, or it ended.
@@ -39,7 +34,7 @@ export interface PipeCancel extends PipeAsker {
 }
 
 /**
- * How far its line got to the launcher, as its row keeps it (35-durable-turn-inbox.md section 4): `handed` is stored
+ * How far its line got to the launcher, as its row keeps it: `handed` is stored
  * before the line is offered, `written` or `unconfirmed` once the launcher answers.
  */
 export type PipeLineWrite = "none" | "handed" | "written" | "unconfirmed";
@@ -66,7 +61,7 @@ export interface PipeMessage extends AnsweredMessage {
    * Where a restored line's own read of the transcript has reached: from its row's mark on, by its uuid alone, record
    * by whole record, until it is judged. Undefined for a line this daemon handed over, read with the others.
    */
-  ownMark: PipeMark | undefined;
+  ownMark: TranscriptMark | undefined;
   /** When the transcript first showed its words waiting in the program's queue; undefined while it has not. */
   queuedSince: number | undefined;
   /** How long its words wait untaken before they count as queued mid-turn (the program's profile). */
@@ -78,7 +73,7 @@ export interface PipeMessage extends AnsweredMessage {
   /** How far its line, under its uuid now, got to the launcher. */
   write: PipeLineWrite;
   /** Where the transcript ended before its line was handed over; undefined while none was. */
-  handedAt: PipeMark | undefined;
+  handedAt: TranscriptMark | undefined;
   /** What the cancel written for it asks, while it is `cancelling`: a cancel that joins a Send now takes it over. */
   cancelIntent: "cancel" | "now";
   /** What the action that asked it back came to, which an action asked meanwhile waits for. */
@@ -97,7 +92,6 @@ export interface PipeQueueDeps extends StoringDeps {
 export interface PipeState extends PipeQueueDeps, AnsweringState {
   readonly messages: PipeMessage[];
   readonly byId: Map<string, PipeMessage>;
-  readonly seatFollowers: Set<InboxFollower>;
   /** The pass in flight, which an action waits for, and whether something asked for another meanwhile. */
   busy: Promise<void> | undefined;
   isDirty: boolean;
@@ -108,23 +102,15 @@ export interface PipeState extends PipeQueueDeps, AnsweringState {
   /** Every line goes to the launcher one at a time, since it takes one line of a seat at a time. */
   writing: Promise<unknown>;
   /** Where the transcript was read to, while a message is in the session; undefined while none is. */
-  mark: PipeMark | undefined;
+  mark: TranscriptMark | undefined;
   /** The next quick look while a cancel is judged; undefined while none is set. */
   cancelLook: TimerId | undefined;
   /** Reads the transcript often until every cancel written is judged, so a re-send follows the program at once. */
   lookSoon(): void;
 }
 
-/** What a pipe message's row keeps of its seam (35-durable-turn-inbox.md section 4). */
+/** What a pipe message's row keeps of its seam. */
 export function pipeFactsOf(message: PipeMessage): PipeFacts {
-  let cancel: PipeFacts["cancel"];
-  if (message.phase === "cancelling") {
-    cancel = {
-      intent: message.cancelIntent,
-      isWritten: message.cancel !== undefined,
-      judgeAt: message.cancel?.judgeAt,
-    };
-  }
   return {
     kind: "pipe",
     uuid: message.uuid,
@@ -135,6 +121,5 @@ export function pipeFactsOf(message: PipeMessage): PipeFacts {
     isProgram: message.isProgram,
     mark: message.handedAt,
     write: message.write,
-    cancel,
   };
 }

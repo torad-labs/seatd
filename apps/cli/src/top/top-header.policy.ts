@@ -7,7 +7,6 @@ import { clockText } from "../views/age-text.policy.ts";
 import { totalsLine } from "../views/roster-view.policy.ts";
 import { sizeText } from "../views/size-text.policy.ts";
 import type { TopFrame, TopView } from "./top-frame.types.ts";
-import type { TopSamples } from "./top-samples.policy.ts";
 import { percentText } from "./top-seat-line.policy.ts";
 
 /*
@@ -56,12 +55,12 @@ function lastText(figures: readonly number[], text: (figure: number) => string):
   return text(last);
 }
 
-function usageLine(view: TopView, samples: TopSamples): Line {
+function usageLine(view: TopView): Line {
   if (view.frame !== undefined && view.frame.usage === undefined) {
     return [toned("dim", "cpu and memory: not reported for these seats")];
   }
   const cells = Math.max(1, Math.min(SPARK_MOST, Math.floor((view.size.cols - SPARK_ROOM) / SPARK_HALVES)));
-  const { look } = view;
+  const { look, samples } = view;
   return [
     toned("label", "cpu "),
     toned("accent", sparkline(samples.totalCpu, { cells, look })),
@@ -73,12 +72,7 @@ function usageLine(view: TopView, samples: TopSamples): Line {
 }
 
 function headerLines(view: TopView): Block {
-  return [
-    titleLine(view),
-    topTotalsLine(view.frame, view.state.filter),
-    usageLine(view, view.samples),
-    view.notice ?? [],
-  ];
+  return [titleLine(view), topTotalsLine(view.frame, view.state.filter), usageLine(view), view.notice ?? []];
 }
 
 export { headerLines };

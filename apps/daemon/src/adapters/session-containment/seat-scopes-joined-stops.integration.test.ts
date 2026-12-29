@@ -1,7 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import type { ScopeWorld } from "#features/seats/seat-scopes.contract.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
-import { sessionScopeWorld } from "./_session-worlds.ts";
+import { launchOf, sessionScopeWorld } from "./_session-worlds.ts";
 
 /*
  * Two stops of one scope at once, one naming the leader and one not, in either order, end the host's own shell seat
@@ -19,14 +18,7 @@ type Order = "leader second" | "leader first";
 
 /** Whether every process the seat started is gone after two stops of its scope asked at once in `order`. */
 async function goneAfterTwoStops(world: ScopeWorld, order: Order): Promise<boolean[]> {
-  const seat = parseSeatName("joined-stops");
-  if (!seat.ok) {
-    throw new Error("bad seat name joined-stops");
-  }
-  const launch = world.scopes.prepare(seat.value, {});
-  if (launch === undefined) {
-    throw new Error("no launch for joined-stops");
-  }
+  const launch = launchOf(world.scopes, "joined-stops");
   const started = await world.start(launch, { kind: "system" });
   type Answer = ReturnType<ScopeWorld["scopes"]["stop"]>;
   const withLeader = (): Answer => world.scopes.stop(launch.scope, started.leader);

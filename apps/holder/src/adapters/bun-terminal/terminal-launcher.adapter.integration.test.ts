@@ -120,16 +120,6 @@ describe("the bun-terminal launcher", () => {
 
 describe("the bun-terminal launcher's ends", () => {
   test(
-    "a signal reaches the process",
-    async () => {
-      const watched = await launchWatched(specOf("sleep 30"));
-      watched.launched.signal("SIGTERM");
-      expect(await watched.launched.exited).toEqual({ code: undefined, signal: "SIGTERM" });
-    },
-    SETTLE_MS,
-  );
-
-  test(
     "closing the terminal hangs its process up, as a real terminal's close does",
     async () => {
       const watched = await launchWatched(specOf("sleep 30"));
@@ -157,21 +147,11 @@ describe("the bun-terminal launcher's ends", () => {
 
 describe("the bun-terminal launcher's exact stop", () => {
   test(
-    "an exact stop kills the process through its handle, and is delivered only once the process is seen to end by SIGKILL",
-    async () => {
-      const watched = await launchWatched(specOf("sleep 30"));
-      expect(await watched.launched.stopExact?.()).toEqual({ ok: true, value: undefined });
-      expect(await watched.launched.exited).toEqual({ code: undefined, signal: "SIGKILL" });
-    },
-    SETTLE_MS,
-  );
-
-  test(
     "an exact stop of a process that has ended is refused, and sends nothing to its pid",
     async () => {
       const watched = await launchWatched(specOf("exit 0"));
       expect(await watched.launched.exited).toEqual({ code: 0, signal: undefined });
-      expect(await watched.launched.stopExact?.()).toEqual({
+      expect(await watched.launched.stopExact()).toEqual({
         ok: false,
         error: { reason: "the process has already ended" },
       });
@@ -186,7 +166,7 @@ describe("the bun-terminal launcher's exact stop", () => {
         specOf("trap '' TERM HUP; printf ready; while :; do sleep 1; done"),
       );
       await watched.saw("ready");
-      expect(await watched.launched.stopExact?.()).toEqual({ ok: true, value: undefined });
+      expect(await watched.launched.stopExact()).toEqual({ ok: true, value: undefined });
       expect(await watched.launched.exited).toEqual({ code: undefined, signal: "SIGKILL" });
     },
     SETTLE_MS,

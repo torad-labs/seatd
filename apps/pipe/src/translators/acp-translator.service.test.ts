@@ -13,7 +13,7 @@ import {
   parseFrames,
   requireAction,
 } from "./_translator-test-fixtures.ts";
-import { ACP_REQUIREMENTS, acpTranslator } from "./acp-translator.service.ts";
+import { acpTranslator } from "./acp-translator.service.ts";
 import { translatorContract } from "./pipe-translator.contract.ts";
 import type { TranslatorSession } from "./pipe-translator.port.ts";
 import { openTranslator } from "./pipe-translator.service.ts";
@@ -79,7 +79,7 @@ async function feedFacts(
 }
 
 translatorContract("acpTranslator", {
-  create: () => acpTranslator({ model: "claude-sonnet", effort: "high" }),
+  create: () => acpTranslator(),
   compatibleCatalog: claudeStreamAdapter("editor").catalog,
   incompatibleCatalog: INCOMPATIBLE_CATALOG,
   clientLine: JSON.stringify({
@@ -128,17 +128,13 @@ async function handshakeEditor(
 test("acpTranslator drives claudeStreamAdapter end to end over @1 facts and actions", async () => {
   const adapter = claudeStreamAdapter("editor");
   expect((await adapter.driver.initialize(1)).outcome).toBe("accepted");
-  const opened = await openTranslator(acpTranslator({ model: "claude-sonnet" }), {
+  const { session } = await openTranslator(acpTranslator(), {
     source: "pipe:claude-via-acp",
     sessionId: "acp-sess-1",
     actor: "editor",
     generation: 1,
     catalog: adapter.catalog,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const { session } = opened;
   const counter = { seq: 0 };
   try {
     expect(await handshakeEditor(session)).toEqual({ protocolVersion: 1, sessionId: "acp-sess-1" });
@@ -174,7 +170,6 @@ test("acpTranslator drives claudeStreamAdapter end to end over @1 facts and acti
     const frames2 = await feedFacts(session, obs2.facts, counter);
     expect(frames2[0]?.method).toBe("session/update");
     expect(frames2[1]).toEqual({ jsonrpc: "2.0", id: RPC_PROMPT_ID, result: { stopReason: "end_turn" } });
-    expect(ACP_REQUIREMENTS.requiredActions).toEqual(["input"]);
   } finally {
     await session.close();
     await adapter.driver.close();
@@ -192,11 +187,7 @@ test("an editor that declines a question, or fails at it, declines it for the pr
     await adapter.driver.initialize(1);
     const { catalog } = adapter;
     const at = { source: "pipe:acp-form", sessionId: "s", actor: "editor", generation: 1, catalog };
-    const opened = await openTranslator(acpTranslator(), at);
-    if (!opened.ok) {
-      throw new Error(opened.negotiation.reason);
-    }
-    const { session } = opened;
+    const { session } = await openTranslator(acpTranslator(), at);
     const chunk = claudePermissionChunk("i").replace('"Bash"', '"AskUserQuestion"');
     const { facts } = await adapter.driver.receive({ generation: 1, chunk });
     const [asked] = await feedFacts(session, facts, { seq: 0 });
@@ -219,17 +210,13 @@ function refusedElsewhere(id: string): Parameters<TranslatorSession["onStream"]>
 
 test("acpTranslator handles session/cancel and fails open prompts on generation replacement", async () => {
   const adapter = claudeStreamAdapter("editor");
-  const opened = await openTranslator(acpTranslator(), {
+  const { session } = await openTranslator(acpTranslator(), {
     source: "pipe:acp-cancel",
     sessionId: "acp-sess-2",
     actor: "editor",
     generation: 1,
     catalog: adapter.catalog,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const { session } = opened;
   const prompt = async (id: number): Promise<string> => {
     const params = { sessionId: "acp-sess-2", prompt: [{ type: "text", text: "work" }] };
     const line = JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params });

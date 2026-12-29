@@ -13,14 +13,13 @@
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import { RUNNING_BUN } from "./bun-pin.ts";
 import { TEMP_FOLDER, withFolderFirstOnPath } from "./environment.ts";
-import { BIOME_FLAGS } from "./lint-scope/biome-run.ts";
-import { mainBase } from "./lint-scope/main-changes.ts";
-import { folderOf, type RootGit, rootGit } from "./lint-scope/tree-texts.ts";
+import { folderOf } from "./folder-path.ts";
 import { sampleEnvironment } from "./model-sample.ts";
 import { pinnedBun } from "./pinned-bun.ts";
+import { mainBase, type RootGit, rootGit } from "./root-git.ts";
 import { failedTests, reportedTests, skippedTests } from "./skipped-tests.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
-import { toolCommand } from "./tool-command.ts";
+import { BIOME_FLAGS, toolCommand } from "./tool-command.ts";
 
 const SOURCE = /^(?:apps|packages|scripts)\/.+\.ts$/u;
 const EXTENSION = /\.ts$/u;
@@ -55,7 +54,7 @@ type Passed = Readonly<Record<string, string>>;
 
 /** The paths one git listing names. */
 function listed(git: RootGit, args: readonly string[]): string[] {
-  const run = git.run(args);
+  const run = git(args);
   if (!run.hasSucceeded) {
     throw new Error(`git ${args.join(" ")} failed`);
   }

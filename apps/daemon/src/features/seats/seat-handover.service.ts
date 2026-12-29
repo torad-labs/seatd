@@ -1,7 +1,13 @@
 import type { TimerId } from "#kernel/clock.port.ts";
+import { settledWithin } from "#kernel/settled-within.ts";
 import { HOLDER_ENDED_CAUSE, PIPE_LEFT_RUNNING_CAUSE, type SeatRecord } from "./seat.types.ts";
-import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.ts";
-import { drainSeats, hasUnstampedEnd, waitForSettled } from "./seat-drain.service.ts";
+import {
+  cancelStopTimer,
+  type SeatCore,
+  type SeatGeneration,
+  type SeatRuntime,
+} from "./seat-core.service.ts";
+import { drainSeats, hasUnstampedEnd, unsettledCount, waitForSettled } from "./seat-drain.service.ts";
 import type { SeatHolding } from "./seat-holding.port.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { retryPendingStamps, stamp } from "./seat-stamps.service.ts";
@@ -9,10 +15,9 @@ import { isEndPending } from "./seat-state-view.policy.ts";
 import type { TerminalReplay } from "./terminal-holder.port.ts";
 
 /*
- * The seats' side of the terminal holder while this daemon runs (docs/architecture.md sections 5,
- * 6.3 and 6.4): the checkpoints that keep each replay short, what the seats do when the holder stops
- * or loses them, and the planned stop that hands every seat on to the next daemon, or ends them when the
- * holder stops with it.
+ * The seats' side of the terminal holder while this daemon runs: the checkpoints that keep each replay short, what the
+ * seats do when the holder stops or loses them, and the planned stop that hands every seat on to the next daemon, or
+ * ends them when the holder stops with it.
  */
 
 /** The checkpoint timer, armed once the holder is reached and stopped at the handover. */
@@ -154,25 +159,6 @@ function spawnsInFlight(core: SeatCore): readonly Promise<unknown>[] {
   return [...core.spawnsInFlight.values()].flatMap((pending) => [...pending].map(({ answered }) => answered));
 }
 
-/** Settles when every spawn in flight has answered, or the deadline passes. */
-function awaitAllSpawns(core: SeatCore, deadlineMs: number): Promise<void> {
-  const { clock } = core.deps;
-  return new Promise((resolve) => {
-    const timer = clock.setTimer(deadlineMs, resolve);
-    void Promise.allSettled(spawnsInFlight(core)).then(
-      () => {
-        clock.clearTimer(timer);
-        resolve();
-      },
-      (error: unknown) => {
-        core.deps.logger.warn("waiting for spawns in flight failed during handover", { error });
-        clock.clearTimer(timer);
-        resolve();
-      },
-    );
-  });
-}
-
 /** A seat the next daemon takes over runs on, and one ending finishes first; only the rest are unsettled. */
 function isHandedOver(record: SeatRecord): boolean {
   const { kind } = record.state;
@@ -214,20 +200,10 @@ function holderAnswered(core: SeatCore, stops: HolderStops, holder: { readonly i
 function cancelStuckHeals(core: SeatCore): void {
   for (const record of core.deps.registry.live()) {
     const runtime = core.runtimes.get(record.seat);
-    if (record.state.kind === "stuck" && runtime?.stopTimer !== undefined) {
-      core.deps.clock.clearTimer(runtime.stopTimer);
-      runtime.stopTimer = undefined;
+    if (record.state.kind === "stuck" && runtime !== undefined) {
+      cancelStopTimer(core, runtime);
     }
   }
-}
-
-/** Sends the planned goodbye, waiting for queued checkpoints and the `detach` frame to drain first. */
-async function detachDrained(holding: SeatHolding, deadlineMs: number): Promise<void> {
-  if (holding.detachAndDrain !== undefined) {
-    await holding.detachAndDrain(deadlineMs);
-    return;
-  }
-  holding.detach();
 }
 
 /**
@@ -248,27 +224,27 @@ async function handOverSeats(
   core.isHandingOver = true;
   core.quiesced.abort();
   cancelStuckHeals(core);
-  await awaitAllSpawns(core, options.deadlineMs);
+  await settledWithin(Promise.allSettled(spawnsInFlight(core)), {
+    clock: core.deps.clock,
+    ms: options.deadlineMs,
+  });
   const leftMs = Math.max(0, options.deadlineMs - (core.deps.clock.monotonicMs() - startedAt));
   await waitForSettled(core, { deadlineMs: leftMs, isQuiet: isHandedOver });
   checkpointSeats(core, holding, true);
   stampPipeSeatsLeft(core);
   retryPendingStamps(core);
   const detachLeftMs = Math.max(0, options.deadlineMs - (core.deps.clock.monotonicMs() - startedAt));
-  await detachDrained(holding, detachLeftMs);
-  const ending = core.deps.registry.live().filter((record) => !isHandedOver(record));
-  const counted = new Set(ending.map((record) => record.episode));
-  const unwritten = [...core.pendingStamps.keys()].filter((episode) => !counted.has(episode));
+  await holding.detachAndDrain(detachLeftMs);
   core.deps.logger.info("handed the seats to the terminal holder", {
     seats: core.deps.registry.live().filter((record) => record.state.kind === "live").length,
   });
-  return { unsettled: ending.length + unwritten.length };
+  return { unsettled: unsettledCount(core, isHandedOver) };
 }
 
 /**
  * The drain at the user manager's stop, which stops the holder and every seat's scope beside this daemon:
  * the seats end here, stamped for the stop as with no holder, so none is left to end unrecorded with the
- * holder, and then the daemon says its goodbye (docs/architecture.md section 6.3).
+ * holder, and then the daemon says its goodbye.
  */
 async function endHeldSeats(
   core: SeatCore,
@@ -278,7 +254,7 @@ async function endHeldSeats(
   const startedAt = core.deps.clock.monotonicMs();
   const drained = await drainSeats(core, options);
   const detachLeftMs = Math.max(0, options.deadlineMs - (core.deps.clock.monotonicMs() - startedAt));
-  await detachDrained(holding, detachLeftMs);
+  await holding.detachAndDrain(detachLeftMs);
   return drained;
 }
 

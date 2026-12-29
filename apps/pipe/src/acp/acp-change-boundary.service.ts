@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { upstreamModelOf } from "./acp-args.policy.ts";
 import { type ChangeCard, type ChoiceKind, changeCardOf } from "./acp-change-card.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { textOf } from "./acp-export.policy.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -86,9 +86,9 @@ function cancelChanges(live: LiveSession): void {
 }
 
 /** What a switch made now would end, each part by the name the person knows it by. */
-function workNamed(live: LiveSession, work: AgyWork | undefined): string[] {
-  const tasks = work?.tasks.map((task) => `\`${live.drawer.descriptionOf(task) ?? task}\``) ?? [];
-  if (work?.turn === undefined) {
+function workNamed(live: LiveSession, work: AgyWork): string[] {
+  const tasks = work.tasks.map((task) => `\`${live.drawer.descriptionOf(task) ?? task}\``);
+  if (work.turn === undefined) {
     return tasks;
   }
   return ["the running turn", ...tasks];
@@ -105,7 +105,7 @@ function heldMessages(state: AcpSessionState): number {
   return state.queuedActions.slice(at).filter(isHeld).length;
 }
 
-function cardOf(state: AcpSessionState, live: LiveSession, work: AgyWork | undefined): ChangeCard {
+function cardOf(state: AcpSessionState, live: LiveSession, work: AgyWork): ChangeCard {
   const upstream = upstreamModelOf(state.currentModel, live.roster, state.deps.prefix);
   return changeCardOf({
     changes: pendingChangesOf(live),
@@ -117,15 +117,13 @@ function cardOf(state: AcpSessionState, live: LiveSession, work: AgyWork | undef
 }
 
 /** Ends the work the card named for the changes; with other work running by now, the card is written for that. */
-function switchNow(state: AcpSessionState, live: LiveSession, before: AgyWork | undefined): void {
+function switchNow(state: AcpSessionState, live: LiveSession, before: AgyWork): void {
   const { connection } = live;
-  const after = connection.workAtRisk?.();
   const batch = pending.get(live);
-  const isSame = before !== undefined && after !== undefined && sameWork(before, after);
-  if (isSame && connection.endForChange !== undefined) {
+  if (sameWork(before, connection.workAtRisk())) {
     interruptAgyTurn(state);
     connection.endForChange((task) => live.drawer.endStoppedTask(task));
-  } else if (batch !== undefined && connection.endForChange !== undefined) {
+  } else if (batch !== undefined) {
     ask(state, live, batch);
   }
 }
@@ -135,7 +133,7 @@ interface Taken {
   readonly batch: Batch;
   readonly card: ChangeCard;
   readonly kind: ChoiceKind | undefined;
-  readonly before: AgyWork | undefined;
+  readonly before: AgyWork;
 }
 
 /**
@@ -168,7 +166,7 @@ function decide(state: AcpSessionState, live: LiveSession, taken: Taken): void {
 
 async function offerChange(state: AcpSessionState, live: LiveSession, batch: Batch): Promise<void> {
   const { signal } = batch.question;
-  const before = live.connection.workAtRisk?.();
+  const before = live.connection.workAtRisk();
   const card = cardOf(state, live, before);
   batch.asking = { signal, isForMessages: card.isForMessages };
   const { question, choices } = card;
@@ -186,7 +184,7 @@ function ask(state: AcpSessionState, live: LiveSession, batch: Batch): void {
   batch.question.abort();
   batch.question = new AbortController();
   void offerChange(state, live, batch).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not present change options: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not present change options: ${messageOf(error)}`);
     warnPerson(state, "The change is queued for idle. Choose the setting again to see interruption options.");
   });
 }
@@ -202,7 +200,7 @@ function remindOfChanges(state: AcpSessionState, live: LiveSession, message: Que
   if (batch === undefined) {
     return;
   }
-  const before = live.connection.workAtRisk?.();
+  const before = live.connection.workAtRisk();
   const card = cardOf(state, live, before);
   let kind: ChoiceKind | undefined;
   if (isPersonsMessage(message)) {
@@ -244,11 +242,6 @@ function awaitIdle(state: AcpSessionState, live: LiveSession, change: Change): B
 
 /** Register the install at the real idle boundary. Never hold the input drain while the user decides. */
 function atChangeBoundary(state: AcpSessionState, live: LiveSession, change: Change): void {
-  if (live.connection.atIdle === undefined) {
-    change.apply();
-    free(state, change, "turn");
-    return;
-  }
   let waiting: Batch | undefined;
   let applied = false;
   live.connection.atIdle((): void => {

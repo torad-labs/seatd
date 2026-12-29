@@ -72,23 +72,20 @@ async function replayTranslator(spec: unknown, adapter: Source, trace: Recording
   const { frames, corpus, actor } = trace;
   const sessionId = corpus[0]?.cliSessionId ?? frames[0]?.source ?? "replay";
   try {
-    const opened = await openTranslator(translator, {
+    const { session, initial } = await openTranslator(translator, {
       source: sessionId,
       sessionId,
       actor,
       catalog: adapter.catalog,
       generation: 1,
     });
-    if (!opened.ok) {
-      throw new Error(opened.negotiation.reason);
-    }
-    const replay = new ReplayTranslation(adapter, opened.session, (bytes) => {
+    const replay = new ReplayTranslation(adapter, session, (bytes) => {
       process.stdout.write(bytes);
     });
     if (corpus.length > 0) {
-      await replay.compare(corpus, opened.initial);
+      await replay.compare(corpus, initial);
     } else {
-      await replay.replay(frames, opened.initial);
+      await replay.replay(frames, initial);
     }
   } finally {
     await translator.close();

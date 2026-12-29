@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Read } from "@seatd/host/process-facts.port";
 import type { ExactProcess } from "@seatd/host/process-signals.port";
 import { parseProcessStart } from "@seatd/host/process-start";
+import { envOf } from "./_pipe-escape-edge.ts";
 import { ESCAPE_MARKER } from "./pipe-escape.policy.ts";
 import {
   droppedEnvNamesOf,
@@ -11,16 +12,15 @@ import {
   handoffTextOf,
   type ReadyRead,
   readyFileOf,
-  readyPidOf,
   readyRunOf,
   readyStartFileOf,
   restoredEnvOf,
 } from "./pipe-escape-handoff.policy.ts";
 
 /*
- * The hand-off between the escape's two runs (37-splice-bundled-seatd.md section 6.2): which environment names
- * cross into the user manager's service, the text they cross as, where their folder sits, what the run inside
- * puts back, and what that run drops so the hand-off is the whole of its environment but the manager's own.
+ * The hand-off between the escape's two runs: which environment names cross into the user manager's service, the
+ * text they cross as, where their folder sits, what the run inside puts back, and what that run drops so the
+ * hand-off is the whole of its environment but the manager's own.
  */
 
 const HANDOFF_DIR = "/run/user/1000/seatd-pipe-escape-a1B2c3";
@@ -31,17 +31,11 @@ const MANAGER_NAMES =
 const READY_PID = 4321;
 const PADDED_PID = 77;
 
-type EnvEntry = readonly [string, string | undefined];
-
-function envOf(entries: readonly EnvEntry[]): Readonly<Record<string, string | undefined>> {
-  return Object.fromEntries(entries);
-}
-
 function definedEnvOf(entries: readonly (readonly [string, string])[]): Record<string, string> {
   return Object.fromEntries(entries);
 }
-test("forward only unique shell identifiers in order, excluding the marker and manager-owned names", () => {
-  const kept = forwardedEnvNamesOf(["PATH", "ANTHROPIC_AUTH_TOKEN", "PATH", "_OK9"]);
+test("forward only shell identifiers in order, excluding the marker and manager-owned names", () => {
+  const kept = forwardedEnvNamesOf(["PATH", "ANTHROPIC_AUTH_TOKEN", "_OK9"]);
   expect(kept.join(" ")).toBe("PATH ANTHROPIC_AUTH_TOKEN _OK9");
   expect(forwardedEnvNamesOf(["BASH_FUNC_x%%", "9BAD", "HAS-DASH", "HAS SPACE", "_", ""])).toEqual([]);
   expect(forwardedEnvNamesOf([...MANAGER_NAMES, ESCAPE_MARKER, "HOME"])).toEqual(["HOME"]);
@@ -79,7 +73,6 @@ describe("the hand-off file's text", () => {
   });
 
   test("reads nothing out of a text that is not a record of strings", () => {
-    expect(restoredEnvOf(undefined)).toEqual({});
     expect(restoredEnvOf("not json")).toEqual({});
     expect(restoredEnvOf('["PATH"]')).toEqual({});
     expect(restoredEnvOf('{"PATH":7,"HOME":"/home/user"}')).toEqual(definedEnvOf([["HOME", "/home/user"]]));
@@ -99,7 +92,6 @@ test("only a positive integer in the ready file can identify the run", () => {
     ["a pid with a tail", "12x", undefined],
     ["a fraction", "1.5", undefined],
   ] as const) {
-    expect(readyPidOf(text), name).toBe(expected);
     const ready = readyRunOf({
       readyText: text,
       startTextOf: () => undefined,

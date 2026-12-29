@@ -18,7 +18,7 @@ test("only a single, standalone session argument carrying a plain id permits del
     ["conversations", "clean", "--yes"],
     [],
   ]) {
-    expect(isForgetCommand(args) && args.length > 0, JSON.stringify(args)).toBe(false);
+    expect(isForgetCommand(args), JSON.stringify(args)).toBe(false);
     expect(forgetArgsOf(args, ID), JSON.stringify(args)).toBeUndefined();
   }
   for (const id of ["..", "../brain", "a/b-c-d-e-f", "*", "", "--all"]) {

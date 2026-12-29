@@ -47,7 +47,7 @@ test("interrupting a shared reconnect before init releases the next message to o
     expect(await first).toMatchObject({ kind: "stopped", isUngiven: true });
     expect(held.isOver()).toBe(true);
     expect(givenTo(agy)).toEqual(["after the switch"]);
-    await agy.pipe.stop();
+    agy.pipe.stop();
     expect(await next).toEqual({ kind: "stopped" });
   } finally {
     if (!held.isOver()) {

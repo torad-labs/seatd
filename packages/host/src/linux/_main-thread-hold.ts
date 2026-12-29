@@ -1,5 +1,5 @@
 import { dlopen, FFIType, type Library, read } from "bun:ffi";
-import { codeOf } from "./proc-root.ts";
+import { codeOf } from "../thrown-error.ts";
 
 /*
  * Holds one process's main thread, and no other, as a debugger holds it: the caller seizes that thread with ptrace

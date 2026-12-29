@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createFakeWakeupPort, type FakeWakeupController } from "./_acp-backgrounding-scene.ts";
 import {
   controlLine,
   createLineStream,
@@ -9,7 +10,6 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -18,47 +18,6 @@ const THINKING_PAUSE_MS = 250;
 const STEP_PLANNED_TOOLS = 4275;
 const STEP_BG = 4276;
 const STEP_FINAL = 4277;
-
-interface FakeWakeupController {
-  readonly port: WakeupWatchPort;
-  isPaused(): boolean;
-  readonly polls: number[];
-  emit(step: WakeupTranscriptStep): void;
-}
-
-function createFakeWakeupPort(): FakeWakeupController {
-  let paused = true;
-  const polls: number[] = [];
-  let sink: ((step: WakeupTranscriptStep) => void) | undefined;
-  return {
-    isPaused: (): boolean => paused,
-    polls,
-    emit: (step: WakeupTranscriptStep): void => {
-      if (!paused || step.kind === "wakeup_message") {
-        sink?.(step);
-      }
-    },
-    port: {
-      watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
-        sink = options.onStep;
-        return {
-          resumeFromEnd: (): Promise<void> => {
-            paused = false;
-            return Promise.resolve();
-          },
-          pollNow: (): Promise<void> => {
-            polls.push(1);
-            return Promise.resolve();
-          },
-          stop: (): void => {
-            paused = true;
-            sink = undefined;
-          },
-        };
-      },
-    },
-  };
-}
 
 function createIdleAgy(): FakeAgy {
   return createFakeAgy((method) => {

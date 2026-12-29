@@ -1,9 +1,4 @@
 import { expect, test } from "bun:test";
-import {
-  type EpisodeExtensions,
-  NO_REPLY_FIELDS,
-  type ReplyFields,
-} from "#features/seats/episode-extensions.port.ts";
 import type { SeatFact } from "#features/seats/seat-facts.port.ts";
 import type {
   OutputLogFailure,
@@ -11,13 +6,13 @@ import type {
   SeatOutputLogs,
 } from "#features/seats/seat-output-log.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
+import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import { createWaitSession } from "#server/extension-waits.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import { until } from "./_seat-world.ts";
 import { createMemoryCore } from "./server-world/memory-core.memory.ts";
-import { createMemoryDoubles } from "./server-world/memory-doubles.memory.ts";
+import { createMemoryDoubles, type MemoryDoubles } from "./server-world/memory-doubles.memory.ts";
 import { absolutePathOf, seatNameOf } from "./server-world/memory-names.memory.ts";
 
 /*
@@ -62,8 +57,21 @@ interface Observed {
   readonly facts: readonly SeatFact[];
 }
 
-function observed(options: Parameters<typeof createMemoryCore>[1]): Observed {
-  const doubles = createMemoryDoubles(undefined);
+/** The doubles, with `onOpen` run before each screen opens, which a throw then keeps from opening. */
+function onScreenOpening(doubles: MemoryDoubles, onOpen: () => void): MemoryDoubles {
+  const { engines } = doubles;
+  const create = (size: GridSize): ReturnType<typeof engines.create> => {
+    onOpen();
+    return engines.create(size);
+  };
+  return { ...doubles, engines: { ...engines, create } };
+}
+
+function observed(
+  options: Parameters<typeof createMemoryCore>[1],
+  onOpen: () => void = (): void => undefined,
+): Observed {
+  const doubles = onScreenOpening(createMemoryDoubles(undefined), onOpen);
   const core = createMemoryCore(doubles, options);
   const observer = createFleetObserver("epoch-1", {
     now: () => doubles.clock.now(),
@@ -77,23 +85,12 @@ function observed(options: Parameters<typeof createMemoryCore>[1]): Observed {
   return { core, observer, doubles, facts };
 }
 
-function observedCore(
-  options: Parameters<typeof createMemoryCore>[1],
-): readonly [ReturnType<typeof createMemoryCore>, ReturnType<typeof createFleetObserver>] {
-  const { core, observer } = observed(options);
-  return [core, observer];
-}
-
 test("a spawn whose bookkeeping fails after launch is never announced live, nor its screen opened", async () => {
-  const { core, observer, facts } = observed({
-    episodeExtensions: {
-      opened: () => {
-        throw new Error("the extension could not open the episode");
-      },
-    },
+  const { core, observer, facts } = observed(undefined, () => {
+    throw new Error("the screen could not open");
   });
   const session = createWaitSession(core, () => undefined);
-  const screen = session.waits.screen(SEAT, (view) => view.frame !== undefined);
+  const live = session.waits.seat(SEAT, (view) => view.state === "running");
   const { cursor } = observer.feed.since(undefined);
   const spawned = await core.seats.spawn(SPAWN);
   expect(spawned.ok).toBe(false);
@@ -105,52 +102,46 @@ test("a spawn whose bookkeeping fails after launch is never announced live, nor 
   expect(facts.filter((fact) => fact.kind === "entered" && fact.phase === "live")).toEqual([]);
   session.end("deadline");
 
-  expect(await screen).toMatchObject({ kind: "ended", ending: "deadline" });
+  expect(await live).toMatchObject({ kind: "ended", ending: "deadline" });
 });
 
 test("a failed launch is absent to waits even while its leader is still being reaped", async () => {
-  const doubles = createMemoryDoubles({ isCapping: true });
-  const failures = new Set([SEAT]);
-  const core = createMemoryCore(doubles, {
-    episodeExtensions: {
-      opened: (): ReplyFields => {
-        if (failures.delete(SEAT)) {
-          throw new Error("episode bookkeeping failed");
-        }
-        return NO_REPLY_FIELDS;
-      },
-    },
+  let isFirst = true;
+  const doubles = onScreenOpening(createMemoryDoubles({ isCapping: true }), () => {
+    if (isFirst) {
+      isFirst = false;
+      throw new Error("the first screen could not open");
+    }
   });
+  const core = createMemoryCore(doubles, undefined);
   const session = createWaitSession(core, () => undefined);
   expect((await core.seats.spawn(SPAWN)).ok).toBe(false);
   const leader = doubles.launcher.processes.at(-1);
   expect(core.seats.isAlive(SEAT)).toBe(true);
   expect(core.seats.summary(SEAT)?.pid).toBe(leader?.pid);
   const first = await session.waits.seat(SEAT, () => true);
-  expect(first).toMatchObject({ kind: "met", view: { state: "absent", pid: undefined } });
+  expect(first).toMatchObject({ kind: "met", view: { state: "absent" } });
   const next = session.waits.seat(SEAT, (view) => view.state === "running");
   leader?.exit({ code: 137, signal: "SIGKILL" });
   await until(() => core.seats.summary(SEAT) === undefined);
   const launched = await core.seats.spawn(SPAWN);
   expect(launched.ok).toBe(true);
-  expect(await next).toMatchObject({ kind: "met", view: { pid: doubles.launcher.processes.at(-1)?.pid } });
+  expect(await next).toMatchObject({ kind: "met", view: { state: "running" } });
   session.end("deadline");
 });
 
 test("a failed launch that stopped another seat first leaves that seat's stop heard", async () => {
-  const doubles = createMemoryDoubles({ isCapping: true });
   let stop: Promise<unknown> | undefined;
-  const core = createMemoryCore(doubles, {
-    episodeExtensions: {
-      opened: (_episode: EpisodeId, opening: Parameters<EpisodeExtensions["opened"]>[1]): ReplyFields => {
-        if (opening.seat === OTHER) {
-          return NO_REPLY_FIELDS;
-        }
-        stop = core.seats.kill(OTHER);
-        throw new Error("the extension stopped another seat, then failed");
-      },
-    },
+  let isFirst = true;
+  const doubles = onScreenOpening(createMemoryDoubles({ isCapping: true }), () => {
+    if (isFirst) {
+      isFirst = false;
+      return;
+    }
+    stop = core.seats.kill(OTHER);
+    throw new Error("another seat was stopped, then the screen could not open");
   });
+  const core = createMemoryCore(doubles, undefined);
   const observer = createFleetObserver("epoch-1", {
     now: () => doubles.clock.now(),
     ledger: () => undefined,
@@ -194,7 +185,7 @@ test("an exit whose output log fails to close is still heard, by the fleet and b
 });
 
 test("a spawn that succeeds is announced live once, under the episode it opened", async () => {
-  const [core, observer] = observedCore(undefined);
+  const { core, observer } = observed(undefined);
   const { cursor } = observer.feed.since(undefined);
   const spawned = await core.seats.spawn(SPAWN);
   expect(spawned.ok).toBe(true);

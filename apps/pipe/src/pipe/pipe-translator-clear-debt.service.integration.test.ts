@@ -21,11 +21,11 @@ import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
  * What Desktop is owed for a clear on a translated session is the launcher's to give, whatever becomes of the fresh
- * translator that was to answer for it (32-pipe-seats.md section 2.1). Desktop holds the typed message's turn open until
- * a `result` names it and queues every later message behind it, and the clear's echo and `result` wait for the fresh
- * translator to answer the replayed `initialize`, which on Gemini takes seconds. Whatever replaces that translator
- * first, a model switch, another clear or a rollback, writes the echo and the `result` under the new conversation
- * before its own lines, and they are written once.
+ * translator that was to answer for it. Desktop holds the typed message's turn open until a `result` names it and
+ * queues every later message behind it, and the clear's echo and `result` wait for the fresh translator to answer
+ * the replayed `initialize`, which on Gemini takes seconds. Whatever replaces that translator first, a model switch,
+ * another clear or a rollback, writes the echo and the `result` under the new conversation before its own lines, and
+ * they are written once.
  */
 
 const SECOND = 2;

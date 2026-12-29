@@ -3,22 +3,21 @@ import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import {
   byNameOf,
   catalogIn,
-  INDEX_HEADER,
   inTempRoot,
   link,
   makeDirs,
   workIn,
   writeSkill,
 } from "./_acp-skills-fixture.ts";
-import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
+import { INDEX_HEADER } from "./_acp-skills-scene.ts";
+import { createSkillCatalog } from "./acp-skills.adapter.ts";
 
 /*
- * Integration tests for skill discovery on real folder trees, ported from Splice's SkillCatalogTest and the
- * discovery half of its AcpSkillsTest: the person's skills win, then the nearest along the ancestor walk to the git
- * root (a `.git` file counts), home bounds the walk, the Desktop plugin manifest disables by any of its name keys,
- * linked documents and folders do not duplicate, and the 1000-entry folder cap that logs once. One file's bounded
- * read is in `acp-skill-scan.adapter.integration.test.ts`, and what a session is given over linked folders in
- * `acp-session-skills.service.integration.test.ts`.
+ * Integration tests for skill discovery on real folder trees: the person's skills win, then the nearest along the
+ * ancestor walk to the git root (a `.git` file counts), home bounds the walk, the Desktop plugin manifest disables by
+ * any of its name keys, linked documents and folders do not duplicate, and the 1000-entry folder cap that logs once.
+ * One file's bounded read is in `acp-skill-scan.adapter.integration.test.ts`, and what a session is given over linked
+ * folders in `acp-session-skills.service.integration.test.ts`.
  */
 
 test("the person's skills win, then the nearest workspace's, and the gitfile stops ancestor discovery", async () => {
@@ -139,14 +138,13 @@ test("a workspace without git stops before home and still uses user sources", as
     const home = `${root}/home`;
     const project = `${home}/parent/work`;
     const config = `${root}/alternate-config`;
-    const missing = await discoverClaudeSkills({
+    const missing = await createSkillCatalog({
       cwd: project,
       configDir: undefined,
       homeDir: undefined,
       pluginDir: undefined,
-    });
+    }).load();
     expect(missing).toEqual({ commands: [], skillNames: [] });
-    expect(missing.index).toBeUndefined();
 
     await makeDirs([project]);
     await Promise.all([

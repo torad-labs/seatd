@@ -23,13 +23,13 @@ export interface ScopeLeader {
 }
 
 /**
- * What seat usage reads of a seat's containment (28-seat-groups.md). A read that fails says why, and a leader that is
- * not in its scope is such a failure, never another process's figures. Every adapter passes scope-usage.contract.ts.
+ * What seat usage reads of a seat's containment. A read that fails says why, and a leader that is not in its scope
+ * is such a failure, never another process's figures. Every adapter passes scope-usage.contract.ts.
  */
 export interface ScopeUsage {
   /**
-   * `summed` where the host keeps no account of a seat's use and it is added up over the processes seen
-   * (`ContainmentCapabilities.usage`), so CPU time can fall; absent, the host keeps the account.
+   * `summed` where the host keeps no account of a seat's use and it is added up over the processes seen, so CPU time
+   * can fall; absent, the host keeps the account.
    */
   readonly accounting?: "summed";
   read(leader: ScopeLeader): Promise<Result<ScopeUse, string>>;

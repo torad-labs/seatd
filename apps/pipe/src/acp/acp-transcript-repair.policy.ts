@@ -1,6 +1,6 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import type { Compaction } from "./acp-compaction.types.ts";
-import { toolResultBlockOf } from "./acp-frames.policy.ts";
+import { FAILED_TOOL_TEXT } from "./acp-frames.policy.ts";
 import { isJsonRecord, parseJsonRecordLine, recordField } from "./acp-json.policy.ts";
 import { compactionRepairOf, isBoundary } from "./acp-transcript-compaction-repair.policy.ts";
 
@@ -11,12 +11,6 @@ import { compactionRepairOf, isBoundary } from "./acp-transcript-compaction-repa
  * with no content after the last boundary says what the bridge now writes for one. A transcript with neither defect
  * comes back unchanged, and a repaired one needs nothing a second time.
  */
-
-/** What a failed tool's empty result says, exactly as the bridge writes one now. */
-const FAILED_RESULT_CONTENT: JsonValue | undefined = toolResultBlockOf("", {
-  text: "",
-  isError: true,
-}).content;
 
 interface TranscriptRepairInput {
   /** The transcript's lines, without the empty string after its final newline. */
@@ -85,7 +79,7 @@ function filledLineOf(text: string): { readonly text: string; readonly filled: n
   }
   const blocks = content.map((block): JsonValue => {
     if (isEmptyFailedResult(block)) {
-      return { ...block, content: FAILED_RESULT_CONTENT ?? null };
+      return { ...block, content: FAILED_TOOL_TEXT };
     }
     return block;
   });
@@ -174,5 +168,5 @@ function syncedUuidAfterMend(
   return undefined;
 }
 
-export type { TranscriptRepair, TranscriptRepairInput };
+export type { TranscriptRepair };
 export { repairTranscriptLines, syncedUuidAfterMend };

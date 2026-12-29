@@ -6,20 +6,21 @@ import { INPUT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import { createMessagingService } from "#features/messaging/messaging.service.ts";
 import { createTranscriptEdgeMemory } from "#features/messaging/messaging-edges.memory.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { createPipeInputs, PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { PIPE_TAKE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { type EpisodeId, episodeIdOf } from "#kernel/episode-id.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { enqueue } from "./_messaging-channel-world.ts";
-import { episodeId } from "./_seats-fixtures.ts";
+import { enqueue, waitsFor } from "./_messaging-channel-world.ts";
+import { lineIn } from "./_pipe-inbox-rig.ts";
 import { launcherWaitOf, submitPipeTurn } from "./pipe-turn-submit.ts";
-import { seatName } from "./server-world/_messaging-world.ts";
 
 /*
- * A person's own turn to a Claude Code session Claude Desktop runs, a pipe seat (32-pipe-seats.md): a person's words
- * from the app go to the seat's launcher as the line Desktop itself writes for a message, which the launcher puts in
- * between Desktop's lines, and the session's transcript confirms them as for a typed turn (November 20, 2026).
+ * A person's own turn to a Claude Code session Claude Desktop runs, a pipe seat: a person's words from the app go to
+ * the seat's launcher as the line Desktop itself writes for a message, which the launcher puts in between Desktop's
+ * lines, and the session's transcript confirms them as for a typed turn.
  */
 
 /** A seat token's length, 32 bytes in hex. */
@@ -27,26 +28,17 @@ const TOKEN_DIGITS = 64;
 const TOKEN = "c".repeat(TOKEN_DIGITS);
 const START_MS = 1000;
 /** The session the seat's process runs. */
-const SESSION = episodeId(1);
+const SESSION = episodeIdOf(1);
 const HIS_WORDS = "Ship it tonight.\n\nThen tell me when it's live";
-
-/** What `deliveryStatus` says the message waits for. */
-function waitsFor(messaging: ReturnType<typeof createMessagingService>, id: string): string | undefined {
-  const row = messaging.deliveryStatus(id);
-  if (row === undefined) {
-    throw new Error("the outbox lost the message");
-  }
-  return messaging.waitReasonOf(row);
-}
 
 function rig(): {
   readonly clock: ReturnType<typeof createManualClock>;
-  readonly seat: ReturnType<typeof seatName>;
+  readonly seat: SeatName;
   readonly inputs: ReturnType<typeof createPipeInputs>;
   readonly transcript: ReturnType<typeof createTranscriptEdgeMemory>;
   readonly messaging: ReturnType<typeof createMessagingService>;
 } {
-  const seat = seatName("desktop-session");
+  const seat = seatNamed("desktop-session");
   const clock = createManualClock(START_MS);
   const inputs = createPipeInputs({
     clock,
@@ -89,12 +81,9 @@ interface HandedLine {
 }
 
 /** The line the launcher's ask was answered with. */
-async function handed(asking: ReturnType<ReturnType<typeof createPipeInputs>["take"]>): Promise<HandedLine> {
-  const taken = await asking;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was given no line");
-  }
-  return { id: taken.value.id, message: JSON.parse(taken.value.line) };
+async function handed(asking: ReturnType<typeof takeLine>): Promise<HandedLine> {
+  const { id, line } = lineIn(await asking);
+  return { id, message: JSON.parse(line) };
 }
 
 /** Desktop's own line for a message sent while a turn runs, with `words` in place. */
@@ -115,13 +104,13 @@ async function takesTurns(
   words: readonly string[],
 ): Promise<unknown[]> {
   const lines: unknown[] = [];
-  let asking = inputs.take(seat, { token: TOKEN, written: undefined });
+  let asking = takeLine(inputs, { seat, token: TOKEN, written: undefined });
   const pumping = messaging.pump();
   for (const said of words) {
     const { id, message } = await handed(asking);
     lines.push(message);
     transcript.append(seat, said);
-    asking = inputs.take(seat, { token: TOKEN, written: id });
+    asking = takeLine(inputs, { seat, token: TOKEN, written: id });
   }
   asking.catch(reportError);
   await pumping;
@@ -154,7 +143,7 @@ test("a turn withdrawn after a long silence never goes to the returning launcher
   expect(messaging.withdraw(id, "sender")).toBe(true);
   expect(messaging.withdraw(id, "sender")).toBe(true);
 
-  const late = inputs.take(seat, { token: TOKEN, written: undefined });
+  const late = takeLine(inputs, { seat, token: TOKEN, written: undefined });
   await messaging.pump();
   clock.advance(PIPE_HOLD_MS);
   expect(await late).toEqual({ ok: true, value: undefined });
@@ -167,10 +156,10 @@ test("a turn the launcher hands back while a switch or a clear runs is offered a
   const second = enqueue(messaging, { recipient: seat, text: "and then rest", verbatim: true });
   const unwrittenReason = "the session is switching models";
   for (let look = 0; look < 2; look += 1) {
-    const asking = inputs.take(seat, { token: TOKEN, written: undefined });
+    const asking = takeLine(inputs, { seat, token: TOKEN, written: undefined });
     const pumping = messaging.pump();
     const { id: unwritten } = await handed(asking);
-    await inputs.take(seat, { token: TOKEN, written: undefined, unwritten, unwrittenReason });
+    await takeLine(inputs, { seat, token: TOKEN, written: undefined, unwritten, unwrittenReason });
     await pumping;
     expect(messaging.deliveryStatus(first)?.state).toBe("queued");
     expect(waitsFor(messaging, first)).toBe("launcher-busy");
@@ -190,7 +179,7 @@ test("a turn waits while the program is being replaced and while another line is
   const world = rig();
   const { seat, clock, inputs, messaging } = world;
   const target = { childId: "child-a" };
-  const asked = inputs.take(seat, { token: TOKEN, written: undefined, ...target, replacement: 0 });
+  const asked = takeLine(inputs, { seat, token: TOKEN, written: undefined, ...target, replacement: 0 });
   inputs.beganReplacing(seat, TOKEN, { replacement: 1 });
   await asked;
   const id = enqueue(messaging, { recipient: seat, text: HIS_WORDS, verbatim: true });

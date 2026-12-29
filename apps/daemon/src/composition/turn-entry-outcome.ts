@@ -64,12 +64,6 @@ function settledOf(outcome: TurnEntryOutcome, isSeatIdle: boolean): TurnEntryAns
       return { kind: "heldAfterEnter", reason: QUESTION_OPEN };
     case "seatGone":
       return { kind: "seatGone" };
-    case "screenTooSmall":
-      return {
-        kind: "refused",
-        reason: "screen-too-small",
-        detail: "the text has a line break and the screen is too short for a piece to hold one",
-      };
     case "pasteMarkerInText":
     case "emptyText":
       return { kind: "refused", reason: "malformed", detail: outcome.kind };

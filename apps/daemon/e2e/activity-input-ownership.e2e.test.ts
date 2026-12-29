@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "@seatd/host/_linux-tests";
+import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { hostObserver } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import type { ObservedProcess } from "#adapters/transcripts/process-observation.types.ts";
-import { activityScope, blockedActivityServer } from "./_activity-scope.ts";
+import type { SeatObservedProcess } from "#features/seats/seat-process-inspection.port.ts";
+import { activityScope, blockedActivityServer, statusWhen } from "./_activity-scope.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { bootDaemon, makeHome, unwrap } from "./_harness.ts";
+import { unwrap } from "./_harness.ts";
 
 const DEADLINE_MS = 5000;
 const POLL_MS = 20;
@@ -15,15 +16,12 @@ afterEach(cleanups.runAll);
 test(
   "a terminal-reading scope member cannot hide a leader awaiting a network response",
   async () => {
-    const home = await makeHome();
-    cleanups.add(home.remove);
     const scope = activityScope();
-    const daemon = await bootDaemon(home, {
+    const daemon = await cleanups.startDaemon({
       ...scope.options,
       clockStartMs: Date.now(),
       harnessProfiles: JSON.stringify([{ provider: "sh", executable: "sh", status: { idle: ["ready"] } }]),
     });
-    cleanups.add(() => daemon.stop().then(() => undefined));
     const server = blockedActivityServer();
     cleanups.add(server.close);
     const reader = unwrap(await daemon.host.spawn({ seat: "input-helper", provider: "/bin/cat" }));
@@ -37,15 +35,10 @@ test(
     scope.configure(leader.pid, reader.pid);
     await server.requested;
     daemon.root.clock.advance(QUIET_MS);
-    const deadline = Date.now() + DEADLINE_MS;
-    let status = unwrap(await daemon.host.status("input-child-network-leader"));
-    while (
-      Date.now() < deadline &&
-      !(status.activity?.evidence?.cpuDeltaTicks === 0 && status.activity.evidence.processCount === 2)
-    ) {
-      await Bun.sleep(POLL_MS);
-      status = unwrap(await daemon.host.status("input-child-network-leader"));
-    }
+    const status = await statusWhen(daemon, "input-child-network-leader", {
+      accepts: (read: StatusResult): boolean =>
+        read.activity?.evidence?.cpuDeltaTicks === 0 && read.activity.evidence.processCount === 2,
+    });
     expect(status.activity?.evidence).toMatchObject({
       cpuDeltaTicks: 0,
       processCount: 2,
@@ -58,7 +51,7 @@ test(
   TEST_TIMEOUT_MS,
 );
 
-async function terminalReader(pid: number): Promise<ObservedProcess> {
+async function terminalReader(pid: number): Promise<SeatObservedProcess> {
   const observer = hostObserver();
   const deadline = Date.now() + DEADLINE_MS;
   while (Date.now() < deadline) {
@@ -75,14 +68,8 @@ async function terminalReader(pid: number): Promise<ObservedProcess> {
 }
 
 test("holder-off input on a changed controlling tty cannot claim the allocated seat PTY", async () => {
-  const home = await makeHome();
-  cleanups.add(home.remove);
   const scope = activityScope();
-  const daemon = await bootDaemon(home, {
-    ...scope.options,
-    clockStartMs: Date.now(),
-  });
-  cleanups.add(() => daemon.stop().then(() => undefined));
+  const daemon = await cleanups.startDaemon({ ...scope.options, clockStartMs: Date.now() });
   const { pid } = unwrap(
     await daemon.host.spawn({
       seat: "changed-controlling-tty",
@@ -109,12 +96,9 @@ test("holder-off input on a changed controlling tty cannot claim the allocated s
   expect(input.rdev).not.toBe(allocated.rdev);
   expect(reader.tasks).toHaveLength(1);
   daemon.root.clock.advance(QUIET_MS);
-  const deadline = Date.now() + DEADLINE_MS;
-  let status = unwrap(await daemon.host.status("changed-controlling-tty"));
-  while (Date.now() < deadline && status.activity?.evidence?.cpuDeltaTicks !== 0) {
-    await Bun.sleep(POLL_MS);
-    status = unwrap(await daemon.host.status("changed-controlling-tty"));
-  }
+  const status = await statusWhen(daemon, "changed-controlling-tty", {
+    accepts: (read: StatusResult): boolean => read.activity?.evidence?.cpuDeltaTicks === 0,
+  });
   expect(status.activity).toMatchObject({
     state: "working",
     source: "process",

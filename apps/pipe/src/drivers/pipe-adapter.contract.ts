@@ -17,11 +17,9 @@ interface Fixture {
   /** Required details of a named fact, in addition to its exact place in the trace. */
   payloads?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
-async function observe(adapter: PipeAdapter, chunk: string): Promise<AdapterFact[]> {
-  const groups = await Promise.all(
-    adapter.observers.map((reader) => reader.observe({ generation: 1, chunk })),
-  );
-  return groups.flat();
+/** The facts the adapter makes of `chunk`, said by the program's first launch. */
+async function observe({ driver }: PipeAdapter, chunk: string): Promise<readonly AdapterFact[]> {
+  return (await driver.receive({ generation: 1, chunk })).facts;
 }
 
 function interfaceOf(fact: string): string {

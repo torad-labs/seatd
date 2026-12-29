@@ -2,7 +2,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { DeclarationMark, DeclarationRead, StoredDeclaration } from "./declaration.types.ts";
 
 /**
- * Durable seat declarations, one row per seat (§2.1). Synchronous like every repository.
+ * Durable seat declarations, one row per seat. Synchronous like every repository.
  *
  * A row that no longer reads back as a declaration is reported as a failed read for its own seat,
  * never repaired and never replaced by defaults: the stored cell stays as the operator left it

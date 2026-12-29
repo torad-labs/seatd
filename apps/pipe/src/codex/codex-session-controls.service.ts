@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { contextUsageResponse } from "../acp/acp-context-usage.policy.ts";
 import { initializedResponse, mcpStatusResponse } from "../acp/acp-control-frames.policy.ts";
@@ -67,13 +68,6 @@ function writeCodexMcpStatus(state: CodexState, { requestId }: CodexAsked): void
   state.deps.writeLine(mcpStatusResponse(requestId, codexMcpRowsOf(state)));
 }
 
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 async function handleInitializeCodex(state: CodexState, { requestId, request }: CodexAsked): Promise<void> {
   const parsed = parseInitializeMcpRequest(request);
   // An `initialize` answer has no place for these.
@@ -82,7 +76,7 @@ async function handleInitializeCodex(state: CodexState, { requestId, request }: 
   }
   if (state.gatewayModelsNote === undefined && state.deps.listGatewayModels !== undefined) {
     const ids = await state.deps.listGatewayModels().catch((error: unknown) => {
-      state.deps.log(`seatd-pipe --codex: failed to list gateway models: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe --codex: failed to list gateway models: ${messageOf(error)}`);
       return [];
     });
     state.gatewayModelsNote = gatewayModelsNoteOf(ids);

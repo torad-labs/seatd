@@ -38,8 +38,6 @@ interface RecentFrame {
 }
 
 interface ScannedJournal {
-  /** Where the last whole frame ends, as a cursor over every file. */
-  readonly validBytes: number;
   /** Bytes of the last file after its last whole frame. */
   readonly truncatedBytes: number;
   /** Whether those bytes hold a whole line that is no frame this version knows, and not just an unfinished one. */
@@ -65,6 +63,7 @@ class JournalFrames {
   #marks: Mark[] = [];
   readonly #recent: RecentFrame[] = [];
   #recentBytes = 0;
+  /** Where the next frame goes, over every file there ever was. */
   #end = 0;
   #published = 0;
 
@@ -79,15 +78,6 @@ class JournalFrames {
   /** Goes on after a sequence that was published once. The next frame has to be a gap when it is past the last kept. */
   resumeAfter(seq: number): void {
     this.#published = Math.max(this.#published, seq);
-  }
-
-  /** Where the next frame goes, over every file there ever was. */
-  get end(): number {
-    return this.#end;
-  }
-
-  get firstSeq(): number {
-    return this.#segments[0]?.firstSeq ?? 1;
   }
 
   /** Bytes still on disk. */
@@ -138,13 +128,12 @@ class JournalFrames {
       }
       if (next === undefined) {
         return {
-          validBytes: this.#end,
           truncatedBytes: segment.base + total - this.#end,
           hasUnknownLine: hasLineAfter(path, this.#end - segment.base),
         };
       }
     }
-    return { validBytes: 0, truncatedBytes: 0, hasUnknownLine: false };
+    return { truncatedBytes: 0, hasUnknownLine: false };
   }
 
   /** The file to write to, opened again after `scan`. */
@@ -273,32 +262,8 @@ class JournalFrames {
     }
   }
 
-  range(fromSeq: number, toSeq: number): readonly PipeStreamV2Frame[] {
-    const frames: PipeStreamV2Frame[] = [];
-    if (fromSeq < 1 || toSeq < fromSeq) {
-      return frames;
-    }
-    for (const frame of this.from(fromSeq)) {
-      if (frame.seq > toSeq) {
-        break;
-      }
-      frames.push(frame);
-    }
-    return frames;
-  }
-
-  after(cursorSeq: number, limit = Number.POSITIVE_INFINITY): readonly PipeStreamV2Frame[] {
-    const frames: PipeStreamV2Frame[] = [];
-    if (limit <= 0) {
-      return frames;
-    }
-    for (const frame of this.from(Math.max(0, cursorSeq) + 1)) {
-      frames.push(frame);
-      if (frames.length >= limit) {
-        break;
-      }
-    }
-    return frames;
+  after(cursorSeq: number): readonly PipeStreamV2Frame[] {
+    return [...this.from(cursorSeq + 1)];
   }
 }
 

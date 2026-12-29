@@ -21,22 +21,21 @@ function readWithin(
   edges: WaitEdges,
   milliseconds: number,
   previous: DeliveryStatusResult | undefined,
-  pollMs: number,
 ): Promise<Raced<Result<DeliveryStatusResult, ClientFailure>>> {
   if (previous && edges.change && canFollow(edges, previous)) {
     const changed = edges.change(previous.state, Math.max(0, Math.floor(milliseconds)));
-    return raceWithin(changed, timerFor(edges.startTimer, milliseconds + pollMs));
+    return raceWithin(changed, timerFor(edges.startTimer, milliseconds + WAIT_POLL_MS));
   }
-  return raceWithin(edges.read(), timerFor(edges.startTimer, Math.max(pollMs, milliseconds)));
+  return raceWithin(edges.read(), timerFor(edges.startTimer, Math.max(WAIT_POLL_MS, milliseconds)));
 }
 
 /** What the wait comes to when a read timed out: the newest row read if there was one, or nothing at all. */
-function timedOutOutcome(last: DeliveryStatusResult | undefined, deadlineMs: number): WaitOutcome {
+function timedOutOutcome(last: DeliveryStatusResult | undefined): WaitOutcome {
   if (last === undefined) {
     return {
       kind: "unreadable",
       failure: transportFailure(
-        `seatd did not answer the delivery status read within ${deadlineMs / MS_PER_SECOND} s`,
+        `seatd did not answer the delivery status read within ${WAIT_DEADLINE_MS / MS_PER_SECOND} s`,
       ),
     };
   }
@@ -54,23 +53,18 @@ function lostReadOutcome(last: DeliveryStatusResult | undefined, failure: Client
   return { kind: "unsettled", last, lostRead: failure };
 }
 
-/** Milliseconds in a second, as the wait reports its times. */
 export const MS_PER_SECOND = 1000;
 
 /**
- * How long `sendMessage --wait` waits for a verdict (docs/cli-reference.md §7), counted from submission.
- * The daemon accepts a transcript match for 180 s after the paste (§4.2), and its pump runs once a second,
- * backing off to 10 s while its cycles fail. So the wait covers the confirm window, 10 s for the pump and the
- * submit, and 20 s for a seat that is not free at once. A message the daemon still holds then, behind a dialog
- * or a draft, is reported with what it waits for, and goes later all the same.
+ * How long `sendMessage --wait` waits for a verdict (docs/cli-reference.md §7), counted from submission. The
+ * daemon accepts a transcript match for 180 s after the paste, and its pump runs once a second, backing off to
+ * 10 s while its cycles fail. So the wait covers the confirm window, 10 s for the pump and the submit, and 20
+ * s for a seat that is not free at once. A message the daemon still holds then, behind a dialog or a draft, is
+ * reported with what it waits for, and goes later all the same.
  */
 export const WAIT_DEADLINE_MS = 210_000;
 /** How often the row is read. The daemon moves a row once a second, so faster would only repeat itself. */
 export const WAIT_POLL_MS = 500;
-
-export function isTerminalState(state: DeliveryState): boolean {
-  return TERMINAL_STATES.includes(state);
-}
 
 /** A timer one read is raced against. */
 export interface WaitTimer {
@@ -95,10 +89,7 @@ export function timerFor(
   startTimer: ((milliseconds: number) => WaitTimer) | undefined,
   milliseconds: number,
 ): WaitTimer {
-  if (startTimer === undefined) {
-    return startRealTimer(milliseconds);
-  }
-  return startTimer(milliseconds);
+  return (startTimer ?? startRealTimer)(milliseconds);
 }
 
 /**
@@ -157,27 +148,21 @@ export type WaitOutcome =
  * reported as unsettled. A read that loses its race is never followed by another on the connection, so its
  * late reply cannot be taken for a later request's.
  */
-export async function waitForVerdict(input: {
-  readonly edges: WaitEdges;
-  readonly deadlineMs?: number;
-  readonly pollMs?: number;
-}): Promise<WaitOutcome> {
+export async function waitForVerdict(input: { readonly edges: WaitEdges }): Promise<WaitOutcome> {
   const { edges } = input;
-  const deadlineMs = input.deadlineMs ?? WAIT_DEADLINE_MS;
-  const pollMs = input.pollMs ?? WAIT_POLL_MS;
-  const deadline = edges.now() + deadlineMs;
+  const deadline = edges.now() + WAIT_DEADLINE_MS;
   let last: DeliveryStatusResult | undefined;
   for (;;) {
-    const bounded = await readWithin(edges, deadline - edges.now(), last, pollMs);
+    const bounded = await readWithin(edges, deadline - edges.now(), last);
     if (bounded.kind === "timedOut") {
-      return timedOutOutcome(last, deadlineMs);
+      return timedOutOutcome(last);
     }
     const read = bounded.value;
     if (!read.ok) {
       return lostReadOutcome(last, read.error);
     }
     edges.observe?.(read.value);
-    if (isTerminalState(read.value.state)) {
+    if (TERMINAL_STATES.includes(read.value.state)) {
       return { kind: "settled", row: read.value };
     }
     last = read.value;
@@ -186,7 +171,7 @@ export async function waitForVerdict(input: {
       return { kind: "unsettled", last };
     }
     if (!canFollow(edges, last)) {
-      await edges.sleep(Math.min(pollMs, remaining));
+      await edges.sleep(Math.min(WAIT_POLL_MS, remaining));
     }
   }
 }

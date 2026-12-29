@@ -1,4 +1,4 @@
-import { buildHelloResult, type HelloResult } from "./capabilities.ts";
+import { WRITE_ENCODINGS } from "./capabilities.ts";
 import {
   EVENT_FRAME_TYPE,
   type ScopedAssessedActivity,
@@ -10,6 +10,7 @@ import {
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { MAX_FRAME_BYTES } from "./limits.ts";
 import type { WireFailure } from "./protocol-result.ts";
+import { PROTOCOL_VERSION_1 } from "./protocol-version.ts";
 import { seatEndFields } from "./seat-end.ts";
 import type { ViewportInput, ViewportPaintPhase } from "./viewport-input.ts";
 
@@ -77,17 +78,16 @@ export function buildErrorFrame(failure: WireFailure): JsonObject {
   };
 }
 
-/** The reply to the token frame (`server/SocketServer.kt:460-470`). */
-export function buildHelloFrame(capabilities?: readonly string[], launcherChallenge?: string): JsonObject {
-  const hello: HelloResult = buildHelloResult(capabilities);
+/** The hello, the reply to the token frame (`server/SocketServer.kt:460-470`), offering the given capabilities. */
+export function buildHelloFrame(capabilities: readonly string[], launcherChallenge?: string): JsonObject {
   return {
     ok: true,
     result: {
       ...(launcherChallenge !== undefined && { launcherChallenge }),
-      authenticated: hello.authenticated,
-      protocolVersion: hello.protocolVersion,
-      capabilities: hello.capabilities,
-      writeEnc: hello.writeEnc,
+      authenticated: true,
+      protocolVersion: PROTOCOL_VERSION_1,
+      capabilities,
+      writeEnc: WRITE_ENCODINGS,
     },
   };
 }
@@ -149,24 +149,17 @@ export function buildAttachOutputFrame(
   chunk: string,
   options?: {
     readonly viewportInput: ViewportInput | undefined;
-    readonly viewportPaint?: ViewportPaintPhase;
+    readonly viewportPaint?: ViewportPaintPhase | undefined;
   },
 ): JsonObject {
-  const viewportInput = options?.viewportInput;
-  const frame = { type: EVENT_FRAME_TYPE, event: "output", seat, data: chunk };
-  if (options?.viewportPaint !== undefined) {
-    if (viewportInput !== undefined) {
-      return { ...frame, viewportPaint: options.viewportPaint, viewportInput: { ...viewportInput } };
-    }
-    return { ...frame, viewportPaint: options.viewportPaint };
-  }
-  if (viewportInput !== undefined) {
-    return {
-      ...frame,
-      viewportInput: { ...viewportInput },
-    };
-  }
-  return frame;
+  return {
+    type: EVENT_FRAME_TYPE,
+    event: "output",
+    seat,
+    data: chunk,
+    ...(options?.viewportPaint !== undefined && { viewportPaint: options.viewportPaint }),
+    ...(options?.viewportInput !== undefined && { viewportInput: { ...options.viewportInput } }),
+  };
 }
 
 export interface AttachExitFrameInput {

@@ -1,6 +1,6 @@
 // A tree of files a test writes under /tmp, removed once the test is done with it, and the processes a test runs.
 import { type Environment, TEMP_FOLDER, withFolderFirstOnPath } from "./environment.ts";
-import { folderOf, withoutTrailingSlash } from "./lint-scope/tree-texts.ts";
+import { folderOf, withoutTrailingSlash } from "./folder-path.ts";
 
 /** This checkout's root, ending in a slash. */
 const CHECKOUT = Bun.fileURLToPath(new URL("..", import.meta.url));
@@ -92,6 +92,13 @@ export function setUpGit(tree: string, ...args: readonly string[]): Promise<stri
       ["GIT_CONFIG_NOSYSTEM", "1"],
     ]),
   });
+}
+
+/** Makes `tree` a new git repository whose main holds every file in it. */
+export async function commitOnMain(tree: string): Promise<void> {
+  await setUpGit(tree, "init", "-q", "-b", "main");
+  await setUpGit(tree, "add", "-A");
+  await setUpGit(tree, "commit", "-q", "-m", "main");
 }
 
 /**

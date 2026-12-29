@@ -1,18 +1,14 @@
 import { expect, test } from "bun:test";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { pipeQueueWorld } from "./_pipe-queue-world.ts";
-import { message, TICK_MS } from "./_turn-queue-world.ts";
+import { pipeQueueWorld, SETTLE_TICKS } from "./_pipe-queue-world.ts";
+import { message } from "./_turn-queue-world.ts";
 import type { PipeMessageLine, PipeWrite } from "./pipe-session.port.ts";
-import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
 
 /*
- * A pipe seat's inbox (34-seat-inbox.md section 14): a message goes into the session at once as Desktop's own
+ * A pipe seat's inbox: a message goes into the session at once as Desktop's own
  * message line under a uuid seatd gives it, Claude Code holds it while a turn runs, and the transcript says when it
  * was taken. Its answers are the turn inbox's, so the bridge's client reads them unchanged.
  */
-
-/** Ticks enough for a cancel's settle time to pass. */
-const SETTLE_TICKS: number = MEMORY_SETTLE_MS / TICK_MS + 1;
 
 test("an idle delayed start enters once without a hold, and replays only to a matching resend", async () => {
   const world = pipeQueueWorld();

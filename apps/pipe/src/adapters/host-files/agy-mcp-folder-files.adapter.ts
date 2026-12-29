@@ -1,19 +1,17 @@
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
-import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { privateFolderRefusalSync, readPrivateRecordSync } from "./private-record.adapter.ts";
-import { noteWritten, replacePrivateFileSync } from "./replace-file.adapter.ts";
+import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
  * Confined `node:fs` for the MCP folder of `seatd-pipe --agy` (`acp/acp-agy-registration.adapter.ts`): one folder of
  * the translator's own, made 0700 under a random name in the user's runtime folder, that `agy` is given as an added
  * directory. It holds the one file `agy` reads its MCP servers from, `.agents/mcp_config.json`, written 0600 and
- * replaced by a rename (`@seatd/host/files/private-file`) so `agy`, which reads it again as each turn starts, never
+ * replaced by a rename (`replace-file.adapter.ts`) so `agy`, which reads it again as each turn starts, never
  * reads half of one. The folder goes with the translator; its `owner.json`, written before any config, says whose it
  * is, for the sweep of one whose translator was killed.
  */
 
 const PRIVATE_FOLDER = 0o700;
-const PRIVATE_FILE = 0o600;
 const CONFIG_FOLDER = ".agents";
 const CONFIG_FILE = "mcp_config.json";
 const OWNER_FILE = "owner.json";
@@ -65,15 +63,7 @@ function ownedAgyMcpFoldersIn(
 
 /** Replaces the folder's MCP config with `json`, whole. */
 function writeAgyMcpConfigSync(dir: string, json: string): void {
-  const path = `${dir}/${CONFIG_FOLDER}/${CONFIG_FILE}`;
-  const replaced = replacePrivateFile(path, new TextEncoder().encode(json), {
-    mode: PRIVATE_FILE,
-    unique: crypto.randomUUID(),
-  });
-  if (!replaced.ok) {
-    throw replaced.error.cause;
-  }
-  noteWritten(path, replaced.value);
+  replacePrivateFileSync(`${dir}/${CONFIG_FOLDER}/${CONFIG_FILE}`, json);
 }
 
 function removeAgyMcpFolderSync(dir: string): void {

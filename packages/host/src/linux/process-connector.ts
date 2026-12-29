@@ -1,6 +1,6 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { closeSync, readlinkSync } from "node:fs";
-import { codeOf } from "./proc-root.ts";
+import { codeOf } from "../thrown-error.ts";
 
 /*
  * Linux's process connector (linux/cn_proc.h): a netlink socket on which the kernel says each fork, exec and exit of

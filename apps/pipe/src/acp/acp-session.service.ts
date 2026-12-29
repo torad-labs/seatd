@@ -7,14 +7,14 @@ import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import { fromClient, readAgyInput } from "./acp-input-admission.service.ts";
-import { sessionInteractionTrace } from "./acp-interaction.service.ts";
+import { createInteractionTrace } from "./acp-interaction.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { leftOutLaunchServerLines } from "./acp-mcp.policy.ts";
 import { EMPTY_SHARE } from "./acp-mcp-share.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
-import { createQueue, releaseReadyHead, takeFromQueue } from "./acp-scheduler.service.ts";
+import { createQueue, releaseReadyHead, removeFromQueue } from "./acp-scheduler.service.ts";
 import {
   closeAcpSession,
   drainBeforeClose,
@@ -52,12 +52,9 @@ function queuedEntryOf(state: AcpSessionState, line: JsonRecord): QueuedUserActi
   const admission = admissions.get(line);
   const isSent = (queued: JsonRecord): boolean =>
     queued === line || (admission !== undefined && admissions.get(queued) === admission);
-  for (const action of state.queuedActions) {
-    if (action.kind === "user" && isSent(action.line)) {
-      return action;
-    }
-  }
-  return undefined;
+  return state.queuedActions.find(
+    (action): action is QueuedUserAction => action.kind === "user" && isSent(action.line),
+  );
 }
 
 /** Whether `queued`, sent now, owes a stop to the work running: the work it was sent during (`stopsFor`), still running. */
@@ -114,7 +111,7 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
     return;
   }
   const next = state.queuedActions[nextIndex];
-  if (next === undefined || !takeFromQueue(state, next)) {
+  if (next === undefined || !removeFromQueue(state, next)) {
     return;
   }
   try {
@@ -159,7 +156,7 @@ function createAcpSessionState(
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,
     steer: createTurnSteerState(),
-    interaction: sessionInteractionTrace(deps, earlySessionId),
+    interaction: createInteractionTrace({ source: earlySessionId, observe: deps.observeInteraction }),
     discovered: undefined,
     live: undefined,
     openingConnections: new Set(),
@@ -270,7 +267,7 @@ async function runAcpSession(
       admitUser(state, peerUserLine(message, deps.uuid(), { isWorking: isTurnInProgress(state) }), delivery),
     log: deps.log,
   });
-  if (inbox?.closeSync !== undefined) {
+  if (inbox !== undefined) {
     options.onPart?.(inbox.closeSync);
   }
   const readSession = async (): Promise<void> => {

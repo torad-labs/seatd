@@ -1,10 +1,8 @@
 /**
  * The one transaction the seat service's durable writes share. An episode's row with its labels, or
  * its stamp, and the journal lines that describe it land together or not at all, and startup recovery
- * stamps every open episode in one (docs/architecture.md, "Journal record kinds" and
- * "Recovery at startup"). The episodes and the journal share one store, so one transaction holds them. A rename
- * of a running seat and its journal line, and a fold with the declaration it moves, land the same way
- * (docs/architecture.md section 5).
+ * stamps every open episode in one. The episodes and the journal share one store, so one transaction holds them. A rename
+ * of a running seat and its journal line, and a fold with the declaration it moves, land the same way.
  */
 export interface SeatStorage {
   /**

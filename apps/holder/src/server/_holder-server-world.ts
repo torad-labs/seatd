@@ -20,7 +20,7 @@ import {
   type MemoryTerminalLauncher,
 } from "#features/terminals/terminal-launcher.memory.ts";
 import { createTerminalTable, type TerminalTable } from "#features/terminals/terminal-table.service.ts";
-import { connectPeer, type MemoryPeer, UNLIMITED_ROOM } from "./_memory-transport.ts";
+import { connectPeer, type MemoryPeer } from "./_memory-transport.ts";
 import { createHolderServer, type HolderServer } from "./holder-server.service.ts";
 
 /* A holder in memory: its table over memory terminals, its server, and controllers on memory sockets. */
@@ -91,16 +91,16 @@ export function holderWorld(options: HolderWorldOptions = {}): HolderWorld {
   return { clock, logger, launcher, table, server };
 }
 
-/** A controller that has said `hello` with the right token. */
-export function controller(world: HolderWorld, room: number = UNLIMITED_ROOM): MemoryPeer {
+/**
+ * A controller that has said `hello` with the right token, offering `capabilities` (none by default), on a socket that
+ * takes `room` bytes before it is full.
+ */
+export function controller(
+  world: HolderWorld,
+  options: { readonly room?: number; readonly capabilities?: readonly string[] } = {},
+): MemoryPeer {
+  const { room, capabilities = [] } = options;
   const peer = connectPeer(world.server, room);
-  peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
-  return peer;
-}
-
-/** A controller that has said `hello` with the right token and offered exactly `capabilities`. */
-export function controllerOffering(world: HolderWorld, capabilities: readonly string[]): MemoryPeer {
-  const peer = connectPeer(world.server, UNLIMITED_ROOM);
   peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities }));
   return peer;
 }

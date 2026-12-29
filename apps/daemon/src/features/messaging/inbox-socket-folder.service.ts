@@ -17,6 +17,7 @@ interface FolderOpsState {
   isPrepared: boolean;
 }
 
+/** Whether a live socket goes by that name: a seat's own, or an alias of it. */
 function isEntryInUse(state: FolderOpsState, name: string): boolean {
   for (const [key, socket] of state.sockets) {
     if (key === name || socket.aliases.has(name)) {
@@ -59,18 +60,14 @@ async function clearStaleSocket(
   if (!(existing.ok && existing.value.includes(seat.key))) {
     return true;
   }
-  const probe = deps.folder.isSocketAlive;
-  if (probe !== undefined) {
-    try {
-      const isAlive = (await probe(path)) === true;
-      if (isAlive) {
-        deps.logger.warn("refusing to unlink live inbox socket before bind", { seat: seat.key, path });
-        return false;
-      }
-    } catch (error) {
-      deps.logger.warn("inbox socket liveness check failed; skipping bind", { seat: seat.key, path, error });
+  try {
+    if (await deps.folder.isSocketAlive(path)) {
+      deps.logger.warn("refusing to unlink live inbox socket before bind", { seat: seat.key, path });
       return false;
     }
+  } catch (error) {
+    deps.logger.warn("inbox socket liveness check failed; skipping bind", { seat: seat.key, path, error });
+    return false;
   }
   const removed = deps.folder.remove(seat.key);
   if (!removed.ok) {
@@ -104,4 +101,4 @@ function linkAliases(deps: FolderOpsDeps, seat: InboxSeat, socket: TrackedSocket
   }
 }
 
-export { clearStaleSocket, linkAliases, prepareInboxFolder, unlinkAliases };
+export { clearStaleSocket, isEntryInUse, linkAliases, prepareInboxFolder, unlinkAliases };

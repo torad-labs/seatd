@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
-import type { createSessionHarness } from "./_acp-fake.ts";
+import { createSessionHarness } from "./_acp-fake.ts";
+import { type FakeAgy, ROSTER_SESSION_ID } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, JsonRecord, WakeupWatcher } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -7,8 +8,8 @@ import type { CarriedLaunches } from "./acp-session-deps.types.ts";
 
 /*
  * Shared scene helpers for the adoption-failure regression tests (rollback and unsolicited self-turn cursor tests):
- * an adoption that waits, then fails or succeeds, the frames an adoption failure produces, and the loss of `agy`
- * mid-session.
+ * a resumed session, an adoption that waits, then fails or succeeds, the frames an adoption failure produces, and the
+ * loss of `agy` mid-session.
  */
 
 const NEON = "claude-antigravity--gem-4-neon";
@@ -27,6 +28,32 @@ function settingsSaying(model: string, reason: string): JsonRecord {
       response: { applied: { model }, errors: [expect.stringContaining(reason)] },
     },
   };
+}
+
+function turnLine(uuid: string, content: string): string {
+  return JSON.stringify({ type: "user", uuid, message: { role: "user", content } });
+}
+
+/** A resumed session whose transcript, which a test may add to, holds a turn its `agy` was never told of. */
+function resumedHarness(
+  agy: FakeAgy,
+  options: { readonly unsolicitedIdleMs?: number } = {},
+): {
+  readonly transcriptRef: { current: string };
+  readonly harness: ReturnType<typeof createSessionHarness>;
+} {
+  const transcriptRef = {
+    current: [turnLine("u-old", "Old turn"), turnLine("u-missed", "UNSENT_TURN_CONTEXT")].join("\n"),
+  };
+  const mapping = { agySessionId: ROSTER_SESSION_ID, lastSyncedUuid: "u-old", hasPinnedServers: false };
+  const harness = createSessionHarness({
+    argv: [`--model=${NEON}`, "--resume=desk-1"],
+    agy,
+    existingTranscriptRef: transcriptRef,
+    initialMappings: new Map([["desk-1", mapping]]),
+    ...options,
+  });
+  return { transcriptRef, harness };
 }
 
 /** No command outlived an earlier connection, which is known once `settled` is. */
@@ -108,4 +135,14 @@ async function loseAgy(
   );
 }
 
-export { ADOPTION_BOOM, ARGON, adoptingDeps, loseAgy, NEON, refusedWith, settingsSaying };
+export {
+  ADOPTION_BOOM,
+  ARGON,
+  adoptingDeps,
+  loseAgy,
+  NEON,
+  refusedWith,
+  resumedHarness,
+  settingsSaying,
+  turnLine,
+};

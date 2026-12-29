@@ -148,18 +148,10 @@ function messageOfKeyIn(state: MemoryDoneState, key: WorkMessageKey): string | u
   return earliest?.messageId;
 }
 
-function setWorkIn(state: MemoryDoneState, work: RunWork, key?: WorkMessageKey): void {
+function setWorkIn(state: MemoryDoneState, work: RunWork): void {
   state.works.set(work.episode, work);
   state.cleared.delete(work.episode);
   state.messageWorks.set(work.messageId, work.workId);
-  if (key !== undefined) {
-    recordKeyIn(state, {
-      episode: work.episode,
-      recipients: [key.recipient],
-      idempotencyKey: key.idempotencyKey,
-      messageId: work.messageId,
-    });
-  }
   bumpRevision(state, work.episode);
 }
 
@@ -188,7 +180,7 @@ export function createDoneRepositoryMemory(): DoneRepositoryMemory {
       return entry;
     },
     get: (episode: EpisodeId): DoneRecord | undefined => state.records.get(episode),
-    setWork: (work: RunWork, key?: WorkMessageKey): void => setWorkIn(state, work, key),
+    setWork: (work: RunWork): void => setWorkIn(state, work),
     recordKey: (entry: RecordedMessageKey): void => recordKeyIn(state, entry),
     clearWork: (episode: EpisodeId): ClearedWork | undefined => clearWorkIn(state, episode),
     restoreWork: (saved: ClearedWork): void => restoreWorkIn(state, saved),

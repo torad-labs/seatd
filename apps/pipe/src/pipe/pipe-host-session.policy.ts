@@ -2,7 +2,7 @@ import { isHostSession } from "@seatd/protocol/host-session";
 import { seatOf } from "@seatd/protocol/seatd-environment";
 import type { Environment } from "@seatd/protocol/variable-names";
 
-/** Where Claude Desktop names the Code session it starts a launcher for (docs/architecture.md section 2). */
+/** Where Claude Desktop names the Code session it starts a launcher for. */
 const HOST_SESSION_VARIABLE = "CLAUDE_CODE_HOST_SESSION_ID";
 
 /**

@@ -16,8 +16,8 @@ function rejected(state: DaemonState, event: DaemonLifecycleEvent): DaemonTransi
   return { state, effects: [{ kind: "rejected", event: event.kind, state: state.kind }] };
 }
 
-function stop(code: 0 | 1, effects: readonly DaemonEffect[]): DaemonTransition {
-  return { state: { kind: "stopped", exitCode: code }, effects: [...effects, { kind: "exit", code }] };
+function stop(code: 0 | 1): DaemonTransition {
+  return { state: { kind: "stopped" }, effects: [{ kind: "exit", code }] };
 }
 
 /** The heartbeat stops first, so the service manager never hears a dying daemon called healthy (`Main.kt:97-120`). */
@@ -68,10 +68,10 @@ function fromStartup(
     if (state.kind === "recovered") {
       return beginDrain();
     }
-    return stop(0, []);
+    return stop(0);
   }
   if (state.kind === "leased" && event.kind === "leaseRefused") {
-    return stop(1, []);
+    return stop(1);
   }
   if (state.kind === "leased" && event.kind === "listening") {
     return { state: { kind: "bound", startup: state.startup }, effects: [{ kind: "recover" }] };
@@ -93,7 +93,7 @@ function fromBooting(state: StateOf<"booting">, event: DaemonLifecycleEvent): Da
         effects: [{ kind: "scanForeignScopes" }, { kind: "takeLease" }],
       };
     case "shutdownSignal":
-      return stop(0, []);
+      return stop(0);
     default:
       return rejected(state, event);
   }
@@ -111,9 +111,6 @@ function fromServing(state: StateOf<"ready" | "quiesced">, event: DaemonLifecycl
       return rejected(state, event);
     case "shutdownSignal":
       return beginDrain();
-    case "heartbeatFailed":
-      // Stopping the beats lets the service manager's watchdog restart the daemon (`Main.kt:1205-1224`).
-      return { state, effects: [{ kind: "stopHeartbeat" }] };
     default:
       return rejected(state, event);
   }
@@ -134,7 +131,7 @@ function fromDraining(state: StateOf<"draining">, event: DaemonLifecycleEvent): 
       return { state: { kind: "finalizing" }, effects: finalizingEffects(event.unsettled) };
     case "forceDeadline":
       // No graceful mark: a seat the drain did not settle is recovered at the next start.
-      return stop(0, []);
+      return stop(0);
     default:
       return rejected(state, event);
   }
@@ -143,11 +140,11 @@ function fromDraining(state: StateOf<"draining">, event: DaemonLifecycleEvent): 
 function fromFinalizing(state: StateOf<"finalizing">, event: DaemonLifecycleEvent): DaemonTransition {
   switch (event.kind) {
     case "finalized":
-      return stop(0, []);
+      return stop(0);
     case "forceDeadline":
       // The server close has not finished, but the graceful mark already succeeded, so exit 0
       // and let the OS release the lease. A client holding its socket cannot stall the exit.
-      return stop(0, []);
+      return stop(0);
     default:
       return rejected(state, event);
   }
@@ -158,7 +155,7 @@ function crash(): DaemonTransition {
     state: { kind: "crashed" },
     effects: [
       { kind: "stopHeartbeat" },
-      { kind: "stampLiveSeats", reason: "faultTruncated" },
+      { kind: "stampLiveSeats" },
       { kind: "killAllSeats" },
       { kind: "exit", code: 1 },
     ],
@@ -166,16 +163,11 @@ function crash(): DaemonTransition {
 }
 
 /**
- * The daemon lifecycle (06-state-machines.md, section 2). Pure and total: an event that does not
- * apply returns the same state and one `rejected` effect. The first uncaught error crashes the
- * daemon from any state that has not already stopped or crashed.
+ * The daemon lifecycle. Pure and total: an event that does not apply returns the same state and one
+ * `rejected` effect. The first uncaught error crashes the daemon from any state that has not
+ * already stopped or crashed.
  */
 export function transitionDaemon(state: DaemonState, event: DaemonLifecycleEvent): DaemonTransition {
-  if (state.kind === "stopped" && event.kind === "forceDeadline") {
-    // The force exit stays armed until the server has closed and the lease is released, so a client
-    // holding its socket open cannot keep a stopped daemon alive (`Main.kt:116-145`).
-    return { state, effects: [{ kind: "exit", code: state.exitCode }] };
-  }
   if (state.kind === "stopped" || state.kind === "crashed") {
     return rejected(state, event);
   }

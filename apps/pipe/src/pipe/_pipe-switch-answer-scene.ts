@@ -3,17 +3,17 @@ import { createFakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connect
 import type { AgentAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
-import { FABLE, GEMINI, initOf, inputOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
+import { FABLE, GEMINI, initOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
+import { childInput } from "./_pipe-live-codex.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
 
 /*
- * A Desktop session, on plain Claude unless the test says otherwise, whose model the person switches
- * (docs/architecture.md section 2.1), driven through the whole launcher with the production `agy` translator for every
- * `agy` model and only `agy` scripted. `agy` takes one of its models and refuses the other, as an account without it
- * does, and answers which model it opens on only once the test lets it. Plain Claude is the test's hand: it says what
- * the test has it say.
+ * A Desktop session, on plain Claude unless the test says otherwise, whose model the person switches, driven through
+ * the whole launcher with the production `agy` translator for every `agy` model and only `agy` scripted. `agy` takes
+ * one of its models and refuses the other, as an account without it does, and answers which model it opens on only
+ * once the test lets it. Plain Claude is the test's hand: it says what the test has it say.
  */
 
 const ARGON = "claude-antigravity--gem-4-argon";
@@ -69,17 +69,13 @@ function translatorArgsOf(argv: readonly string[]): readonly string[] {
   return argv.slice(argv.indexOf("--agy") + 1);
 }
 
-async function readInput(
-  process: FakeProcess,
-  into: (written: string) => void,
-  isOver: () => boolean,
-): Promise<void> {
+async function readInput(feed: () => void, isOver: () => boolean): Promise<void> {
   if (isOver()) {
     return;
   }
-  into(inputOf(process));
+  feed();
   await Bun.sleep(READ_EVERY_MS);
-  await readInput(process, into, isOver);
+  await readInput(feed, isOver);
 }
 
 function runTranslatorAs(
@@ -106,18 +102,7 @@ function runTranslatorAs(
     stdin.iterable,
     { shutdown: shutdown.promise },
   );
-  let fed = 0;
-  const feed = (written: string): void => {
-    const lines = written.split("\n").slice(0, -1);
-    for (const line of lines.slice(fed)) {
-      const record = parseJsonRecordLine(line);
-      if (record !== undefined) {
-        stdin.push(record);
-      }
-    }
-    fed = lines.length;
-  };
-  const reading = readInput(process, feed, () => isOver);
+  const reading = readInput(childInput(process, stdin).feed, () => isOver);
   let stopped: Promise<void> | undefined;
   return {
     process,
@@ -160,7 +145,6 @@ interface SceneOptions {
   /** By the order translators start: when each one's `agy` may answer its open; at once unless given. */
   readonly opens?: readonly (Promise<void> | undefined)[];
   readonly hasSeatdLines?: boolean;
-  readonly hasPipeControl?: boolean;
 }
 
 /** A program ends on the first signal the launcher sends it; a translator stops reading and writing first. */
@@ -210,7 +194,6 @@ async function onClaudeSession(
     {
       ...(options?.firstLines !== undefined && { firstLines: options.firstLines }),
       ...(options?.hasSeatdLines === true && { hasSeatdLines: true }),
-      ...(options?.hasPipeControl === true && { hasPipeControl: true }),
       onSignal: (forward: (signal: string) => void): void => {
         deliver = forward;
       },
@@ -270,9 +253,8 @@ function modelOf(process: FakeProcess | undefined): string | undefined {
   return argv[at + 1];
 }
 
-export type { AnswerScene, Fate, RunningTranslator };
+export type { AnswerScene, RunningTranslator };
 export {
-  ARGON,
   answersTo,
   echoOf,
   FORKED_ID,

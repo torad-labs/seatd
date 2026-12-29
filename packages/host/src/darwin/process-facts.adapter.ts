@@ -1,13 +1,14 @@
-import type {
-  OpenFiles,
-  ProcessCpu,
-  ProcessFact,
-  ProcessFacts,
-  ProcessIdentity,
-  ProcessUse,
-  Read,
+import { MAX_ENVIRONMENT_BYTES } from "../environment-variables.ts";
+import {
+  type OpenFiles,
+  type ProcessCpu,
+  type ProcessFact,
+  type ProcessFacts,
+  type ProcessIdentity,
+  type ProcessUse,
+  type Read,
+  unreadable,
 } from "../process-facts.port.ts";
-import type { Result } from "../result.ts";
 import { identityIn, isExitedIn, isTranslatedIn, KINFO_PROC_BYTES, kinfoMib } from "./kinfo-proc.ts";
 import { checkLayout } from "./layout-canary.ts";
 import {
@@ -34,15 +35,16 @@ import {
   TASKALLINFO_BYTES,
   type TaskAllInfo,
 } from "./proc-info.ts";
-import { environmentIn, MAX_ENVIRONMENT_BYTES } from "./process-args.ts";
-import { failed, unreadable } from "./read-failures.ts";
+import { environmentIn } from "./process-args.ts";
+import { failed } from "./read-failures.ts";
 import { darwinStartAs } from "./start-forms.ts";
 import { taskIn } from "./task-read.ts";
+import { bytesOf, wholeList } from "./whole-list.ts";
 
 /*
- * ProcessFacts on macOS, from libproc and sysctl through bun:ffi (.dev/plans/macos-support, milestone 09). Each read
- * is one system call, or a few, into a buffer the adapter owns: 40 to 50 seats are observed at once, so no process is
- * ever spawned to answer (no ps, no lsof). Reads are synchronous on one thread, so the buffers are reused safely.
+ * ProcessFacts on macOS, from libproc and sysctl through bun:ffi. Each read is one system call, or a few, into a
+ * buffer the adapter owns: 40 to 50 seats are observed at once, so no process is ever spawned to answer (no ps, no
+ * lsof). Reads are synchronous on one thread, so the buffers are reused safely.
  */
 
 /** `{CTL_KERN, KERN_PROCARGS2}`, the MIB of a process's argument area, before its pid. */
@@ -52,8 +54,6 @@ const KERN_PROCARGS2 = 49;
 const MAX_ARGUMENT_AREA_BYTES = 1_048_576;
 const PID_BYTES = 4;
 const THREAD_HANDLE_BYTES = 8;
-/** The most pids or threads a list is grown to hold before it is unreadable. */
-const MAX_LISTED = 262_144;
 const FIRST_LISTED = 256;
 
 /** What one adapter reads into, allocated once and grown when a list is longer. */
@@ -104,38 +104,6 @@ function isExitedAt(pid: number, into: Uint8Array): boolean {
 function isTranslatedAt(pid: number, into: Uint8Array): boolean {
   const read = sysctlMib(kinfoMib(pid), into);
   return read.ok && isTranslatedIn(pid, { bytes: into, length: read.value });
-}
-
-/**
- * A list read into a buffer that grows until the list fits: a list that fills its buffer may have been cut short, so
- * it is read again into one twice the size. `read` answers the bytes written or the failure.
- */
-function wholeList(
-  buffer: { readonly current: Uint8Array; readonly unit: number },
-  read: (into: Uint8Array) => Read<number>,
-): Read<{ readonly into: Uint8Array; readonly bytes: number }> {
-  let into = buffer.current;
-  for (;;) {
-    const answer = read(into);
-    if (answer.kind !== "known") {
-      return answer;
-    }
-    if (answer.value < into.byteLength) {
-      return { kind: "known", value: { into, bytes: answer.value } };
-    }
-    if (into.byteLength >= MAX_LISTED * buffer.unit) {
-      return unreadable(`the list holds more than ${MAX_LISTED} entries`);
-    }
-    into = new Uint8Array(into.byteLength * 2);
-  }
-}
-
-/** A libproc answer as a read: the bytes written, or the failed call. */
-function bytesOf(answer: Result<number, number>, call: string): Read<number> {
-  if (answer.ok) {
-    return { kind: "known", value: answer.value };
-  }
-  return failed(call, answer.error);
 }
 
 /** `pid`'s threads: libproc's 64-bit handles, unique among its live threads, as sorted decimal ids. */

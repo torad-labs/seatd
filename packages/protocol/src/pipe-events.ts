@@ -1,5 +1,6 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { isBase64, isPositive, isWhole } from "./pipe-stream-fields.ts";
 import { err, ok, type Result } from "./protocol-result.ts";
 
 /** Pipe Events v1: bounded local, read-only NDJSON. See docs/pipe-events.md. */
@@ -12,8 +13,6 @@ const MAX_LINE_BYTES = 24_576;
 const LINE_FEED = 0x0a;
 const OPEN_BRACE = 0x7b;
 const MAX_BASE64_CHARS = 16_384;
-// A padded group has four (==) or two (=) unused low bits. Only these final characters leave them zero.
-const BASE64_TEXT = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/u;
 /** What `crypto.randomUUID()` writes. */
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
@@ -84,23 +83,6 @@ function failureOf(kind: PipeEventFailureKind, reason: string): PipeEventFailure
   return { kind, reason };
 }
 
-function isWhole(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isPositive(value: JsonValue | undefined): value is number {
-  return isWhole(value) && value > 0;
-}
-
-function isChunk(value: JsonValue | undefined): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= MAX_BASE64_CHARS &&
-    BASE64_TEXT.test(value)
-  );
-}
-
 /** Construct only declared fields, even when an application passes an extended event to the encoder. */
 function bodyOf(fields: JsonObject): PipeEventBody | undefined {
   const { kind, child, pid, stream, code, signal, base64 } = fields;
@@ -125,7 +107,7 @@ function bodyOf(fields: JsonObject): PipeEventBody | undefined {
   if (kind === "incomplete") {
     return { kind, child, stream };
   }
-  if (kind === "data" && isChunk(base64)) {
+  if (kind === "data" && isBase64(base64, MAX_BASE64_CHARS)) {
     return { kind, child, stream, base64 };
   }
   return undefined;

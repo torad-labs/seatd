@@ -16,6 +16,11 @@ interface CapsContext {
   readonly windows: IssuanceWindows;
 }
 
+/** A mint asked for at a monotonic time. */
+interface IssuanceRequest extends IssuanceKey {
+  readonly now: number;
+}
+
 function limitBreach(limit: MintLimit, reason: string): MintLimitBreach {
   return { limit, reason };
 }
@@ -32,7 +37,7 @@ function pruneBefore(times: number[], cutoff: number): void {
   times.length = kept;
 }
 
-function issuanceKeyOf(requester: Principal, seat: SeatName): string {
+function issuanceKeyOf({ requester, seat }: IssuanceKey): string {
   return `${formatPrincipal(requester)}|${seat}`;
 }
 
@@ -57,12 +62,9 @@ function outstandingBreachOf(context: CapsContext, seat: SeatName): MintLimitBre
 }
 
 /** The two issuance-rate counts, after the standing ones (`Auth.kt:193-238`). */
-function rateBreachOf(context: CapsContext, request: IssuanceRequest): MintLimitBreach | undefined {
+function rateBreachOf(context: CapsContext, request: IssuanceKey): MintLimitBreach | undefined {
   const { limits } = context.deps;
-  const { requester, seat, now } = request;
   const { mintTimes, mintTimesByRequesterSeat } = context.windows;
-  const cutoff = now - limits.issuanceWindowMs;
-  pruneBefore(mintTimes, cutoff);
   if (mintTimes.length >= limits.issuanceGlobalPerWindow) {
     return limitBreach(
       "issuanceGlobal",
@@ -70,13 +72,9 @@ function rateBreachOf(context: CapsContext, request: IssuanceRequest): MintLimit
         `in the last ${limits.issuanceWindowMs}ms (global rate)`,
     );
   }
-  const key = issuanceKeyOf(requester, seat);
+  const key = issuanceKeyOf(request);
   const times = mintTimesByRequesterSeat.get(key);
-  if (times === undefined) {
-    return undefined;
-  }
-  pruneBefore(times, cutoff);
-  if (times.length < limits.issuancePerRequesterSeatPerWindow) {
+  if (times === undefined || times.length < limits.issuancePerRequesterSeatPerWindow) {
     return undefined;
   }
   return limitBreach(
@@ -89,10 +87,10 @@ function rateBreachOf(context: CapsContext, request: IssuanceRequest): MintLimit
 
 /** An accepted mint counts against both windows from here on (`Auth.kt:236-237`). */
 function recordMint(context: CapsContext, request: IssuanceRequest): void {
-  const { requester, seat, now } = request;
+  const { now } = request;
   const { mintTimes, mintTimesByRequesterSeat } = context.windows;
   mintTimes.push(now);
-  const key = issuanceKeyOf(requester, seat);
+  const key = issuanceKeyOf(request);
   const times = mintTimesByRequesterSeat.get(key);
   if (times === undefined) {
     mintTimesByRequesterSeat.set(key, [now]);
@@ -126,11 +124,10 @@ export type MintCapLimits = Readonly<
   >
 >;
 
-/** Who asked for a mint, and for which seat, at what monotonic time. */
-export interface IssuanceRequest {
+/** Who asked for a mint, and for which seat. */
+export interface IssuanceKey {
   readonly requester: Principal;
   readonly seat: SeatName;
-  readonly now: number;
 }
 
 /** The leases standing now, which the standing caps count. */
@@ -149,9 +146,10 @@ export interface MintCaps {
   /**
    * Which cap, if any, this mint would break, with the legacy's reason text verbatim: the wire has
    * five error codes, so the `MINT_LEASE_EXHAUSTED` distinction rides the reason. The order is the
-   * legacy's: the standing counts first, then the issuance rate.
+   * legacy's: the standing counts first, then the issuance rate, over the windows as the last `sweep`
+   * left them.
    */
-  breachOf(request: IssuanceRequest): MintLimitBreach | undefined;
+  breachOf(request: IssuanceKey): MintLimitBreach | undefined;
   /** An accepted mint counts against both windows from here on. */
   recordMint(request: IssuanceRequest): void;
   /** Drops the windows' expired times, so a mint frees capacity before it counts it. */
@@ -165,7 +163,7 @@ export function createMintCaps(deps: MintCapsDeps): MintCaps {
   };
 
   return {
-    breachOf(request: IssuanceRequest): MintLimitBreach | undefined {
+    breachOf(request: IssuanceKey): MintLimitBreach | undefined {
       return outstandingBreachOf(context, request.seat) ?? rateBreachOf(context, request);
     },
     recordMint(request: IssuanceRequest): void {

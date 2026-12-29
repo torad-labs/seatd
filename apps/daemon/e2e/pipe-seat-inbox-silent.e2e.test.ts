@@ -1,17 +1,9 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { awaitValue } from "./_awaits.ts";
-import { bootWithWorkDir, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
-import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
-import { scriptOf } from "./_harness.ts";
-import { connectInbox, type InboxSocket, untilReceipt } from "./_inbox-socket.ts";
-import {
-  type DesktopSession,
-  desktopInbox,
-  desktopSession,
-  linesRead,
-  startDesktopTurn,
-  transcriptRecords,
-} from "./_pipe-desktop.ts";
+import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
+import { createFleetWorld } from "./_fleet.ts";
+import { untilReceipt } from "./_inbox-socket.ts";
+import { desktopInboxScene, linesRead, startDesktopTurn, transcriptRecords } from "./_pipe-desktop.ts";
 
 /*
  * Native Claude pipe seat Send now when the program says nothing on cancel or says nothing at all: Seatd never
@@ -28,26 +20,6 @@ const RUN_BASH = `{"type":"stand_in","do":"runTool","id":"${BASH}","name":"Bash"
 const world = createFleetWorld();
 afterEach(world.runAll);
 
-interface Scene {
-  readonly daemon: FleetDaemon;
-  readonly desktop: DesktopSession;
-  readonly inbox: InboxSocket;
-}
-
-async function bootScene(): Promise<Scene> {
-  const { daemon, workDir, transcriptHome } = await bootWithWorkDir(world, {
-    scriptFor: scriptOf([]),
-    execPolicy: "any",
-  });
-  const desktop = await desktopSession({ daemon, workDir, transcriptHome }, SESSION);
-  world.onCleanup(() => {
-    desktop.process.kill();
-  });
-  const inbox = await connectInbox(await desktopInbox(daemon));
-  world.onCleanup(() => inbox.close());
-  return { daemon, desktop, inbox };
-}
-
 function messageLines(stdout: string): readonly Readonly<Record<string, unknown>>[] {
   return linesRead(stdout).filter((line) => line.type === "user");
 }
@@ -55,7 +27,7 @@ function messageLines(stdout: string): readonly Readonly<Record<string, unknown>
 test(
   "Send now when the program ignores cancel interrupts so the queued copy runs once without writing a second copy",
   async () => {
-    const scene = await bootScene();
+    const scene = await desktopInboxScene(world, SESSION);
     await scene.desktop.write(IGNORE_CANCEL);
     await startDesktopTurn(scene.daemon, scene.desktop);
     await scene.desktop.write(RUN_BASH);
@@ -104,7 +76,7 @@ test(
 test(
   "Send now when the program says nothing at all answers done and never writes a second message copy",
   async () => {
-    const scene = await bootScene();
+    const scene = await desktopInboxScene(world, SESSION);
     await scene.desktop.write(SILENT);
 
     const id = "m1";

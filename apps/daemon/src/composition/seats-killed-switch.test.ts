@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { PIPE_REPLACE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
+import { HUNG_UP } from "#features/seats/terminal-holder-terminals.memory.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
-import { CALLER_PID, looks, SEAT, settle } from "./_pipe-seat-world.ts";
+import { CALLER_PID, looks, SEAT, settle, startedUncapped } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest } from "./_seat-world.ts";
 import { episodeOf, runStopRetries, STOP_ATTEMPT_LIMIT, STUCK_SCOPE_HEAL_MS } from "./_seats-fixtures.ts";
 import { BACK_PID, betweenPrograms, holdStop, NEXT_PID, type Switching } from "./_switching-pipe-world.ts";
@@ -14,7 +15,6 @@ import { BACK_PID, betweenPrograms, holdStop, NEXT_PID, type Switching } from ".
  * still holds the seat or its name is another seat's by then. A seat nobody killed keeps its name and its slot meanwhile.
  */
 
-const HUNG_UP = { code: undefined, signal: "SIGHUP" };
 /** A process the program of a switch starts. */
 const CHILD_PID: number = NEXT_PID + 1;
 
@@ -151,12 +151,7 @@ describe("a killed pipe seat whose name another seat has by the time its launche
 test("a killed pipe seat in no scope has the program its launcher starts next killed as well", async () => {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ lives });
-  const launch = world.seats.pipes.launch();
-  const spawning = world.seats.spawn(spawnRequest(SEAT), { external: launch.external });
-  const { token } = await launch.planned;
-  world.pids.run(CALLER_PID);
-  world.seats.pipes.report(SEAT, { token, event: { kind: "started", pid: CALLER_PID } });
-  await spawning;
+  const { token } = await startedUncapped(world);
   world.seats.pipes.report(SEAT, { token, event: { kind: "replacing" } });
   world.pids.end(CALLER_PID);
   await world.seats.kill(SEAT);

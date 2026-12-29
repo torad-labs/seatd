@@ -1,4 +1,4 @@
-import type { EpisodeId } from "./episode-id.ts";
+import { type EpisodeId, isEpisodeId } from "./episode-id.ts";
 
 /*
  * Stable episode-scoped seat identifiers (`seat_<episode>`), accepted wherever a seat name is while that generation
@@ -6,10 +6,6 @@ import type { EpisodeId } from "./episode-id.ts";
  */
 
 const SEAT_ID_PATTERN = /^seat_(?<digits>[1-9]\d*)$/u;
-
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isSafeInteger(value) && value >= 1;
-}
 
 /** Formats an episode row id as its stable `seat_<episode>` target string. */
 export function formatSeatId(episode: EpisodeId): string {

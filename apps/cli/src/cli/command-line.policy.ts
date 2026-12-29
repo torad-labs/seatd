@@ -287,6 +287,5 @@ function parseCommandLine(input: { readonly argv: readonly string[]; readonly cw
   return commandLineOf({ options, name, words, tail, cwd: input.cwd });
 }
 
-export type { CommandName } from "./command-spec.policy.ts";
 export type { CommandLine, CommandOf, GlobalOptions, ParsedCommand };
 export { parseCommandLine };

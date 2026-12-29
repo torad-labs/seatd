@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
-import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
 import {
   ENTER,
@@ -19,7 +19,6 @@ import { createSeatKeyboardMemory } from "#features/submit/seat-keyboard.memory.
 import { createSubmitService } from "#features/submit/submit.service.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { harnessCatalogFrom } from "./harness-profile-config.ts";
 
 /** Live seats' screens at rest, read with readStyledScreen on November 19, 2026 (fixtures/idle-composers/README.md). */
 const CORPUS = new URL("../../../../fixtures/idle-composers/", import.meta.url);
@@ -45,18 +44,6 @@ interface Frame {
 }
 
 const factory = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: 0 });
-const catalog = harnessCatalogFrom("[]");
-
-function profileOf(provider: "claude" | "codex"): HarnessProfile {
-  if (!catalog.ok) {
-    throw new Error(catalog.error);
-  }
-  const profile = catalog.value.profileOf(provider);
-  if (profile === undefined) {
-    throw new Error(`the shipped catalog has no ${provider} profile`);
-  }
-  return profile;
-}
 
 const captures: readonly Capture[] = (await Bun.file(new URL("capture-metadata.json", CORPUS)).json()).frames;
 
@@ -75,7 +62,7 @@ async function frameOf(file: string): Promise<Frame> {
 
 /** What submit reads off the rows, drawn on a fresh screen of the capture's size, through the shipped profile. */
 function readFrame(frame: Frame): string {
-  const profile = profileOf(frame.provider);
+  const profile = builtInProfileOf(frame.provider);
   using screen = factory.create({ cols: frame.cols, rows: frame.rows.length });
   screen.feed(new TextEncoder().encode(frame.rows.join("\r\n")));
   return readInputLine(screen.frame(), {
@@ -87,7 +74,7 @@ function readFrame(frame: Frame): string {
 
 /** Whether the input wait sees Claude Code's box drawn in the rows, on the real screen engine, through the shipped profile. */
 function showsBox(frame: Frame): boolean {
-  const box = profileOf("claude").inputBox;
+  const box = builtInProfileOf("claude").inputBox;
   if (box === undefined) {
     throw new Error("the shipped claude profile has no input box");
   }

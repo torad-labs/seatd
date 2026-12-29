@@ -15,12 +15,5 @@
     "@seatd/host": "workspace:*",
     "@seatd/protocol": "workspace:*",
     "@seatd/screen-engine": "workspace:*"
-  },
-  "imports": {
-    "#kernel/*": "./src/kernel/*",
-    "#features/*": "./src/features/*",
-    "#adapters/*": "./src/adapters/*",
-    "#server/*": "./src/server/*",
-    "#composition/*": "./src/composition/*"
   }
 }

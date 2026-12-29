@@ -1,8 +1,8 @@
 import type { PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
-import type { DesktopRecord, DesktopStartSession } from "./pipe-desktop.port.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { Relay } from "./pipe-relay.types.ts";
 import { answerOfReply } from "./pipe-start-call.policy.ts";
-import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { type PipeTimer, within } from "./pipe-timer.service.ts";
 
 /*
@@ -14,12 +14,11 @@ import { type PipeTimer, within } from "./pipe-timer.service.ts";
  */
 
 interface DesktopMcpChannel {
-  readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
   forwardMcp(
     serverName: string,
-    message: DesktopRecord,
+    message: JsonRecord,
     options?: { readonly timeoutMs?: number },
-  ): Promise<JsonObject | undefined>;
+  ): Promise<JsonRecord | undefined>;
 }
 
 interface DesktopCallState {
@@ -63,19 +62,12 @@ function desktopUnavailable(id: string): PipeControlOutcome {
   return { id, ok: false, reason: "Desktop MCP channel is unavailable", errorKind: "transport" };
 }
 
-function unavailable(call: DesktopCall): PipeControlOutcome {
-  return desktopUnavailable(call.id);
-}
-
 async function waitForFirstLine(
   state: DesktopCallState,
-  relay: Pick<Relay, "hasFirstLine" | "waitForFirstLine">,
+  relay: Pick<Relay, "waitForFirstLine">,
   call: DesktopCall,
   budgetMs: number,
 ): Promise<FirstLineWait> {
-  if (relay.hasFirstLine()) {
-    return { ready: true };
-  }
   const abort = new AbortController();
   const stopped = Promise.withResolvers<"stopped">();
   const wake = (): void => stopped.resolve("stopped");
@@ -92,7 +84,7 @@ async function waitForFirstLine(
     state.stopWaiters.delete(wake);
   }
   if (state.isStopped || (bounded.kind === "value" && bounded.value === "stopped")) {
-    return { ready: false, outcome: unavailable(call) };
+    return { ready: false, outcome: desktopUnavailable(call.id) };
   }
   if (bounded.kind === "timeout") {
     return {
@@ -119,7 +111,7 @@ async function waitForFirstLine(
   return { ready: true };
 }
 
-function callOutcome(call: DesktopCall, rpcId: string, reply: JsonObject): PipeControlOutcome {
+function callOutcome(call: DesktopCall, rpcId: string, reply: JsonRecord): PipeControlOutcome {
   const answer = answerOfReply(reply);
   if (
     (reply.id !== undefined && reply.id !== rpcId) ||
@@ -149,7 +141,7 @@ function callOutcome(call: DesktopCall, rpcId: string, reply: JsonObject): PipeC
 async function runDesktopCall(state: DesktopCallState, call: DesktopCall): Promise<PipeControlOutcome> {
   const channel = state.options.desktopMcp;
   if (state.isStopped || channel === undefined) {
-    return unavailable(call);
+    return desktopUnavailable(call.id);
   }
   const startedAt = state.timer.now();
   const { relay } = state.options;
@@ -161,7 +153,7 @@ async function runDesktopCall(state: DesktopCallState, call: DesktopCall): Promi
     }
   }
   if (state.isStopped) {
-    return unavailable(call);
+    return desktopUnavailable(call.id);
   }
   const remainingMs = Math.max(1, state.desktopTimeoutMs - Math.max(0, state.timer.now() - startedAt));
   const rpcId = `seatd-set-${call.subject}-${state.uuid()}`;
@@ -174,7 +166,7 @@ async function runDesktopCall(state: DesktopCallState, call: DesktopCall): Promi
       params: {
         name: call.tool,
         arguments: {
-          ...channel.bridge.wireObject([["session_id", call.hostSession]]),
+          ...wireObject([["session_id", call.hostSession]]),
           ...call.arguments,
         },
       },

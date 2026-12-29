@@ -1,5 +1,5 @@
 /*
- * The process's own signals and failures. SIGTERM and SIGINT stop the holder (doc 20 section 3). An uncaught
+ * The process's own signals and failures. SIGTERM and SIGINT stop the holder. An uncaught
  * exception or an unhandled rejection reaches the fatal handler, which the root logs: the holder keeps running,
  * since its exit would hang up every terminal it holds. Disposing removes every listener this adapter added.
  */

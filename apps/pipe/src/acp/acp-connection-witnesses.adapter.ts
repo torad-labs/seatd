@@ -1,17 +1,14 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
-import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { hostBootId, hostFolderLease, hostPidDomain, hostProcesses } from "../composition/platform.ts";
 import type { SweepBounds } from "./acp-carried-folders.adapter.ts";
 import { createRuntimeFolders, type RuntimeFolders } from "./acp-carried-launches.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderOrigin, FolderSession } from "./acp-carried-records.policy.ts";
+import { type FolderOrigin, type FolderSession, generationOf } from "./acp-carried-records.policy.ts";
 import {
-  type Generations,
   type LaunchWitness,
   logNoWitness,
   makeLaunchWitness,
   newWitnessName,
-  processGenerations,
   runtimeRootsOf,
 } from "./acp-launch-witness.adapter.ts";
 import type { CarriedLaunches } from "./acp-session-deps.types.ts";
@@ -70,10 +67,7 @@ interface ConnectionWitnessesOptions {
   readonly isScheduleDenied: boolean;
   /** The session the translator runs, written on each folder; none of either id when it is not said. */
   readonly session?: FolderSession | undefined;
-  /** The generations of this translator's connections; the process's own unless given. */
-  readonly generations?: Generations | undefined;
-  /** The host's process reads, pid space and boot; the platform's own unless given. */
-  facts?(): ProcessFacts | undefined;
+  /** The host's pid space and boot; the platform's own unless given. */
   readonly host?: { readonly pidDomain: string | undefined; readonly bootId: string | undefined } | undefined;
   /** What a folder is held by; the platform's own lease unless given. */
   readonly lease?: PathLease | undefined;
@@ -83,6 +77,11 @@ interface ConnectionWitnessesOptions {
 }
 
 const NO_SESSION: FolderSession = { id: undefined, launcher: undefined };
+
+/** A translator's own random name: no two translators share one, on this boot or another. */
+function newEpoch(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
 
 /** The witness of one connection with its rows recorded in its folder, and its folder retired when it closes. */
 function recordingWitness(
@@ -153,7 +152,8 @@ function witnessIn(
 }
 
 function createConnectionWitnesses(options: ConnectionWitnessesOptions): ConnectionWitnesses {
-  const generations = options.generations ?? processGenerations;
+  const epoch = newEpoch();
+  let started = 0;
   const log = (line: string): void => options.log(line);
   let lease = hostFolderLease();
   if ("lease" in options) {
@@ -164,20 +164,20 @@ function createConnectionWitnesses(options: ConnectionWitnessesOptions): Connect
   const runtime = createRuntimeFolders({
     bases: runtimeRootsOf(options.env),
     session: options.session ?? NO_SESSION,
-    facts: options.facts ?? hostProcesses,
+    facts: hostProcesses,
     host,
     lease,
     sweep: options.sweep,
     log,
   });
   const open = new Set<string>();
-  const witnesses = new Map<string, LaunchWitness>();
   return {
     start: (env: Readonly<Record<string, string | undefined>> = options.env): LaunchWitness | undefined => {
+      started += 1;
       const made = witnessIn(runtime, {
         env,
         isScheduleDenied: options.isScheduleDenied,
-        generation: generations.next(),
+        generation: generationOf(epoch, started),
         origin: host,
         log,
       });
@@ -185,21 +185,13 @@ function createConnectionWitnesses(options: ConnectionWitnessesOptions): Connect
         return undefined;
       }
       open.add(made.dir);
-      const witness = recordingWitness(made, { runtime, open });
-      witnesses.set(made.dir, witness);
-      return {
-        ...witness,
-        close: (): void => {
-          witnesses.delete(made.dir);
-          witness.close();
-        },
-      };
+      return recordingWitness(made, { runtime, open });
     },
     closeAll: (): void => {
-      for (const witness of [...witnesses.values()]) {
-        witness.close();
+      for (const dir of open) {
+        open.delete(dir);
+        runtime.retire(dir);
       }
-      witnesses.clear();
       runtime.release();
     },
     takeOver: (asked: AskedSession): { readonly taken: Promise<void>; readonly swept: Promise<void> } =>

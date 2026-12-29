@@ -1,14 +1,12 @@
-import { OLD_ID } from "./_pipe-clear-scene.ts";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
+import { OLD_ID, REQUEST_ID } from "./_pipe-clear-scene.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { until } from "./_pipe-scene.ts";
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 
 /*
  * The question the launcher asks before a model switch or a clear ends what the running program still runs, as
  * Desktop reads and answers it, and how a program lists that work.
  */
-
-const REQUEST_ID = /"request_id":"(?<id>[^"]+)"/u;
 
 /** A task as a program lists it. */
 interface ListedTask {
@@ -54,7 +52,7 @@ async function runs(
 }
 
 function recordIn(value: unknown, key: string): Readonly<Record<string, unknown>> {
-  if (isPlainRecord(value) && isPlainRecord(value[key])) {
+  if (isJsonRecord(value) && isJsonRecord(value[key])) {
     return value[key];
   }
   return {};

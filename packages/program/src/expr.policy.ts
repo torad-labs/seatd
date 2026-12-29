@@ -285,4 +285,4 @@ const expr: {
 };
 
 export type { EvalScope, Expr, Fields, IfOptions, QuantifierOptions, Scalar, StateValue };
-export { expr, isStateValue, isToken, MAX_ARRAY, MAX_DEPTH, MAX_KEYS, validateExpr };
+export { expr, isStateValue, isToken, MAX_ARRAY, MAX_DEPTH, MAX_EXPR_DEPTH, MAX_KEYS, TOKEN, validateExpr };

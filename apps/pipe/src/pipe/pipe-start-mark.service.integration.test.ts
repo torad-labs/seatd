@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { argvFor, inScene, PROGRAM, PROGRAM_ARGS, SEAT } from "./_pipe-scene.ts";
 import { fakeStartMark } from "./_pipe-start-mark.ts";
@@ -50,7 +49,7 @@ describe("the output of a program that ended before it was seen in its containme
     for (const { code } of EXITS) {
       const label = `exit ${code}`;
       await inScene({}, async ({ daemon, host, deps }) => {
-        const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+        const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
         host.onStart((process) => {
           process.say(WROTE);
           process.end({ code, signal: undefined });

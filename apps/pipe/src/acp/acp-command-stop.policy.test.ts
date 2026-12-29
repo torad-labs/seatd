@@ -13,7 +13,6 @@ import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 const PID = 4242;
 const OTHER_GROUP = 77;
 const TICKS = "48211937";
-const CTIME = "Sat Nov 21 16:22:33 2026";
 
 function startOf(text: string): ProcessStart {
   const start = parseProcessStart(text);
@@ -45,7 +44,6 @@ const ABSENT: Read<never> = { kind: "absent" };
 const REFUSED: Read<never> = { kind: "unreadable", reason: "the host did not answer" };
 const NO_ONE_LIFE = "its start was not recorded in the form that names one life of a pid on this host";
 const OWN: WitnessedLaunch = { pid: PID, start: TICKS, form: "ticks" };
-const TO_THE_SECOND: WitnessedLaunch = { pid: PID, start: CTIME, form: "ctime" };
 
 const NOT_THIS_HOST = "the boot or the pid space its launch was recorded in is not known to be this host's";
 
@@ -77,8 +75,6 @@ test("neither a matching nor an absent pid is evidence outside the recorded boot
 test("the start must identify one lifetime in this host's units even if the pid is absent", () => {
   const foreign: WitnessedLaunch = { ...OWN, form: "micros" };
   const starts: readonly [WitnessedLaunch, ArrivalForm | undefined, Read<ProcessFact>][] = [
-    [TO_THE_SECOND, "ticks", factOf(TICKS, PID)],
-    [TO_THE_SECOND, "micros", ABSENT],
     [foreign, "ticks", factOf(TICKS, PID)],
     [foreign, "ticks", ABSENT],
     [OWN, undefined, factOf(TICKS, PID)],

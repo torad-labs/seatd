@@ -11,6 +11,10 @@ function textReader(): TextDecoder {
 function framed(value: unknown): string {
   return `${JSON.stringify(value)}\n`;
 }
+/** The line that asks a program of Claude Code's stream for `request`, answered under `id`. */
+function controlRequest(id: string, request: Fields): string {
+  return framed({ type: "control_request", ...Object.fromEntries([["request_id", id]]), request });
+}
 function recordOf(line: string): Fields | undefined {
   try {
     const value: unknown = JSON.parse(line);
@@ -71,4 +75,4 @@ class Lines {
   }
 }
 
-export { framed, Lines, recordOf, textReader };
+export { controlRequest, framed, Lines, recordOf, textReader };

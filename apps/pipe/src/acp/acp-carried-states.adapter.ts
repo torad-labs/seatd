@@ -24,7 +24,7 @@ function watch(
   if (held === undefined) {
     return undefined;
   }
-  if (originScopeOf(held.kept.origin, runtime.options.host) !== "same") {
+  if (originScopeOf(held.kept.owner.origin, runtime.options.host) !== "same") {
     return undefined;
   }
   const claims = claimsOf(held.kept);

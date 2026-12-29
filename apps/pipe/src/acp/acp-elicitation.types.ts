@@ -34,14 +34,13 @@ interface NormalizedQuestion {
 }
 
 interface ElicitationBatch {
-  readonly batchIndex: number;
   readonly questions: readonly NormalizedQuestion[];
   readonly cardInput: JsonRecord;
 }
 
 interface ElicitationPlan {
   readonly toolCallId: string;
-  readonly batches: readonly ElicitationBatch[];
+  readonly batches: readonly [ElicitationBatch, ...ElicitationBatch[]];
 }
 
 interface AnsweredQuestionSummary {
@@ -57,6 +56,8 @@ interface AnsweredQuestionSummary {
 interface PendingElicitation {
   readonly kind: "elicitation";
   readonly plan: ElicitationPlan;
+  /** The batch its card asks, and which of the plan's it is. */
+  readonly batch: ElicitationBatch;
   readonly batchIndex: number;
   readonly batchToolUseId: string;
   /** The id its card was drawn with, which Desktop is asked by. */

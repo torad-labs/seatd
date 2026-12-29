@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { endOwned, own, ownFolder } from "../../acp/_acp-owned-processes.ts";
 import { runtimeEnvOf } from "../../acp/_acp-reconnect-scene.ts";
 import { createAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
 import { createConnectionWitnesses } from "../../acp/acp-connection-witnesses.adapter.ts";
-import { describeError } from "../../acp/acp-error.policy.ts";
 import { launchBindingsOf } from "../../acp/acp-launch-bindings.adapter.ts";
 import type { AgyConnection, AgyPrompt } from "../../acp/agy-connection.types.ts";
 import { createAgyConnection } from "./agy-connection.adapter.ts";
@@ -120,7 +120,7 @@ test("an agy killed as it lists its models is said to have been killed", async (
   const env = runtimeEnvOf(root);
   const read = agyRosterReader({ binary, env, children, retryPasswordStore, log: (): void => undefined });
   // Not through `.rejects`, which can hang the cases that run beside it (oven-sh/bun#45365); remove when Bun > 1.4.5.
-  expect(await read().then(() => "it listed its models", describeError)).toContain(KILLED);
+  expect(await read().then(() => "it listed its models", messageOf)).toContain(KILLED);
 });
 
 test("an agy that reports a post-step quota error without exiting fails the turn at once and serves the next prompt", async () => {
@@ -129,7 +129,7 @@ test("an agy that reports a post-step quota error without exiting fails the turn
   const agyError = `echo 'AGY_ERROR: {"short_error":"quota","retryable":false}' >&2`;
   const turnError = `echo '{"event":"result","result":{"status":"ERROR","error":"${quota}","finished_reason":"error"}}'`;
   const connection = await connectedTo(
-    `${READY}; read -r first; echo "$$" >> "$0.pids"; ${stepDone}; ${agyError}; ${turnError}; read -r second; echo "$$" >> "$0.pids"; ${TURN_DONE}; read -r third`,
+    `${READY}; read -r first; ${stepDone}; ${agyError}; ${turnError}; read -r second; ${TURN_DONE}; read -r third`,
   );
   expect((await connection.open(NEW_CONVERSATION)).kind).toBe("opened");
   expect(await connection.prompt(PROMPT)).toEqual({

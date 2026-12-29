@@ -3,7 +3,7 @@ import { hostProcesses } from "../composition/platform.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { agyLogIn, agysIn, hasAgyDone, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
 import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
-import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
+import { isProcessRunning, isRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { type LauncherIdentity, launcherFlagsOf } from "./acp-launcher-identity.policy.ts";
 
@@ -26,9 +26,6 @@ const TEST_TIMEOUT_MS = 20_000;
 const GONE = "seatd-pipe: the launcher is gone; closing the session";
 
 type Translator = Bun.Subprocess<"pipe", "ignore", "pipe">;
-function isEnded(child: Translator): boolean {
-  return child.exitCode !== null || child.signalCode !== null;
-}
 
 /** A process of the test's own that a translator is told is its launcher, and which life of its pid it is. */
 function standInLauncher(ends: End[]): { readonly identity: LauncherIdentity; die(): Promise<void> } {
@@ -112,7 +109,7 @@ test.each([
       await waitFor(
         async () => (await hasAgyDone(root, reached)) && (await agysIn(root)).length > 0,
         `agy having ${reached}`,
-        () => isEnded(child),
+        () => !isRunning(child),
       );
       const agy = await agyPidIn(root);
       expect(isProcessRunning(agy)).toBe(true);
@@ -167,7 +164,7 @@ test(
       await waitFor(
         () => hasAgyDone(root, "opened"),
         "agy open",
-        () => isEnded(child),
+        () => !isRunning(child),
       );
       const agy = await agyPidIn(root);
       // The translator's input ends while its launcher lives: it closes its session and asks `agy` to end, which
@@ -176,7 +173,7 @@ test(
       await waitFor(
         () => hasAgyDone(root, "input ended"),
         "agy's input ended",
-        () => isEnded(child),
+        () => !isRunning(child),
       );
       expect(isProcessRunning(agy)).toBe(true);
       await launcher.die();
@@ -205,7 +202,7 @@ test(
       await waitFor(
         () => hasAgyDone(root, "opened"),
         "agy open",
-        () => isEnded(child),
+        () => !isRunning(child),
       );
       const agy = await agyPidIn(root);
       // The launcher lives throughout. `agy` ignores the request to end and stays past its input's end.

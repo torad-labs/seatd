@@ -10,6 +10,7 @@ import type { CallerRealm } from "#kernel/realm.types.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeaturePorts } from "./feature-ports.port.ts";
+import { textFieldOf } from "./frame-fields.policy.ts";
 import type {
   ExtensionCall,
   ExtensionVerb,
@@ -48,36 +49,16 @@ function withTarget<Arguments>(
   return { ...parsed, [target.argument]: target.seat };
 }
 
-/**
- * The authorization a frame gets before its arguments are parsed, as the legacy authorizes before
- * the verb runs (`server/SocketServer.kt:1098-1109`): the target is the raw `seat` text when it is
- * a canonical name. An attach caller is refused a verb it may never call with
- * `PRINCIPAL_DENIED` whatever its arguments, so a malformed call does not teach it the argument
- * shape of a verb outside its reach (docs/cli-reference.md section 3.4). A caller the verb is open
- * to goes on to the parse, which answers `MALFORMED` for bad arguments.
- */
-function stringPropertyOf(value: unknown, key: string): string | undefined {
-  if (typeof value !== "object" || value === null) {
-    return undefined;
-  }
-  for (const [entryKey, entryValue] of Object.entries(value)) {
-    if (entryKey === key && typeof entryValue === "string") {
-      return entryValue;
-    }
-  }
-  return undefined;
-}
-
 function outputPathOf(args: unknown): string | undefined {
-  return stringPropertyOf(args, "outputLog") ?? stringPropertyOf(args, "path");
+  return textFieldOf(args, "outputLog") ?? textFieldOf(args, "path");
 }
 
 function partitionOf(args: unknown): string | undefined {
   return (
-    stringPropertyOf(args, "group") ??
-    stringPropertyOf(args, "workspace") ??
-    stringPropertyOf(args, "workspaceId") ??
-    stringPropertyOf(args, "name")
+    textFieldOf(args, "group") ??
+    textFieldOf(args, "workspace") ??
+    textFieldOf(args, "workspaceId") ??
+    textFieldOf(args, "name")
   );
 }
 
@@ -105,15 +86,16 @@ function resolvedRealmContext(
   };
 }
 
-function refusalForRawVerb(request: {
+/** The refusal authorization gives a core verb's arguments, raw or parsed, or undefined when it allows the call. */
+function authorizationRefusalOf(request: {
   readonly features: FeaturePorts;
   readonly principal: Principal;
   readonly realm?: CallerRealm | undefined;
   readonly verb: VerbName;
-  readonly args: JsonObject | undefined;
+  readonly args: unknown;
 }): WireFailure | undefined {
   const { features, principal, realm, verb, args } = request;
-  const target = reachedSeatOf(features, { verb, seat: targetOf(verb, args ?? {}) });
+  const target = reachedSeatOf(features, { verb, seat: targetOf(verb, args) });
   const resolved = resolvedRealmContext(features, realm, outputPathOf(args));
   const authorization = features.access.authorize(
     coreAuthorizationOf({
@@ -126,9 +108,7 @@ function refusalForRawVerb(request: {
     }),
   );
   if (authorization.kind === "denied") {
-    return denialFailure(authorization.denial, authorization.reason, {
-      realmRefusal: authorization.realmRefusal,
-    });
+    return denialFailure(authorization);
   }
   return undefined;
 }
@@ -173,28 +153,10 @@ function refusalForParsedVerb(request: {
   if (named === undefined && needsSeatTarget(verb, parsed)) {
     return invalidSeatNameFailure(seatTextOf(verb, parsed));
   }
-  const target = reachedSeatOf(features, { verb, seat: named });
-  const isolation = isolationRefusalOf(features, { verb, named });
-  if (isolation !== undefined) {
-    return isolation;
-  }
-  const resolved = resolvedRealmContext(features, realm, outputPathOf(parsed));
-  const authorization = features.access.authorize(
-    coreAuthorizationOf({
-      principal,
-      realm: resolved.realm,
-      verb,
-      target,
-      outputPath: resolved.outputPath,
-      partition: partitionOf(parsed),
-    }),
+  return (
+    isolationRefusalOf(features, { verb, named }) ??
+    authorizationRefusalOf({ features, principal, realm, verb, args: parsed })
   );
-  if (authorization.kind === "denied") {
-    return denialFailure(authorization.denial, authorization.reason, {
-      realmRefusal: authorization.realmRefusal,
-    });
-  }
-  return undefined;
 }
 
 function isWaitingCall(call: ExtensionCall): call is WaitingExtensionCall {
@@ -210,8 +172,7 @@ export type CheckedExtensionCall =
  * An extension verb's authorization, by the access the verb declares and on the target its extension reads from
  * the raw arguments, then its parse. A caller the verb is closed to hears PRINCIPAL_DENIED before any MALFORMED,
  * as for a core verb, and the target does not depend on the parse, so one check covers both. A waiting call's
- * deadline is read from its `timeoutMs` after the extension's own parse, and a bad one is MALFORMED
- * too (docs/agent-integration.md, Waiting verbs).
+ * deadline is read from its `timeoutMs` after the extension's own parse, and a bad one is MALFORMED too.
  */
 export function checkExtensionVerb(request: {
   readonly features: FeaturePorts;
@@ -233,11 +194,7 @@ export function checkExtensionVerb(request: {
     ...(partitionOf(args) !== undefined && { partition: partitionOf(args) }),
   });
   if (authorization.kind === "denied") {
-    return err(
-      denialFailure(authorization.denial, authorization.reason, {
-        realmRefusal: authorization.realmRefusal,
-      }),
-    );
+    return err(denialFailure(authorization));
   }
   const parsed = extensionVerb.parse(args);
   if (!parsed.ok) {
@@ -271,7 +228,7 @@ export function parseCoreVerb<Name extends VerbName>(request: {
   const { features, principal, realm, verb, args } = request;
   // Authorization runs before the parse, so a caller the verb is closed to hears PRINCIPAL_DENIED
   // whatever its arguments, never the MALFORMED that would teach it their shape.
-  const denial = refusalForRawVerb({ features, principal, realm, verb, args });
+  const denial = authorizationRefusalOf({ features, principal, realm, verb, args });
   if (denial !== undefined) {
     return err(denial);
   }

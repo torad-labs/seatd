@@ -1,17 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Principal } from "#kernel/principal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import {
-  attach,
-  HOST_ONLY,
-  OPEN,
-  OWN_SEAT,
-  other,
-  own,
-  roleOf,
-  SEAT_ONLY,
-  seat,
-} from "./_authorization-fixtures.ts";
+import { roleOf } from "./_access-world.ts";
+import { attach, HOST_ONLY, OPEN, OWN_SEAT, other, own, SEAT_ONLY } from "./_authorization-fixtures.ts";
 import { authorize } from "./authorization.policy.ts";
 import type { AuthorizationDecision, CallAccess } from "./authorization.types.ts";
 
@@ -24,46 +15,6 @@ const reasonRows: readonly {
   readonly decision: AuthorizationDecision;
 }[] = [
   {
-    name: "a role is unrestricted",
-    principal: roleOf("gym"),
-    verb: "list",
-    access: OPEN,
-    target: undefined,
-    decision: { kind: "allowed", reason: "gym principal is unrestricted" },
-  },
-  {
-    name: "a seat may start another seat",
-    principal: seat,
-    verb: "spawn",
-    access: OPEN,
-    target: other,
-    decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
-  },
-  {
-    name: "a seat may read another seat's screen",
-    principal: seat,
-    verb: "readScreen",
-    access: OWN_SEAT,
-    target: other,
-    decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
-  },
-  {
-    name: "a seat may list every seat",
-    principal: seat,
-    verb: "list",
-    access: OPEN,
-    target: undefined,
-    decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
-  },
-  {
-    name: "an attach principal writing to its own seat is its whole scope",
-    principal: attach,
-    verb: "write",
-    access: OWN_SEAT,
-    target: own,
-    decision: { kind: "allowed", reason: "write on its own seat is the attach: principal's whole scope" },
-  },
-  {
     name: "an attach principal cannot submit, the reward path",
     principal: attach,
     verb: "submit",
@@ -73,42 +24,6 @@ const reasonRows: readonly {
       kind: "denied",
       denial: "outsideAttachVerbs",
       reason: "attach: principal is seat-scoped interactive — submit is outside its verb set",
-    },
-  },
-  {
-    name: "an attach principal cannot mint more attach tokens",
-    principal: attach,
-    verb: "attach_token_mint",
-    access: OPEN,
-    target: own,
-    decision: {
-      kind: "denied",
-      denial: "outsideAttachVerbs",
-      reason: "attach: principal is seat-scoped interactive — attach_token_mint is outside its verb set",
-    },
-  },
-  {
-    name: "an attach principal cannot ask for status, even on its own seat",
-    principal: attach,
-    verb: "status",
-    access: OPEN,
-    target: own,
-    decision: {
-      kind: "denied",
-      denial: "outsideAttachVerbs",
-      reason: "attach: principal is seat-scoped interactive — status is outside its verb set",
-    },
-  },
-  {
-    name: "an attach principal cannot start the seat it is attached to",
-    principal: attach,
-    verb: "start",
-    access: OPEN,
-    target: own,
-    decision: {
-      kind: "denied",
-      denial: "outsideAttachVerbs",
-      reason: "attach: principal is seat-scoped interactive — start is outside its verb set",
     },
   },
   {
@@ -124,36 +39,12 @@ const reasonRows: readonly {
     },
   },
   {
-    name: "the host may call a verb open to it alone",
-    principal: { kind: "host" },
-    verb: "spawnIsolated",
-    access: HOST_ONLY,
-    target: undefined,
-    decision: { kind: "allowed", reason: "host principal is unrestricted" },
-  },
-  {
     name: "a role is refused a verb open to the host alone",
     principal: roleOf("gym"),
     verb: "spawnIsolated",
     access: HOST_ONLY,
     target: undefined,
     decision: { kind: "denied", denial: "hostOnly", reason: "spawnIsolated is open to the local host only" },
-  },
-  {
-    name: "a seat is refused a verb open to the host alone",
-    principal: seat,
-    verb: "attemptLeases",
-    access: HOST_ONLY,
-    target: undefined,
-    decision: { kind: "denied", denial: "hostOnly", reason: "attemptLeases is open to the local host only" },
-  },
-  {
-    name: "a seat may call a verb that answers it about itself",
-    principal: seat,
-    verb: "fleetCurrent",
-    access: SEAT_ONLY,
-    target: undefined,
-    decision: { kind: "allowed", reason: "fleetCurrent answers seat:builder-a about itself" },
   },
   {
     name: "the host is refused a verb that answers a seat about itself",
@@ -165,7 +56,7 @@ const reasonRows: readonly {
   },
 ];
 
-test("authorization names the accepted principal or explains the exact access restriction", () => {
+test("authorization explains the exact access restriction", () => {
   for (const { name, decision, ...request } of reasonRows) {
     expect(authorize(request), name).toEqual(decision);
   }

@@ -5,9 +5,9 @@ import type { LiveHarnesses } from "./harness-profiles.ts";
 import { createModelSwitchSource, type ModelSwitchSource } from "./model-switch-source.ts";
 
 /*
- * How the daemon root keeps a pipe seat's model switches current (docs/harness-profiles.md, "Desktop model switches
- * from Splice's harness map"): the source looks at the maps as each plan is composed, the start and each reload look
- * too, and `seatd doctor`'s profiles check is told the switches in force.
+ * How the daemon root keeps a pipe seat's model switches current (docs/harness-profiles.md): the source looks at the
+ * maps as each plan is composed, the start and each reload look too, and `seatd doctor`'s profiles check is told the
+ * switches in force.
  */
 
 /** The source over the live harnesses, its maps looked at once as the daemon starts, each change logged to `logger`. */
@@ -27,17 +27,17 @@ function switchSourceFor(config: DaemonConfig, harnesses: LiveHarnesses, logger:
 async function reloadWithMaps(
   reload: () => Promise<void>,
   source: ModelSwitchSource,
-  options?: { readonly logger?: Logger | undefined },
+  logger: Logger,
 ): Promise<void> {
   try {
     await reload();
   } catch (error) {
-    options?.logger?.error("reloading harness profiles on SIGHUP failed", { error });
+    logger.error("reloading harness profiles on SIGHUP failed", { error });
   }
   try {
     source.refresh();
   } catch (error) {
-    options?.logger?.error("refreshing model switch maps on SIGHUP failed", { error });
+    logger.error("refreshing model switch maps on SIGHUP failed", { error });
   }
 }
 

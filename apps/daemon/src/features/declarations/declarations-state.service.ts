@@ -102,9 +102,9 @@ export interface DeclarationsState {
   readonly repository: DeclarationRepository;
   readonly seats: SeatControl;
   readonly clock: Clock;
-  /** Mints the session id a fresh start pins its seat to, for a harness that pins one (§3.3). */
+  /** Mints the session id a fresh start pins its seat to, for a harness that pins one. */
   readonly ids: IdSource;
-  /** The session a live seat runs now, which restart asks for before it stops a seat whose harness asks (§3.3). */
+  /** The session a live seat runs now, which restart asks for before it stops a seat whose harness asks. */
   readonly runningSessions: RunningSessionPort;
   /** What each provider's harness is: its sessions, wake text and endpoint (docs/harness-profiles.md). */
   readonly harnesses: HarnessRules;
@@ -130,15 +130,14 @@ export interface DeclarationsState {
 }
 
 /**
- * One admission attempt: the declaration it was built from, what it asks the seat service for, the
- * session the launched process runs, and the warnings its answer carries.
+ * One admission attempt: the declaration it was built from, what it asks the seat service for, and the
+ * session the launched process runs.
  */
 export interface Launch {
   /** The row the process is launched from, and the only one its session may be recorded onto. */
   readonly declaration: StoredDeclaration;
   readonly request: SeatStartRequest;
   readonly sessionId: string | undefined;
-  readonly warnings: readonly string[];
 }
 
 /** How a start builds each attempt from the row as it stands just before it. */
@@ -229,7 +228,7 @@ export function recordLaunchedSession(
  * The declaration a restart of a live seat resumes from, for a harness whose start pins no session:
  * the stored one, with the session the
  * seat runs now recorded in it when that can be found, so the resume continues the conversation the
- * seat is in rather than one an earlier start left behind (§3.3). Only a session found from the
+ * seat is in rather than one an earlier start left behind. Only a session found from the
  * process this service started last for the seat, and only while the row is still the one that
  * process was launched from. A process started otherwise, as the host's spawn verb starts one, runs
  * a conversation of its own wherever it was launched, and a row re-declared since starts from what it

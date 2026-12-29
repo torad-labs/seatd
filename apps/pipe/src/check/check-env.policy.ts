@@ -28,18 +28,13 @@ function checkEnvOf(env: Readonly<Record<string, string | undefined>>): CheckEnv
   return { [VARIABLES]: kept };
 }
 
-/** The variables of a check run's environment. */
 function variablesOf(env: CheckEnv): Readonly<Record<string, string>> {
   return env[VARIABLES];
 }
 
 /** One variable of a check run's environment, or undefined when the person's environment has none. */
 function variableOf(env: CheckEnv, name: string): string | undefined {
-  const variables = env[VARIABLES];
-  if (!Object.hasOwn(variables, name)) {
-    return undefined;
-  }
-  return variables[name];
+  return env[VARIABLES][name];
 }
 
 export type { CheckEnv };

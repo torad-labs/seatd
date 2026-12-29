@@ -2,7 +2,7 @@ import type { Fields } from "@seatd/program/reactions";
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { SpawnedLoopRecord, SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Cut } from "../run/reactions.types.ts";
@@ -22,7 +22,7 @@ interface LoopTreeContext {
   readonly loops: SpawnedLoopStore;
   readonly rows: Endpoints;
   readonly batches: Batches;
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly managed: ReturnType<typeof runCoordinator>;
   readonly groups: BatchRunner;
   notifySettledWaiters(runId: string): void;
@@ -135,7 +135,6 @@ async function closeLoopSubtree(
   rootChild: string,
   options: {
     readonly signal: AbortSignal;
-    readonly finalState: "cancelled" | "settled";
     readonly shouldIncludeRoot: boolean;
     readonly extraClosingRuns?: ReadonlySet<string>;
   },
@@ -146,7 +145,7 @@ async function closeLoopSubtree(
   }
   for (const record of records) {
     if (record.state === "running") {
-      ctx.loops.markState(record.child, options.finalState);
+      ctx.loops.markState(record.child, "cancelled");
     }
   }
   const cancelAt = async (index: number): Promise<void> => {

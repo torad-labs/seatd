@@ -1,9 +1,9 @@
 // One session of Claude Desktop's on the real `agy`, for the check that tries a change on it (`agy-live-check.ts`).
 
-import { describeError } from "../apps/pipe/src/acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "../apps/pipe/src/acp/acp-json.policy.ts";
 import type { JsonRecord } from "../apps/pipe/src/acp/acp-json.types.ts";
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
+import { messageOf } from "../packages/protocol/src/thrown-error.ts";
 
 const WAIT_MS = 90_000;
 const CLOSE_MS = 5000;
@@ -70,7 +70,7 @@ class LiveSession {
     // A frame that cannot be read ends the session for the check, which then says why.
     const over = (error?: unknown): void => {
       if (error !== undefined) {
-        this.words += describeError(error);
+        this.words += messageOf(error);
       }
       this.isOver = true;
     };

@@ -1,4 +1,5 @@
-import { END_OF_OPTIONS, lastArgOf, type OptionGrammar } from "./codex-grammar.policy.ts";
+import { END_OF_OPTIONS } from "#kernel/option-args.ts";
+import { lastArgOf, type OptionGrammar } from "./codex-grammar.policy.ts";
 import type { LaunchedCommand } from "./harness.types.ts";
 
 /** Optional CLI facts supplied by a profile, never a program admission rule. */
@@ -18,32 +19,30 @@ interface SimpleWorkingDirectoryRules {
 type WorkingDirectoryRules = CodexWorkingDirectoryRules | SimpleWorkingDirectoryRules;
 
 /**
- * The working root an argument names, and the index of the last argument it took: `-C` or `--cd` with
- * the next argument, `--cd=DIR`, `-CDIR` or `-C=DIR`. Its root is undefined when it names no directory,
+ * The working root an argument names by one of `flags`, and the index of the last argument it took: `-C` or `--cd`
+ * with the next argument, `--cd=DIR`, `-CDIR` or `-C=DIR`. Its root is undefined when it names no directory,
  * as a flag given last or followed by another flag does. Undefined for an argument that names none.
  */
 function workingRootAt(
   args: readonly string[],
   index: number,
-  rules: CodexWorkingDirectoryRules,
+  flags: readonly string[],
 ): { readonly root: string | undefined; readonly last: number } | undefined {
   const arg = args[index] ?? "";
-  if (arg === rules.shortFlag || arg === rules.longFlag) {
+  if (flags.includes(arg)) {
     const next = args[index + 1];
     if (next === undefined || next.startsWith("-")) {
       return { root: undefined, last: index };
     }
     return { root: next, last: index + 1 };
   }
-  if (arg.startsWith(`${rules.longFlag}=`)) {
-    return { root: arg.slice(rules.longFlag.length + 1), last: index };
+  const inline = flags.find((flag) => arg.startsWith(`${flag}=`));
+  if (inline !== undefined) {
+    return { root: arg.slice(inline.length + 1), last: index };
   }
-  if (arg.startsWith(rules.shortFlag)) {
-    const attached = arg.slice(rules.shortFlag.length);
-    if (attached.startsWith("=")) {
-      return { root: attached.slice(1), last: index };
-    }
-    return { root: attached, last: index };
+  const shortAttached = flags.find((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2);
+  if (shortAttached !== undefined) {
+    return { root: arg.slice(shortAttached.length), last: index };
   }
   return undefined;
 }
@@ -122,7 +121,7 @@ function workingRootArgs(args: readonly string[], rules: CodexWorkingDirectoryRu
     if (arg === rules.worktreeFlag || arg.startsWith(`${rules.worktreeFlag}=`)) {
       return { named: scan.named, isChosenByCodex: true };
     }
-    const working = workingRootAt(args, index, rules);
+    const working = workingRootAt(args, index, [rules.shortFlag, rules.longFlag]);
     if (working === undefined) {
       index = scanRootArgument(scan, args, index);
     } else {
@@ -151,30 +150,6 @@ function resolveRoot(named: string | undefined, startDir: string): string | unde
   return `${base}/${named}`;
 }
 
-function simpleFlagRootAt(
-  args: readonly string[],
-  index: number,
-  flags: readonly string[],
-): { readonly root: string | undefined; readonly last: number } | undefined {
-  const arg = args[index] ?? "";
-  if (flags.includes(arg)) {
-    const next = args[index + 1];
-    if (next === undefined || next.startsWith("-")) {
-      return { root: undefined, last: index };
-    }
-    return { root: next, last: index + 1 };
-  }
-  const inline = flags.find((flag) => arg.startsWith(`${flag}=`));
-  if (inline !== undefined) {
-    return { root: arg.slice(inline.length + 1), last: index };
-  }
-  const shortAttached = flags.find((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2);
-  if (shortAttached !== undefined) {
-    return { root: arg.slice(shortAttached.length), last: index };
-  }
-  return undefined;
-}
-
 function workDirFromSimpleFlags(launch: LaunchedCommand, flags: readonly string[]): string | undefined {
   let latest: string | undefined;
   let hasNamed = false;
@@ -183,7 +158,7 @@ function workDirFromSimpleFlags(launch: LaunchedCommand, flags: readonly string[
     if (arg === END_OF_OPTIONS) {
       break;
     }
-    const matched = simpleFlagRootAt(launch.args, index, flags);
+    const matched = workingRootAt(launch.args, index, flags);
     if (matched !== undefined) {
       hasNamed = true;
       latest = resolveRoot(matched.root, launch.workDir);

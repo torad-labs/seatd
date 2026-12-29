@@ -77,6 +77,10 @@ const FRAME_KINDS = {
   outputGap: 26,
 } as const;
 
+/**
+ * The signals `signal` may send: the ones the `signal` verb allows (the feature daemon's
+ * `features/seats/seat-signal.policy.ts`). A process may still die of any other, and `exited` names it.
+ */
 const SIGNALS = [
   "SIGHUP",
   "SIGINT",
@@ -167,12 +171,6 @@ export const MAX_TERMINAL_ID: number = 0xff_ff_ff_ff;
 
 /** The most columns or rows a terminal has: a window size is two unsigned 16-bit integers. */
 export const MAX_GRID_EXTENT: number = 0xff_ff;
-
-/**
- * The signals `signal` may send: the ones the `signal` verb allows (the feature daemon's
- * `server/signal-table.policy.ts`, `SEAT_SIGNALS`). A process may still die of any other, and `exited` names it.
- */
-export const HOLDER_SIGNALS: typeof SIGNALS = SIGNALS;
 
 export type HolderSignal = (typeof SIGNALS)[number];
 

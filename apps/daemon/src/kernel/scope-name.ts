@@ -94,3 +94,5 @@ export function isScopeOfRoot(scope: ScopeName, root: ScopeRoot): boolean {
   }
   return body.slice(mark + 1) === root.tag;
 }
+
+export { isScopeName, SCOPE_PREFIX, SCOPE_SUFFIX };

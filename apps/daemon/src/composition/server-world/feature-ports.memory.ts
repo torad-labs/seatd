@@ -1,5 +1,4 @@
 import { createHostFactsMemory } from "@seatd/host/host-facts.memory";
-import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { MemoryLogger } from "@seatd/host/logger.memory";
 import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
@@ -17,6 +16,7 @@ import type { DaemonService } from "#features/daemon/daemon.service.ts";
 import type { DeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
 import type { DeclarationsService } from "#features/declarations/declarations.service.ts";
 import type { RunningSessionMemory } from "#features/declarations/running-session.memory.ts";
+import { createDoneRepositoryMemory } from "#features/done/done.repository.memory.ts";
 import type { EventService } from "#features/events/events.service.ts";
 import { createGroupContainmentMemory } from "#features/groups/group-containment.memory.ts";
 import type { GroupsService } from "#features/groups/groups.service.ts";
@@ -26,9 +26,9 @@ import type { MessagingService } from "#features/messaging/messaging.service.ts"
 import type { TranscriptEdgeMemory } from "#features/messaging/messaging-edges.memory.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
+import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
-import type { EpisodeExtensions } from "#features/seats/episode-extensions.port.ts";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import type { PidControlMemory } from "#features/seats/pid-control.memory.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
@@ -40,6 +40,7 @@ import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.
 import type { WorkspacesService } from "#features/workspaces/workspaces.service.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import { err } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeaturePorts, VerbExtensionFactory } from "#server/feature-ports.port.ts";
 import { createMemoryCore, type MemoryCore } from "./memory-core.memory.ts";
@@ -56,6 +57,12 @@ import type { MemoryScopes } from "./memory-scopes.memory.ts";
 const NO_PROFILES_FILE: HarnessProfilesCheck = {
   path: "/memory/harness-profiles.json",
   check: (): Promise<ProfilesCheck> => Promise.resolve({ kind: "usable", providers: [], warnings: [] }),
+};
+
+/** A world whose seats keep their names: every rename asked for finds no seat. */
+const NO_RENAMES: SeatRenaming = {
+  rename: (seat: SeatName): ReturnType<SeatRenaming["rename"]> =>
+    Promise.resolve(err({ kind: "seatGone", seat })),
 };
 
 /*
@@ -127,21 +134,13 @@ function fleetOptionsOf(
 /** The turn inbox's parts a test gave: its store, an empty one by default, and the socket paths when given. */
 function inboxPartsOf(
   options: MemoryFeaturesOptions | undefined,
-): Pick<FeaturePortsParts, "turnInbox" | "inboxOf"> {
+): Pick<FeaturePortsParts, "inboxOf"> & { readonly turnInbox: TurnInboxRepository } {
   const turnInbox = options?.turnInbox ?? createTurnInboxRepositoryMemory();
   const inboxOf = options?.inboxOf;
   if (inboxOf === undefined) {
     return { turnInbox };
   }
   return { turnInbox, inboxOf };
-}
-
-/** The clock the ports keep time by, and the machine a test gave: one that says nothing of itself by default. */
-function hostPartsOf(
-  options: MemoryFeaturesOptions | undefined,
-  clock: Clock,
-): Pick<FeaturePortsParts, "clock" | "machine"> {
-  return { clock, machine: options?.machine ?? createHostFactsMemory() };
 }
 
 /** A daemon run from source, with no holder: what a memory world's `builds` answers unless a test gives builds. */
@@ -153,8 +152,6 @@ export interface MemoryFeaturesOptions {
   readonly lives?: ProcessSignalsMemory;
   /** The daemon's own pid as the seats know it, for a world where a seat's leader is the daemon itself. */
   readonly daemonPid?: number;
-  /** The machine's facts, whose available memory `waitMemory` waits on; absent, a machine that gives none. */
-  readonly machine?: HostFacts;
   /** The builds `builds` answers; absent, a daemon run from source with no holder. */
   readonly builds?: DaemonBuilds;
   /** Seats run in capped scopes, so a kill waits on the scope stop until the test ends the process. */
@@ -174,8 +171,6 @@ export interface MemoryFeaturesOptions {
    * the built-in profiles exist.
    */
   readonly harnessProfiles?: string;
-  /** The daemon's verdict on a profiles file, which `harnessProfilesCheck` answers; absent, a root with none. */
-  readonly profilesCheck?: HarnessProfilesCheck;
   /** The edges the daemon meets beside the features, for a test that drives its lifecycle. */
   readonly daemonEdges?: MemoryDaemonEdges;
   /** The outbox on disk, as an earlier daemon left it. By default an empty memory outbox. */
@@ -190,8 +185,6 @@ export interface MemoryFeaturesOptions {
   readonly roles?: readonly string[];
   /** The extensions the server runs, each built over the feature services and serving its own verbs. By default none. */
   readonly extensions?: readonly VerbExtensionFactory[];
-  /** What each opened episode adds to the spawn reply. By default no field. */
-  readonly episodeExtensions?: EpisodeExtensions;
   /** The turn inbox's store, which `inboxStatus` reads. By default an empty one. */
   readonly turnInbox?: TurnInboxRepository;
   /** Where a seat's turn-inbox socket is. By default no seat has one. */
@@ -244,6 +237,7 @@ export function createMemoryFeatures(options?: MemoryFeaturesOptions): MemoryFea
     socketPath: options?.socketPath,
   });
   slot.service = world.daemon;
+  const inbox = inboxPartsOf(options);
   const ports = featurePortsOf({
     harnesses: doubles.harnesses,
     workspaces: memoryWorkspaces(doubles, core, fleet),
@@ -255,11 +249,21 @@ export function createMemoryFeatures(options?: MemoryFeaturesOptions): MemoryFea
     groups: memoryGroups(core.seats),
     ...memoryReadings(core.seats, { fleet, clock: doubles.clock }),
     daemon: slot,
-    ...hostPartsOf(options, doubles.clock),
+    clock: doubles.clock,
+    machine: createHostFactsMemory(),
     firstLaunchBypass: createFirstLaunchBypass({ clock: doubles.clock, logger: doubles.logger }),
-    harnessProfiles: options?.profilesCheck ?? NO_PROFILES_FILE,
+    harnessProfiles: NO_PROFILES_FILE,
     extensionVerbs: options?.extensions ?? [],
-    ...inboxPartsOf(options),
+    ...inbox,
+    names: NO_RENAMES,
+    done: {
+      results: createDoneRepositoryMemory(),
+      deliveries: doubles.deliveries,
+      turnInbox: inbox.turnInbox,
+      episodes: doubles.episodes,
+      journal: doubles.journal,
+      logger: doubles.logger,
+    },
     builds: (): DaemonBuilds => options?.builds ?? SOURCE_BUILDS,
   });
   return {
@@ -277,5 +281,3 @@ export function createMemoryFeatures(options?: MemoryFeaturesOptions): MemoryFea
     ...createMemoryDriving({ doubles, core, daemon: world.daemon, run: world.run }),
   };
 }
-
-export type { MemoryDaemonEdges } from "./memory-daemon.memory.ts";

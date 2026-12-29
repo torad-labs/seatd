@@ -1,5 +1,5 @@
-import { lstatSync } from "node:fs";
 import type { StartMark, StartMarkReading } from "../../pipe/pipe-run.types.ts";
+import { peerPathExists } from "./peer-files.adapter.ts";
 import { createHandoffDirSync, removeHandoffDirSync } from "./pipe-escape-handoff.adapter.ts";
 
 /*
@@ -12,17 +12,13 @@ import { createHandoffDirSync, removeHandoffDirSync } from "./pipe-escape-handof
 
 const MARK_FILE = "started";
 
-function isThere(path: string): boolean {
-  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-}
-
 function readingOf(dir: string): StartMarkReading {
   try {
-    if (isThere(`${dir}/${MARK_FILE}`)) {
+    if (peerPathExists(`${dir}/${MARK_FILE}`)) {
       return "left";
     }
     // A folder something else removed took the mark with it, or never let it be made: that proves nothing.
-    if (isThere(dir)) {
+    if (peerPathExists(dir)) {
       return "absent";
     }
   } catch (error: unknown) {

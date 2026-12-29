@@ -7,7 +7,7 @@ import type {
 import type { ResolvableSeat, SeatSessionRead, SessionResolveSeats } from "./session-resolve.port.ts";
 
 /*
- * A session reference turned into the live seat that runs it (35-durable-turn-inbox.md section 8). Each field given
+ * A session reference turned into the live seat that runs it. Each field given
  * is looked up by what it is, and they must not disagree. `seat` and `desktopId` are lookups in the seat table;
  * `sessionId` alone inspects every live seat, a cost the lead accepted for a call a surface makes once. A reference
  * no live seat answers is refused by name, never guessed: a raw tmux pane, a program started outside seatd and a seat

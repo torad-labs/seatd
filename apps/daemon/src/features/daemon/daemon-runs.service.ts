@@ -5,11 +5,9 @@ import type { DaemonRun, DaemonRunId, DaemonRunRepository } from "./daemon-run.r
 import type { DrainedSeats, SeatFleet } from "./seat-fleet.port.ts";
 import type { UserManager } from "./user-manager.port.ts";
 
-/** What this run keeps of the runs: its own record, and the seats the previous run's stop leaves to resume. */
+/** This run's own record, once it is written. */
 interface RunsState {
   runId: DaemonRunId | undefined;
-  /** The seats the previous run's stop ended, to resume once the daemon serves, or undefined for none. */
-  drained: DrainedSeats | undefined;
 }
 
 interface RunsContext {
@@ -19,10 +17,10 @@ interface RunsContext {
 }
 
 /**
- * The seats the previous run's stop leaves to resume (docs/cli-reference.md section 2.5). After a graceful
- * run, the ones its drain stopped. After a run whose stop was the user manager's, at a reboot, a shutdown or a
- * logout, also every one that stop ended, whatever ended it first, graceful run or not. A changed host boot
- * also restores interrupted latest episodes when shutdown left no usable marker. A crash in one boot restores none.
+ * The seats the previous run's stop leaves to resume. After a graceful run, the ones its drain stopped. After a
+ * run whose stop was the user manager's, at a reboot, a shutdown or a logout, also every one that stop ended,
+ * whatever ended it first, graceful run or not. A changed host boot also restores interrupted latest episodes when
+ * shutdown left no usable marker. A crash in one boot restores none.
  */
 function drainedBy(previous: DaemonRun | undefined, bootId: string | undefined): DrainedSeats | undefined {
   const endedSince = previous?.userManagerStopAt;
@@ -39,24 +37,23 @@ function drainedBy(previous: DaemonRun | undefined, bootId: string | undefined):
 }
 
 /**
- * Takes over the seats the terminal holder kept, then reads the previous run before recording this one
- * (docs/architecture.md, Recovery; docs/architecture.md section 6.2). A holder that cannot be
- * reached ends the start as a crash, with exit 1.
+ * Takes over the seats the terminal holder kept, then reads the previous run before recording this one. A holder
+ * that cannot be reached ends the start as a crash, with exit 1.
  */
 async function recover(context: RunsContext): Promise<void> {
   const { deps, core, state } = context;
   await deps.fleet.takeOver();
   const previous = deps.runs.previous();
   const isPreviousRunGraceful = previous?.endedGracefullyAt !== undefined;
-  state.drained = drainedBy(previous, deps.config.bootId);
+  const drained = drainedBy(previous, deps.config.bootId);
   // A changed boot snapshots open episodes before recovery stamps them. The new host's wall clock
   // can precede the previous run's timestamps, and its recovery stamp must not hide an open candidate.
-  if (state.drained?.isNewBoot === true) {
-    deps.fleet.prepareRecovery?.(state.drained);
+  if (drained?.isNewBoot === true) {
+    deps.fleet.prepareRecovery(drained);
   }
   const recoveredEpisodes = deps.fleet.recoverOpenEpisodes({ isPreviousRunGraceful });
-  if (state.drained?.isNewBoot !== true) {
-    deps.fleet.prepareRecovery?.(state.drained);
+  if (drained?.isNewBoot !== true) {
+    deps.fleet.prepareRecovery(drained);
   }
   state.runId = deps.runs.start(deps.clock.now(), deps.config.pid, { bootId: deps.config.bootId });
   if (recoveredEpisodes > 0) {
@@ -65,22 +62,16 @@ async function recover(context: RunsContext): Promise<void> {
       isPreviousRunGraceful,
     });
   }
-  core.dispatch({ kind: "recoveryDone", recoveredEpisodes });
+  core.dispatch({ kind: "recoveryDone" });
 }
 
 /**
  * Restores interrupted seats after a recorded stop, a changed host boot, or previously persisted intent.
- * A crash in the same boot still retries unfinished restoration (docs/cli-reference.md section 2.5).
+ * A crash in the same boot still retries unfinished restoration.
  */
 function resumeDrainedSeats(context: RunsContext): void {
-  const { deps, core, state } = context;
-  if (deps.fleet.resumePending !== undefined) {
-    core.inBackground(deps.fleet.resumePending(state.drained));
-    return;
-  }
-  if (state.drained !== undefined) {
-    core.inBackground(deps.fleet.resumeDrained(state.drained));
-  }
+  const { deps, core } = context;
+  core.inBackground(deps.fleet.resumePending());
 }
 
 function runIdOf(state: RunsState, what: string): DaemonRunId {
@@ -119,9 +110,9 @@ function recordUserManagerStop(context: RunsContext, stopBeganAt: number): void 
 /**
  * The drain at a stop. When the user manager is stopping as a whole, it stops the terminal holder and every
  * seat's scope beside the daemon, so the drain records that and ends the seats itself, as with no holder,
- * rather than hand them to a holder about to stop (docs/architecture.md section 6.3). The time the stop began
- * is read before the manager is asked, so a seat its scope's stop ends while the daemon waits on the answer is
- * among the ones the next start resumes. The wait comes out of the drain's deadline.
+ * rather than hand them to a holder about to stop. The time the stop began is read before the manager is asked, so
+ * a seat its scope's stop ends while the daemon waits on the answer is among the ones the next start resumes. The
+ * wait comes out of the drain's deadline.
  */
 async function drainSeats(context: RunsContext, deadlineMs: number): Promise<void> {
   const { deps, core } = context;
@@ -153,9 +144,8 @@ export interface DaemonRunsDeps {
 }
 
 /**
- * This run's record and what the previous run left (docs/architecture.md, "Recovery at startup"):
- * the recovery at the start, the resume of the seats the previous run's stop left to resume, the drain at
- * this run's stop, and this run's graceful marker.
+ * This run's record and what the previous run left: the recovery at the start, the resume of the seats the
+ * previous run's stop left to resume, the drain at this run's stop, and this run's graceful marker.
  */
 export interface DaemonRuns {
   /** Recovers what the previous run left and records this run's start, then feeds `recoveryDone`. */
@@ -169,7 +159,7 @@ export interface DaemonRuns {
 }
 
 export function createDaemonRuns(deps: DaemonRunsDeps, core: DaemonCore): DaemonRuns {
-  const context: RunsContext = { deps, core, state: { runId: undefined, drained: undefined } };
+  const context: RunsContext = { deps, core, state: { runId: undefined } };
   return {
     recover: (): Promise<void> => recover(context),
     resumeDrainedSeats: (): void => resumeDrainedSeats(context),

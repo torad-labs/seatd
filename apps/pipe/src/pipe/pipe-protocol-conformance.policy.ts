@@ -1,17 +1,12 @@
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
-import {
-  cliFrameKeyOf,
-  compareVersions,
-  isRecord,
-  type ProtocolContract,
-  recordField,
-  stringField,
-} from "./pipe-protocol-corpus.policy.ts";
+import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { cliFrameKeyOf, type ProtocolContract, stringField } from "./pipe-protocol-corpus.policy.ts";
 
 /*
- * Pure contract validator for recorded Desktop Code <-> CLI protocol corpora (docs/architecture.md section 7):
- * checks 1:1 request/response pairing in both directions, flags unmapped frame types or control subtypes,
- * and warns when `claude_code_version` advances past the checked-in contract baseline.
+ * Pure contract validator for recorded Desktop Code <-> CLI protocol corpora: checks 1:1 request/response pairing in
+ * both directions, flags unmapped frame types or control subtypes, and warns when `claude_code_version` advances past
+ * the checked-in contract baseline.
  */
 
 interface CorpusConformanceReport {
@@ -42,14 +37,14 @@ interface CheckSets {
   readonly versionWarnings: Set<string>;
 }
 
-function cliVersionInFrame(frame: Readonly<Record<string, unknown>>): string | undefined {
+function cliVersionInFrame(frame: JsonRecord): string | undefined {
   return (
     stringField(frame, "claude_code_version") ??
     stringField(recordField(recordField(frame, "response"), "response"), "claude_code_version")
   );
 }
 
-function recordAppFrame(frame: Readonly<Record<string, unknown>>, sets: CheckSets): void {
+function recordAppFrame(frame: JsonRecord, sets: CheckSets): void {
   const type = stringField(frame, "type");
   if (type === "control_request") {
     const requestId = stringField(frame, "request_id");
@@ -69,7 +64,7 @@ function recordAppFrame(frame: Readonly<Record<string, unknown>>, sets: CheckSet
   }
 }
 
-function recordCliControl(frame: Readonly<Record<string, unknown>>, sets: CheckSets): void {
+function recordCliControl(frame: JsonRecord, sets: CheckSets): void {
   const type = stringField(frame, "type");
   if (type === "control_response") {
     const requestId = stringField(recordField(frame, "response"), "request_id");
@@ -94,7 +89,7 @@ function recordCliControl(frame: Readonly<Record<string, unknown>>, sets: CheckS
   }
 }
 
-function recordCliFrame(frame: Readonly<Record<string, unknown>>, sets: CheckSets): void {
+function recordCliFrame(frame: JsonRecord, sets: CheckSets): void {
   const key = cliFrameKeyOf(frame);
   if (key !== undefined) {
     sets.seenCliFrames.add(key);
@@ -103,7 +98,7 @@ function recordCliFrame(frame: Readonly<Record<string, unknown>>, sets: CheckSet
     }
   }
   const version = cliVersionInFrame(frame);
-  if (version !== undefined && compareVersions(version, sets.contract.cliVersion) > 0) {
+  if (version !== undefined && Bun.semver.order(version, sets.contract.cliVersion) > 0) {
     sets.versionWarnings.add(
       `CLI version ${version} is newer than contract baseline ${sets.contract.cliVersion}`,
     );
@@ -132,7 +127,7 @@ function checkCorpusContract(
     versionWarnings: new Set(),
   };
   for (const entry of records) {
-    if (isRecord(entry.frame)) {
+    if (isJsonRecord(entry.frame)) {
       if (entry.dir === "app->cli") {
         recordAppFrame(entry.frame, sets);
       } else {

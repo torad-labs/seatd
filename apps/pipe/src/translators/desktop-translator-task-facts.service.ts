@@ -1,11 +1,12 @@
 import type { AdapterFact, CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { ToolCard } from "../acp/acp.types.ts";
+import { GONE_SUMMARY } from "../acp/acp-carried-launches.policy.ts";
 import {
-  taskNotificationFrame as ended,
   backgroundTasksChangedFrame as listed,
-  taskStartedFrame as started,
+  taskNotificationFrame,
   taskProgressFrame,
+  taskStartedFrame,
 } from "../acp/acp-control-frames.policy.ts";
 import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
 import { subagentStepFramesOf } from "../acp/acp-subagent-transcript.policy.ts";
@@ -15,9 +16,6 @@ import type { DesktopHost } from "./desktop-translator.types.ts";
 import {
   backgroundTasksChangedFrame,
   type DesktopTaskRecord,
-  taskLostFrame,
-  taskNotificationFrame,
-  taskStartedFrame,
   taskTypeFor,
 } from "./desktop-translator-tasks.policy.ts";
 import { framedWire } from "./translator-wire.policy.ts";
@@ -104,14 +102,16 @@ function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): strin
   const display = { taskId, toolUseId, taskType, isBackgrounded };
   if (name === "taskRow" && payload.status === "ended") {
     forgetTaskRow(host.taskCalls, taskId);
-    return toldEndOf(payload).map((end) => framedWire(ended(context, { ...display, ...end })));
+    return toldEndOf(payload).map((end) =>
+      framedWire(taskNotificationFrame(context, { ...display, ...end })),
+    );
   }
   if (typeof description !== "string" || !isJsonRecord(payload)) {
     return [];
   }
   if (name === "taskRow" && payload.status === "started") {
     const subagentType = stringField(payload, "subagent");
-    return [framedWire(started(context, { ...display, description, subagentType }))];
+    return [framedWire(taskStartedFrame(context, { ...display, description, subagentType }))];
   }
   if (name === "taskProgress" && typeof summary === "string") {
     return [framedWire(taskProgressFrame(context, { ...display, description, summary }))];
@@ -119,27 +119,39 @@ function taskDisplayOf(host: DesktopHost, { name, payload }: AdapterFact): strin
   return [];
 }
 
+/**
+ * A task that is gone with nobody left to say how it ended gets no status: that would claim an end, and Desktop has none
+ * for it. The task is told to run no more, and is left out of the list of those that do.
+ */
 function endFrame(
   host: DesktopHost,
   task: DesktopTaskRecord,
   end: Extract<CoreFact, { readonly name: "taskEnded" }>["payload"]["status"],
 ): string {
-  const uuid = host.nextUuid();
+  const context = { sessionId: host.sessionId, uuid: (): string => host.nextUuid() };
+  const display = { ...task, isBackgrounded: true };
+  let status: ToldEnd["status"];
   switch (end) {
     case "succeeded":
-      return taskNotificationFrame(host.sessionId, task, { status: "completed", uuid });
+      status = "completed";
+      break;
     case "failed":
     case "stopped":
-      return taskNotificationFrame(host.sessionId, task, { status: end, uuid });
+      status = end;
+      break;
     default:
-      return taskLostFrame(host.sessionId, task, { uuid });
+      return framedWire(taskProgressFrame(context, { ...display, summary: GONE_SUMMARY }));
   }
+  return framedWire(
+    taskNotificationFrame(context, { ...display, status, summary: `${task.description}: ${status}` }),
+  );
 }
 
 function handleTaskFact(
   host: DesktopHost,
   fact: Extract<CoreFact, { readonly name: "taskStarted" | "taskEnded" }>,
 ): string[] {
+  const context = { sessionId: host.sessionId, uuid: (): string => host.nextUuid() };
   if (fact.name === "taskStarted") {
     const { call, row, task, title, kind } = fact.payload;
     const record: DesktopTaskRecord = {
@@ -158,7 +170,7 @@ function handleTaskFact(
       return [];
     }
     return [
-      taskStartedFrame(host.sessionId, record, { uuid: host.nextUuid() }),
+      framedWire(taskStartedFrame(context, { ...record, subagentType: undefined, isBackgrounded: true })),
       backgroundTasksChangedFrame(host.sessionId, [...host.tasks.values()], { uuid: host.nextUuid() }),
     ];
   }

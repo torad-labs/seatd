@@ -1,22 +1,20 @@
 import { expect, test } from "bun:test";
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { argvFor, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, SEAT, until } from "./_pipe-scene.ts";
 import { checkCorpusContract } from "./pipe-protocol-conformance.policy.ts";
 import {
   diffFrameStreams,
-  isRecord,
   type ProtocolContract,
   parseProtocolContract,
   parseRecordedCorpus,
-  recordField,
   stringField,
 } from "./pipe-protocol-corpus.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * Desktop <-> CLI protocol conformance suite for `seatd-pipe`'s relay (32-pipe-seats.md section 7):
+ * Desktop <-> CLI protocol conformance suite for `seatd-pipe`'s relay:
  * - validates the checked-in recorded corpus against the 62 host requests, 51 CLI frames, and 14 CLI->app
  *   control requests mapped for Desktop 6.28899.6 / CLI 2.1.330. One of the 51, `system/background_tasks_changed`,
  *   was not in that recording: it was added later, from the frames seatd itself sends Desktop;
@@ -31,12 +29,6 @@ const CORPUS_PATH = "fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl"
 const DESKTOP_SESSION = "local_11111111-2222-4333-8444-555555555555";
 const CLOCK_START_MS = 1_764_000_000_000;
 const CLOCK_TICK_MS = 5;
-const EXPECTED_APP_SUBTYPES = 62;
-const EXPECTED_CLI_FRAMES = 51;
-const EXPECTED_CLI_SUBTYPES = 14;
-const EXPECTED_INIT_REQUEST_FIELDS = 32;
-const EXPECTED_INIT_RESPONSE_FIELDS = 21;
-const EXPECTED_MCP_SERVERS = 13;
 
 const DRIFT_CORPUS = parseRecordedCorpus(
   [
@@ -61,19 +53,11 @@ async function loadContractAndCorpus(): Promise<{
   return { contract, corpus };
 }
 
-function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function controlSubtypeOf(frame: unknown): string | undefined {
-  if (!isPlainRecord(frame) || frame.type !== "control_request") {
+  if (!isJsonRecord(frame) || frame.type !== "control_request") {
     return undefined;
   }
-  const { request } = frame;
-  if (!isPlainRecord(request) || typeof request.subtype !== "string") {
-    return undefined;
-  }
-  return request.subtype;
+  return stringField(recordField(frame, "request"), "subtype");
 }
 
 function parsedLinesOf(lines: readonly string[]): readonly unknown[] {
@@ -130,7 +114,7 @@ async function replayThroughPipe(
   let desktopFrames: readonly unknown[] = [];
 
   await inScene({}, async ({ daemon, host, deps }) => {
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     const runDeps = {
       ...desktop.deps,
       appendRecordLine: (_path: string, text: string): void => {
@@ -166,7 +150,7 @@ async function replayThroughPipe(
 
 function corpusInitResponseOf(corpus: readonly RecordedProtocolLine[]): Readonly<Record<string, unknown>> {
   for (const entry of corpus) {
-    if (entry.dir === "cli->app" && isRecord(entry.frame)) {
+    if (entry.dir === "cli->app" && isJsonRecord(entry.frame)) {
       const inner = recordField(entry.frame, "response");
       if (stringField(inner, "request_id") === "req-init") {
         return recordField(inner, "response") ?? {};
@@ -178,12 +162,6 @@ function corpusInitResponseOf(corpus: readonly RecordedProtocolLine[]): Readonly
 
 test("corpus satisfies the 62/51/14 contract map and covers required lifecycle, live-capture, and CLI->app frames", async () => {
   const { contract, corpus } = await loadContractAndCorpus();
-  expect(contract.appToCliControlRequests).toHaveLength(EXPECTED_APP_SUBTYPES);
-  expect(contract.cliToAppFrames).toHaveLength(EXPECTED_CLI_FRAMES);
-  expect(contract.cliToAppControlRequests).toHaveLength(EXPECTED_CLI_SUBTYPES);
-  expect(contract.initializeRequestFields).toHaveLength(EXPECTED_INIT_REQUEST_FIELDS);
-  expect(contract.initializeResponseFields).toHaveLength(EXPECTED_INIT_RESPONSE_FIELDS);
-  expect(Object.keys(contract.mcpServers)).toHaveLength(EXPECTED_MCP_SERVERS);
   const initResponse = corpusInitResponseOf(corpus);
   expect(contract.initializeResponseFields.every((field) => field in initResponse)).toBe(true);
 

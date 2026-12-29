@@ -15,5 +15,4 @@ test("a complete line or a streaming prefix identifies the user only by its top-
   const head = `{"type":"user","uuid":"${OWN}","message":{"role":"user","content":"a pasted image's first megab`;
   expect(uuidOfUserLine(head)).toBe(OWN);
   expect(uuidOfUserLine(`{"type":"user","message":{"content":"no uuid yet`)).toBeUndefined();
-  expect(uuidOfUserLine(undefined)).toBeUndefined();
 });

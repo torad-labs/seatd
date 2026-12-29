@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { findControlReply } from "./_acp-fake.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import {
   CONVERSATION,
   GUIDANCE,
-  listedNow,
   namedSubagent,
   replyTo,
   requestIdOf,
@@ -35,7 +35,7 @@ test("contradictory reports after a cancel remain progress until ACP confirms th
       // The cancel was dispatched and a message came from the right conversation: neither is the subagent's end.
       expect(findControlReply(scene.emitted, "stop-1"), marked).toBeUndefined();
       expect(scene.ends(), marked).toEqual([]);
-      expect(listedNow(scene), marked).toEqual([scene.row]);
+      expect(listedRowsOf(scene.emitted), marked).toEqual([scene.row]);
       // What it asked is drawn as the row's own word, and the log is told the message ended nothing.
       expect(scene.progress().slice(before), marked).toContain(GUIDANCE);
       expect(scene.logs).toContain(

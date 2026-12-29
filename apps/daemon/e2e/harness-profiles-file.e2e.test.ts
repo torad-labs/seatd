@@ -1,34 +1,34 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
 import { loadDaemonConfig } from "#composition/daemon-config.ts";
 import { loadLiveHarnesses } from "#composition/harness-profiles.ts";
 import { createTestRoot } from "#composition/test-root.ts";
 import { createCleanups } from "./_cleanups.ts";
+import { linesSaying } from "./_drain-machine.ts";
 import {
   type BootedDaemon,
   bootDaemon,
-  createRecording,
   type DaemonHome,
   lastSpecOf,
   makeHome,
-  type Recording,
+  putExecutable,
   recordingLauncher,
   scriptOf,
   unwrap,
 } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 
 /**
- * The harness profiles file in seatd's root (16-provider-profiles.md section 3), over a booted daemon,
- * through the real socket and the same composition root the daemon runs. The file is read at start and
- * again on each SIGHUP, which the test raises by hand. Only the PTY is a fake, and the log is read from
- * a memory logger in place of standard error.
+ * The harness profiles file in seatd's root, over a booted daemon, through the real socket and the same composition
+ * root the daemon runs. The file is read at start and again on each SIGHUP, which the test raises by hand. Only the
+ * PTY is a fake, and the log is read from a memory logger in place of standard error.
  */
 
 const FIRST_SIM_PID = 935_000_000;
 /** The wake's answer, as many times as the seats here are started. */
 const WAKE_ANSWERS = ["ok\r\n", "ok\r\n", "ok\r\n"];
-const FILE_NAME = "harness-profiles.json";
 /** A Claude start's arguments begin with the effort's flag and its value; the session flag comes third. */
 const SESSION_FLAG_END = 3;
 
@@ -47,14 +47,40 @@ afterEach(cleanups.runAll);
 async function homeWithAgents(): Promise<DaemonHome> {
   const home = await makeHome();
   cleanups.add(home.remove);
-  await Bun.write(`${home.providerBinDir}/quill`, "");
-  await Bun.write(`${home.providerBinDir}/inkwell`, "");
-  await Bun.spawn(["chmod", "+x", `${home.providerBinDir}/quill`, `${home.providerBinDir}/inkwell`]).exited;
+  await putExecutable(`${home.providerBinDir}/quill`);
+  await putExecutable(`${home.providerBinDir}/inkwell`);
   return home;
 }
 
+/** What the live harnesses of a home are loaded with, from the configuration `variables` and the home give. */
+function liveHarnessDeps(
+  home: DaemonHome,
+  variables: Readonly<Record<string, string>> = {},
+): Parameters<typeof loadLiveHarnesses>[0] {
+  const config = loadDaemonConfig({
+    env: {
+      ...Object.fromEntries([
+        ["HOME", home.dir],
+        ["SEATD_ROOT", home.rootDir],
+      ]),
+      ...variables,
+    },
+    pid: process.pid,
+    cwd: home.dir,
+    execPath: process.execPath,
+    findLegacyProof: () => ({ kind: "none" }),
+    findUserRuntimeDir: () => undefined,
+  });
+  return {
+    fixed: config.harnesses,
+    trustSettings: config.trustSettings,
+    envDenylist: config.seatLimits.envDenylist,
+    file: createHarnessProfilesFile(config.harnessProfilesPath),
+  };
+}
+
 async function writeProfiles(home: DaemonHome, text: string): Promise<void> {
-  await Bun.write(`${home.rootDir}/${FILE_NAME}`, text);
+  await Bun.write(`${home.rootDir}/${ROOT_FILE.harnessProfiles}`, text);
 }
 
 interface Booted {
@@ -75,10 +101,6 @@ async function boot(home: DaemonHome, options: { readonly harnessProfiles?: stri
     await daemon.stop();
   });
   return { daemon, recording, logger };
-}
-
-function linesSaying(logger: MemoryLogger, message: string): readonly MemoryLogLine[] {
-  return logger.lines().filter((line) => line.message === message);
 }
 
 const NOT_RELOADED = "the harness profiles file was not reloaded; the daemon keeps the profiles it had";
@@ -126,7 +148,7 @@ test("one reload adds a new profile and patches a built-in without disturbing a 
   ).toBe(true);
   expect(linesSaying(logger, NOT_RELOADED)).toEqual([]);
 
-  await Bun.file(`${home.rootDir}/${FILE_NAME}`).delete();
+  await Bun.file(`${home.rootDir}/${ROOT_FILE.harnessProfiles}`).delete();
   await daemon.root.signals.reload();
   unwrap(await daemon.host.declare({ seat: "plain-again", provider: "quill", workDir: home.rootDir }));
   unwrap(await daemon.host.start({ seat: "plain-again" }));
@@ -142,8 +164,8 @@ test("malformed known fields and unreadable files retain the last good catalog",
   unwrap(await daemon.host.declare({ seat: "kept", provider: "quill", workDir: home.rootDir }));
   unwrap(await daemon.host.start({ seat: "kept" }));
   expect(lastSpecOf(recording, "kept").args[0]).toBe("--session");
-  await Bun.file(`${home.rootDir}/${FILE_NAME}`).delete();
-  await Bun.spawn(["mkdir", `${home.rootDir}/${FILE_NAME}`]).exited;
+  await Bun.file(`${home.rootDir}/${ROOT_FILE.harnessProfiles}`).delete();
+  await Bun.spawn(["mkdir", `${home.rootDir}/${ROOT_FILE.harnessProfiles}`]).exited;
   await daemon.root.signals.reload();
   expect(linesSaying(logger, NOT_RELOADED)).toHaveLength(2);
   expect(linesSaying(logger, RELOADED)).toEqual([]);
@@ -213,24 +235,7 @@ test("consecutive invalid endpoint patches leave the same running catalog intact
 
 test("file endpoint validation shares the configured denylist through initial load and reload", async () => {
   const home = await homeWithAgents();
-  const config = loadDaemonConfig({
-    env: Object.fromEntries([
-      ["HOME", home.dir],
-      ["SEATD_ROOT", home.rootDir],
-      ["SEATD_ENV_DENYLIST", '["QUILL_*"]'],
-    ]),
-    pid: process.pid,
-    cwd: home.dir,
-    execPath: process.execPath,
-    findLegacyProof: () => ({ kind: "none" }),
-    findUserRuntimeDir: () => undefined,
-  });
-  const deps = {
-    fixed: config.harnesses,
-    trustSettings: config.trustSettings,
-    envDenylist: config.seatLimits.envDenylist,
-    file: createHarnessProfilesFile(config.harnessProfilesPath),
-  };
+  const deps = liveHarnessDeps(home, Object.fromEntries([["SEATD_ENV_DENYLIST", '["QUILL_*"]']]));
   const denied = JSON.stringify([{ ...QUILL, endpointEnv: "QUILL_BASE_URL" }]);
   await writeProfiles(home, denied);
   expect(await loadLiveHarnesses(deps)).toMatchObject({
@@ -253,25 +258,7 @@ test("file endpoint validation shares the configured denylist through initial lo
 test("Claude message pacing reloads as a field-by-field patch over its built-in defaults", async () => {
   const home = await makeHome();
   cleanups.add(home.remove);
-  const config = loadDaemonConfig({
-    env: Object.fromEntries([
-      ["HOME", home.dir],
-      ["SEATD_ROOT", home.rootDir],
-    ]),
-    pid: process.pid,
-    cwd: home.dir,
-    execPath: process.execPath,
-    findLegacyProof: () => ({ kind: "none" }),
-    findUserRuntimeDir: () => undefined,
-  });
-  const live = unwrap(
-    await loadLiveHarnesses({
-      fixed: config.harnesses,
-      trustSettings: config.trustSettings,
-      file: createHarnessProfilesFile(config.harnessProfilesPath),
-      envDenylist: config.seatLimits.envDenylist,
-    }),
-  );
+  const live = unwrap(await loadLiveHarnesses(liveHarnessDeps(home)));
 
   expect(live.catalog.profileOf("claude")?.messagePacing).toEqual({
     minIntervalMs: 2000,

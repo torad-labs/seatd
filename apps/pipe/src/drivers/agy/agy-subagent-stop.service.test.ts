@@ -77,7 +77,7 @@ test("beside another subagent, or in a turn, the process goes on, and the place 
   await agy.hook("PreInvocation", { conversation: SIBLING });
   expect(agy.pipe.handOver.stopSubagent(CHILD)).toBe(true);
   expect(programAt(agy, 0).isInterrupted).toBe(false);
-  const place = { beside: [SIBLING], isInTurn: false, isParked: false };
+  const place = { beside: [SIBLING], isInTurn: false };
   expect(agy.pipe.handOver.placeOf(CHILD)).toEqual(place);
 
   agy.give("something else");

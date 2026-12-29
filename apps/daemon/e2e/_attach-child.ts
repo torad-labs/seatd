@@ -1,12 +1,14 @@
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Cleanups } from "./_cleanups.ts";
-import type { BootedDaemon, Recording } from "./_harness.ts";
+import type { BootedDaemon } from "./_harness.ts";
+import type { Recording } from "./_recorded-process.ts";
 
 const attachMainPath = Bun.fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 
 /** How far each look of a wait moves the daemon's manual clock, and how long it yields to real I/O. */
 const CLOCK_SLICE_MS = 5;
 const POLL_MS = 10;
+const OUTPUT_WAIT_MS = 3000;
 const RESIZE_WAIT_MS = 3000;
 /** How long a detach waits for the child to exit before it kills it. */
 const DETACH_LIMIT_MS = 2000;
@@ -68,39 +70,25 @@ function attachFlagOf(mode: SpawnAttachOptions["mode"]): "--raw" | "--safe" {
   return "--safe";
 }
 
-/** Reads the stream into text until it ends or `stop` is called. Unexpected read errors are reported to stderr. */
-function pumpText(stream: ReadableStream<Uint8Array>, decoder: TextDecoder): TextPump {
+/** Reads the stream into text until it ends or `stop` is called. A read error is reported to stderr. */
+function pumpText(stream: ReadableStream<Uint8Array>): TextPump {
+  const decoder = new TextDecoder();
   const reader = stream.getReader();
-  const state: { isReading: boolean; text: string } = { isReading: true, text: "" };
+  let text = "";
   const pumping = async (): Promise<void> => {
-    try {
-      while (state.isReading) {
-        const result = await reader.read();
-        if (result.done) {
-          break;
-        }
-        state.text += decoder.decode(result.value, { stream: true });
-      }
-    } catch (error: unknown) {
-      if (state.isReading) {
-        process.stderr.write(`attach-child stream read failed: ${String(error)}\n`);
-      }
+    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+      text += decoder.decode(read.value, { stream: true });
     }
   };
   void pumping().catch((error: unknown) => {
-    process.stderr.write(`attach-child stream pump failed: ${String(error)}\n`);
+    process.stderr.write(`attach-child stream read failed: ${String(error)}\n`);
   });
   return {
-    text: (): string => state.text,
+    text: (): string => text,
     stop: (): void => {
-      state.isReading = false;
-      try {
-        void reader.cancel().catch((error: unknown) => {
-          process.stderr.write(`attach-child stream cancel failed: ${String(error)}\n`);
-        });
-      } catch (error: unknown) {
-        process.stderr.write(`attach-child stream cancel threw: ${String(error)}\n`);
-      }
+      void reader.cancel().catch((error: unknown) => {
+        process.stderr.write(`attach-child stream cancel failed: ${String(error)}\n`);
+      });
     },
   };
 }
@@ -112,10 +100,6 @@ async function waitUntil(isDone: () => boolean, daemon: BootedDaemon, timeoutMs:
     daemon.root.clock.advance(CLOCK_SLICE_MS);
     await Bun.sleep(POLL_MS);
   }
-}
-
-function isProcessGone(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ESRCH";
 }
 
 function isClosedPipe(error: unknown): boolean {
@@ -133,22 +117,10 @@ async function detachChild(attachHandle: AttachChild): Promise<number> {
     Bun.sleep(DETACH_LIMIT_MS).then(() => DID_NOT_EXIT),
   ]);
   if (exited === DID_NOT_EXIT) {
-    try {
-      attachHandle.child.kill(SIGKILL_NUMBER);
-    } catch (error: unknown) {
-      if (!isProcessGone(error)) {
-        throw error;
-      }
-    }
+    attachHandle.child.kill(SIGKILL_NUMBER);
     return DID_NOT_EXIT;
   }
   return exited;
-}
-
-interface WaitOptions {
-  readonly timeoutMs: number;
-  /** The daemon whose manual clock is advanced between looks. */
-  readonly daemon?: BootedDaemon;
 }
 
 /** What a test needs of a running `seatd-attach` child: its output so far, and the way to stop reading it. */
@@ -160,8 +132,6 @@ export interface AttachChild {
   stopReading(): void;
 }
 
-export const OUTPUT_WAIT_MS = 3000;
-
 export async function spawnAttach(options: SpawnAttachOptions): Promise<AttachChild> {
   const sizeFile = `/tmp/seatd-attach-size-${crypto.randomUUID()}`;
   await Bun.write(sizeFile, "80 24");
@@ -172,9 +142,8 @@ export async function spawnAttach(options: SpawnAttachOptions): Promise<AttachCh
     stdout: "pipe",
     stderr: "pipe",
   });
-  const decoder = new TextDecoder();
-  const stdout = pumpText(child.stdout, decoder);
-  const stderr = pumpText(child.stderr, decoder);
+  const stdout = pumpText(child.stdout);
+  const stderr = pumpText(child.stderr);
 
   return {
     child,
@@ -192,24 +161,15 @@ export async function spawnAttach(options: SpawnAttachOptions): Promise<AttachCh
   };
 }
 
-/** Polls until the child's output holds `substring`, advancing the daemon's clock if one is given. */
+/** Whether the child's output came to hold `substring` in time, the daemon's clock advanced between looks. */
 export async function waitForSubstring(
   getText: () => string,
   substring: string,
-  options: WaitOptions,
+  options: { readonly daemon: BootedDaemon },
 ): Promise<boolean> {
-  const { timeoutMs, daemon } = options;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (getText().includes(substring)) {
-      return true;
-    }
-    if (daemon !== undefined) {
-      daemon.root.clock.advance(CLOCK_SLICE_MS);
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  return getText().includes(substring);
+  const isShown = (): boolean => getText().includes(substring);
+  await waitUntil(isShown, options.daemon, OUTPUT_WAIT_MS);
+  return isShown();
 }
 
 /**
@@ -255,33 +215,8 @@ export function cleanUpAttach(cleanups: Cleanups, attachHandle: AttachChild): vo
   cleanups.add(async () => {
     attachHandle.stopReading();
     if (attachHandle.child.exitCode === null && attachHandle.child.signalCode === null) {
-      try {
-        attachHandle.child.kill(SIGKILL_NUMBER);
-      } catch (error: unknown) {
-        if (!isProcessGone(error)) {
-          throw error;
-        }
-      }
+      attachHandle.child.kill(SIGKILL_NUMBER);
     }
     await Bun.spawn(["rm", "-f", attachHandle.sizeFile]).exited;
   });
-}
-
-/** Runs `seatd-attach` once with these arguments and a fleet root that holds nothing, to see how it refuses. */
-export async function runAttachAlone(
-  args: readonly string[],
-  fleetRoot: string,
-): Promise<{ readonly exitCode: number; readonly stderr: string }> {
-  const env = Object.fromEntries([["TORAD_FLEET_ROOT", fleetRoot]]);
-  const child = Bun.spawn([process.execPath, attachMainPath, ...args], {
-    env: { ...process.env, ...env },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-    new Response(child.stdout).text(),
-  ]);
-  return { exitCode, stderr };
 }

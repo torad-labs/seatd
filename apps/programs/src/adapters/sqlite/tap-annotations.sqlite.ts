@@ -1,3 +1,4 @@
+import { compareKey } from "@seatd/program/field-schema";
 import type { Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -56,7 +57,7 @@ function canonical(value: JsonValue | undefined): string {
   if (!isJsonObjectValue(value) || Object.keys(value).length > MAX_FIELDS) {
     throw new Error("Expected observation fields");
   }
-  const sorted = Object.keys(value).toSorted((left, right) => Number(left > right) - Number(left < right));
+  const sorted = Object.keys(value).toSorted(compareKey);
   for (const name of sorted) {
     identifier(name);
     const scalar = value[name];
@@ -86,33 +87,38 @@ function ordinal(db: Database, run: string, cursor = Number.MAX_SAFE_INTEGER, li
   return last?.ordinal ?? 0;
 }
 
-function acceptedOperation(db: Database, run: string, operation: unknown): string {
+interface Applied {
+  readonly operation: string;
+  readonly entry: Entry;
+  readonly admission: Admission;
+}
+
+function appliedReceipt(db: Database, run: string, operation: unknown): Applied {
   if (typeof operation !== "string" || operation.length > MAX_OPERATION || operation.includes("\0")) {
     throw new Error("Expected operation");
   }
   const accepted = db
-    .query<{ seq: number }, [string, string]>(
-      `SELECT seq FROM reaction_entries WHERE run=? AND json_extract(entry, '$.input.receipt.request.operation')=?
-       AND json_extract(entry, '$.input.kind')='receipt'`,
+    .query<{ entry: string; admission: string }, [string, string]>(
+      `SELECT entry,admission FROM reaction_entries JOIN reaction_runs USING(run)
+       WHERE run=? AND json_extract(entry,'$.input.receipt.request.operation')=?
+       AND json_extract(entry,'$.input.kind')='receipt'`,
     )
     .get(run, operation);
   if (!accepted) {
     throw new Error("Operation has no accepted receipt in this run");
   }
-  return operation;
+  return { operation, entry: JSON.parse(accepted.entry), admission: JSON.parse(accepted.admission) };
 }
 
 function annotate(db: Database, run: string, revision: number, value: JsonValue | undefined): void {
   if (!isJsonObjectValue(value) || Object.keys(value).length !== RECORD_SIZE) {
     throw new Error("Expected an observation");
   }
-  const address: [string, string, number, string, string] = [
-    run,
-    identifier(value.key),
-    numberIn(value.version, 1),
-    acceptedOperation(db, run, value.operation),
-    identifier(value.kind),
-  ];
+  const key = identifier(value.key);
+  const version = numberIn(value.version, 1);
+  const applied = appliedReceipt(db, run, value.operation);
+  const kind = identifier(value.kind);
+  const address: [string, string, number, string, string] = [run, key, version, applied.operation, kind];
   const fields = canonical(value.fields);
   const prior = db
     .query<Slot, typeof address>(
@@ -121,7 +127,7 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
     .get(...address);
   const next = ordinal(db, run) + 1;
   const cursor = revision + next;
-  const conflicts = contradiction(db, address, fields);
+  const conflicts = contradiction({ ...applied, key, version, kind }, fields);
   if (prior) {
     if (conflicts?.length === 0 || (!conflicts && (prior.disputed !== 0 || prior.fields === fields))) {
       return;
@@ -129,7 +135,7 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
     if (prior.disputed === 0) {
       dispute(db, { run, slot: prior.slot, cursor, next });
     }
-    correct(db, address, { slot: prior.slot, revision }, conflicts);
+    correct(db, address, { ...applied, slot: prior.slot, revision }, conflicts);
     return;
   }
   // Reserve both correction positions for every admitted slot, even at capacity.
@@ -155,7 +161,7 @@ function annotate(db: Database, run: string, revision: number, value: JsonValue 
   if (conflicts && conflicts.length > 0) {
     const slot = Number(inserted.lastInsertRowid);
     dispute(db, { run, slot, cursor: cursor + 1, next: next + 1 });
-    correct(db, address, { slot, revision }, conflicts);
+    correct(db, address, { ...applied, slot, revision }, conflicts);
   }
 }
 
@@ -182,21 +188,9 @@ function dispute(
 function correct(
   db: Database,
   [run, key, version, operation, kind]: [string, string, number, string, string],
-  { slot, revision }: { slot: number; revision: number },
+  { slot, revision, entry, admission }: Applied & { slot: number; revision: number },
   labels: readonly string[] | undefined,
 ): void {
-  const row = db
-    .query<{ entry: string; admission: string }, [string, string]>(
-      `SELECT entry,admission FROM reaction_entries JOIN reaction_runs USING(run)
-      WHERE run=? AND json_extract(entry,'$.input.receipt.request.operation')=?
-      AND json_extract(entry,'$.input.kind')='receipt'`,
-    )
-    .get(run, operation);
-  if (!row) {
-    throw new Error("Missing applied observation");
-  }
-  const entry: Entry = JSON.parse(row.entry);
-  const admission: Admission = JSON.parse(row.admission);
   if (entry.input.kind !== "receipt") {
     return;
   }

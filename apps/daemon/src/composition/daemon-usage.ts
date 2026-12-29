@@ -8,7 +8,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import { createNamedSeatsBridge } from "./reading-bridges.ts";
 
 /**
- * Seat usage over the daemon's seats, as a call names them, and what their scopes use (28-seat-groups.md). The root
+ * Seat usage over the daemon's seats, as a call names them, and what their scopes use. The root
  * and the server's test world both build it here.
  */
 export function buildUsage(deps: {

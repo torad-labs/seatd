@@ -117,6 +117,19 @@ function scopedRecord<V>(
   return out;
 }
 
+/** What a request, emission, attachment or cleanup carries, under the names of the enclosing program. */
+function scopedInputs(
+  inputs: Pick<CleanupIntent, "reads" | "payload">,
+  options: ScopeFns,
+): Pick<CleanupIntent, "reads" | "payload"> {
+  const reads = scopedRecord(inputs.reads, (field, key) => [options.identity(field), options.local(key)]);
+  const payload = scopedRecord(inputs.payload, (field, expression) => [
+    options.identity(field),
+    qualifyExpr(expression, (key) => options.local(key)),
+  ]);
+  return { ...(reads !== undefined && { reads }), ...(payload !== undefined && { payload }) };
+}
+
 function scopedOnExit(
   actions: readonly CleanupIntent[] | undefined,
   options: ScopeFns,
@@ -124,19 +137,11 @@ function scopedOnExit(
   if (actions === undefined) {
     return undefined;
   }
-  return actions.map((action) => {
-    const reads = scopedRecord(action.reads, (field, key) => [options.identity(field), options.local(key)]);
-    const payload = scopedRecord(action.payload, (field, expression) => [
-      options.identity(field),
-      qualifyExpr(expression, (key) => options.local(key)),
-    ]);
-    return {
-      action: action.action,
-      ...(action.cap !== undefined && { cap: action.cap }),
-      ...(reads !== undefined && { reads }),
-      ...(payload !== undefined && { payload }),
-    };
-  });
+  return actions.map((action) => ({
+    action: action.action,
+    ...(action.cap !== undefined && { cap: action.cap }),
+    ...scopedInputs(action, options),
+  }));
 }
 
 function scopedExit(exit: Exit, options: ScopeFns): Exit {
@@ -154,30 +159,24 @@ function scopedExit(exit: Exit, options: ScopeFns): Exit {
       ...(onExit !== undefined && { onExit }),
     };
   }
-  const reads = scopedRecord(exit.reads, (field, key) => [options.identity(field), options.local(key)]);
-  const payload = scopedRecord(exit.payload, (field, expression) => [
-    options.identity(field),
-    qualifyExpr(expression, (key) => options.local(key)),
-  ]);
+  const inputs = scopedInputs(exit, options);
   const onExit = scopedOnExit(exit.onExit, options);
   if (exit.kind === "emit" || exit.kind === "attach") {
     return {
       ...exit,
-      ...(reads !== undefined && { reads }),
-      ...(payload !== undefined && { payload }),
+      ...inputs,
       ...(onExit !== undefined && { onExit }),
     };
   }
   return {
     ...exit,
-    reads: reads ?? {},
+    ...inputs,
     ...(exit.reply && {
       reply: {
         ...exit.reply,
         wake: { ...exit.reply.wake, onExpire: scopedExit(exit.reply.wake.onExpire, options) },
       },
     }),
-    ...(payload !== undefined && { payload }),
     ...(onExit !== undefined && { onExit }),
   };
 }
@@ -276,4 +275,4 @@ function terminates(intent: ControllerIntent): boolean {
   }
 }
 
-export { positioned, scopedController, scopedReducer, terminates };
+export { positioned, qualifyExpr, scopedController, scopedReducer, terminates };

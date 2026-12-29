@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { envOf } from "./_pipe-escape-edge.ts";
 import {
   busSocketPathsOf,
   escapeArgvOf,
@@ -7,20 +8,14 @@ import {
 } from "./pipe-escape.policy.ts";
 
 /*
- * The no-new-privileges escape's pure half but the hand-off (37-splice-bundled-seatd.md section 6.2): reading
- * the bit out of `/proc/self/status`, reading the user bus an environment names, and building the `systemd-run`
- * argv so a value, most of all a key, is never a word. The hand-off's own half is tested beside it.
+ * The no-new-privileges escape's pure half but the hand-off: reading the bit out of `/proc/self/status`, reading the
+ * user bus an environment names, and building the `systemd-run` argv so a value, most of all a key, is never a word.
+ * The hand-off's own half is tested beside it.
  */
 
 const LAUNCHER_PID = 4321;
 const STATUS_HEAD = `Name:\tseatd-pipe\nPid:\t${LAUNCHER_PID}\n`;
 const HANDOFF_DIR = "/run/user/1000/seatd-pipe-escape-a1B2c3";
-
-type EnvEntry = readonly [string, string | undefined];
-
-function envOf(entries: readonly EnvEntry[]): Readonly<Record<string, string | undefined>> {
-  return Object.fromEntries(entries);
-}
 
 function statusWith(line: string): string {
   return `${STATUS_HEAD}${line}\nSeccomp:\t0\n`;

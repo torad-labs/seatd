@@ -1,7 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Fields } from "@seatd/program/reactions";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { readLogOutputResult } from "@seatd/protocol/verb-output-log";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { canonicalConfinedPath } from "../adapters/host-files/confined-path.adapter.ts";
@@ -21,17 +19,6 @@ interface ParsedRequestPayload {
   readonly arguments?: Readonly<Record<string, unknown>>;
 }
 
-function parsePayload(raw: string): ParsedRequestPayload {
-  const parsed: JsonValue = JSON.parse(raw);
-  if (!isJsonObjectValue(parsed)) {
-    return {};
-  }
-  return {
-    ...(typeof parsed.subject === "string" && { subject: parsed.subject }),
-    ...(isJsonObjectValue(parsed.arguments) && { arguments: parsed.arguments }),
-  };
-}
-
 function optionalString(record: Readonly<Record<string, unknown>>, key: string): string | undefined {
   const value = record[key];
   if (typeof value === "string") {
@@ -46,25 +33,20 @@ async function waitForScreenPattern(
   options: { readonly expectText?: string | undefined; readonly limit: Limit },
 ): Promise<string> {
   const { expectText, limit } = options;
-
-  async function poll(): Promise<string> {
-    checkTime(limit);
-    const screen = await client.readScreen(seat);
-    if (!screen.ok) {
-      throw new Error(`Terminal readScreen failed for ${seat}`);
-    }
-    let text = "";
-    if ("frame" in screen.value) {
-      text = screen.value.frame;
-    }
-    if (expectText === undefined || text.includes(expectText)) {
-      return text;
-    }
-    await Bun.sleep(Math.min(SCREEN_WAIT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
-    return await poll();
+  checkTime(limit);
+  const screen = await client.readScreen(seat);
+  if (!screen.ok) {
+    throw new Error(`Terminal readScreen failed for ${seat}`);
   }
-
-  return await poll();
+  let text = "";
+  if ("frame" in screen.value) {
+    text = screen.value.frame;
+  }
+  if (expectText === undefined || text.includes(expectText)) {
+    return text;
+  }
+  await Bun.sleep(Math.min(SCREEN_WAIT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
+  return await waitForScreenPattern(client, seat, options);
 }
 
 async function runLogOutput(
@@ -160,22 +142,19 @@ async function waitForTerminalExit(
   live: TerminalLive,
   limit: Limit,
 ): Promise<{ readonly exitCode?: number; readonly state: string }> {
-  async function poll(): Promise<{ readonly exitCode?: number; readonly state: string }> {
-    checkTime(limit);
-    const seatResult = await client.result({ seat: live.seat, episode: live.episode });
-    if (!seatResult.ok) {
-      throw new Error(`Terminal seatResult failed for ${live.seat}`);
-    }
-    if (seatResult.value.state === "exited") {
-      return {
-        state: "exited",
-        ...(seatResult.value.end?.exitCode !== undefined && { exitCode: seatResult.value.end.exitCode }),
-      };
-    }
-    await Bun.sleep(Math.min(SCREEN_WAIT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
-    return await poll();
+  checkTime(limit);
+  const seatResult = await client.result({ seat: live.seat, episode: live.episode });
+  if (!seatResult.ok) {
+    throw new Error(`Terminal seatResult failed for ${live.seat}`);
   }
-  return await poll();
+  if (seatResult.value.state === "exited") {
+    return {
+      state: "exited",
+      ...(seatResult.value.end?.exitCode !== undefined && { exitCode: seatResult.value.end.exitCode }),
+    };
+  }
+  await Bun.sleep(Math.min(SCREEN_WAIT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
+  return await waitForTerminalExit(client, live, limit);
 }
 
 function recordExit(
@@ -273,7 +252,7 @@ async function executeTerminalAction(
   const fields: Record<string, Fields[string]> = { seat: live.seat, episode: live.episode };
   const outcome = await runTerminalVerb(client, live, {
     bare: bareActionName(request.action),
-    parsed: parsePayload(request.payload),
+    parsed: JSON.parse(request.payload),
     isClosing: request.operation.startsWith('["onExit",'),
     limit,
     fields,

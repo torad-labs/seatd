@@ -1,4 +1,5 @@
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
 import {
   HELD_BYTES,
   scopeUsageContract,
@@ -22,14 +23,6 @@ const IDLE: ScopeUse = {
   memoryHigh: undefined,
   memoryMax: undefined,
 };
-
-function scopeNamed(raw: string): ScopeName {
-  const parsed = parseScopeName(raw);
-  if (!parsed.ok) {
-    throw new Error(`not a seat scope's id: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** What each program has its scope use, as the memory world lays it. */
 function figuresOf(program: UsageProgram): ScopeUse {

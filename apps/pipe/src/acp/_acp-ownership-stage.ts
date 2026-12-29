@@ -14,7 +14,6 @@ import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { provenanceOf } from "./acp-carried-launches.policy.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import { createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import { createGenerations } from "./acp-launch-witness.adapter.ts";
 import { type LauncherIdentity, launcherLifeOf } from "./acp-launcher-identity.policy.ts";
 import { readLauncherIdentity } from "./acp-process-witnesses.adapter.ts";
 
@@ -108,7 +107,6 @@ function translatorFrom(made: Made, argv: readonly string[]): StageTranslator {
     env: made.env,
     isScheduleDenied: false,
     session,
-    generations: createGenerations(),
     host: made.origin,
     ...lease,
     log: (line: string): void => {
@@ -118,12 +116,13 @@ function translatorFrom(made: Made, argv: readonly string[]): StageTranslator {
   return { witnesses, session, asked, lines };
 }
 
+function letGo(made: Made): void {
+  for (const translator of made.translators) {
+    translator.witnesses.closeAll();
+  }
+}
+
 function stageOver(made: Made, launcher: LauncherIdentity, started: End[]): Stage {
-  const letGo = (): void => {
-    for (const translator of made.translators) {
-      translator.witnesses.closeAll();
-    }
-  };
   const newest = (): SceneConnection => {
     const connection = made.connections.at(-1);
     if (connection === undefined) {
@@ -135,7 +134,7 @@ function stageOver(made: Made, launcher: LauncherIdentity, started: End[]): Stag
     root: made.root,
     launcher,
     started,
-    letGo,
+    letGo: (): void => letGo(made),
     isOver: (): boolean => made.isOver,
     freed: async (): Promise<void> => {
       await made.leases?.freed(() => made.isOver);
@@ -146,7 +145,7 @@ function stageOver(made: Made, launcher: LauncherIdentity, started: End[]): Stag
     argvOf: (kind: StartKind, ids: { readonly session: string; readonly earlier: string }) =>
       argvOf(launcher, { kind, ...ids }),
     startedFrom: (argv: readonly string[]): StageTranslator => {
-      letGo();
+      letGo(made);
       const translator = translatorFrom(made, argv);
       made.translators.push(translator);
       return translator;
@@ -216,11 +215,7 @@ async function onStage(
   const endFolder = ownFolder(root);
   const started: End[] = [];
   const endStarted = own(() => endEach(started));
-  const endWitnesses = own(() => {
-    for (const translator of made.translators) {
-      translator.witnesses.closeAll();
-    }
-  });
+  const endWitnesses = own(() => letGo(made));
   const endProcesses = own(() => {
     made.isOver = true;
     for (const stop of made.watches) {

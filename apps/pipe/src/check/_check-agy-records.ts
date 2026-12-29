@@ -1,9 +1,20 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { witnessed } from "./_check-interaction-witness.ts";
-import type { Observation, SentMessage } from "./check-timeline.types.ts";
+import { readAgentChecks } from "./check-data.policy.ts";
+import type { AgentCheck } from "./check-data.types.ts";
+import builtIn from "./check-defaults.json" with { type: "json" };
+import type { Observation, ObservationSource, SentMessage } from "./check-timeline.types.ts";
 
-/* What a run sees of agy, as agy 1.6.3 and the translator write it, for the check's judging tests. */
+/*
+ * What a run sees of agy, as agy 1.6.3 and the translator write it, for the check's judging tests, with the shipped
+ * check they judge by and the two messages most of them send.
+ */
+
+/** The shipped check of agy. */
+const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
+const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
+const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
 
 /** Past every other step of a test's run. */
 const READ_INDEX = 90;
@@ -12,6 +23,32 @@ const READ_INDEX = 90;
 interface Step {
   readonly index: number;
   readonly command: string;
+}
+
+function readCheck(check: AgentCheck | undefined): AgentCheck {
+  if (check === undefined) {
+    throw new Error("the shipped check did not read");
+  }
+  return check;
+}
+
+function seen(at: number, source: ObservationSource, record: JsonRecord): Observation {
+  return { at, source, record };
+}
+
+/** Desktop sent the message. */
+function sent(at: number, message: SentMessage): Observation {
+  return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
+}
+
+/** agy's own record of reading the message, with no step or time of its own. */
+function read(at: number, message: SentMessage): Observation {
+  return seen(at, "transcript", { type: "USER_INPUT", content: `Seatd check ${message.marker}.` });
+}
+
+/** Desktop was shown `text` as the agent's. */
+function replied(at: number, text: string): Observation {
+  return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text }] } });
 }
 
 function callOf({ command }: Step): JsonRecord {
@@ -106,4 +143,19 @@ function pipeOpened(at: number): Observation {
 }
 
 export type { Step };
-export { given, pipeOpened, readStep, stepEnded, stepStarted, thought, toldOf };
+export {
+  CHECK,
+  FIRST,
+  given,
+  LATER,
+  pipeOpened,
+  read,
+  readStep,
+  replied,
+  seen,
+  sent,
+  stepEnded,
+  stepStarted,
+  thought,
+  toldOf,
+};

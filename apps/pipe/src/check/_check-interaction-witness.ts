@@ -16,9 +16,8 @@ const SALT = "salt-of-the-test";
 
 interface Told {
   readonly trace: InteractionTrace;
-  /** The connection the trace was told of first, and a second it may be given after. */
+  /** The connection the trace was told of. */
   readonly connection: object;
-  readonly next: object;
 }
 
 /** The witness observations of what `tell` says happened, each kept at `at`. */
@@ -34,11 +33,11 @@ function witnessed(at: number, tell: (told: Told) => void): readonly Observation
   });
   const connection = {};
   trace.bind(connection, undefined);
-  tell({ trace, connection, next: {} });
+  tell({ trace, connection });
   return facts.map((fact) => ({ at, source: "driver", record: witnessRecordOf(fact, SALT) }));
 }
 
-/** A turn `opener` opened on `connection`, confirmed by `agy`'s end unless said otherwise, that said `reply`. */
+/** A turn `opener` opened, confirmed by `agy`'s end unless said otherwise, that said `reply`. */
 function answeredTurn(
   told: Told,
   turn: {
@@ -46,11 +45,9 @@ function answeredTurn(
     readonly reply: string;
     readonly outcome?: TurnOutcome;
     readonly isConfirmed?: boolean;
-    readonly connection?: object;
   },
 ): void {
-  const { trace } = told;
-  const connection = turn.connection ?? told.connection;
+  const { trace, connection } = told;
   if (turn.opener !== null) {
     trace.admit(turn.opener, { origin: "desktop", isAnonymous: false });
     trace.dispatch(connection, [turn.opener]);

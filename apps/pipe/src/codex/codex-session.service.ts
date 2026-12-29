@@ -1,15 +1,15 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { answerDrains } from "../acp/acp-action-drain.service.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlError } from "../acp/acp-control-frames.policy.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import { translatorInput } from "../acp/acp-input-admission.service.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { folderFrom } from "../acp/acp-permission-rule.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
 import { closeAsides } from "./codex-aside.service.ts";
-import { withdrawAsks, withdrawTurnAsks } from "./codex-asks.service.ts";
+import { withdrawAsks } from "./codex-asks.service.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { settlePendingMcp } from "./codex-events.service.ts";
 import { stopRunningTurn } from "./codex-interrupt.service.ts";
@@ -24,7 +24,7 @@ import { emitTurnError, runCodexUserTurn } from "./codex-user-turn.service.ts";
 
 /*
  * Main session loop for `seatd-pipe --codex`: queues turns, hands each control request to the decision table
- * (`codex-request-dispatch.service.ts`), takes `priority: "now"` as Send now (`codex-send-now.policy.ts`), and gives
+ * (`codex-request-dispatch.service.ts`), takes `priority: "now"` as Send now (`codex-send-now.service.ts`), and gives
  * each message to Codex in turn (`codex-user-turn.service.ts`).
  */
 
@@ -77,27 +77,14 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
       await runCodexUserTurn(state, next);
     }
   } catch (error: unknown) {
-    const message = describeError(error);
+    const message = messageOf(error);
     state.deps.log(`seatd-pipe --codex: queued ${next.kind} action failed: ${message}`);
-    state.isTurnRunning = false;
-    state.activeTurnId = undefined;
-    state.activeTurnStarted = undefined;
-    state.activeTurnDone = undefined;
-    state.isInterruptAsked = false;
-    withdrawTurnAsks(state);
     if (next.kind === "control") {
       state.deps.writeLine(controlError(next.requestId, message));
     } else {
       emitTurnError(state, next.uuid, message);
     }
     state.inFlight = undefined;
-    await state.sessionRecord
-      .write({ isBusy: false, sessionId: state.resumeSessionId ?? state.earlySessionId })
-      .catch((recordError: unknown) => {
-        state.deps.log(
-          `seatd-pipe --codex: failed to mark session idle after action error: ${describeError(recordError)}`,
-        );
-      });
   }
 }
 

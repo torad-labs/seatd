@@ -1,75 +1,85 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
-import { createManualClock } from "@seatd/host/manual-clock.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { settle } from "#kernel/_settle.ts";
 import { err, ok } from "#kernel/result.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { SessionNameRead } from "./seat-session-names.port.ts";
 import { watchSessionNames } from "./session-names.service.ts";
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name: ${raw}`);
-  }
-  return parsed.value;
+/** How often the watch reads the sessions' names. */
+const WATCH_INTERVAL_MS = 2000;
+/** Microtask turns one read of every seat's session, and the rename it asks for, takes at most. */
+const READ_TURNS = 50;
+
+const ORIGINAL = seatNamed("seatd-main-01");
+const TARGET = seatNamed("seatd-main-my-task");
+
+/** One seat as the watch finds it: its name now, what its session is called, and the renames asked for so far. */
+interface NamedSeat {
+  current: SeatName;
+  read: SessionNameRead | undefined;
+  attempts: number;
+}
+
+/** Watches one seat, whose first rename fails because its name is taken. */
+function watch(seat: NamedSeat, clock: ManualClock): Disposable {
+  return watchSessionNames({
+    clock,
+    logger: createMemoryLogger(),
+    sessions: {
+      seats: (): readonly SeatName[] => [ORIGINAL],
+      nameNewSession: (): void => undefined,
+      nameSession: (): boolean => true,
+      personNameOf: (): SessionNameRead | undefined => seat.read,
+      seatNameFor: (): Promise<SeatName> => Promise.resolve(TARGET),
+    },
+    renaming: {
+      rename: (from: SeatName, request: { readonly to: SeatName; readonly cause: "caller" | "session" }) => {
+        seat.attempts += 1;
+        if (seat.attempts === 1) {
+          return Promise.resolve(err({ kind: "nameTaken" as const, name: request.to }));
+        }
+        seat.current = request.to;
+        return Promise.resolve(ok({ seat: from, from, to: request.to, isSessionNamed: false }));
+      },
+    },
+  });
 }
 
 describe("watchSessionNames", () => {
   test("a session's name renames its seat once: again after a failure or a new naming, not after a failed read", async () => {
     const clock = createManualClock();
-    const logger = createMemoryLogger();
-    const original = seatNamed("seatd-main-01");
-    const target = seatNamed("seatd-main-my-task");
-    let current = original;
-    let attempts = 0;
-    let read: SessionNameRead | undefined = { person: "my task" };
+    const named: SessionNameRead = { person: "my task" };
+    const seat: NamedSeat = { current: ORIGINAL, read: named, attempts: 0 };
+    using _watch = watch(seat, clock);
+    const nextRead = async (): Promise<void> => {
+      clock.advance(WATCH_INTERVAL_MS);
+      await settle(READ_TURNS);
+    };
 
-    using watch = watchSessionNames({
-      clock,
-      logger,
-      sessions: {
-        seats: (): readonly SeatName[] => [original],
-        nameNewSession: (): void => undefined,
-        nameSession: (): boolean => true,
-        personNameOf: (): SessionNameRead | undefined => read,
-        seatNameFor: (): Promise<SeatName> => Promise.resolve(target),
-      },
-      renaming: {
-        rename: (
-          seat: SeatName,
-          request: { readonly to: SeatName; readonly cause: "caller" | "session" },
-        ) => {
-          attempts += 1;
-          if (attempts === 1) {
-            return Promise.resolve(err({ kind: "nameTaken" as const, name: request.to }));
-          }
-          current = request.to;
-          return Promise.resolve(ok({ seat, from: seat, to: request.to, isSessionNamed: false }));
-        },
-      },
-    });
+    await nextRead();
+    expect(seat.attempts).toBe(1);
+    expect(seat.current).toBe(ORIGINAL);
 
-    await watch.check();
-    expect(attempts).toBe(1);
-    expect(current).toBe(original);
-
-    await watch.check();
-    expect(attempts).toBe(2);
-    expect(current).toBe(target);
+    await nextRead();
+    expect(seat.attempts).toBe(2);
+    expect(seat.current).toBe(TARGET);
 
     // Once renamed, the seat keeps whatever it is called next, also past a read that could not find its session.
-    current = original;
-    for (const next of [read, undefined, read]) {
-      read = next;
-      await watch.check();
+    seat.current = ORIGINAL;
+    for (const next of [named, undefined, named]) {
+      seat.read = next;
+      await nextRead();
     }
-    expect(current).toBe(original);
+    expect(seat.current).toBe(ORIGINAL);
 
     // A session that lost the name and is given it again was named anew.
-    for (const next of [{ person: undefined }, read]) {
-      read = next;
-      await watch.check();
+    for (const next of [{ person: undefined }, named]) {
+      seat.read = next;
+      await nextRead();
     }
-    expect(current).toBe(target);
+    expect(seat.current).toBe(TARGET);
   });
 });

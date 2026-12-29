@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AcpSessionMapping, ParsedMcpServers } from "./acp.types.ts";
 import { showCarriedRows } from "./acp-carried-launches.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { sessionCardServerNamesOf } from "./acp-mcp.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import { refreshMcpServers } from "./acp-mcp-register.service.ts";
@@ -93,7 +93,7 @@ async function publishSessionMapEntry(
   try {
     await state.deps.sessionMap?.write(live.sessionId, entry);
   } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not advance the session map: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not advance the session map: ${messageOf(error)}`);
   }
 }
 

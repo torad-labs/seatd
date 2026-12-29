@@ -1,4 +1,3 @@
-import { withExtensionFields } from "@seatd/protocol/extension-fields";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { KillEpisodeArguments } from "@seatd/protocol/verb-kill-episode";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
@@ -11,7 +10,7 @@ import {
   seatUnknownFailure,
 } from "@seatd/protocol/wire-refusals";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { launchedEpisodeField, parseSeatId } from "#kernel/seat-id.ts";
+import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatService } from "./seat.service.ts";
@@ -23,8 +22,9 @@ import {
   unknownSignalFailure,
   writeEncodingFailure,
 } from "./seat-refusals.handler.ts";
-import { isSeatSignal, signalNumberOf } from "./seat-signal.policy.ts";
-import { spawnRequestOf } from "./seat-spawn-request.handler.ts";
+import { isSeatSignal } from "./seat-signal.policy.ts";
+import { signalNumberOf } from "./seat-signal-number.service.ts";
+import { spawnedReply, spawnRequestOf } from "./seat-spawn-request.handler.ts";
 
 type SeatContext = VerbContext<SeatVerbPorts>;
 
@@ -131,16 +131,7 @@ async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<Ver
   if (!spawned.ok) {
     return { kind: "refused", failure: spawnFailureOf(spawned.error) };
   }
-  const result = withExtensionFields(
-    {
-      seat: spawned.value.seat,
-      pid: spawned.value.pid,
-      token: spawned.value.token,
-      ...launchedEpisodeField(spawned.value.episode),
-    },
-    spawned.value.extensionFields,
-  );
-  return { kind: "reply", result };
+  return spawnedReply(spawned.value);
 }
 
 function runSignal(context: SeatContext, args: SignalArguments): Promise<VerbReply> {
@@ -161,8 +152,8 @@ function runSignal(context: SeatContext, args: SignalArguments): Promise<VerbRep
 
 /**
  * With an `episodeLabel`, the seat is killed only if its current generation was spawned under it, and
- * a seat that is not that one answers `{killed: false}` as a seat gone does (docs/agent-integration.md section
- * 3.2). `stop` never carries one. The seat that runs this daemon is refused.
+ * a seat that is not that one answers `{killed: false}` as a seat gone does. `stop` never carries one. The seat that
+ * runs this daemon is refused.
  */
 async function runKill(context: SeatContext, args: KillArguments): Promise<VerbReply> {
   const { features } = context;
@@ -262,5 +253,4 @@ function seatVerbs(features: SeatVerbPorts): SeatVerbs {
   };
 }
 
-export type { SeatVerbPorts, SeatVerbs };
 export { seatVerbs };

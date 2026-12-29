@@ -1,11 +1,11 @@
 import { type Fields, isFields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
-import { optionsOf, withOptions } from "#kernel/option-args.ts";
+import { flagIndexIn, optionsOf, withOptions } from "#kernel/option-args.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { readFlagList } from "./configured-profile-fields.policy.ts";
+import { readFlagList, readStringMap } from "./configured-profile-fields.policy.ts";
 import type { HarnessProfile, SessionNameFile, SessionNaming } from "./harness.types.ts";
 
 /*
- * `sessions.name` in a harness profile (docs/architecture.md section 2): how a session is named at launch, where its
+ * `sessions.name` in a harness profile (docs/architecture.md): how a session is named at launch, where its
  * names are kept, which of them a person gave, and the entry seatd writes to name it. Every fact about a program's
  * names is this data, so a harness release that moves one needs a profile patch, never a seatd release.
  */
@@ -24,20 +24,6 @@ const NAME_PLACEHOLDER = "{name}";
 const SESSION_PLACEHOLDER = "{session}";
 const NOW_PLACEHOLDER = "{now}";
 const TRANSCRIPT_FILE = "transcript";
-
-function readStringMap(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
-  if (!isFields(raw)) {
-    return err(`${at} must be an object of strings`);
-  }
-  const entries: [string, string][] = [];
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value !== "string") {
-      return err(`${at}.${key} must be a string`);
-    }
-    entries.push([key, value]);
-  }
-  return ok(Object.fromEntries(entries));
-}
 
 function readLaunch(raw: unknown): Result<readonly string[], string> {
   if (!Array.isArray(raw) || raw.length === 0 || raw.some((arg) => typeof arg !== "string")) {
@@ -159,25 +145,16 @@ function launchNamingOf(profile: HarnessProfile | undefined, executable: string)
   return naming;
 }
 
-/** Whether the launch's options name its session already: a naming flag alone, or as `--flag=value`. */
-function isSessionNamedIn(naming: SessionNaming, args: readonly string[]): boolean {
-  return optionsOf(args).some((arg) =>
-    naming.flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)),
-  );
-}
-
 /**
  * The name the launch's own arguments set with a naming flag (`--name X` or `-n X`, alone or as `--flag=value`),
  * undefined when none does or the flag took no value. That name is the launch speaking, never a person's naming
- * (docs/architecture.md section 2): the seat keeps the name it was declared as while the session's newest is it.
+ * (docs/architecture.md): the seat keeps the name it was declared as while the session's newest is it.
  */
 function launchNameIn(naming: SessionNaming, args: readonly string[]): string | undefined {
   const options = optionsOf(args);
-  const at = options.findIndex((option) =>
-    naming.flags.some((own) => option === own || option.startsWith(`${own}=`)),
-  );
+  const at = flagIndexIn(args, naming.flags);
   const named = options[at];
-  if (at === -1 || named === undefined) {
+  if (named === undefined) {
     return undefined;
   }
   const attached = naming.flags.find((own) => named.startsWith(`${own}=`));
@@ -190,14 +167,14 @@ function launchNameIn(naming: SessionNaming, args: readonly string[]): string | 
 /**
  * The arguments a seat's process is launched with: its own, with the naming ones and the seat's name after its
  * options and before a `--`, after which they would be positional, unless the harness names a session only by an
- * entry or the arguments name it already (docs/architecture.md section 3).
+ * entry or the arguments name it already (docs/architecture.md).
  */
 function namedLaunchArgs(
   naming: SessionNaming | undefined,
   launch: { readonly args: readonly string[]; readonly name: string },
 ): readonly string[] {
   const { args, name } = launch;
-  if (naming?.launch === undefined || isSessionNamedIn(naming, args)) {
+  if (naming?.launch === undefined || flagIndexIn(args, naming.flags) !== -1) {
     return args;
   }
   const named = naming.launch.map((arg) => arg.replaceAll(NAME_PLACEHOLDER, name));

@@ -1,34 +1,20 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import { awsKey } from "./_export-oss-key.ts";
-import {
-  committedFile,
-  exportOf,
-  isWithoutGitleaks,
-  type Outcome,
-  PERSON,
-  redactedAs,
-} from "./_export-oss-rig.ts";
+import { committedFile, exportOf, MANY_CASES_MS, type Outcome, PERSON } from "./_export-oss-rig.ts";
 
 /**
- * That no encoding hides a marker or a credential from the export, as an adversarial reading found some did: every
- * encoding in every place a file can lie, every composition of the layers, and the cases that stand alone. Each runs
- * the real export over a small git tree (_export-oss-rig.ts), one export for all the files of a case, each of which
- * is read apart. PERSON is the marker throughout, and no report may print it.
+ * That no encoding hides a marker from the export: every encoding in every place a file can lie, every composition of
+ * the layers, and the cases that stand alone. Each runs the real export over a small git tree (_export-oss-rig.ts), one
+ * export for all the files of a case, each of which is read apart. PERSON is the marker throughout, and no report may
+ * print it.
  */
 
-/** One export holds every case of a test, so it is given the time of several tests. */
-const MANY_CASES_TESTS = 4;
-const MANY_CASES_TIMEOUT_MS: number = TEST_TIMEOUT_MS * MANY_CASES_TESTS;
-setDefaultTimeout(MANY_CASES_TIMEOUT_MS);
+setDefaultTimeout(MANY_CASES_MS);
 
 const HEX = 16;
 const HEX_BYTE_DIGITS = 2;
 const UNICODE_DIGITS = 4;
 /** Where a recording's two chunks cut the person's name, so neither holds it whole. */
 const NAME_CUT = 3;
-/** Where the split credential's two chunks cut it, so neither holds it whole. */
-const KEY_CUT = 10;
 /** A binary file's bytes before the marker, past any probe of a file's start, then the NUL that makes it binary. */
 const BINARY_LEAD = 8000;
 const NOT_TEXT = 0xff;
@@ -103,29 +89,6 @@ test("finds a marker in UTF-16 past the start of a binary file, and reports the 
     },
   });
   expect(result.hits).toEqual(["binary\tassets/blob.bin", "person\tassets/blob.bin"]);
-});
-
-test("runs gitleaks over the decoded views and the paths, so a split or named credential is found", async () => {
-  const key = awsKey();
-  const split = JSON.stringify([
-    base64(`AWS_ACCESS_KEY_ID=${key.slice(0, KEY_CUT)}`),
-    base64(`${key.slice(KEY_CUT)}\n`),
-  ]);
-  const tracked = new Map([
-    ["fixtures/screen-corpus/session.json", split],
-    [`fixtures/${key}.txt`, "x\n"],
-  ]);
-  const result: Outcome = await exportOf(tracked);
-  // A path a credential is found in is printed as a hash of it, whether the path or the file holds it, and a key in
-  // a file's name is reported under that file's own path, found by its line in the path list.
-  const found = [
-    `gitleaks:aws-access-token\t${redactedAs("credential", `fixtures/${key}.txt`)}`,
-    `gitleaks:aws-access-token\t${redactedAs("credential", "fixtures/screen-corpus/session.json")}`,
-  ].sort();
-  // With the stand-in gitleaks, which finds nothing, nothing is expected.
-  const expected = [found, []][Number(isWithoutGitleaks)] ?? found;
-  expect(result.hits.filter((hit) => hit.startsWith("gitleaks:")).sort()).toEqual(expected);
-  expect(result.printed).not.toContain(key.slice("AKIA".length));
 });
 
 /** A base64 form the sweep must read: padded or not, standard or URL-safe. */

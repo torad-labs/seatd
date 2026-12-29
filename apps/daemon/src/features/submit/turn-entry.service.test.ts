@@ -2,15 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { ENTER, hashOf, PASTE_END, PASTE_START, START_MS, seat, settle } from "./_submit-world.ts";
 import { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces } from "./_turn-entry-enter.ts";
 import { SETTLE_MS } from "./_turn-entry-fixtures.ts";
-import { type ClaudeWorld, claudeWorld } from "./_turn-entry-world.ts";
+import { type ClaudeWorld, claudeWorld, newlinesIn } from "./_turn-entry-world.ts";
 
 const ONE_NEWLINE = 1;
 const PIECE_WITH_TWO_NEWLINES = 2;
 const DEL = "\u007f";
-
-function newlinesIn(text: string): number {
-  return text.split("\n").length - 1;
-}
 
 function enterPresses(world: ClaudeWorld): number {
   return world.keyboard.sent(seat).filter((keys) => keys === ENTER).length;

@@ -28,6 +28,9 @@ esac
 `;
 }
 
+/** What the script exits with when it cannot build what it was asked for. */
+const USAGE_REFUSED = 64;
+
 /** The Mac: its shell is translated until `arch -arm64` starts one that is not. Nothing can be downloaded. */
 const HOST = {
   "edge/uname":
@@ -87,6 +90,26 @@ const PIPE_BUILD: readonly string[] = [
   "TREE/dist/rig-build",
   "seatd-pipe",
 ];
+
+test("both pinned Intel build spellings refuse the same non-Mac host; unknown targets are refused as options", async () => {
+  const uname = "#!/bin/sh\ncase $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac\n";
+  await withTree({ "edge/uname": uname }, async (tree) => {
+    await setUp(["chmod", "+x", "edge/uname"], { cwd: tree });
+    const buildFor = (arch: string): ReturnType<typeof runToEnd> =>
+      runToEnd(["bash", PINNED_BUILD, "--arch", arch], {
+        cwd: tree,
+        env: Object.fromEntries([["PATH", `${tree}/edge:/usr/bin:/bin`]]),
+      });
+    const canonical = await buildFor("darwin-x86_64");
+    expect(canonical.exit).toBe(USAGE_REFUSED);
+    expect(canonical.stderr).toContain("darwin-x86_64 needs a macOS host");
+    expect(await buildFor("darwin-x64")).toEqual(canonical);
+
+    const unknown = await buildFor("darwin-i386");
+    expect(unknown.exit).toBe(USAGE_REFUSED);
+    expect(unknown.stderr).toContain("not 'darwin-i386'");
+  });
+});
 
 describe("the pinned build on Apple silicon", () => {
   test("in a translated shell it starts again as the Mac's own and builds what a native shell does", async () => {

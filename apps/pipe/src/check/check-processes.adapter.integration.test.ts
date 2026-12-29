@@ -6,7 +6,7 @@ import {
   writeExecutableSync,
   writeOwnTextSync,
 } from "../adapters/host-files/check-files.adapter.ts";
-import { until } from "./_check-run-scene.ts";
+import { isRunning, killIfRunning, until } from "./_check-run-scene.adapter.ts";
 import { type ProcessWatch, watchProcesses } from "./check-processes.adapter.ts";
 import type { EndedNow } from "./check-table.adapter.ts";
 
@@ -47,26 +47,6 @@ function fakePs(folder: string): string {
   ];
   writeExecutableSync(path, `#!/bin/sh\n${checks.join("\n")}\nexec ps "$@"\n`);
   return path;
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
-  }
-}
-
-/** Kills `pid` if it still runs; one already gone is no failure. */
-function killIfRunning(pid: number): void {
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch (error: unknown) {
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-      throw error;
-    }
-  }
 }
 
 /** What a forced end of a stand-in run did. */

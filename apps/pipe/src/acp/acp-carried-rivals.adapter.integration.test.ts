@@ -1,11 +1,17 @@
 import { afterAll, expect, test } from "bun:test";
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { hostFolderLease } from "../composition/platform.ts";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
-import { type CarriedWorld, inCarriedWorld, run, type Translator, taken } from "./_acp-carried-scene.ts";
+import { ASKED, OTHER_ROW, ROW, SESSION, UNRELATED } from "./_acp-carried-fixtures.ts";
+import {
+  type CarriedWorld,
+  inCarriedWorld,
+  recordsIn,
+  run,
+  type Translator,
+  taken,
+} from "./_acp-carried-scene.ts";
 import { isProcessRunning, type Launched } from "./_acp-launch-witness-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
@@ -19,11 +25,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 /** Open beyond its owner: such a record or folder is another's as far as anything shows, and is not read. */
@@ -32,14 +33,6 @@ const FOLDER_OPEN = "755";
 const RECORD_PRIVATE = "600";
 const FOLDER_PRIVATE = "700";
 const TAKEN_OVER = "took over the commands";
-
-/** Everything a folder keeps as evidence, by its paths from the folder, sorted: its records, and any stop's mark. */
-async function recordsIn(witness: LaunchWitness): Promise<readonly string[]> {
-  const names = await Array.fromAsync(
-    new Bun.Glob("{rows,launches,names,signalled}/**").scan({ cwd: witness.dir }),
-  );
-  return names.toSorted();
-}
 
 /** Two folders an earlier translator left, each with one command still running, and what they recorded then. */
 interface Left {

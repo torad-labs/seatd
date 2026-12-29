@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { encodeHeldEnd, encodeStopAnswered } from "@seatd/holder-protocol/holder-encoders";
 import { EXACT_STOP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
-import { sessionPeerRig } from "./_holder-session-peer.ts";
-import { waitFor } from "./_holder-wait-peer.ts";
+import { sessionPeerRig, waitFor } from "./_holder-session-peer.ts";
 import { openSession } from "./holder-session.ts";
 
 test("only this holder's reply to this terminal confirms Stop; closing the socket settles outstanding requests", async () => {

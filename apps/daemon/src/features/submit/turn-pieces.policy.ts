@@ -1,13 +1,5 @@
 const NEWLINE = "\n";
 
-/**
- * The text without whitespace. A program wraps a long line where it likes, drops the space it wraps at and shows
- * a tab as spaces, so the box is searched for text by its words alone.
- */
-export function squeezed(text: string): string {
-  return text.replaceAll(/\s+/gu, "");
-}
-
 /** A paste fold rule as the pieces are cut by: the newline limit is already the one the screen's rows allow. */
 export interface TurnPieceRule {
   readonly maxChars: number;

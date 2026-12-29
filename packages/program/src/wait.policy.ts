@@ -79,22 +79,7 @@ function conflict(held: Locks, needed: Locks): string | undefined {
 }
 
 function shortest(paths: readonly string[][]): string[] | undefined {
-  return paths
-    .toSorted((a, b) => {
-      if (a.length !== b.length) {
-        return a.length - b.length;
-      }
-      const left = a.join("\0");
-      const right = b.join("\0");
-      if (left === right) {
-        return 0;
-      }
-      if (left < right) {
-        return -1;
-      }
-      return 1;
-    })
-    .at(0);
+  return paths.toSorted((a, b) => a.length - b.length || compareKey(a.join("\0"), b.join("\0"))).at(0);
 }
 
 /** Evaluate an OR inside its own parent's dependency graph, not against a global set of names. */

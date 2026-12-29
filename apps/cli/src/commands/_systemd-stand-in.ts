@@ -1,18 +1,12 @@
+import { run } from "./_upgrade-world.ts";
+
 /*
  * The one fake in `seatd upgrade`'s tests: a stand-in `systemctl` that answers as a user manager would, saying which
  * units run, which program each starts and the environment it gives it, and writes down every call it took.
  */
 
-/** The units the stand-in reports running: the daemon, gateway, coordinator and holder; the mirror is not. */
+/** The units the stand-in reports running: the daemon, gateway and holder; the mirror is not. */
 const RUNNING_UNITS: readonly string[] = ["seatd.service", "seatd-web.service", "seatd-holder.service"];
-
-async function run(command: readonly string[]): Promise<void> {
-  const child = Bun.spawn([...command], { stdout: "ignore", stderr: "pipe" });
-  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-  if (code !== 0) {
-    throw new Error(`${command.join(" ")} exited ${code}: ${stderr}`);
-  }
-}
 
 /** How the stand-in systemd behaves: a unit whose restart fails, a manager it cannot reach, the folder units run. */
 interface SystemdShape {

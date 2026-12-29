@@ -60,7 +60,7 @@ function memoryWorld(): SignalWorld {
 
 processSignalsContract("the memory host", memoryWorld);
 
-describe("what only the memory host can stage", () => {
+describe("what only the memory host can stage of one process", () => {
   test("a pid the host stops answering for is unknown, never gone, until it answers again", () => {
     const host = createProcessSignalsMemory();
     const life = host.run(FIRST_PID);
@@ -68,7 +68,8 @@ describe("what only the memory host can stage", () => {
     expect(host.lifeOf(FIRST_PID).kind).toBe("unreadable");
     expect(host.presenceOf(life)).toBe("unknown");
     expect(host.signal(life, "SIGTERM")).toBe("unknown");
-    expect(host.signalGroup({ pgid: FIRST_PID, leader: { kind: "unread" } }, "SIGTERM")).toBe("unknown");
+    const group = { pgid: FIRST_PID, leader: { kind: "life", start: life.start } } as const;
+    expect(host.signalGroup(group, "SIGTERM")).toBe("unknown");
     host.reveal(FIRST_PID);
     expect(host.presenceOf(life)).toBe("alive");
     expect(host.sent).toEqual([]);
@@ -82,7 +83,9 @@ describe("what only the memory host can stage", () => {
     expect(host.signal(life, "SIGKILL")).toBe("unknown");
     expect(host.sent).toEqual([]);
   });
+});
 
+describe("what only the memory host can stage of a group", () => {
   test("a child's group is sent the signal though the host cannot read the child, or the member a reaped child left", () => {
     const running = createProcessSignalsMemory();
     running.run(FIRST_PID);
@@ -112,7 +115,6 @@ describe("what only the memory host can stage", () => {
       { kind: "life", start },
       { kind: "child", isReaped: false },
       { kind: "child", isReaped: true },
-      { kind: "unread" },
     ];
     for (const leader of leaders) {
       const label = JSON.stringify(leader);

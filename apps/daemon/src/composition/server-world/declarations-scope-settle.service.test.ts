@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeclarationsFailure } from "#features/declarations/declarations.service.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import {
   EVERY_STOP,
@@ -10,7 +11,6 @@ import {
   runningAdHoc,
   SETTLE_DEADLINE_MS,
   STOP_RETRY_MS,
-  seatNamed,
   typedInto,
   WAKE_TEXT,
 } from "./_declarations-world.ts";

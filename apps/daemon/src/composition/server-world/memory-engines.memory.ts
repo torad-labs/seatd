@@ -51,30 +51,14 @@ function readFrame(engine: ScreenEngine, faults: EngineFaults): string {
 
 /** The engine the service holds: the real memory engine, behind the faults the test has set. */
 function faultingEngine(engine: ScreenEngine, faults: EngineFaults): ScreenEngine {
-  return {
-    feed: (bytes: Uint8Array) => engine.feed(bytes),
-    hash: () => engine.hash(),
-    frame: () => readFrame(engine, faults),
-    capture: (lines: number) => engine.capture(lines),
-    cells: () => readCells(engine, faults),
-    pen: () => engine.pen(),
-    takeReplies: () => engine.takeReplies(),
-    resize: (next: GridSize) => engine.resize(next),
-    cursor: () => engine.cursor(),
-    modes: () => engine.modes(),
-    inputModes: () => engine.inputModes(),
-    checkpointState: () => engine.checkpointState(),
-    syncDeadlineMs: () => engine.syncDeadlineMs(),
-    tick: () => engine.tick(),
-    [Symbol.dispose]: () => engine[Symbol.dispose](),
-  };
+  return { ...engine, frame: () => readFrame(engine, faults), cells: () => readCells(engine, faults) };
 }
 
 /** The native screen library, as the memory engine stands for it, with the faults and reports the FFI can give. */
 export interface MemoryEngines extends ScreenEngineFactory {
   /**
    * After `after` more cell reads succeed, the next `count` throw, as the native library failing
-   * under a paint. Only a paint reads cells.
+   * under a paint, a plain cell read or a checkpoint.
    */
   failCellReads(options: { readonly count: number; readonly after: number }): void;
   /** Every later frame read throws, as the native library failing to render the grid, until `repairFrameReads`. */

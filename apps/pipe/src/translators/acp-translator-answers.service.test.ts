@@ -22,17 +22,13 @@ async function prompted(): Promise<{
   prompt(id: number): Promise<string>;
   hears(...facts: readonly AdapterFact[]): Promise<readonly Fields[]>;
 }> {
-  const opened = await openTranslator(acpTranslator(), {
+  const { session } = await openTranslator(acpTranslator(), {
     source: "pipe:acp-answers",
     sessionId: "s",
     actor: "editor",
     generation: 1,
     catalog: DESKTOP_FULL_CATALOG,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const { session } = opened;
   const prompt = async (id: number): Promise<string> => {
     const params = { sessionId: "s", prompt: [{ type: "text", text: "work" }] };
     const { actions } = await session.onClient(

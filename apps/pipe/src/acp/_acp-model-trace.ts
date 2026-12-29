@@ -9,10 +9,10 @@ import { isStoppedResult } from "./acp-stop-reason.policy.ts";
 /** What `agy` waits on: leave to run a call, or the person's answer to a question. */
 type AgentAskKind = "leave" | "question";
 
-/** Invariants read only this ordered edge trace, so synthetic traces can challenge the checker. */
 /** How `agy` ended a prompt: done, stopped as cancelled, refused, or by its connection ending. */
 type PromptEnding = "done" | "cancelled" | "refused" | "ended";
 
+/** Invariants read only this ordered edge trace, so synthetic traces can challenge the checker. */
 type TraceEvent =
   /** servedAt is the event count at service; atPress records queue ownership before a Send now. */
   | {

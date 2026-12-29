@@ -1,14 +1,9 @@
-import type {
-  PipeJournalEffect,
-  PipeJournalInput,
-  PipeJournalState,
-  PipeJournalTransition,
-} from "./pipe-journal.types.ts";
+import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream.types";
+import type { PipeJournalInput, PipeJournalState, PipeJournalTransition } from "./pipe-journal.types.ts";
 
 const INITIAL_JOURNAL_STATE: PipeJournalState = {
   kind: "active",
   openDescriptors: 0,
-  consecutiveAppendFailures: 0,
   hasGap: false,
 };
 
@@ -20,8 +15,19 @@ function canAdmitPipeInput(state: PipeJournalState): boolean {
   return state.kind === "active" || state.kind === "degraded";
 }
 
-function isSealedJournalState(state: PipeJournalState): boolean {
-  return state.kind === "sealed";
+/** Whether the journal has its last frame, which nothing follows. */
+function isEndedJournal(state: PipeJournalState): boolean {
+  return state.kind === "sealed" || state.kind === "closedUnsealed";
+}
+
+/** Whether a journal that ends now is whole: every descriptor settled, and nothing of the capture lost. */
+function isSealable(state: PipeJournalState): boolean {
+  return state.kind === "sealing" && state.openDescriptors === 0 && !state.isUnhealthy;
+}
+
+/** Whether `body` may be appended: an end only once sealing has begun, and only one that says how the journal ends. */
+function isAllowedInJournal(state: PipeJournalState, body: PipeStreamV2Body): boolean {
+  return body.kind !== "closed" || (state.kind === "sealing" && body.isSealed === isSealable(state));
 }
 
 function transitionActive(
@@ -37,37 +43,20 @@ function transitionActive(
       }
       return { state: { ...state, openDescriptors: state.openDescriptors - 1 }, effects: [] };
     case "frameCommitted":
-      return {
-        state: { ...state, consecutiveAppendFailures: 0, hasGap: state.hasGap || event.isGap },
-        effects: [],
-      };
+      return { state: { ...state, hasGap: state.hasGap || event.isGap }, effects: [] };
     case "appendFailed":
       if (event.isPersistent) {
         return {
-          state: {
-            kind: "unhealthy",
-            openDescriptors: state.openDescriptors,
-            reason: event.reason,
-            hasGap: true,
-          },
-          effects: [
-            { kind: "stopInputAdmission", reason: event.reason },
-            { kind: "markPipeUnhealthy", reason: event.reason },
-          ],
+          state: { kind: "unhealthy", openDescriptors: state.openDescriptors, hasGap: true },
+          effects: [{ kind: "markPipeUnhealthy", reason: event.reason }],
         };
       }
       return {
-        state: {
-          kind: "degraded",
-          openDescriptors: state.openDescriptors,
-          consecutiveAppendFailures: 1,
-          lastFailure: event.reason,
-          hasGap: true,
-        },
+        state: { kind: "degraded", openDescriptors: state.openDescriptors, hasGap: true },
         effects: [{ kind: "recordGap", reason: "append-failed", detail: event.reason }],
       };
     case "beginSeal":
-      return beginSealFrom(state, event.exitCode, false);
+      return beginSealFrom(state, false);
     case "closedCommitted":
       return rejected(state, event);
     default: {
@@ -94,36 +83,20 @@ function transitionDegraded(
         state: {
           kind: "active",
           openDescriptors: state.openDescriptors,
-          consecutiveAppendFailures: 0,
           hasGap: state.hasGap || event.isGap,
         },
         effects: [],
       };
     case "appendFailed":
       if (!event.isPersistent) {
-        return {
-          state: {
-            ...state,
-            consecutiveAppendFailures: state.consecutiveAppendFailures + 1,
-            lastFailure: event.reason,
-          },
-          effects: [],
-        };
+        return { state, effects: [] };
       }
       return {
-        state: {
-          kind: "unhealthy",
-          openDescriptors: state.openDescriptors,
-          reason: event.reason,
-          hasGap: true,
-        },
-        effects: [
-          { kind: "stopInputAdmission", reason: event.reason },
-          { kind: "markPipeUnhealthy", reason: event.reason },
-        ],
+        state: { kind: "unhealthy", openDescriptors: state.openDescriptors, hasGap: true },
+        effects: [{ kind: "markPipeUnhealthy", reason: event.reason }],
       };
     case "beginSeal":
-      return beginSealFrom(state, event.exitCode, false);
+      return beginSealFrom(state, false);
     case "closedCommitted":
       return rejected(state, event);
     default: {
@@ -148,9 +121,9 @@ function transitionUnhealthy(
     case "frameCommitted":
       return { state: { ...state, hasGap: state.hasGap || event.isGap }, effects: [] };
     case "appendFailed":
-      return { state: { ...state, reason: event.reason, hasGap: true }, effects: [] };
+      return { state: { ...state, hasGap: true }, effects: [] };
     case "beginSeal":
-      return beginSealFrom(state, event.exitCode, true);
+      return beginSealFrom(state, true);
     case "closedCommitted":
       return rejected(state, event);
     default: {
@@ -161,27 +134,10 @@ function transitionUnhealthy(
 }
 
 function beginSealFrom(
-  state: { readonly openDescriptors: number; readonly hasGap: boolean },
-  exitCode: number,
+  { openDescriptors, hasGap }: { readonly openDescriptors: number; readonly hasGap: boolean },
   isUnhealthy: boolean,
 ): PipeJournalTransition {
-  const effects: PipeJournalEffect[] = [];
-  if (!isUnhealthy) {
-    effects.push({ kind: "stopInputAdmission", reason: "journal sealing" });
-  }
-  if (state.openDescriptors === 0) {
-    effects.push({ kind: "commitClosed", exitCode, isSealed: !isUnhealthy });
-  }
-  return {
-    state: {
-      kind: "sealing",
-      openDescriptors: state.openDescriptors,
-      isUnhealthy,
-      hasGap: state.hasGap,
-      exitCode,
-    },
-    effects,
-  };
+  return { state: { kind: "sealing", openDescriptors, isUnhealthy, hasGap }, effects: [] };
 }
 
 function transitionSealing(
@@ -189,20 +145,11 @@ function transitionSealing(
   event: PipeJournalInput,
 ): PipeJournalTransition {
   switch (event.kind) {
-    case "descriptorSettled": {
+    case "descriptorSettled":
       if (state.openDescriptors === 0) {
         return rejected(state, event);
       }
-      const nextDescriptors = state.openDescriptors - 1;
-      const nextState: PipeJournalState = { ...state, openDescriptors: nextDescriptors };
-      if (nextDescriptors === 0) {
-        return {
-          state: nextState,
-          effects: [{ kind: "commitClosed", exitCode: state.exitCode, isSealed: !state.isUnhealthy }],
-        };
-      }
-      return { state: nextState, effects: [] };
-    }
+      return { state: { ...state, openDescriptors: state.openDescriptors - 1 }, effects: [] };
     case "frameCommitted":
       return { state: { ...state, hasGap: state.hasGap || event.isGap }, effects: [] };
     case "appendFailed":
@@ -210,36 +157,11 @@ function transitionSealing(
         state: { ...state, isUnhealthy: true, hasGap: true },
         effects: [{ kind: "markPipeUnhealthy", reason: event.reason }],
       };
-    case "closedCommitted": {
-      const canSeal = state.openDescriptors === 0 && !state.isUnhealthy && event.isSealed;
-      if (canSeal) {
-        return {
-          state: {
-            kind: "sealed",
-            exitCode: event.exitCode,
-            hasGap: state.hasGap,
-            closedSeq: event.seq,
-          },
-          effects: [],
-        };
+    case "closedCommitted":
+      if (isSealable(state) && event.isSealed) {
+        return { state: { kind: "sealed", hasGap: state.hasGap }, effects: [] };
       }
-      let reason = "closed unsealed";
-      if (state.isUnhealthy) {
-        reason = "closed after capture became unhealthy";
-      } else if (state.openDescriptors > 0) {
-        reason = "closed with unsettled descriptors";
-      }
-      return {
-        state: {
-          kind: "closedUnsealed",
-          exitCode: event.exitCode,
-          reason,
-          hasGap: true,
-          closedSeq: event.seq,
-        },
-        effects: [],
-      };
-    }
+      return { state: { kind: "closedUnsealed", hasGap: true }, effects: [] };
     case "descriptorOpened":
     case "beginSeal":
       return rejected(state, event);
@@ -271,4 +193,11 @@ function transitionPipeJournal(state: PipeJournalState, event: PipeJournalInput)
   }
 }
 
-export { canAdmitPipeInput, INITIAL_JOURNAL_STATE, isSealedJournalState, transitionPipeJournal };
+export {
+  canAdmitPipeInput,
+  INITIAL_JOURNAL_STATE,
+  isAllowedInJournal,
+  isEndedJournal,
+  isSealable,
+  transitionPipeJournal,
+};

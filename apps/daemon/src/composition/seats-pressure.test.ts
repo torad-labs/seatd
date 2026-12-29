@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { RespawnChange } from "#features/seats/seat.service.ts";
 import type { Result } from "#kernel/result.ts";
 import { holdTurn } from "./_seat-input-turn.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
-import { bytes } from "./_seats-fixtures.ts";
+import { bytes, NO_CHANGE } from "./_seats-fixtures.ts";
 
 /*
  * What pressure cost a seat's run, over the real seat service as the daemon root wires it: input its terminal refused,
@@ -11,16 +10,6 @@ import { bytes } from "./_seats-fixtures.ts";
  * refused once their turn came), whether a keystroke would be refused right now, and how often the terminal holder
  * dropped the seat's output. What `status` reports of a seat under pressure is read from here.
  */
-
-const NO_CHANGE: RespawnChange = {
-  argv: undefined,
-  workDir: undefined,
-  env: undefined,
-  unsetEnv: undefined,
-  shouldRemainOnExit: undefined,
-  outputLog: undefined,
-  requester: spawnRequest("lab-1").requester,
-};
 
 function refusedOf(world: SeatWorld, seat: Parameters<SeatWorld["seats"]["pressure"]>[0]): object {
   return Object.fromEntries(world.seats.pressure(seat)?.inputRefused ?? []);

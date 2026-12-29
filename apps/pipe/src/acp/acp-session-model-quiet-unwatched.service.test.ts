@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type Orderings, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import { AN_EXIT_WITH_A_CARD_OPEN } from "./_acp-session-quiet-cases.ts";
-import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
+import { viewAtOpsEnd } from "./_acp-session-quiet-checks.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 import { checkQuietModel, quietOrderingsOf, quietSeedOf } from "./_acp-session-quiet-property.ts";
@@ -47,8 +47,7 @@ test("without a transcript, ACP work with no remaining prompt or card leaves Des
     const found = await runQuietModel(ops, false);
     expect(found.broken, label).toEqual([]);
     expect(found.checked, label).toBeGreaterThan(0);
-    const end = found.trace.findIndex((event) => event.kind === "ops_end");
-    const view = desktopViewOf(found.trace, end);
+    const view = viewAtOpsEnd(found.trace);
     expect(view.told, label).toBe("idle");
     expect(view.personTurn, label).toBeUndefined();
     expect(view.cards.size, label).toBe(0);

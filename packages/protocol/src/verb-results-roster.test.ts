@@ -3,8 +3,8 @@ import { accepts, refusal, requiredFieldViolations } from "./_verb-result-rows.t
 import { activityOfRow, namesHeldBy, readListResult } from "./verb-results-roster.ts";
 
 /*
- * What a client reads of a `list` reply (09-wire-protocol.md): the legacy's fields, and the ones the port
- * appended after them, which a reply from an older daemon lacks.
+ * What a client reads of a `list` reply: the legacy's fields, and the ones the port appended after them, which a
+ * reply from an older daemon lacks.
  */
 
 describe("list", () => {

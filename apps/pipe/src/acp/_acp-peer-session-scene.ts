@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import {
   controlLine,
@@ -8,7 +9,7 @@ import {
   type SessionHarness,
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
-import { inboxKeyPath, peerFolder, validPeerAuth } from "./_acp-peer-scene.ts";
+import { inboxKeyPath, ownPeerFolder, validPeerAuth } from "./_acp-peer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpSessionDeps,
@@ -18,12 +19,11 @@ import type {
   WakeupWatchPort,
 } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
-import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
+import { createSkillCatalog } from "./acp-skills.adapter.ts";
 import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
 
 interface SceneOptions {
@@ -124,7 +124,12 @@ function sceneDeps(
     ...(options.isTranscriptBroken === true && { openTranscript: () => brokenTranscript(root) }),
     ...(options.hasLocalSkills === true && {
       discoverSkills: () =>
-        discoverClaudeSkills({ cwd: root, configDir: root, homeDir: undefined, pluginDir: undefined }),
+        createSkillCatalog({
+          cwd: root,
+          configDir: root,
+          homeDir: undefined,
+          pluginDir: undefined,
+        }).load(),
     }),
     ...(options.discovery !== undefined && { discoverSkills: options.discovery }),
     ...(options.hooks !== undefined && { hooks: options.hooks }),
@@ -144,12 +149,8 @@ async function* failingInput(failure: Promise<void>): AsyncGenerator<string> {
   yield "";
 }
 
-async function startPeerSession(
-  pid: number,
-  options: SceneOptions & { trackRoot(root: string): void },
-): Promise<SessionScene> {
-  const root = await peerFolder();
-  options.trackRoot(root);
+async function startPeerSession(pid: number, options: SceneOptions = {}): Promise<SessionScene> {
+  const root = await ownPeerFolder();
   const agy = sceneAgent(options);
   const harness = createSessionHarness({
     argv: ["--session-id=peer-test", "--version=2.1.331"],
@@ -184,7 +185,7 @@ async function startPeerSession(
   });
   void running.catch((error: unknown) => {
     if (options.failedInput === undefined) {
-      harness.deps.log(`seatd-pipe test scene: unexpected session failure: ${describeError(error)}`);
+      harness.deps.log(`seatd-pipe test scene: unexpected session failure: ${messageOf(error)}`);
     }
   });
   const socketPath = `${root}/cc-socks/${pid}.sock`;
@@ -213,5 +214,4 @@ async function holdNextMessages(scene: SessionScene): Promise<void> {
   await waitUntil(() => findControlReply(scene.harness.emitted, "read-1") !== undefined, "the message read");
 }
 
-export type { SceneOptions };
 export { holdNextMessages, startPeerSession, TURN_END };

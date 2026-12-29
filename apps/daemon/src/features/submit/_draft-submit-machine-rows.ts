@@ -18,7 +18,7 @@ const ENTER = "\r";
 const DRAFT = "a draft someone left";
 const OTHER = "a draft someone left, and kept typing";
 
-const limits: SubmitLimits = { maxAttempts: 3, waitMs: WAIT_MS, pollMs: POLL_MS };
+const limits: SubmitLimits = { waitMs: WAIT_MS, pollMs: POLL_MS };
 
 /** One row of the transition table: from a state, on an event, to a state with its effects. */
 interface Row {
@@ -62,12 +62,17 @@ function pressed(kind: "submitted" | "notCleared" | "seatEnded"): DraftSubmitMac
   return { kind, enterPresses: 1 };
 }
 
+function ended(outcome: DraftSubmitMachineOutcome): Pick<Row, "to" | "effects"> {
+  return { to: { kind: "ended", outcome }, effects: [{ kind: "finish", outcome }] };
+}
+
 export type { Row };
 export {
   awaitingCleared,
   DRAFT,
   deadline,
   ENTER,
+  ended,
   entering,
   idle,
   idOf,

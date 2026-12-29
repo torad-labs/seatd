@@ -1,6 +1,7 @@
 import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createScreenObserverMemory, type ScreenObserverMemory } from "./screen-observer.memory.ts";
 import { createSeatKeyboardMemory, type SeatKeyboardMemory } from "./seat-keyboard.memory.ts";
 import { createSubmitService, type SubmitService } from "./submit.service.ts";
@@ -13,13 +14,13 @@ const MAX_CLOCK_STEPS = 100_000;
  * that finds the run settled.
  */
 const MICROTASK_TURNS = 2000;
-const WAIT_MS = 2000;
 const POLL_MS = 5;
+/** The columns Claude Code's box leaves for its text in a terminal of 80. */
+const BOX_TEXT_COLUMNS = 78;
 
 interface RigOptions {
   readonly tui: Tui;
   readonly line?: string;
-  readonly limits?: SubmitLimits;
   /** Seats beside `builder-a`, each with an empty input line. */
   readonly otherSeats?: readonly SeatName[];
 }
@@ -35,21 +36,13 @@ export interface Rig {
   readonly service: SubmitService;
 }
 
-export function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
-
-export const seat: SeatName = seatName("builder-a");
+export const seat: SeatName = seatNamed("builder-a");
 export const PASTE_START = "\u001b[200~";
 export const PASTE_END = "\u001b[201~";
 export const ENTER = "\r";
 export const START_MS = 1000;
-export const MAX_ATTEMPTS = 3;
-export const limits: SubmitLimits = { maxAttempts: MAX_ATTEMPTS, waitMs: WAIT_MS, pollMs: POLL_MS };
+export const WAIT_MS = 2000;
+export const limits: SubmitLimits = { waitMs: WAIT_MS, pollMs: POLL_MS };
 
 /** A TUI that echoes a paste and empties its input on Enter. */
 export const cooperative: Tui = (keys: string, line: string): string | undefined => {
@@ -103,7 +96,7 @@ export function rig(options: RigOptions): Rig {
     keyboard,
     screen,
     clock,
-    limits: options.limits ?? limits,
+    limits,
     seatInput,
   });
   return { clock, keyboard, screen, seatInput, service };
@@ -139,6 +132,24 @@ export async function settle<Settled>(clock: ManualClock, pending: Promise<Settl
     }
   }
   throw new Error("the submit never settled");
+}
+
+/** The rows Claude Code's box draws a line in: wrapped at a word where a row is full, the space dropped. */
+export function wrappedRows(line: string): string[] {
+  const rows: string[] = [];
+  let row = "";
+  for (const word of line.split(" ")) {
+    if (row.length > 0 && row.length + 1 + word.length > BOX_TEXT_COLUMNS) {
+      rows.push(row);
+      row = word;
+    } else if (row.length === 0) {
+      row = word;
+    } else {
+      row = `${row} ${word}`;
+    }
+  }
+  rows.push(row);
+  return rows;
 }
 
 export function hashOf(screen: ScreenObserverMemory): number {

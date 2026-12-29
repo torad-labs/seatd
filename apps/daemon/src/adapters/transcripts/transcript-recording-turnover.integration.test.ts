@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { claudeRecordedStartOf, processScopeFixture } from "./_process-scope-fixtures.ts";
-import { claudeTurns, seatNamed, withAsyncHome, writeFile } from "./_transcript-locator-fixtures.ts";
+import { claudeTurns, withAsyncHome, writeFile } from "./_transcript-locator-fixtures.ts";
 import { holdRollouts, writeRollout } from "./_transcript-rollouts.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { slugifyWorkDir } from "./transcript.policy.ts";

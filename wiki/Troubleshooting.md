@@ -89,7 +89,6 @@ failed (`seatd attach` exits 1 on setup failure). Start with the `socket`, `toke
 | `HOME is not set` | The service needs `HOME`. |
 | A variable is malformed (e.g. `SEATD_MAX_SEATS`) | Fix the value in the drop-in (`systemctl --user edit seatd`) or plist. |
 | Both names of one setting set differently | Some settings have legacy names, such as `TORAD_FLEET_ROOT` for `SEATD_ROOT`. If both names for a supported alias are set differently, remove the conflict. |
-| `SEATD_EXTENSIONS` is set | No extension ships; remove the line. |
 | It can't open the screen library | `libseatd_screen.so` (`.dylib` on macOS) must sit beside `seatd-daemon` in `~/.local/lib/seatd/`, or `SEATD_SCREEN_ENGINE_LIBRARY` must name it. Reinstall both together. |
 | A bad `harness-profiles.json` | At start, a bad file refuses the start, naming the file and the profile. Fix or move it. (On reload, a bad file is ignored and the last good profiles stay.) |
 | The socket path is too long | Socket paths are limited to 107 bytes (Linux) / 103 (macOS). Use a shorter root. |
@@ -157,7 +156,7 @@ command, argument, environment, folder or message.
 A `seatd-pipe` launcher that runs its program without a seat says so once on its own error output, for example
 `seatd-pipe: seatd is not reachable (...); the program runs without a seat`, and the program runs all the same. It
 names the reason: seatd refused the seat or the request for it failed (with the reason given), seatd did not admit it
-within 5000 ms, seatd could not be reached, or an older seatd runs no pipe seats or takes no swap reports. A launcher
+within 5000 ms, seatd could not be reached, or an older seatd runs no pipe seats. A launcher
 that could not reach seatd leaves no line in the daemon's log, since the daemon never heard of it.
 
 ## Exec policy refusals

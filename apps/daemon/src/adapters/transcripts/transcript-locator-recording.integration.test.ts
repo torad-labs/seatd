@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver, processScopeFixture } from "./_process-scope-fixtures.ts";
 import {
   adapterFor,
   layoutOf,
   placeOf,
-  seatNamed,
   type TranscriptAdapter,
   withAsyncHome,
   withHome,

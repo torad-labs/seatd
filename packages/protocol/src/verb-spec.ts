@@ -62,17 +62,22 @@ type VerbAccess =
 
 const SELF_OR_GRANTED: readonly TargetRelation[] = ["self", "owned-child", "granted"];
 const CHILD_OR_GRANTED: readonly TargetRelation[] = ["owned-child", "granted"];
+const GRANTED_OR_HOST: readonly TargetRelation[] = ["granted", "host"];
 
-/** Shared K2 access presets used by inline verb rows in `verbs.ts`. */
+/** The K2 access presets the verbs' rows share. */
 const CORE_VERB_ACCESS: {
   readonly observeWatch: VerbAccess;
   readonly observeWatchFiltered: VerbAccess;
   readonly observeOwn: VerbAccess;
+  readonly observeControl: VerbAccess;
+  readonly observeOwnControl: VerbAccess;
+  readonly observeGranted: VerbAccess;
   readonly exclusiveOwn: VerbAccess;
   readonly exclusiveSelf: VerbAccess;
   readonly exclusiveChild: VerbAccess;
   readonly partitionedChild: VerbAccess;
   readonly sharedSelf: VerbAccess;
+  readonly adminHost: VerbAccess;
 } = {
   observeWatch: {
     callers: "everyone",
@@ -95,6 +100,27 @@ const CORE_VERB_ACCESS: {
     web: "watch",
     mode: "observe",
     targetRelations: SELF_OR_GRANTED,
+  },
+  observeControl: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: SELF_OR_GRANTED,
+  },
+  observeOwnControl: {
+    callers: "everyone",
+    attach: "ownSeat",
+    web: "control",
+    mode: "observe",
+    targetRelations: SELF_OR_GRANTED,
+  },
+  observeGranted: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "observe",
+    targetRelations: GRANTED_OR_HOST,
   },
   exclusiveOwn: {
     callers: "everyone",
@@ -131,6 +157,13 @@ const CORE_VERB_ACCESS: {
     mode: "shared-service",
     targetRelations: SELF_OR_GRANTED,
   },
+  adminHost: {
+    callers: "everyone",
+    attach: "never",
+    web: "control",
+    mode: "admin",
+    targetRelations: ["host"],
+  },
 };
 
 /**
@@ -149,7 +182,8 @@ interface AddedCapability {
   readonly capability: string;
   /** Its place in the hello's list, counted from 1. */
   readonly place: number;
-  readonly optIn: string | undefined;
+  /** The argument whose `true` asks for it, when a call must. */
+  readonly optIn?: string;
 }
 
 /** One verb's facts: everything the daemon, the client and the CLI read about it, written once. */

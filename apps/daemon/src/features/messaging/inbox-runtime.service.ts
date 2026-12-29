@@ -25,7 +25,7 @@ interface InboxRuntimeDeps {
   readonly folder: InboxFolder;
   readonly entry: TurnEntry;
   readonly pipeSession: PipeSession;
-  /** The turn inbox's store (35-durable-turn-inbox.md section 3). */
+  /** The turn inbox's store. */
   readonly inbox: TurnInboxRepository;
   readonly ids: Pick<IdSource, "uuid">;
   /** SHA-256 of a text, as lowercase hex: each message's `textHash`. */
@@ -43,7 +43,6 @@ interface InboxRuntime {
 }
 
 interface LookLoop {
-  hasStarted: boolean;
   timer: TimerId | undefined;
   looking: Promise<void> | undefined;
   isStopped: boolean;
@@ -52,12 +51,6 @@ interface LookLoop {
 
 async function runLook(parts: LookParts): Promise<void> {
   const { deps, sockets, loop } = parts;
-  if (!loop.hasStarted) {
-    if (!sockets.start()) {
-      return;
-    }
-    loop.hasStarted = true;
-  }
   const now = deps.clock.monotonicMs();
   if (now >= loop.nextPruneAt) {
     loop.nextPruneAt = now + PRUNE_INTERVAL_MS;
@@ -106,7 +99,6 @@ function scheduleNextLook(parts: LookParts): void {
 function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
   let stopping: Promise<void> | undefined;
   const loop: LookLoop = {
-    hasStarted: false,
     timer: undefined,
     looking: undefined,
     isStopped: false,

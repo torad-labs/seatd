@@ -68,11 +68,6 @@ function forgetOldestExits(state: EventState): void {
   }
 }
 
-/** The channel's exit is the latest generation's and still within the retention bound. */
-function isExitRetained(state: EventState, seat: SeatName, channel: EventChannel): boolean {
-  return channel.hasExited && state.retainedExits.includes(seat);
-}
-
 function channelFor(state: EventState, seat: SeatName): EventChannel {
   const known = state.channels.get(seat);
   if (known !== undefined) {
@@ -126,11 +121,9 @@ function beginEpisode(state: EventState, seat: SeatName): void {
   // event of the new generation never carries the previous generation's group or activity.
   state.scoped.started(seat);
   const channel = state.channels.get(seat);
-  if (channel === undefined) {
-    removeRetention(state, seat);
-    return;
+  if (channel !== undefined) {
+    startEpisode(state, seat, channel);
   }
-  startEpisode(state, seat, channel);
 }
 
 function publishExit(state: EventState, seat: SeatName, exit: SeatExitNotice): void {
@@ -166,17 +159,10 @@ function replayTo(
   },
 ): void {
   const { request, target, isRetainedExit } = options;
-  if (request.replay === "history") {
+  // The ring of a retained exit holds that exit alone.
+  if (request.replay === "history" || (request.replay === "retainedExit" && isRetainedExit)) {
     for (const entry of channel.ring) {
       deliverToObserver(request.observer, target, { event: entry.event, logger: state.logger });
-    }
-    return;
-  }
-  if (request.replay === "retainedExit" && isRetainedExit) {
-    for (const entry of channel.ring) {
-      if (entry.event.kind === "exit") {
-        deliverToObserver(request.observer, target, { event: entry.event, logger: state.logger });
-      }
     }
   }
 }
@@ -194,9 +180,7 @@ function releaseObserver(state: EventState, seat: SeatName, observer: SeatObserv
   // with its ring is kept here. An evicted terminal (no longer retained) has no late
   // observer coming: drop it with its last observer so observerless channels cannot
   // accumulate past the retention limit.
-  if (live.ring.length === 0) {
-    state.channels.delete(seat);
-  } else if (live.hasExited && !state.retainedExits.includes(seat)) {
+  if (live.ring.length === 0 || (live.hasExited && !state.retainedExits.includes(seat))) {
     state.channels.delete(seat);
   }
 }
@@ -208,16 +192,13 @@ function subscribeObserver(
 ): Result<EventSubscription, ObserverCapReached> {
   const channel = channelFor(state, seat);
   if (channel.registrations.size >= state.limits.maxObserversPerSeat) {
-    if (channel.registrations.size === 0 && channel.ring.length === 0) {
-      state.channels.delete(seat);
-    }
     return err({ kind: "observerCapReached", seat, limit: state.limits.maxObserversPerSeat });
   }
   const target: EventRegistration = { isDiverged: false };
   replayTo(state, channel, {
     request,
     target,
-    isRetainedExit: isExitRetained(state, seat, channel),
+    isRetainedExit: state.retainedExits.includes(seat),
   });
   channel.registrations.set(request.observer, target);
   return ok({
@@ -225,11 +206,6 @@ function subscribeObserver(
       releaseObserver(state, seat, request.observer);
     },
   });
-}
-
-function hasRetainedExitFor(state: EventState, seat: SeatName): boolean {
-  const channel = state.channels.get(seat);
-  return channel !== undefined && isExitRetained(state, seat, channel);
 }
 
 function markObserverDrained(state: EventState, seat: SeatName, observer: SeatObserver): void {
@@ -255,8 +231,7 @@ function markObserverDrained(state: EventState, seat: SeatName, observer: SeatOb
  *
  * No output backlog is counted here. The screen engine parses each chunk inside the PTY's read
  * callback, before the chunk reaches this service, so no output ever waits in seatd; the only queues
- * that can fall behind are the observers', and each observer bounds its own
- * (06-state-machines.md, section 4).
+ * that can fall behind are the observers', and each observer bounds its own.
  */
 export interface EventServiceDeps {
   readonly limits: EventLimits;
@@ -268,7 +243,7 @@ export type { EventSubscription } from "./event.types.ts";
 /**
  * What a new observer is handed before any live event: the seat's retained history, which a raw
  * attach takes and which after an exit is the exit alone; only the latest generation's retained
- * exit, which a detailed subscriber takes (docs/architecture.md section 4); or nothing.
+ * exit, which a detailed subscriber takes (docs/architecture.md); or nothing.
  */
 export type EventReplay = "history" | "retainedExit" | "none";
 
@@ -306,7 +281,6 @@ export interface EventService {
    * name has launched since, and it is among the `maxRetainedExits` most recent exits.
    */
   hasRetainedExit(seat: SeatName): boolean;
-  observerCount(seat: SeatName): number;
   scopedObserverCount(): number;
   /** The observers that take the seat's output: raw and viewport attaches, which show its screen. */
   viewerCount(seat: SeatName): number;
@@ -344,8 +318,7 @@ export function createEventService(deps: EventServiceDeps): EventService {
     subscribe: (seat: SeatName, request: SubscribeRequest): Result<EventSubscription, ObserverCapReached> =>
       subscribeObserver(state, seat, request),
     subscribeScoped: state.scoped.subscribe,
-    hasRetainedExit: (seat: SeatName): boolean => hasRetainedExitFor(state, seat),
-    observerCount: (seat: SeatName): number => state.channels.get(seat)?.registrations.size ?? 0,
+    hasRetainedExit: (seat: SeatName): boolean => state.retainedExits.includes(seat),
     scopedObserverCount: state.scoped.observerCount,
     viewerCount: (seat: SeatName): number => viewerCountOf(state.channels.get(seat)),
     observerDrained: (seat: SeatName, observer: SeatObserver): void =>

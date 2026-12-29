@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
-import { awaitDelivery, awaitSeatGone } from "./_awaits.ts";
+import { awaitAlive, awaitDelivery } from "./_awaits.ts";
 import { bootWithWorkDir, isSeatAlive } from "./_cli.ts";
 import { ACTUATED_OR_TERMINAL, createFleetWorld, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
 import { refusalOf, scriptOf, unwrap } from "./_harness.ts";
@@ -105,7 +105,7 @@ test(
     expect(receipt).toMatchObject({ workId: "task-1", isRepeated: false });
     expect(unwrap(await daemon.host.deliveryStatus(sent.messageId)).state).toBe("actuated");
     asSeat.close();
-    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
+    await awaitAlive(daemon, SEAT, { isAlive: false });
   },
   SLOW_TEST_TIMEOUT_MS,
 );

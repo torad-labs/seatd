@@ -2,12 +2,11 @@ import { argumentsOf, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type OrUnknown, objectOf, requireMember, requireString } from "./result-field-readers.ts";
-import type { VerbShape as SignalLeaderVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly signalLeader: SignalLeaderVerbShape<SignalLeaderArguments, SignalLeaderResult>;
+    readonly signalLeader: VerbShape<SignalLeaderArguments, SignalLeaderResult>;
   }
 }
 
@@ -94,17 +93,11 @@ export function readSignalLeaderResult(result: JsonValue): ParseResult<SignalLea
  * principal may not.
  */
 export const SIGNAL_LEADER_VERB: VerbSpec<SignalLeaderArguments, SignalLeaderResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveChild,
   waits: false,
   targetArgument: "seat",
   capability: SIGNAL_LEADER_CAPABILITY,
-  addedCapabilities: [{ capability: SIGNAL_LEADER_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: SIGNAL_LEADER_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseSignalLeader,
   readResult: readSignalLeaderResult,
 };

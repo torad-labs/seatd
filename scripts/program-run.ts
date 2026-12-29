@@ -1,17 +1,15 @@
 // One run of a program a script starts, which never throws: a program that cannot start, as one PATH lacks, where
-// Bun throws, is a failed run that says why. It loads no TypeScript, so the check may import it before its install.
+// Bun throws, is a failed run that says why.
 
 import type { Environment } from "./environment.ts";
 
 /** The line feed a program ends what it prints with. */
 const LINE_END = /\n$/u;
 
-/** Where a program runs, with what environment, and what it reads on its input. */
-export interface RunPlace {
+/** Where a program runs, and with what environment. */
+interface RunPlace {
   readonly cwd: string;
   readonly env: Environment;
-  /** What it reads on its standard input, nothing when not given. */
-  readonly input?: string;
 }
 
 /** How one run ended, what it printed on its output, and what it said on its error output. */
@@ -22,12 +20,11 @@ export interface ProgramRun {
 }
 
 /** Runs `command` at `place`, as a failed run saying why when it cannot start. */
-export function programRun(command: readonly string[], { cwd, env, input = "" }: RunPlace): ProgramRun {
+export function programRun(command: readonly string[], { cwd, env }: RunPlace): ProgramRun {
   try {
     const run = Bun.spawnSync([...command], {
       cwd,
       env: { ...env },
-      stdin: new TextEncoder().encode(input),
       stdout: "pipe",
       stderr: "pipe",
     });

@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 
 /*
  * Every `agy` a `seatd-pipe --agy` process started and has not yet seen exit (`agy-process.adapter.ts`). A session
@@ -38,8 +38,6 @@ interface AgyChildren {
    * ends them at once (`endAll`).
    */
   settle(graceMs?: number): Promise<void>;
-  /** How many children are held: started, and not seen to exit. */
-  held(): number;
 }
 
 function createAgyChildren(log: (line: string) => void): AgyChildren {
@@ -51,7 +49,7 @@ function createAgyChildren(log: (line: string) => void): AgyChildren {
         child.kill("SIGKILL");
       } catch (error: unknown) {
         // One child that could not be signalled never keeps the others.
-        log(`seatd-pipe: an agent process could not be ended (${describeError(error)})`);
+        log(`seatd-pipe: an agent process could not be ended (${messageOf(error)})`);
       }
     }
   };
@@ -78,7 +76,6 @@ function createAgyChildren(log: (line: string) => void): AgyChildren {
       await Promise.allSettled([...children].map((child) => child.exited));
       clearTimeout(outstayed);
     },
-    held: (): number => children.size,
   };
 }
 

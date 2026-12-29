@@ -1,4 +1,4 @@
-import { verifyBatch, verifyReactions } from "@seatd/program/reactions";
+import { type ProgramPlan, verifyBatch, verifyReactions } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { type Command, IDENTIFIER } from "../composition/program-router.ts";
@@ -18,17 +18,24 @@ function parse(payload: JsonObject): Command {
   }
   return selected(payload, id);
 }
-function parseBatchCommand(payload: JsonObject, id: string): Command {
+
+/** The payload's plan, checked against the objective beside it or, without one, its own. */
+function checkedPlan(payload: JsonObject, companion: string): ProgramPlan {
   let { objective } = payload;
   if (objective === undefined && isJsonObjectValue(payload.plan)) {
     ({ objective } = payload.plan);
   }
   if (!isJsonObjectValue(objective)) {
-    throw new Error("Expected a program, launch objective and batch manifest");
+    throw new Error(`Expected a program, launch objective and ${companion}`);
   }
   const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(objective)));
   requireFit(plan);
   requireBoundServices(plan);
+  return plan;
+}
+
+function parseBatchCommand(payload: JsonObject, id: string): Command {
+  const plan = checkedPlan(payload, "batch manifest");
   return { action: "batch", id, plan, batch: verifyBatch(plan, payload.batch) };
 }
 
@@ -54,7 +61,7 @@ function selected(payload: JsonObject, id: string): Command {
   if (
     typeof payload.slotId === "string" &&
     typeof action === "string" &&
-    ["withdraw", "observe", "show", "replay", "project", "cursors"].includes(action)
+    ["withdraw", "observe", "show", "replay"].includes(action)
   ) {
     return { ...follow(id, payload), slotId: payload.slotId };
   }
@@ -71,18 +78,11 @@ function admission(id: string, payload: JsonObject): Command {
     requireBoundServices(plan);
     return { action: "run", id, plan, subject: "", terminalSeat: id };
   }
-  let { objective } = payload;
-  if (objective === undefined && isJsonObjectValue(payload.plan)) {
-    ({ objective } = payload.plan);
-  }
   const { subject = "" } = payload;
-  if (!isJsonObjectValue(objective) || typeof subject !== "string") {
+  if (typeof subject !== "string") {
     throw new Error("Expected a program, launch objective and subject");
   }
-  const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(objective)));
-  requireFit(plan);
-  requireBoundServices(plan);
-  return { action: "run", id, plan, subject };
+  return { action: "run", id, plan: checkedPlan(payload, "subject"), subject };
 }
 function parseAwakeableOrKeyed(id: string, payload: JsonObject): Command | undefined {
   const { action } = payload;

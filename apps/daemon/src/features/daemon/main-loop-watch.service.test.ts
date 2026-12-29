@@ -7,8 +7,8 @@ import { createDaemonServerMemory } from "./daemon-server.memory.ts";
 import { createMainLoopWatch, type MainLoopWatch } from "./main-loop-watch.service.ts";
 
 /*
- * The watch on the main loop (19-contracts.md, section 10.1). The clock is the edge: `hold` stands for the loop
- * being held, by work that does not yield or a stopped process, as time passes that no timer saw.
+ * The watch on the main loop. The clock is the edge: `hold` stands for the loop being held, by work
+ * that does not yield or a stopped process, as time passes that no timer saw.
  */
 
 const TICK_MS = 500;

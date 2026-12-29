@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { HANG_GUARD_MS, runWaitAgainst, settledWithin, startWaitDaemon } from "./_wait-daemon.ts";
+import { HANG_GUARD_MS, runWaitAgainst, settledWithin, startWaitDaemon, untilRead } from "./_wait-daemon.ts";
 
 /*
  * `seatd wait` on seats that already exited or were reaped before its `status` read: tombstones return full status,
@@ -92,9 +92,7 @@ test("returns matched dead with ended fields when a subscribed seat is reaped be
   const rig = startWaitDaemon();
   try {
     const waiting = runWaitAgainst(rig, { until: ["dead"], timeoutMs: undefined });
-    while (rig.statusReads() < 1) {
-      await Bun.sleep(1);
-    }
+    await untilRead(rig);
     rig.setStatusRefusal({
       error: "UNKNOWN_SEAT",
       reason: "unknown seat: worker (exited 0s ago, killed)",
@@ -158,9 +156,7 @@ test("exits 3 mid-wait when a subscribed seat's status reports an interruption-o
   const rig = startWaitDaemon();
   try {
     const waiting = runWaitAgainst(rig, { until: ["dead"], timeoutMs: undefined });
-    while (rig.statusReads() < 1) {
-      await Bun.sleep(1);
-    }
+    await untilRead(rig);
     rig.setStatusRefusal({
       error: "UNKNOWN_SEAT",
       reason: "unknown seat: worker (faultTruncated)",

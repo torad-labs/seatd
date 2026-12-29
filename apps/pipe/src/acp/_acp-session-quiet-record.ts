@@ -198,5 +198,5 @@ function noteRecord(watch: RecordWatch, trace: Trace, step: WrittenStep | undefi
   return readAtRest(watch, step);
 }
 
-export type { DedupModel, RecordWatch, WrittenStep };
+export type { RecordWatch, WrittenStep };
 export { newDedup, noteRecord };

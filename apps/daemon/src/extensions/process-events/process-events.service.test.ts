@@ -73,7 +73,6 @@ function scene(host: ScriptedEvents | undefined): {
       const waits: ExtensionWaits = {
         ended: () => ended,
         seat: () => Promise.reject(new Error("no seat view")),
-        screen: () => Promise.reject(new Error("no screen view")),
       };
       const reply = await call.value.wait({ kind: "host" }, waits);
       if (!reply.ok) {

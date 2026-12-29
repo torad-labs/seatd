@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { migrate } from "./_older-schema.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "./episode.sqlite.ts";
 import { EPISODE_CLASSIFICATION_MIGRATION_SQL } from "./episode-schema.sqlite.ts";
@@ -12,31 +13,17 @@ const CHECK_FAILED = /CHECK constraint failed/u;
 const START_TIME_MS = 1000;
 const DAEMON_PID = 4242;
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`invalid seat name: ${raw}`);
-  }
-  return parsed.value;
-}
-
 test("schema 30 episodes upgrade cleanly to interactive, non-ephemeral, empty tags", () => {
   const database = new Database(":memory:", { strict: true });
   try {
     database.run("PRAGMA foreign_keys = ON");
     database.transaction(() => {
-      for (const migration of SEATD_MIGRATIONS.slice(0, SCHEMA_BEFORE_CLASSIFICATION)) {
-        database.run(migration);
-      }
-      database.run(`PRAGMA user_version = ${SCHEMA_BEFORE_CLASSIFICATION}`);
+      migrate(database, { to: SCHEMA_BEFORE_CLASSIFICATION });
       database.run("INSERT INTO daemon_runs (id, pid, started_at) VALUES (1, 100, 1000)");
       database.run(
         "INSERT INTO episodes (id, daemon_run_id, seat, provider, pid, started_at) VALUES (1, 1, 'legacy-seat', '/bin/sh', 101, 1000)",
       );
-      for (const migration of SEATD_MIGRATIONS.slice(SCHEMA_BEFORE_CLASSIFICATION)) {
-        database.run(migration);
-      }
-      database.run(`PRAGMA user_version = ${SEATD_MIGRATIONS.length}`);
+      migrate(database, { from: SCHEMA_BEFORE_CLASSIFICATION, to: SEATD_MIGRATIONS.length });
     })();
     const runs = createDaemonRunRepositorySqlite({ database });
     const previous = runs.previous();

@@ -14,8 +14,7 @@ export interface DaemonRun {
   readonly endedGracefullyAt: number | undefined;
   /**
    * Wall time in ms the run's stop began, when the user manager was stopping as a whole at a reboot, a
-   * shutdown or a logout, or undefined when the run stopped on its own or still runs (docs/cli-reference.md
-   * section 2.5).
+   * shutdown or a logout, or undefined when the run stopped on its own or still runs.
    */
   readonly userManagerStopAt: number | undefined;
 }

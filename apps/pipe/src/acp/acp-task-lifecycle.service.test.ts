@@ -48,7 +48,6 @@ test("repeating an open call creates one pair of rows but two witnesses make the
     owner: "launch",
     phase: "released",
     alias: taskName(STEP_A),
-    callRowId: callRow,
     taskRowId: taskRow,
   });
   expect(scene.drawer.lifecycleOfRow(callRow ?? "")).toBe(record);

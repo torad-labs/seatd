@@ -21,8 +21,8 @@ import type { StoredTurnMessage } from "./turn-inbox.types.ts";
 import { answerOf } from "./turn-inbox-answers.service.ts";
 
 /*
- * The two reads of the turn inbox that need no live seat, on `seatd.sock` behind `durable-inbox`
- * (35-durable-turn-inbox.md sections 6.4 and 8): `resolveSession`, a session reference turned into a seat and its
+ * The two reads of the turn inbox that need no live seat, on `seatd.sock` behind `durable-inbox`:
+ * `resolveSession`, a session reference turned into a seat and its
  * socket, and `inboxStatus`, an item's stored answers read from the store alone, so it answers after its seat ended.
  */
 
@@ -51,19 +51,14 @@ function answerJsonOf(answer: InboxMessageAnswer): JsonObject {
   return json;
 }
 
-/** His words and files, while the item is not over; a message that is over keeps none (section 3.3). */
+/** His words and files, while the item is not over; a message that is over keeps none. */
 function sentOf(stored: StoredTurnMessage): InboxItem | undefined {
   if (stored.finalAt !== undefined) {
     return undefined;
   }
   return {
     text: stored.sent.text,
-    attachments: stored.sent.attachments.map((file) => {
-      if (file.name === undefined) {
-        return { path: file.path };
-      }
-      return { path: file.path, name: file.name };
-    }),
+    attachments: stored.sent.attachments,
     at: isoTimeOf(stored.admittedAt),
   };
 }

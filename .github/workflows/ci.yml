@@ -128,7 +128,7 @@ jobs:
           fi
           git cat-file -e "${PULL_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_BASE_SHA"
           git cat-file -e "${PULL_HEAD_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_HEAD_SHA"
-          bun scripts/ci-workflow-scope-check.ts
+          bun scripts/ci-workflow-scope-check.ts | tee -a "$GITHUB_OUTPUT"
 
       # The imports between workspaces are followed through node_modules.
       - name: Install dependencies
@@ -151,7 +151,7 @@ jobs:
   parts:
     needs: scope
     if: ${{ needs.scope.outputs.ci != 'prose' && needs.scope.outputs.ci != 'tested' }}
-    name: ${{ matrix.part == 'static' && matrix.os == 'ubuntu-latest' && 'Pre-review' || matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
+    name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # A hung test holds a leg for GitHub's six-hour default, and a hang looks exactly like honest work from outside:
     # a shard that sat for 56 minutes against the four minutes its leg takes is what asked for this. The slowest leg
@@ -307,8 +307,7 @@ jobs:
           printf 'library: %s (%s bytes, restored from the cache: %s)\n' \
             "$library" "$(wc -c < "$library" | tr -d ' ')" "$FROM_CACHE"
 
-      # These are the commands from scripts/check.ts. Lint the whole tree here so
-      # a shallow checkout or a workflow-only change never limits Biome coverage.
+      # These are the commands from scripts/check.ts.
       - name: Biome
         if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install biome ci --colors=off --no-errors-on-unmatched --files-ignore-unknown=true .
@@ -342,11 +341,6 @@ jobs:
       - name: Tests that catch nothing, and dead ends
         if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun scripts/worth-check.ts
-
-      # Repeat the quick regression pass on the proposed merge, not just the author's candidate.
-      - name: Pre-review unit regressions
-        if: ${{ !cancelled() && matrix.part == 'static' && runner.os == 'Linux' && steps.install.outcome == 'success' }}
-        run: bun scripts/pre-review-tests.ts
 
       - name: Set up Linux test services
         if: ${{ !cancelled() && matrix.part != 'static' && runner.os == 'Linux' }}

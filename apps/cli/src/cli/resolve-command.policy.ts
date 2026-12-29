@@ -2,7 +2,7 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { ResolveSessionArguments } from "@seatd/protocol/verb-resolve-session";
 import type { CommandTokens } from "./command-tokens.policy.ts";
 
-/** `seatd resolve`: a session reference, each field from its flag (35-durable-turn-inbox.md section 8). */
+/** `seatd resolve`: a session reference, each field from its flag. */
 export interface ResolveCommand {
   readonly name: "resolve";
   readonly ref: ResolveSessionArguments;

@@ -118,23 +118,7 @@ async function release(home: string, request: Request): Promise<Receipt> {
     return refusal(request, "unpublished");
   }
   const receipt = { request, application: crypto.randomUUID(), outcome: "published", fields: {} };
-  const native = {
-    schema: "gym/receipt@1",
-    phase: "prepare",
-    batchId: "panel",
-    invocationId: hash(JSON.stringify([request.run, request.operation])),
-    fingerprint: request.fingerprint,
-    cases: 2,
-    disposition: "ready",
-    manifest: {
-      store: "local",
-      key: input.manifest,
-      sha256: input.manifest,
-      bytes: new TextEncoder().encode(record.manifest).byteLength,
-      schema: "gym/manifest@1",
-    },
-  };
-  const committed = await commit(`${home}/publication`, { manifest: record.manifest, receipt, native });
+  const committed = await commit(`${home}/publication`, { manifest: record.manifest, receipt });
   if (
     committed.manifest !== record.manifest ||
     JSON.stringify(committed.receipt.request) !== JSON.stringify(request)
@@ -161,9 +145,6 @@ async function apply(home: string, request: Request): Promise<Receipt> {
 }
 
 if (Bun.main === NATIVE) {
-  if (Bun.argv[2] === "race") {
-    process.send?.("ready");
-  }
   const request: Request = await Bun.stdin.json();
   const receipt = await apply(process.cwd(), request);
   if (Bun.argv[2] === "crash" && receipt.outcome === "sealed") {

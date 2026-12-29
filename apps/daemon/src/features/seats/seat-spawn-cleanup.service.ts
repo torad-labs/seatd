@@ -16,7 +16,6 @@ interface ScopeStopRetry {
   readonly core: SeatCore;
   readonly seat: SeatName;
   readonly scope: ScopeName;
-  readonly context: string;
   attempt: number;
 }
 
@@ -37,36 +36,20 @@ function scheduleAnotherStop(retry: ScopeStopRetry): void {
   }
 }
 
-function warnStopError(retry: ScopeStopRetry, stopError: unknown): void {
-  retry.core.deps.logger.warn(`${retry.context} could not stop its scope`, {
-    seat: retry.seat,
-    scope: retry.scope,
-    stopError: String(stopError),
-  });
-  scheduleAnotherStop(retry);
-}
-
 function tryScopeStop(retry: ScopeStopRetry): void {
-  let stopped: Promise<ScopeStopOutcome>;
-  try {
-    stopped = retry.core.deps.scopes.stop(retry.scope);
-  } catch (error) {
-    warnStopError(retry, error);
-    return;
-  }
-  void stopped.then(
+  const { seat, scope } = retry;
+  const { logger, scopes } = retry.core.deps;
+  const stop = async (): Promise<ScopeStopOutcome> => await scopes.stop(scope);
+  void stop().then(
     (outcome) => {
       if (outcome === "failed") {
-        retry.core.deps.logger.warn(`${retry.context} scope stop failed`, {
-          seat: retry.seat,
-          scope: retry.scope,
-          attempt: retry.attempt,
-        });
+        logger.warn("spawn cleanup scope stop failed", { seat, scope, attempt: retry.attempt });
         scheduleAnotherStop(retry);
       }
     },
     (stopError: unknown) => {
-      warnStopError(retry, stopError);
+      logger.warn("spawn cleanup could not stop its scope", { seat, scope, stopError: String(stopError) });
+      scheduleAnotherStop(retry);
     },
   );
 }
@@ -110,7 +93,7 @@ function reapOrphanAttempt(
     runtime.process = undefined;
     releaseAttemptProcess(core, seatProcess, cleanup);
     if (scope !== undefined) {
-      retryScopeStop(core, { scope, seat, context: "spawn cleanup" });
+      retryScopeStop(core, { scope, seat });
     }
     closeAttemptScreen(generation, scope);
     closeOutputLog(generation);
@@ -138,11 +121,8 @@ function reapOrphanAttempt(
 }
 
 /** Stops a scope, again after `retryDelayMs` while an attempt fails, up to the configured limit. */
-function retryScopeStop(
-  core: SeatCore,
-  options: { readonly scope: ScopeName; readonly seat: SeatName; readonly context: string },
-): void {
-  tryScopeStop({ core, seat: options.seat, scope: options.scope, context: options.context, attempt: 1 });
+function retryScopeStop(core: SeatCore, stop: { readonly scope: ScopeName; readonly seat: SeatName }): void {
+  tryScopeStop({ core, ...stop, attempt: 1 });
 }
 
 /** Closes the screen a launch attempt opened, if it is still open; a close that throws is only logged. */
@@ -157,14 +137,6 @@ export function closeAttemptScreen(generation: SeatGeneration, scope: ScopeName 
   } catch (error) {
     core.deps.logger.warn("spawn cleanup could not close its screen", { seat, scope, error: String(error) });
   }
-}
-
-/** The message of a thrown `Error`, and the text of anything else thrown. */
-export function errorReasonOf(thrown: unknown): string {
-  if (thrown instanceof Error) {
-    return thrown.message;
-  }
-  return String(thrown);
 }
 
 /**
@@ -186,8 +158,7 @@ export function failLaunch(
   dispatch(generation, { kind: "spawnFailed", reason });
   const isPrepared = runtime.request?.isolation === undefined && runtime.external?.scope === undefined;
   if (scope !== undefined && isPrepared) {
-    const stopScope = (): void =>
-      retryScopeStop(core, { scope: scope.scope, seat, context: "spawn cleanup" });
+    const stopScope = (): void => retryScopeStop(core, { scope: scope.scope, seat });
     stopScope();
     void lateEnd?.then(stopScope, stopScope);
   }

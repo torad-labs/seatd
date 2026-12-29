@@ -106,20 +106,6 @@ test("list_events resolves self to the current Desktop session without rewriting
   expect(prepareDesktopToolCall("ccd_session_mgmt", message)).toEqual({ kind: "call", message });
 });
 
-test("a Desktop refusal of self never tells the caller to retry with self", () => {
-  const reply = {
-    id: 13,
-    result: { content: [{ type: "text", text: "Session self not found." }], isError: true },
-  };
-  const [block] = arrayField(
-    recordField(withDesktopToolReply("ccd_session_mgmt", reply), "result"),
-    "content",
-  ).filter(isJsonRecord);
-  const message = stringField(block, "text");
-  expect(message).toContain("Session self not found");
-  expect(message).not.toContain('pass "self"');
-});
-
 test("enriches Desktop Session not found error replies while leaving non-error transcript data untouched", () => {
   const enriched = withDesktopToolReply("ccd_session_mgmt", {
     jsonrpc: "2.0",
@@ -130,7 +116,9 @@ test("enriches Desktop Session not found error replies while leaving non-error t
     },
   });
   const [first] = arrayField(recordField(enriched, "result"), "content").filter(isJsonRecord);
-  expect(stringField(first, "text")).toContain("local_<uuid>");
+  const text = stringField(first, "text");
+  expect(text).toContain("Session demo-feature-coordinator not found");
+  expect(text).toContain("local_<uuid>");
 
   const nonError = {
     jsonrpc: "2.0",

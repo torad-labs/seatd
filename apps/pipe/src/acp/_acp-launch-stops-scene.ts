@@ -14,14 +14,6 @@ import type { CommandStopResult, ConnectionLaunches } from "./acp-session-deps.t
 /** The witness folder each connection's command stops were made under, for the tests that name a launch. */
 const places = new WeakMap<ConnectionLaunches, string>();
 
-/** The command stops, remembered as those of the witness folder `dir`: a name is bound to a launch there. */
-function under<Launches extends ConnectionLaunches>(launches: Launches, dir: string | undefined): Launches {
-  if (dir !== undefined) {
-    places.set(launches, dir);
-  }
-  return launches;
-}
-
 /** The pid space and the boot of the host the tests run on, as the host itself says them. */
 function here(): FolderOrigin {
   return { pidDomain: hostPidDomain(), bootId: hostBootId() };
@@ -33,7 +25,9 @@ type TestPlace = Omit<StopPlace, "origin" | "host"> & Partial<Pick<StopPlace, "o
 /** A connection's command stops through the witness folder of `place`, as `witnessLaunchesOf` makes them. */
 function stopsUnder(place: TestPlace): WitnessLaunches {
   const whole: StopPlace = { ...place, origin: place.origin ?? here(), host: place.host ?? here() };
-  return under(witnessLaunchesOf(whole), place.witnessDir);
+  const launches = witnessLaunchesOf(whole);
+  places.set(launches, place.witnessDir);
+  return launches;
 }
 
 /**
@@ -45,10 +39,7 @@ function tokenNamed(launches: ConnectionLaunches, name: string): string | "ambig
   if (dir === undefined) {
     return undefined;
   }
-  const bindings = launchBindingsOf(
-    { dir, noteRow: undefined, noteRowEnded: undefined },
-    (): void => undefined,
-  );
+  const bindings = launchBindingsOf({ dir }, (): void => undefined);
   return bindings.tokenOf?.(name);
 }
 
@@ -73,6 +64,14 @@ function watchNamed(launches: ConnectionLaunches, name: string): Promise<boolean
   return launches.watchCommand?.({ taskId: name, token });
 }
 
+/** The watch a stop that did not see its command end is left waiting on. */
+function watchOf(result: CommandStopResult): Promise<boolean> {
+  if (result.outcome !== "pending") {
+    throw new Error(`the stop answered ${result.outcome}, not pending`);
+  }
+  return result.ended;
+}
+
 const OWNER_ONLY = "600";
 const PRIVATE = "700";
 
@@ -94,4 +93,4 @@ async function intentLeftIn(dir: string): Promise<string> {
   return mark;
 }
 
-export { here, intentLeftIn, stopNamed, stopsUnder, tokenNamed, under, watchNamed };
+export { here, intentLeftIn, stopNamed, stopsUnder, tokenNamed, watchNamed, watchOf };

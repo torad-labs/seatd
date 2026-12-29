@@ -1,7 +1,7 @@
 import { worklist } from "./batch.policy.ts";
 import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./field-schema.policy.ts";
-import { maximum, name, record } from "./program-checks.policy.ts";
 import { type Contract, MAX_REQUESTS, type Shape } from "./program-data.types.ts";
+import { MAX_PROGRAM_FIELDS, requireBoundedRecord, requireToken } from "./program-input-checks.policy.ts";
 import { sameShape } from "./schema-match.policy.ts";
 
 function registerPorts(
@@ -12,7 +12,7 @@ function registerPorts(
   if (ports === undefined) {
     return;
   }
-  record(ports);
+  requireBoundedRecord(ports);
   for (const [port, shape] of Object.entries(ports)) {
     if (events.has(port) || port.startsWith("check.")) {
       throw new Error(`${port}: ambiguous or reserved ${options.kind} port`);
@@ -24,14 +24,14 @@ function registerPorts(
 
 function declaredProofs(spec: Contract): Set<string> {
   const { proof } = spec;
-  name(proof);
+  requireToken(proof);
   const { proofAlternatives = [] } = spec;
-  if (!Array.isArray(proofAlternatives) || proofAlternatives.length >= maximum) {
+  if (!Array.isArray(proofAlternatives) || proofAlternatives.length >= MAX_PROGRAM_FIELDS) {
     throw new Error("Expected bounded proof alternatives");
   }
   const proofs = new Set([proof]);
   for (const event of proofAlternatives) {
-    name(event);
+    requireToken(event);
     if (proofs.has(event)) {
       throw new Error(`${event}: duplicate proof`);
     }
@@ -45,16 +45,16 @@ function validateReceipts(spec: Contract): void {
   if (spec.requiredReceipts !== undefined) {
     if (
       !(Array.isArray(spec.requiredReceipts) && spec.requiredReceipts.length > 0) ||
-      spec.requiredReceipts.length > maximum
+      spec.requiredReceipts.length > MAX_PROGRAM_FIELDS
     ) {
       throw new Error("Expected bounded required receipts");
     }
     const seen = new Set<string>();
     for (const receipt of spec.requiredReceipts) {
-      record(receipt);
+      requireBoundedRecord(receipt);
       const { action, outcome } = receipt;
-      name(action);
-      name(outcome);
+      requireToken(action);
+      requireToken(outcome);
       const key = JSON.stringify([action, outcome]);
       if (
         Object.keys(receipt).length !== 2 ||
@@ -70,9 +70,9 @@ function validateReceipts(spec: Contract): void {
 
 function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
   const { scope, effects, limit, emits, awakeables } = spec;
-  name(scope);
+  requireToken(scope);
   const proofs = declaredProofs(spec);
-  record(effects);
+  requireBoundedRecord(effects);
   if (spec.members !== undefined) {
     worklist(spec.members);
   }
@@ -84,7 +84,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
   const events = new Map<string, Shape>([["program.started", { subject: "string" }]]);
   for (const [action, effect] of Object.entries(effects)) {
     validateShape(effect.input, registry);
-    record(effect.outcomes);
+    requireBoundedRecord(effect.outcomes);
     if (Object.keys(effect.outcomes).length === 0) {
       throw new Error(`${action}: no outcomes`);
     }

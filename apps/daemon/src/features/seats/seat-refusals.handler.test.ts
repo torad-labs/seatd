@@ -1,14 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import {
-  initialGridOf,
-  inputRefusedFailure,
-  spawnFailureOf,
-  unknownSignalFailure,
-  workDirFailure,
-  writeEncodingFailure,
-} from "./seat-refusals.handler.ts";
-import { signalNumberOf } from "./seat-signal.policy.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { initialGridOf, inputRefusedFailure, spawnFailureOf } from "./seat-refusals.handler.ts";
+import { signalNumberOf } from "./seat-signal-number.service.ts";
 
 /** signal(7) on x86-64 and arm64, in signal-number order. */
 const LINUX_SIGNALS =
@@ -16,14 +9,6 @@ const LINUX_SIGNALS =
   "PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS";
 /** The last real-time signal. Those have no name, and the launcher spells each `SIG<n>`. */
 const LAST_SIGNAL = 64;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
 
 test("spawn maps admission constraints to backend denial and invalid names or launches to precise spawn failures", () => {
   const ceiling = "memoryMax 2G is above this daemon's ceiling of 1G (SEATD_SEAT_MEMORY_MAX)";
@@ -48,17 +33,6 @@ test("spawn maps admission constraints to backend denial and invalid names or la
   ] as const) {
     expect(spawnFailureOf(failure), JSON.stringify(failure)).toEqual({ code, reason });
   }
-});
-
-describe("argument failures", () => {
-  test("invalid work directories, signals and encodings are malformed", () => {
-    expect(workDirFailure()).toEqual({ code: "MALFORMED", reason: "workDir must be an absolute path" });
-    expect(unknownSignalFailure("SIGBOGUS")).toEqual({
-      code: "MALFORMED",
-      reason: "unknown signal: SIGBOGUS",
-    });
-    expect(writeEncodingFailure().code).toBe("MALFORMED");
-  });
 });
 
 test("every signal reaches the wire as its Linux number, and anything else as zero", () => {

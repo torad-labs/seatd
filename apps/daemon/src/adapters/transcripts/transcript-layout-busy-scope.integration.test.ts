@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
-import { claudeRecordedStartOf, hostFacts, processScopeFixture } from "./_process-scope-fixtures.ts";
-import { claudeTurns, seatNamed, withAsyncHome, writeFile } from "./_transcript-locator-fixtures.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import {
+  CLAUDE_LAYOUT,
+  CONFIG_KEY,
+  childrenOf,
+  claudeRecordedStartOf,
+  processScopeFixture,
+} from "./_process-scope-fixtures.ts";
+import { claudeTurns, withAsyncHome, writeFile } from "./_transcript-locator-fixtures.ts";
 import { holdRollouts } from "./_transcript-rollouts.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { slugifyWorkDir } from "./transcript.policy.ts";
@@ -11,27 +18,6 @@ import { slugifyWorkDir } from "./transcript.policy.ts";
  * could not be found, so seatd could confirm none of the messages given to it while it worked.
  */
 const BUSY_TOOLS = 70;
-const CONFIG_KEY = "CLAUDE_CONFIG_DIR";
-
-/** Where the claude profile keeps its records and transcripts, as the daemon's default profile names them. */
-const CLAUDE_LAYOUT = {
-  format: "processRecords" as const,
-  recordsDir: `\${${CONFIG_KEY}:-~/.claude}/sessions`,
-  projectsDir: `\${${CONFIG_KEY}:-~/.claude}/projects`,
-  pidField: "pid",
-  procStartField: "procStart",
-  // As the shipped Claude profile: Linux's start ticks, or macOS's UTC ctime of its second.
-  procStartForms: ["start", "utc-ctime-seconds"] as const,
-};
-
-/** `pid`'s children, as the host's facts list them. */
-function childrenOf(pid: number): readonly number[] {
-  const read = hostFacts().children(pid);
-  if (read.kind !== "known") {
-    return [];
-  }
-  return read.value;
-}
 
 test("a claude seat's transcript is found while its tools run more processes than a walk of its scope reads", async () => {
   await withAsyncHome(async (home) => {

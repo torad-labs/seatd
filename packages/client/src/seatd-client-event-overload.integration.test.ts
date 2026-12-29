@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { connectTo, startFakeDaemon, withHello } from "./_fake-daemon.ts";
+import { connectTo, type FakeDaemon, startFakeDaemon, withHello } from "./_fake-daemon.ts";
 import { CLIENT_EVENT_LIMITS } from "./frame-exchange.service.ts";
 import type { SeatdClient } from "./seatd-client.ts";
 
@@ -29,8 +29,6 @@ const UNREAD_EVENTS = 20;
 
 /** Yield between bursts so a healthy consumer can read while the sender is active. */
 const SMALL_EVENT_PAUSE_EVERY = 128;
-
-type FakeDaemon = ReturnType<typeof startFakeDaemon>;
 
 function subscribedDaemon(): FakeDaemon {
   return startFakeDaemon(

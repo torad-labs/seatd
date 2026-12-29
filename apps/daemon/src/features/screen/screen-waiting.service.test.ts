@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  CANONICAL,
-  createHarness,
-  decoder,
-  type Harness,
-  SYNC_DEADLINE_MS,
-  seatNamed,
-} from "./_screen-harness.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { CANONICAL, createHarness, decoder, type Harness, SYNC_DEADLINE_MS } from "./_screen-harness.ts";
 
 /** How long the waiting tests let a caller wait, in ms. */
 const WAIT_TIMEOUT_MS = 100;

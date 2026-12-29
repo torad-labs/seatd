@@ -1,9 +1,10 @@
 // Decides whether a pull request's full diff against its merge base is pure unconsumed prose (eligible to validate
-// the diff and skip CI's 13-part native/test matrix) and whether it touches only paths that cannot affect the macOS
+// the diff and skip CI's native/test matrix) and whether it touches only paths that cannot affect the macOS
 // release archives or the Desktop Stop product check. Ambiguous history, non-regular git modes, deletions or renames
 // involving code, and any non-PR event fall back to the full checks.
 
 import { PRODUCT_FILES } from "./product-check-verdict.ts";
+import { type ProgramRun, programRun } from "./program-run.ts";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/iu;
 /** Git tree modes for absent side of an add/delete (`000000`) and non-executable regular files (`100644`). */
@@ -31,10 +32,7 @@ const NON_PACKAGED_EXACT: ReadonlySet<string> = new Set([
   "AGENTS.md",
   "README.md",
   "SECURITY.md",
-  "docs/harness-profiles.md",
   ".dependency-cruiser.mjs",
-  ".gitleaks.toml",
-  ".gitleaksignore",
   ".github/workflows/ci.yml",
   ".github/workflows/linux-x86_64.yml",
   "biome.jsonc",
@@ -49,12 +47,13 @@ const NON_PACKAGED_EXACT: ReadonlySet<string> = new Set([
   "scripts/ci-shards-matrix.ts",
   "scripts/ci-shards-wiring.ts",
   "scripts/ci-shards.ts",
-  "scripts/container-check.sh",
+  "scripts/folder-path.ts",
+  "scripts/import-graph.ts",
+  "scripts/import-paths.ts",
   "scripts/model-sample.ts",
   "scripts/parity.ts",
   "scripts/pre-commit.sh",
-  "scripts/pre-review-tests.ts",
-  "scripts/remote-check.sh",
+  "scripts/root-git.ts",
   "scripts/session-main.sh",
   "scripts/sweep-acp-model.ts",
   "scripts/test-command.ts",
@@ -73,7 +72,6 @@ const NON_PACKAGED_PREFIXES: readonly string[] = [
   "fixtures/",
   "packaging/systemd/",
   "scripts/export-oss/",
-  "scripts/lint-scope/",
   "scripts/pre-commit/",
   "scripts/systemd-acceptance/",
   "skill/",
@@ -108,17 +106,11 @@ function isUnconsumedProse(path: string): boolean {
   if (path === "docs/harness-profiles.md") {
     return false;
   }
-  return (
-    (path.startsWith("docs/") || path.startsWith("wiki/")) && path.endsWith(".md") && !path.includes("..")
-  );
+  return (path.startsWith("docs/") || path.startsWith("wiki/")) && path.endsWith(".md");
 }
 
 function isNonPackagedPath(path: string): boolean {
-  if (
-    PRODUCT_FILE_SET.has(path) ||
-    path === "THIRD_PARTY_NOTICES.md" ||
-    path.startsWith("fixtures/splice-harness-map/")
-  ) {
+  if (PRODUCT_FILE_SET.has(path) || path.startsWith("fixtures/splice-harness-map/")) {
     return false;
   }
   if (NON_PACKAGED_EXACT.has(path)) {
@@ -150,23 +142,20 @@ function classifyWorkflowEntries(entries: readonly ChangedEntry[]): WorkflowScop
       reason: `${entries.length} unconsumed prose file(s) changed`,
     };
   }
-  const isNonPackagedOnly = entries.every(
-    (entry) => isRegularFileEntry(entry) && isNonPackagedPath(entry.path),
+  const firstPackaged = entries.find(
+    (entry) => !(isRegularFileEntry(entry) && isNonPackagedPath(entry.path)),
   );
-  if (isNonPackagedOnly) {
+  if (firstPackaged === undefined) {
     return {
       ci: "full",
       packaged: "skip",
       reason: `${entries.length} non-packaged file(s) changed`,
     };
   }
-  const firstPackaged = entries.find(
-    (entry) => !(isRegularFileEntry(entry) && isNonPackagedPath(entry.path)),
-  );
   return {
     ci: "full",
     packaged: "run",
-    reason: `packaged or runtime input changed (${firstPackaged?.path ?? "unknown"})`,
+    reason: `packaged or runtime input changed (${firstPackaged.path})`,
   };
 }
 
@@ -199,65 +188,52 @@ function parseRawDiffZ(raw: string): readonly ChangedEntry[] | undefined {
   return entries;
 }
 
-async function runGit(
-  cwd: string,
-  args: readonly string[],
-): Promise<{ readonly exit: number; readonly stdout: string; readonly stderr: string }> {
-  const child = Bun.spawn(["git", "--literal-pathspecs", ...args], {
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exit] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { exit, stdout, stderr };
+function git(cwd: string, args: readonly string[]): ProgramRun {
+  return programRun(["git", "--literal-pathspecs", ...args], { cwd, env: Bun.env });
 }
+
+const printed = (run: ProgramRun): string => new TextDecoder().decode(run.out);
 
 /**
  * Classifies a pull request against its actual merge base and runs `git diff --check` when prose-only.
  * Returns `{ fault }` only when a prose-only diff fails whitespace/conflict-marker validation; any missing or
  * ambiguous Git history falls back conservatively to `{ ci: "full", packaged: "run" }`.
  */
-async function evaluatePullRequestScope(
-  commits: PullRequestCommits,
-): Promise<WorkflowScope | { readonly fault: string }> {
+function evaluatePullRequestScope(commits: PullRequestCommits): WorkflowScope | { readonly fault: string } {
   const { cwd, baseSha, headSha } = commits;
   if (!(COMMIT_SHA.test(baseSha) && COMMIT_SHA.test(headSha))) {
     return { ci: "full", packaged: "run", reason: "pull request base or head SHA is absent" };
   }
-  const baseResult = await runGit(cwd, ["merge-base", "--all", baseSha, headSha]);
-  const bases = baseResult.stdout
+  const baseResult = git(cwd, ["merge-base", "--all", baseSha, headSha]);
+  const bases = printed(baseResult)
     .trim()
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
   const [mergeBase = ""] = bases;
-  if (baseResult.exit !== 0 || bases.length !== 1 || !COMMIT_SHA.test(mergeBase)) {
+  if (!baseResult.hasSucceeded || bases.length !== 1 || !COMMIT_SHA.test(mergeBase)) {
     return { ci: "full", packaged: "run", reason: "unique merge base could not be resolved" };
   }
-  const diffResult = await runGit(cwd, ["diff", "--raw", "-z", "--no-renames", mergeBase, headSha, "--"]);
-  if (diffResult.exit !== 0) {
+  const diffResult = git(cwd, ["diff", "--raw", "-z", "--no-renames", mergeBase, headSha, "--"]);
+  if (!diffResult.hasSucceeded) {
     return { ci: "full", packaged: "run", reason: "git diff against merge base failed" };
   }
-  const entries = parseRawDiffZ(diffResult.stdout);
+  const entries = parseRawDiffZ(printed(diffResult));
   if (entries === undefined) {
     return { ci: "full", packaged: "run", reason: "git diff output could not be parsed" };
   }
   const scope = classifyWorkflowEntries(entries);
   if (scope.ci === "prose") {
-    const check = await runGit(cwd, ["diff", "--check", mergeBase, headSha, "--"]);
-    if (check.exit !== 0) {
-      const detail = `${check.stdout}\n${check.stderr}`.trim();
+    const check = git(cwd, ["diff", "--check", mergeBase, headSha, "--"]);
+    if (!check.hasSucceeded) {
+      const detail = `${printed(check)}\n${check.said}`.trim();
       return { fault: detail || "prose diff failed git diff --check" };
     }
   }
   return scope;
 }
 
-export type { ChangedEntry, PullRequestCommits, WorkflowScope };
+export type { ChangedEntry };
 export {
   classifyWorkflowEntries,
   evaluatePullRequestScope,

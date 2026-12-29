@@ -5,24 +5,17 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
+import { codexRolloutPath, writeTranscript } from "./_transcript-adapter-fixtures.ts";
 import { harnessLayoutOf } from "./_transcript-layouts.ts";
 import {
   assistantTurn,
   filler,
   MIB,
-  seatNamed,
   toolResult,
   WORK_DIR,
   withClaudeSeat,
@@ -40,22 +33,6 @@ const GAP_BETWEEN_REPLIES_BYTES = 262_144;
 const BURYING_BLOCKS = 6;
 const BLOCK_SHORT_OF_MIB_BYTES = 100;
 const BURIED_MIN_MIB = 5;
-
-/** The folder of a rollout the day names, filed as the harness files it, and the path of its file. */
-function rolloutIn(homeDir: string, day: string, sessionId: string): string {
-  return join(
-    homeDir,
-    ".codex",
-    "sessions",
-    day,
-    `rollout-${day.replaceAll("/", "-")}T01-02-03-${sessionId}.jsonl`,
-  );
-}
-
-function writeRollout(path: string): void {
-  mkdirSync(path.slice(0, path.lastIndexOf("/")), { recursive: true });
-  writeFileSync(path, "{}\n");
-}
 
 describe("transcript adapter last reply on large transcripts", () => {
   test("a long reply is returned whole as tool output pushes it through and beyond the tail windows", () => {
@@ -104,16 +81,16 @@ describe("transcript adapter codex rollout lookup", () => {
       const seat = seatNamed("builder-b");
       expect(adapter.locate(seat)).toBeUndefined();
 
-      const first = rolloutIn(homeDir, "2026/10/15", sessionId);
-      writeRollout(first);
+      const first = codexRolloutPath(homeDir, { day: "2026/10/15", sessionId });
+      writeTranscript(first, [{}]);
       expect(adapter.locate(seat)).toEqual({ path: first });
       expect(adapter.locate(seat)).toEqual({ path: first });
 
       unlinkSync(first);
       expect(adapter.locate(seat)).toBeUndefined();
 
-      const second = rolloutIn(homeDir, "2026/10/16", sessionId);
-      writeRollout(second);
+      const second = codexRolloutPath(homeDir, { day: "2026/10/16", sessionId });
+      writeTranscript(second, [{}]);
       expect(adapter.locate(seat)).toEqual({ path: second });
     } finally {
       rmSync(homeDir, { recursive: true, force: true });

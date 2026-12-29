@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { ACTIVITY_HISTORY_CAPABILITY } from "@seatd/protocol/verb-activity-history";
 import { activityEdge, EXIT_AT_FIRST_WRITE, passMinutes, sweepUntil } from "./_activity-rig.ts";
 import { type BootedDaemon, bootDaemon, type DaemonHome, makeHome, unwrap } from "./_harness.ts";
-import { cliOn, hasEscape, linesOf, type RichWorld, stripEscapes } from "./_rich-cli.ts";
+import { cliOn, hasEscape, linesOf, type RichWorld } from "./_rich-cli.ts";
 import { standInDaemon } from "./_roster-rig.ts";
 import { pathsOf, type RosterWorld, rosterWorld } from "./_roster-world.ts";
 
@@ -50,7 +50,7 @@ async function spawnIn(seat: string, workDir: string): Promise<number> {
 
 /** The seat's line of a printed list, its escapes left in. */
 function lineOf(text: string, seat: string): string {
-  const line = text.split("\n").find((row) => stripEscapes(row).split(SPACES).includes(seat));
+  const line = text.split("\n").find((row) => Bun.stripANSI(row).split(SPACES).includes(seat));
   if (line === undefined) {
     throw new Error(`no line for ${seat} in ${text}`);
   }
@@ -59,7 +59,7 @@ function lineOf(text: string, seat: string): string {
 
 /** A seat line's cells after its rails: its glyph and name, then each cell two spaces apart. */
 function cellsOf(text: string, seat: string): readonly string[] {
-  const line = stripEscapes(lineOf(text, seat)).trimEnd();
+  const line = Bun.stripANSI(lineOf(text, seat)).trimEnd();
   return line.slice(RAILS.exec(line)?.[0].length ?? 0).split(CELL_GAP);
 }
 
@@ -116,7 +116,7 @@ describe("seatd list with each seat's recent activity", () => {
     expect(beeStrip).toMatch(BEE_STRIP);
     const run = await cli.pty(["list"], { cols: COLS });
     expect(run.code).toBe(EXIT.ok);
-    expect(stripEscapes(run.out)).toBe(piped.out);
+    expect(Bun.stripANSI(run.out)).toBe(piped.out);
     expect(sgrOf(run.raw, "acme/widgets")).toBe(SGR.heading);
     const ant = lineOf(run.raw, "ant");
     expect(sgrOf(ant, `pid ${pids.get("ant")}`)).toBe(SGR.dim);

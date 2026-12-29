@@ -1,4 +1,3 @@
-import type { Principal } from "#kernel/principal.ts";
 import type {
   ConnectionEffect,
   ConnectionInput,
@@ -6,7 +5,6 @@ import type {
   ConnectionState,
 } from "./connection.types.ts";
 
-const TOKEN_LENGTH = 64;
 const limits: ConnectionLimits = {
   maxUnauthenticatedConnections: 32,
   authDeadlineMs: 5000,
@@ -22,26 +20,14 @@ export interface Row {
 }
 
 export const MAX_UNAUTHENTICATED_CONNECTIONS: number = limits.maxUnauthenticatedConnections;
-export const principal: Principal = { kind: "host" };
-export const token = "a".repeat(TOKEN_LENGTH);
 
 export const accepting: ConnectionState = { kind: "accepting" };
 export const preAuth: ConnectionState = { kind: "preAuth", limits };
-export const authenticated: ConnectionState = {
-  kind: "authenticated",
-  limits,
-  principal,
-  isVerbRunning: false,
-};
+export const authenticated: ConnectionState = { kind: "authenticated", limits, isVerbRunning: false };
 /** Authenticated with a verb's handler still running: the idle lease is held until it settles. */
-export const answering: ConnectionState = { kind: "authenticated", limits, principal, isVerbRunning: true };
-export const streaming: ConnectionState = { kind: "streaming", limits, principal, isVerbRunning: false };
-export const streamingAnswering: ConnectionState = {
-  kind: "streaming",
-  limits,
-  principal,
-  isVerbRunning: true,
-};
+export const answering: ConnectionState = { kind: "authenticated", limits, isVerbRunning: true };
+export const streaming: ConnectionState = { kind: "streaming", limits, isVerbRunning: false };
+export const streamingAnswering: ConnectionState = { kind: "streaming", limits, isVerbRunning: true };
 export const closingFromPreAuth: ConnectionState = { kind: "closing", hasUnauthenticatedSlot: true };
 export const closingAfterAuth: ConnectionState = { kind: "closing", hasUnauthenticatedSlot: false };
 export const closed: ConnectionState = { kind: "closed" };
@@ -62,7 +48,7 @@ export const verbSettled: ConnectionInput = { kind: "verbSettled" };
 export const outbound = (isAccepted: boolean): ConnectionInput => ({ kind: "outboundActivity", isAccepted });
 export const resolvedToken: ConnectionInput = {
   kind: "tokenFrame",
-  outcome: { kind: "resolved", principal, token },
+  outcome: { kind: "resolved" },
 };
 export const rearm: ConnectionEffect = { kind: "armIdleLease", ms: 300_000 };
 export const suspend: ConnectionEffect = { kind: "suspendIdleLease" };

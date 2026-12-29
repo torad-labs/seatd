@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "./limits.ts";
 import { malformed, type ParseResult } from "./protocol-result.ts";
-import { MAX_WAIT_MS, parseWaitTimeout, WAIT_TIMEOUT_ARGUMENT } from "./waits.ts";
+import { MAX_WAIT_MS, parseWaitTimeout } from "./waits.ts";
 
 /** A deadline in range that is not a whole number of milliseconds. */
 const FRACTIONAL_MS = 1.5;
@@ -12,7 +12,6 @@ const REFUSAL: ParseResult<number> = malformed(
 
 describe("a waiting verb's deadline", () => {
   test("only whole milliseconds within the idle lease are valid; omission selects the full lease", () => {
-    expect(WAIT_TIMEOUT_ARGUMENT).toBe("timeoutMs");
     expect(MAX_WAIT_MS).toBe(AUTHENTICATED_IDLE_TIMEOUT_MS);
     for (const input of [undefined, {}, { timeoutMs: null }, { timeoutMs: MAX_WAIT_MS }]) {
       expect(parseWaitTimeout(input)).toEqual({ ok: true, value: MAX_WAIT_MS });

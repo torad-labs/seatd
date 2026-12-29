@@ -13,9 +13,10 @@ import { createGroupContainmentMemory } from "#features/groups/group-containment
 import type { GroupContainment, GroupReading } from "#features/groups/group-containment.port.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
+import { groupNamed } from "#kernel/_seat-names.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatCaps } from "#kernel/seat-caps.ts";
-import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
+import type { SeatGroup } from "#kernel/seat-group.ts";
 import { tryHandshake } from "./_host-ready.ts";
 import { scopesEndingSeats } from "./_scopes-ending-seats.ts";
 import { makeFolders, newScratchFolder, removeFolder } from "./_scratch-folder.ts";
@@ -40,14 +41,6 @@ const SCOPE_ENTRY_WAIT_MS = 1500;
 /** How long a boot waits for the daemon to answer, on a host loaded near 150, and how often it asks. */
 const BOOT_TIMEOUT_MS = 30_000;
 const BOOT_POLL_MS = 50;
-
-function groupNamed(raw: string): SeatGroup {
-  const group = parseSeatGroup(raw);
-  if (!group.ok) {
-    throw new Error(`group ${raw} is refused: ${group.error}`);
-  }
-  return group.value;
-}
 
 /** A reading with the use laid over it, as a running slice with that use would be read. */
 function withUse(

@@ -6,7 +6,7 @@ const BUILD_TIMEOUT_MS = 240_000;
 /**
  * The programs a browser world runs: the holder, the daemon, the CLI and the gateway. The build makes eight of about
  * 90 MB each, and in the check's machine they sit in its memory or its page cache for the whole test run, so the
- * worlds build the four they run (31-container-check.md).
+ * worlds build the four they run.
  */
 const WORLD_PROGRAMS = ["seatd-holder", "seatd-daemon", "seatd", "seatd-web"];
 
@@ -22,7 +22,7 @@ type RunCommand = (options: {
  * process ends: under `bun test --parallel --no-isolate`, as the check and CI run it, once in each worker that runs a
  * journey file, and in a run without `--parallel`, or of one file, once. The tree does not change during a run, so a
  * later journey file's build would be the same programs again. A build compiles each program, about 90 MB, and bun
- * first writes each into its working folder, the tree, then copies it out (31-container-check.md).
+ * first writes each into its working folder, the tree, then copies it out.
  *
  * The worlds only read the folder: each runs the programs with a state and home folder of its own, and the sweep of
  * abandoned folders leaves alone a folder whose owner still runs (_browser-folders.adapter.ts). So keeping it across

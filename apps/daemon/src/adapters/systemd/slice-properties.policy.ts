@@ -4,7 +4,7 @@ import { CAP_NAMES, type CapAmount, type CapName, type SeatCaps } from "#kernel/
 import { parseTimespanUsec } from "./systemd-timespan.ts";
 
 /*
- * A group slice's caps as systemd's properties (28-seat-groups.md): the assignments `systemctl set-property` is given,
+ * A group slice's caps as systemd's properties: the assignments `systemctl set-property` is given,
  * and the `systemctl show` lines its caps and state are read back from.
  */
 
@@ -158,5 +158,4 @@ function parseShownSlice(shown: string): Result<ShownSlice, string> {
   return ok({ caps: caps.value, controlGroup });
 }
 
-export type { ShownSlice };
 export { capAssignments, PROPERTIES_SHOWN, parseShownSlice };

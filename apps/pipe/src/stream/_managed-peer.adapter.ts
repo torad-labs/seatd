@@ -7,6 +7,10 @@ const turnId = "turn";
 const request = 7;
 const CONTEXT = 12;
 const WINDOW = 100;
+const usage = Object.fromEntries([
+  ["input_tokens", 1],
+  ["output_tokens", 1],
+]);
 const lines = new Lines();
 const decoder = new TextDecoder();
 
@@ -101,10 +105,6 @@ function codex(line: string): void {
   }
 }
 function reply(uuid: string): void {
-  const usage = Object.fromEntries([
-    ["input_tokens", 1],
-    ["output_tokens", 1],
-  ]);
   write({ type: "assistant", message: { content: [{ type: "text", text: uuid }] } });
   write({ type: "result", subtype: "success", uuid, result: uuid, usage });
 }
@@ -114,10 +114,6 @@ function stray(line: string): void {
   const frame = JSON.parse(line);
   write(frame);
   for (const owner of [null, frame.uuid]) {
-    const usage = Object.fromEntries([
-      ["input_tokens", 1],
-      ["output_tokens", 1],
-    ]);
     const owned = Object.fromEntries([["user_message_uuid", owner]]);
     write({ type: "result", subtype: "success", uuid: `result-${owner}`, result: "done", usage, ...owned });
   }

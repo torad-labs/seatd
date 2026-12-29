@@ -7,6 +7,7 @@ import { closeMessage } from "./acp-turn-stream.service.ts";
 
 /* What a turn still has open for Desktop as it ends, or as its `agy` is lost: its calls and its message. */
 
+/** What a call the turn ended on is answered with, for Desktop and for the session's hooks. */
 const UNFINISHED_CALL_TEXT = "The turn ended while agy was still running this call.";
 const LOST: HowEnded = { stopReason: undefined, error: "agy was lost" };
 const STOPPED: HowEnded = { stopReason: "cancelled", error: undefined };
@@ -39,4 +40,4 @@ function breakOff(state: DrawerState, how: { readonly isLost: boolean }): void {
   endOpenWork(state, end, "pause_turn");
 }
 
-export { breakOff, endOpenWork };
+export { breakOff, endOpenWork, UNFINISHED_CALL_TEXT };

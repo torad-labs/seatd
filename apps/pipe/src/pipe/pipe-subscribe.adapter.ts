@@ -4,6 +4,8 @@ import {
   PipeEventDecoder,
   type PipeEventEnd,
 } from "@seatd/protocol/pipe-events";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { isClosedPipeError } from "../acp/acp-error.policy.ts";
 import { trustedPipeEventSocket } from "../adapters/host-files/pipe-events.adapter.ts";
 import { writeStderrWithBackpressure, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 
@@ -47,13 +49,6 @@ interface Verdict {
   readonly notes: readonly string[];
 }
 
-function reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** The events as the lines to print. An accepted event always encodes; if one did not, that is said. */
 function linesOf(events: readonly PipeEvent[], observation: Observation): Uint8Array {
   const lines: Uint8Array[] = [];
@@ -83,7 +78,7 @@ function writeOut(socket: ObserverSocket, bytes: Uint8Array, observation: Observ
       }
     })
     .catch((error: unknown) => {
-      observation.problem = `cannot write to standard output: ${reasonOf(error)}`;
+      observation.problem = `cannot write to standard output: ${messageOf(error)}`;
       stop(socket, observation);
     });
 }
@@ -130,19 +125,8 @@ function verdictOf(problem: string | undefined, end: PipeEventEnd): Verdict {
 }
 
 function isClosedStderr(error: unknown): boolean {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-  if (
-    "code" in error &&
-    (error.code === "EPIPE" ||
-      error.code === "EBADF" ||
-      error.code === "ECONNRESET" ||
-      error.code === "ERR_STREAM_DESTROYED")
-  ) {
-    return true;
-  }
-  return error.message === "stderr stream closed" || error.message === "stderr closed before drain";
+  const said = messageOf(error);
+  return isClosedPipeError(error) || said === "stderr stream closed" || said === "stderr closed before drain";
 }
 
 async function say(notes: readonly string[]): Promise<void> {
@@ -178,7 +162,7 @@ export async function subscribeToPipe(directory: string): Promise<number> {
   try {
     path = trustedPipeEventSocket(directory);
   } catch (error) {
-    await say([`will not read ${directory}: ${reasonOf(error)}`]);
+    await say([`will not read ${directory}: ${messageOf(error)}`]);
     return EXIT_FAILED;
   }
   try {
@@ -202,7 +186,7 @@ export async function subscribeToPipe(directory: string): Promise<number> {
       },
     });
   } catch (error) {
-    await say([`cannot connect to ${path}: ${reasonOf(error)}`]);
+    await say([`cannot connect to ${path}: ${messageOf(error)}`]);
     return EXIT_FAILED;
   }
   await ended.promise;

@@ -1,5 +1,6 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { contextUsageResponse } from "../acp/acp-context-usage.policy.ts";
+import { controlError } from "../acp/acp-control-frames.policy.ts";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
 
 /* The answers to what Desktop asks the session, each in the shape Desktop reads it from. */
@@ -16,14 +17,7 @@ function controlOkFrame(requestId: string, response: Fields = {}): string {
 }
 
 function controlErrorFrame(requestId: string, error: string): string {
-  return framedWire({
-    type: "control_response",
-    response: wireObject([
-      ["subtype", "error"],
-      ["request_id", requestId],
-      ["error", error],
-    ]),
-  });
+  return framedWire(controlError(requestId, error));
 }
 
 /** The settings in force, in the shape Desktop reads its model and effort pickers from. */

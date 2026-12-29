@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { messageOf } from "@seatd/protocol/thrown-error";
 
 /*
  * The schema a root's `seatd.db` is at, read without changing it, so `seatd upgrade` puts in place only a build whose
@@ -61,11 +62,7 @@ async function databaseSchemaAt(path: string, reservations?: SchemaReservations)
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return { kind: "absent" };
     }
-    let reason = String(error);
-    if (error instanceof Error) {
-      reason = error.message;
-    }
-    return { kind: "unreadable", reason };
+    return { kind: "unreadable", reason: messageOf(error) };
   } finally {
     reader?.close();
   }
@@ -129,11 +126,7 @@ async function activeLegacyWorkflowsAt(workflowsPath: string): Promise<LegacyWor
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return { kind: "none" };
     }
-    let reason = String(error);
-    if (error instanceof Error) {
-      reason = error.message;
-    }
-    return { kind: "unreadable", reason };
+    return { kind: "unreadable", reason: messageOf(error) };
   } finally {
     reader?.close();
   }

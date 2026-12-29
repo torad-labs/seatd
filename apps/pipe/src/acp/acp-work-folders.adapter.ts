@@ -42,14 +42,12 @@ function workFoldersOf(options: WorkFolderOptions): WorkFolders {
     },
     isTrusted: (folder: string): Promise<boolean> =>
       isWorkspaceTrusted({
-        cwd: folder,
         realCwd: folder,
         configDir,
         homeDir: home,
-        isProjectTrusted: undefined,
         resolve,
       }),
   };
 }
 
-export { workFoldersOf };
+export { isFolder, workFoldersOf };

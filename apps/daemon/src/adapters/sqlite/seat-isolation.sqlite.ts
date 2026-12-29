@@ -1,10 +1,10 @@
 import type { Database } from "bun:sqlite";
 import type { ResourceRepository } from "#features/seats/seat-isolation.repository.ts";
 import type { Resource } from "#features/seats/seat-isolation.types.ts";
+import { ISOLATION_RESOURCE_ID } from "#kernel/isolation.ts";
 
 // The immutable identity is indexed separately. The complete snapshot is replaced in one
 // statement so backend evidence and the state it authorizes never commit separately.
-const RESOURCE = /^res_[a-f0-9]{32}$/u;
 const RESOURCES_MIGRATION_SQL = `CREATE TABLE seat_resources (
   resource_id TEXT PRIMARY KEY, launch_seat TEXT NOT NULL, mode TEXT NOT NULL,
   snapshot TEXT NOT NULL CHECK(json_valid(snapshot))
@@ -24,7 +24,7 @@ function decode(row: ResourceRow): Resource {
   const record: Resource = JSON.parse(row.snapshot);
   if (
     record.resourceId !== row.resourceId ||
-    !RESOURCE.test(record.resourceId) ||
+    !ISOLATION_RESOURCE_ID.test(record.resourceId) ||
     record.mode !== record.pinnedBackendSpec.mode
   ) {
     throw new Error("invalid resource identity");

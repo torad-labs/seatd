@@ -1,15 +1,16 @@
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { BuildIdentity } from "@seatd/protocol/build-identity";
-import { openStorage } from "#composition/daemon-storage.ts";
+import { readSeatInfoResult, type SeatInfoResult } from "@seatd/protocol/verb-seat-info";
+import { openStorage, type Storage } from "#composition/daemon-storage.ts";
 import { createUserManagerMemory } from "#features/daemon/user-manager.memory.ts";
-import type { EpisodeRepository, OpenEpisode, TerminalStamp } from "#features/seats/episode.repository.ts";
+import type { StoredEpisode, TerminalStamp } from "#features/seats/episode.repository.ts";
 import {
   createTerminalHolderMemory,
   type MemoryTerminal,
   type TerminalHolderMemory,
 } from "#features/seats/terminal-holder.memory.ts";
 import type { HolderConnection, HolderEvents, TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { awaitValue } from "./_awaits.ts";
@@ -28,25 +29,6 @@ import {
  * engine and the real database (docs/architecture.md section 6), and what a test reads of them.
  */
 
-/** Reads the episodes in the home's database through its own connection, beside the daemon's. */
-async function readEpisodes<T>(home: DaemonHome, read: (episodes: EpisodeRepository) => T): Promise<T> {
-  const stack = new AsyncDisposableStack();
-  try {
-    const storage = openStorage(
-      {
-        kind: "sqlite",
-        databasePath: absolute(`${home.rootDir}/seatd.db`),
-        logger: createMemoryLogger(),
-        now: () => Date.now(),
-      },
-      stack,
-    );
-    return read(storage.episodes);
-  } finally {
-    await stack.disposeAsync();
-  }
-}
-
 /**
  * What a test boots a daemon over a holder with: the log it reads, whether a drain's seats resume, and the
  * user manager the daemon asks at its stop.
@@ -63,6 +45,21 @@ type HolderBootOptions = Pick<
   | "transcriptHomeDir"
   | "harnessProfiles"
 >;
+
+/** Uses the storage in a daemon's root through a connection of its own, beside the daemon's. */
+export async function withStorage<T>(rootDir: string, use: (storage: Storage) => T): Promise<T> {
+  await using stack = new AsyncDisposableStack();
+  const storage = openStorage(
+    {
+      kind: "sqlite",
+      databasePath: absolute(`${rootDir}/seatd.db`),
+      logger: createMemoryLogger(),
+      now: () => Date.now(),
+    },
+    stack,
+  );
+  return use(storage);
+}
 
 /** The seat every test here starts. */
 export const SEAT = "lab-1";
@@ -111,29 +108,37 @@ export function memoryHolder(build?: BuildIdentity): TerminalHolderMemory {
   });
 }
 
-/** Holds accepted spawn requests while cancellation races the launch's asynchronous admission. */
-export function pauseHolderSpawns(holder: TerminalHolderMemory): { isSpawning(): boolean; release(): void } {
-  const gate = Promise.withResolvers<void>();
-  let isSpawning = false;
+/** Answers every spawn asked of the holder with `answer`, which is given the holder's own spawn and the request. */
+export function interceptSpawns(
+  holder: TerminalHolderMemory,
+  answer: (spawn: HolderConnection["spawn"], request: TerminalSpawn) => ReturnType<HolderConnection["spawn"]>,
+): void {
   const { connect } = holder;
   holder.connect = async (events: HolderEvents): ReturnType<TerminalHolderMemory["connect"]> => {
     const connected = await connect(events);
     if (!connected.ok) {
       return connected;
     }
-    const connection = connected.value;
+    const { spawn } = connected.value;
     return {
       ...connected,
       value: {
-        ...connection,
-        spawn: async (spawn: TerminalSpawn): ReturnType<HolderConnection["spawn"]> => {
-          isSpawning = true;
-          await gate.promise;
-          return connection.spawn(spawn);
-        },
+        ...connected.value,
+        spawn: (request: TerminalSpawn): ReturnType<HolderConnection["spawn"]> => answer(spawn, request),
       },
     };
   };
+}
+
+/** Holds accepted spawn requests while cancellation races the launch's asynchronous admission. */
+export function pauseHolderSpawns(holder: TerminalHolderMemory): { isSpawning(): boolean; release(): void } {
+  const gate = Promise.withResolvers<void>();
+  let isSpawning = false;
+  interceptSpawns(holder, async (spawn, request) => {
+    isSpawning = true;
+    await gate.promise;
+    return spawn(request);
+  });
   return { isSpawning: (): boolean => isSpawning, release: (): void => gate.resolve() };
 }
 
@@ -142,27 +147,13 @@ export function pauseHolderSpawns(holder: TerminalHolderMemory): { isSpawning():
  * line at once does on a loaded machine, where the holder's output frame reaches the daemon ahead of its answer.
  */
 export function printBeforeAnswer(holder: TerminalHolderMemory, chunk: Uint8Array): void {
-  const { connect } = holder;
-  holder.connect = async (events: HolderEvents): ReturnType<TerminalHolderMemory["connect"]> => {
-    const connected = await connect(events);
-    if (!connected.ok) {
-      return connected;
+  interceptSpawns(holder, async (spawn, request) => {
+    const started = await spawn(request);
+    if (started.ok) {
+      terminalOf(holder, started.value.pid).emit(chunk);
     }
-    const connection = connected.value;
-    return {
-      ...connected,
-      value: {
-        ...connection,
-        spawn: async (spawn: TerminalSpawn): ReturnType<HolderConnection["spawn"]> => {
-          const started = await connection.spawn(spawn);
-          if (started.ok) {
-            terminalOf(holder, started.value.pid).emit(chunk);
-          }
-          return started;
-        },
-      },
-    };
-  };
+    return started;
+  });
 }
 
 export async function interruptedSeat(
@@ -180,63 +171,42 @@ export async function interruptedSeat(
   return { home, holder };
 }
 
-export function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`${raw} is not absolute`);
+/** What the daemon says of `SEAT`. */
+export async function seatInfo(daemon: BootedDaemon): Promise<SeatInfoResult> {
+  return unwrap(await daemon.host.call("seatInfo", { args: { seat: SEAT }, read: readSeatInfoResult }));
+}
+
+/** Stops a daemon; a stop that was not graceful fails the test that set this up. */
+export async function stopGracefully(daemon: BootedDaemon): Promise<void> {
+  const code = await daemon.stop();
+  if (code !== 0) {
+    throw new Error(`the daemon's stop ended with ${code}, not gracefully`);
   }
-  return parsed.value;
 }
 
 export function stampOf(home: DaemonHome, id: EpisodeId): Promise<TerminalStamp | undefined> {
-  return readEpisodes(home, (episodes) => episodes.get(id)?.terminal);
+  return withStorage(home.rootDir, ({ episodes }) => episodes.get(id)?.terminal);
 }
 
-export async function pendingRecovery(home: DaemonHome): Promise<readonly string[]> {
-  await using stack = new AsyncDisposableStack();
-  return openStorage(
-    {
-      kind: "sqlite",
-      databasePath: absolute(`${home.rootDir}/seatd.db`),
-      logger: createMemoryLogger(),
-      now: () => Date.now(),
-    },
-    stack,
-  ).recovery.list();
+export function pendingRecovery(home: DaemonHome): Promise<readonly string[]> {
+  return withStorage(home.rootDir, ({ recovery }) => recovery.list());
 }
 
-export async function recoveryCancellation(home: DaemonHome, seat: string): Promise<number | undefined> {
-  await using stack = new AsyncDisposableStack();
-  return openStorage(
-    {
-      kind: "sqlite",
-      databasePath: absolute(`${home.rootDir}/seatd.db`),
-      logger: createMemoryLogger(),
-      now: () => Date.now(),
-    },
-    stack,
-  ).recovery.cancellationOf(unwrap(parseSeatName(seat)));
+export function recoveryCancellation(home: DaemonHome, seat: string): Promise<number | undefined> {
+  return withStorage(home.rootDir, ({ recovery }) => recovery.cancellationOf(unwrap(parseSeatName(seat))));
 }
 
 /** Fault injection: leave intent on disk as if a daemon died before acknowledging a successful launch. */
-export async function rememberRecovery(home: DaemonHome, seats: readonly string[]): Promise<void> {
-  await using stack = new AsyncDisposableStack();
-  const storage = openStorage(
-    {
-      kind: "sqlite",
-      databasePath: absolute(`${home.rootDir}/seatd.db`),
-      logger: createMemoryLogger(),
-      now: () => Date.now(),
-    },
-    stack,
-  );
-  const names = storage.declarations.list().flatMap((row) => {
-    if (row.ok && seats.includes(row.value.seat)) {
-      return [row.value.seat];
-    }
-    return [];
+export function rememberRecovery(home: DaemonHome, seats: readonly string[]): Promise<void> {
+  return withStorage(home.rootDir, ({ declarations, recovery }) => {
+    const names = declarations.list().flatMap((row) => {
+      if (row.ok && seats.includes(row.value.seat)) {
+        return [row.value.seat];
+      }
+      return [];
+    });
+    recovery.enqueue(names);
   });
-  storage.recovery.enqueue(names);
 }
 
 export function terminalOf(holder: TerminalHolderMemory, pid: number): MemoryTerminal {
@@ -247,9 +217,36 @@ export function terminalOf(holder: TerminalHolderMemory, pid: number): MemoryTer
   return terminal;
 }
 
+/** The terminals open in the holder's current life. */
+export function openTerminalsOf(holder: TerminalHolderMemory): readonly MemoryTerminal[] {
+  return holder.terminals.filter((terminal) => terminal.isOpen);
+}
+
+/** The arguments a terminal's process was started with, after its executable. */
+export function argsOf(terminal: MemoryTerminal): readonly string[] {
+  return terminal.spawn.argv.slice(1);
+}
+
+/** Declares and starts a claude seat, and answers its process and the session its start pinned. */
+export async function startPinnedClaude(
+  daemon: BootedDaemon,
+  options: { readonly holder: TerminalHolderMemory; readonly seat: string; readonly workDir: string },
+): Promise<{ readonly pid: number; readonly pinned: string }> {
+  const { holder, seat, workDir } = options;
+  unwrap(await daemon.host.declare({ seat, provider: "claude", workDir }));
+  const { pid } = unwrap(await daemon.host.start({ seat }));
+  const args = argsOf(terminalOf(holder, pid));
+  const at = args.indexOf("--session-id");
+  const pinned = args[at + 1];
+  if (at < 0 || pinned === undefined) {
+    throw new Error(`the start pinned no session: ${args.join(" ")}`);
+  }
+  return { pid, pinned };
+}
+
 /** The seat's only open episode. */
-export async function onlyOpenEpisode(home: DaemonHome): Promise<OpenEpisode> {
-  const open = await readEpisodes(home, (episodes) => episodes.listOpen());
+export async function onlyOpenEpisode(home: DaemonHome): Promise<StoredEpisode> {
+  const open = await withStorage(home.rootDir, ({ episodes }) => episodes.listOpenEpisodes());
   const [episode] = open;
   if (open.length !== 1 || episode === undefined) {
     throw new Error(`expected one open episode, found ${open.length}`);

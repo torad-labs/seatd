@@ -19,8 +19,8 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
  * Desktop reads a `start_session` call it leaves a notice, so the new session's launcher knows a call that may be
  * its own is unanswered. When Desktop's answer names the session it addresses what was asked to that session and
  * withdraws the notice, in that order, so the new session never finds neither. What a proposal asked is kept under
- * its card, and goes when the card goes. A store that fails is said and changes nothing for the program: its call
- * and its answer pass as Desktop wrote them.
+ * its card, and goes when the card goes. The store says its own failures, and none changes anything for the program:
+ * its call and its answer pass as Desktop wrote them.
  */
 
 /** Who writes a record, and with what it knows of its own launch. */
@@ -32,27 +32,7 @@ interface IntentWriter {
   /** The sessions whose notes folder Desktop gave this launch. */
   readonly family: readonly string[];
   readonly store: StartRecordStore | undefined;
-  onError?(line: string): void;
   now?(): number;
-  uuid?(): string;
-}
-
-/** Runs `step` on the store, answering `otherwise` and saying so when the store fails. */
-function onStore<Answer>(
-  writer: IntentWriter,
-  otherwise: Answer,
-  step: (store: StartRecordStore) => Answer,
-): Answer {
-  const { store } = writer;
-  if (store === undefined) {
-    return otherwise;
-  }
-  try {
-    return step(store);
-  } catch (error: unknown) {
-    writer.onError?.(`seatd-pipe: the start records could not be used: ${String(error)}`);
-    return otherwise;
-  }
 }
 
 /** What the session runs on now, and whether its mode lets a new session's launcher put a model in place. */
@@ -91,9 +71,8 @@ function intentFor(writer: IntentWriter, ask: StartAsk, asker: AskerNow): StartI
 
 /** Leaves the notice of a call Desktop is about to read: a session of this family may be about to start. */
 function leaveNotice(writer: IntentWriter, intent: StartIntent): string | undefined {
-  const id = (writer.uuid ?? ((): string => crypto.randomUUID()))();
-  const name = recordNameOf("notice", writer.hostSession, id);
-  if (onStore<boolean>(writer, false, (store) => store.write(name, JSON.stringify(intent)))) {
+  const name = recordNameOf("notice", writer.hostSession, crypto.randomUUID());
+  if (writer.store?.write(name, JSON.stringify(intent)) === true) {
     return name;
   }
   return undefined;
@@ -104,13 +83,16 @@ function leaveNotice(writer: IntentWriter, intent: StartIntent): string | undefi
  * it has a card waiting, and taken back when it has none.
  */
 function saySelf(writer: IntentWriter, asker: AskerNow): void {
-  const { hostSession, args } = writer;
+  const { hostSession, args, store } = writer;
+  if (store === undefined) {
+    return;
+  }
   const name = recordNameOf("self", hostSession, "now");
-  const hasCards = onStore<boolean>(writer, false, (store) =>
-    store.names().some((kept) => isRecordOf(kept, "card", hostSession)),
-  );
-  if (!hasCards) {
-    onStore<boolean>(writer, false, (store) => store.names().includes(name) && store.remove(name));
+  const names = store.names();
+  if (!names.some((kept) => isRecordOf(kept, "card", hostSession))) {
+    if (names.includes(name)) {
+      store.remove(name);
+    }
     return;
   }
   const madeAtMs = writer.now?.() ?? Date.now();
@@ -121,13 +103,13 @@ function saySelf(writer: IntentWriter, asker: AskerNow): void {
     madeAtMs,
     expiresAtMs: madeAtMs + SELF_TTL_MS,
   };
-  onStore<boolean>(writer, false, (store) => store.write(name, JSON.stringify(self)));
+  store.write(name, JSON.stringify(self));
 }
 
 /** Withdraws a notice: Desktop answered its call. */
 function withdraw(writer: IntentWriter, notice: string | undefined): void {
   if (notice !== undefined) {
-    onStore<boolean>(writer, false, (store) => store.remove(notice));
+    writer.store?.remove(notice);
   }
 }
 
@@ -143,7 +125,7 @@ function keepUnder(
   const madeAtMs = writer.now?.() ?? Date.now();
   const text = JSON.stringify({ ...intent, expiresAtMs: madeAtMs + (kept.lifeMs ?? ADDRESSED_TTL_MS) });
   const name = recordNameOf(kept.kind, writer.hostSession, kept.id);
-  return onStore<boolean>(writer, false, (store) => store.write(name, text));
+  return writer.store?.write(name, text) === true;
 }
 
 /**
@@ -151,28 +133,27 @@ function keepUnder(
  * else: a card's start names no card, so none of them can be told to be its session's.
  */
 function rivalCardsOf(writer: IntentWriter, intent: StartIntent): number {
+  const { store } = writer;
+  if (store === undefined) {
+    return 0;
+  }
   const name = processNameOf(intent.title ?? "");
-  return onStore(
-    writer,
-    0,
-    (store) =>
-      store
-        .names()
-        .filter((kept) => kindOf(kept) === "card")
-        .flatMap((kept) => intentOf(store.read(kept) ?? "") ?? [])
-        .filter(
-          (card) =>
-            card.family.some((session) => intent.family.includes(session)) &&
-            processNameOf(card.title ?? "") === name &&
-            (card.model !== intent.model || card.effort !== intent.effort),
-        ).length,
-  );
+  return store
+    .names()
+    .filter((kept) => kindOf(kept) === "card")
+    .flatMap((kept) => intentOf(store.read(kept) ?? "") ?? [])
+    .filter(
+      (card) =>
+        card.family.some((session) => intent.family.includes(session)) &&
+        processNameOf(card.title ?? "") === name &&
+        (card.model !== intent.model || card.effort !== intent.effort),
+    ).length;
 }
 
 /** What the waiting card `taskId` of this session asked, its title with it; nothing when no such card waits. */
 function cardAsked(writer: IntentWriter, taskId: string): StartIntent | undefined {
   const card = recordNameOf("card", writer.hostSession, taskId);
-  return onStore<StartIntent | undefined>(writer, undefined, (store) => intentOf(store.read(card) ?? ""));
+  return intentOf(writer.store?.read(card) ?? "");
 }
 
 /**
@@ -182,7 +163,7 @@ function cardAsked(writer: IntentWriter, taskId: string): StartIntent | undefine
 function takeCard(writer: IntentWriter, taskId: string): StartIntent | undefined {
   const card = recordNameOf("card", writer.hostSession, taskId);
   const intent = cardAsked(writer, taskId);
-  if (intent === undefined || !onStore<boolean>(writer, false, (store) => store.remove(card))) {
+  if (intent === undefined || writer.store?.remove(card) !== true) {
     return undefined;
   }
   return intent;
@@ -190,15 +171,14 @@ function takeCard(writer: IntentWriter, taskId: string): StartIntent | undefined
 
 /** Removes the record kept under `kind` and `id`: its card is gone, or its session never said it took it. */
 function forget(writer: IntentWriter, kind: "addressed" | "card", id: string): void {
-  onStore<boolean>(writer, false, (store) => store.remove(recordNameOf(kind, writer.hostSession, id)));
+  writer.store?.remove(recordNameOf(kind, writer.hostSession, id));
 }
 
 /** Whether this session's launcher left records that a session started earlier may still answer or take. */
 function hasOpenRecords(writer: IntentWriter): boolean {
   const kinds: readonly RecordKind[] = ["card", "addressed", "claim"];
-  return onStore<boolean>(writer, false, (store) =>
-    store.names().some((name) => kinds.some((kind) => isRecordOf(name, kind, writer.hostSession))),
-  );
+  const names = writer.store?.names() ?? [];
+  return names.some((name) => kinds.some((kind) => isRecordOf(name, kind, writer.hostSession)));
 }
 
 export type { AskerNow, IntentWriter };

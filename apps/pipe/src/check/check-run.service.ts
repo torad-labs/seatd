@@ -164,5 +164,5 @@ async function runScenarios(
   return { questions, notRun: undefined, runs };
 }
 
-export type { OpenSession, RunResult };
+export type { RunResult };
 export { runScenarios };

@@ -23,9 +23,9 @@ export interface VerbCall<Arguments> {
 }
 
 /**
- * One verb's entry in the daemon's record of handlers, which is keyed by the protocol table's verb names
- * (04-dependency-injection.md, Blocks). A block builds its own entries over its own ports, and the root
- * spreads them into the record, so a verb with no handler does not compile.
+ * One verb's entry in the daemon's record of handlers, which is keyed by the protocol table's verb
+ * names. A block builds its own entries over its own ports, and the root spreads them into the
+ * record, so a verb with no handler does not compile.
  */
 export interface VerbHandler<Arguments, Answer> {
   /**
@@ -48,18 +48,14 @@ export interface VerbContext<Ports> {
   readonly features: Ports;
   readonly principal: Principal;
   readonly realm?: CallerRealm | undefined;
-  readonly connectionLost?: AbortSignal | undefined;
-}
-
-/** What a waiting verb's handler runs against: its connection's lifetime is always there, for its wait to end with. */
-export interface WaitingVerbContext<Ports> extends VerbContext<Ports> {
+  /** Aborts when the caller's connection closes. */
   readonly connectionLost: AbortSignal;
 }
 
 /**
- * The handler of a verb whose row in the protocol's table says it waits (docs/agent-integration.md, Waiting verbs). The
- * daemon's record of handlers takes nothing else for such a verb, and only `waitingHandlerOf` makes one, so the
- * body of every waiting verb has its connection's lifetime in hand.
+ * The handler of a verb whose row in the protocol's table says it waits. The daemon's record of handlers takes
+ * nothing else for such a verb, and only `waitingHandlerOf` makes one, so no waiting verb is taken for one that
+ * answers at once.
  */
 export interface WaitingVerbHandler<Arguments, Answer> extends VerbHandler<Arguments, Answer> {
   readonly [CONNECTION_LIFETIME]: true;
@@ -89,7 +85,7 @@ export function handlerOf<Ports, Arguments, Answer>(
         {
           features,
           principal: call.principal,
-          ...(call.realm !== undefined && { realm: call.realm }),
+          realm: call.realm,
           connectionLost: call.connectionLost,
         },
         call.args,
@@ -103,21 +99,7 @@ export function handlerOf<Ports, Arguments, Answer>(
  */
 export function waitingHandlerOf<Ports, Arguments, Answer>(
   features: Ports,
-  verb: { run(context: WaitingVerbContext<Ports>, args: Arguments): Promise<Answer> },
+  verb: { run(context: VerbContext<Ports>, args: Arguments): Promise<Answer> },
 ): WaitingVerbHandler<Arguments, Answer> {
-  return {
-    [CONNECTION_LIFETIME]: true,
-    launchesSeat: (): boolean => false,
-    endsHandedWork: (): boolean => false,
-    run: (call: VerbCall<Arguments>): Promise<Answer> =>
-      verb.run(
-        {
-          features,
-          principal: call.principal,
-          ...(call.realm !== undefined && { realm: call.realm }),
-          connectionLost: call.connectionLost,
-        },
-        call.args,
-      ),
-  };
+  return { ...handlerOf(features, verb), [CONNECTION_LIFETIME]: true };
 }

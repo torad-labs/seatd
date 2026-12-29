@@ -12,7 +12,7 @@ import {
 import { activeBindings, type Handle, type Rule, requested, substitution } from "./binding.ts";
 import { capture } from "./dialect.ts";
 import { interactive } from "./episode-controls.ts";
-import { budget, type Common, type Limits } from "./exercise-budget.ts";
+import { type Budget, budget, type Common, type Limits } from "./exercise-budget.ts";
 import {
   bindings,
   type Grants,
@@ -215,6 +215,11 @@ function validatedParticipant(
   return { participant, production };
 }
 
+function exercise<T>(
+  name: string,
+  config: ExerciseConfig<T> & { readonly limits: Limits },
+): Exercise<T> & Budget;
+function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T>;
 function exercise<T>(name: string, config: ExerciseConfig<T>): Exercise<T> {
   const { result, input } = config;
   const { participant, production } = validatedParticipant(name, config);

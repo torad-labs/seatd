@@ -4,7 +4,7 @@ import { storedOrDeclaredSession } from "./declarations-launch.service.ts";
 import { resume } from "./declarations-resume.service.ts";
 import { start } from "./declarations-start.service.ts";
 import type { DeclarationsState } from "./declarations-state.service.ts";
-import type { DrainResumeResult, RecoveredSeat, UnresumedSeat } from "./declarations-verbs.types.ts";
+import type { DrainedStep } from "./declarations-verbs.types.ts";
 import type { SeatStartRequest } from "./seat-control.port.ts";
 
 /**
@@ -16,16 +16,13 @@ const CONVERSATION_UNASKED = "its conversation is not resumed unasked";
 
 /** What a drain-resume call is given: its restoration identity, and whether conversations resume too. */
 interface DrainResumeOptions {
-  readonly recoveryAttempt?: string | undefined;
+  readonly recoveryAttempt: string;
   /** False leaves every seat whose harness resumes a session or is woken stopped, and still restarts the programs. */
-  readonly canResumeConversations?: boolean | undefined;
+  readonly canResumeConversations: boolean;
 }
 
 /** Adds automatic restoration identity only to launches made by this drain-resume call. */
-function recoveryState(state: DeclarationsState, recoveryAttempt: string | undefined): DeclarationsState {
-  if (recoveryAttempt === undefined) {
-    return state;
-  }
+function recoveryState(state: DeclarationsState, recoveryAttempt: string): DeclarationsState {
   return {
     ...state,
     seats: {
@@ -35,12 +32,6 @@ function recoveryState(state: DeclarationsState, recoveryAttempt: string | undef
     },
   };
 }
-
-/** What resuming one drained seat came to. */
-type DrainedStep =
-  | { readonly kind: "resumed"; readonly resumed: RecoveredSeat }
-  | { readonly kind: "skipped"; readonly unresumed: UnresumedSeat }
-  | { readonly kind: "failed"; readonly unresumed: UnresumedSeat };
 
 function skipped(seat: SeatName, reason: string): DrainedStep {
   return { kind: "skipped", unresumed: { seat, reason } };
@@ -110,46 +101,16 @@ async function resumeDrainedSeat(
   };
 }
 
-/** Resumes one drained seat, and answers a throw as a failure of that seat only. */
-function stepOf(
+/** Resumes one seat a graceful drain stopped, and answers a throw as a failure of that seat only. */
+function resumeAfterDrain(
   state: DeclarationsState,
   seat: SeatName,
-  canResumeConversations: boolean,
+  options: DrainResumeOptions,
 ): Promise<DrainedStep> {
-  return resumeDrainedSeat(state, seat, canResumeConversations).catch(
+  const recovering = recoveryState(state, options.recoveryAttempt);
+  return resumeDrainedSeat(recovering, seat, options.canResumeConversations).catch(
     (resumeError: unknown): DrainedStep => failed(seat, `the resume threw: ${String(resumeError)}`),
   );
-}
-
-/**
- * Resumes, one after another, the seats a graceful drain stopped (docs/cli-reference.md section 2.5). Each is
- * admitted before the next is read, and one seat's failure, a throw included, never stops the rest.
- */
-async function resumeAfterDrain(
-  state: DeclarationsState,
-  seats: readonly SeatName[],
-  options: DrainResumeOptions = {},
-): Promise<DrainResumeResult> {
-  const recovering = recoveryState(state, options.recoveryAttempt);
-  const canResumeConversations = options.canResumeConversations ?? true;
-  // Each step starts once the one before it has settled.
-  const steps = await seats.reduce<Promise<readonly DrainedStep[]>>(
-    async (earlier, seat) => [...(await earlier), await stepOf(recovering, seat, canResumeConversations)],
-    Promise.resolve([]),
-  );
-  const resumed: RecoveredSeat[] = [];
-  const left: UnresumedSeat[] = [];
-  const failures: UnresumedSeat[] = [];
-  for (const step of steps) {
-    if (step.kind === "resumed") {
-      resumed.push(step.resumed);
-    } else if (step.kind === "skipped") {
-      left.push(step.unresumed);
-    } else {
-      failures.push(step.unresumed);
-    }
-  }
-  return { resumed, skipped: left, failed: failures };
 }
 
 export type { DrainResumeOptions };

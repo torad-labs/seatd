@@ -37,7 +37,7 @@ async function proposal(hidden: string): Promise<string> {
     },
     id,
   );
-  const artifact = new Broker(store.db).boundArtifact(id, operation);
+  const artifact = new Broker(store.db).grants.boundArtifact(id, operation);
   if (!artifact || artifact.id !== key) {
     throw new Error("Missing bound proposal");
   }

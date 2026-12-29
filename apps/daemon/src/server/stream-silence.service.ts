@@ -66,9 +66,6 @@ function isWatching(target: WatchTarget): boolean {
 
 function arm(target: WatchTarget, delayMs: number): void {
   const { ctx, watch } = target;
-  if (watch.timer !== undefined) {
-    ctx.clock.clearTimer(watch.timer);
-  }
   watch.timer = ctx.clock.setTimer(delayMs, (): void => {
     watch.timer = undefined;
     check(target);
@@ -133,14 +130,11 @@ function reportSilent(target: WatchTarget, options: { marks: QuietMarks; evidenc
 
 async function announce(target: WatchTarget): Promise<void> {
   const { ctx, stream, watch } = target;
-  watch.isAnnouncing = true;
   let evidence: SilenceEvidence = NO_EVIDENCE;
   try {
     evidence = evidenceOf(await ctx.features.status.status(stream.seat));
   } catch (error) {
     ctx.logger.warn("reading a silent seat's evidence threw", { error });
-  } finally {
-    watch.isAnnouncing = false;
   }
   // A seat whose process ended is not silent but dead: its screen can outlive it (`--remain-on-exit`).
   if (!(isWatching(target) && ctx.features.seats.isAlive(stream.seat))) {
@@ -161,7 +155,7 @@ async function announce(target: WatchTarget): Promise<void> {
 
 function check(target: WatchTarget): void {
   const { ctx, stream, watch } = target;
-  if (!isWatching(target) || watch.isAnnouncing || watch.silentSince !== undefined) {
+  if (!isWatching(target)) {
     return;
   }
   const marks = quietMarksOf(target);
@@ -204,7 +198,6 @@ export function startSilenceWatch(
     silentForMs: options.silentForMs,
     timer: undefined,
     silentSince: undefined,
-    isAnnouncing: false,
     unwatch: undefined,
   };
   stream.silence = watch;

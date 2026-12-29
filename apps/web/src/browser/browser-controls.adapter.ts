@@ -19,8 +19,9 @@ export function bindBrowserControls(options: BrowserControlsOptions): void {
   const { view } = options;
   view.keyboard.addEventListener("click", () => options.terminal()?.focus());
   view.ctrl.addEventListener("click", () => {
-    view.ctrl.setAttribute("aria-pressed", String(options.terminal()?.toggleCtrl() ?? false));
-    options.terminal()?.focus();
+    const terminal = options.terminal();
+    terminal?.toggleCtrl();
+    terminal?.focus();
   });
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-key]")) {
     button.addEventListener("click", () => {

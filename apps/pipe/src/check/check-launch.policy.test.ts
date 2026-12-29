@@ -36,8 +36,6 @@ test("a check's translator carries no seat or session of the person's, and the r
       runMark: "run-1",
       self: SELF,
       realAgent: "/opt/agy/agy",
-      recordFileVariable: SEATD_VARIABLE.checkRecordWire.current,
-      realAgentVariable: SEATD_VARIABLE.checkRecordAgent.current,
     },
   );
 

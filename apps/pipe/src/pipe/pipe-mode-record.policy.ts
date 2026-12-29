@@ -1,3 +1,5 @@
+import { BYPASS_MODE } from "./pipe-start-model.policy.ts";
+
 /*
  * The permission mode a replacement program is started in, kept as what was asked and what became of it. Desktop
  * asking for a mode is not the program taking it: the program answers each `set_permission_mode`, and may refuse.
@@ -21,7 +23,6 @@
  */
 
 const PLAN_MODE = "plan";
-const BYPASS_MODE = "bypassPermissions";
 /** Requests kept while unanswered. To make room the oldest is settled as refused: it is never left to count. */
 const OPEN_REQUESTS_KEPT = 32;
 

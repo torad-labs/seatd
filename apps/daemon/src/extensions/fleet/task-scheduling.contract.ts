@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
+import type { Open, WithFile } from "./fleet-current.contract.ts";
 import { createTaskManager } from "./task.service.ts";
-import type { TaskStore } from "./task-store.port.ts";
 
-type Open = () => TaskStore & Disposable;
-type WithFile = (run: (open: Open) => void) => Promise<void>;
 const now = 100;
 const later = 110;
 const end = 120;

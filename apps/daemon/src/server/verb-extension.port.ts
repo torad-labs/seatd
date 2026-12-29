@@ -1,8 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { BindingMode, TargetRelation, VerbAccess } from "@seatd/protocol/verb-spec";
-import type { ScreenHash } from "#features/screen/screen.types.ts";
-import type { SeatExit } from "#features/seats/seat.types.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -60,11 +58,11 @@ export interface ImmediateExtensionCall {
 }
 
 /**
- * One parsed call that waits on a seat or a screen before it answers (docs/agent-integration.md, Waiting
- * verbs). The core reads its deadline from the call's `timeoutMs` and hands it the waits, which end at
- * that deadline, when its connection drops, and when the daemon quiesces. It answers with its own reply
- * when a wait is met and when one ends at the deadline. A dropped connection hears nothing, and a
- * quiesce is answered by the core, so the call's answer to those two is never sent.
+ * One parsed call that waits on a seat before it answers. The core reads its deadline from the call's
+ * `timeoutMs` and hands it the waits, which end at that deadline, when its connection drops, and when the
+ * daemon quiesces. It answers with its own reply when a wait is met and when one ends at the deadline. A
+ * dropped connection hears nothing, and a quiesce is answered by the core, so the call's answer to those
+ * two is never sent.
  */
 export interface WaitingExtensionCall {
   wait(caller: Principal, waits: ExtensionWaits): Promise<Result<JsonObject, WireFailure>>;
@@ -80,12 +78,10 @@ export type ExtensionCall = ImmediateExtensionCall | WaitingExtensionCall;
  * the daemon's own turn, so it only reads the view it is given, and a throw from it fails the call.
  */
 export interface ExtensionWaits {
-  /** Ends an extension's own event wait without sampling any seat or screen. */
+  /** Ends an extension's own event wait without sampling any seat. */
   ended(): Promise<WaitEnding>;
   /** Waits until `until` accepts the seat's view, looked at again on every change to the seat's record. */
   seat(seat: SeatName, until: (view: SeatView) => boolean): Promise<WaitOutcome<SeatView>>;
-  /** Waits until `until` accepts the screen's view, looked at again on every turn the screen is written, opened or closed. */
-  screen(seat: SeatName, until: (view: ScreenView) => boolean): Promise<WaitOutcome<ScreenView>>;
 }
 
 /**
@@ -105,16 +101,4 @@ export type WaitOutcome<View> =
 export interface SeatView {
   readonly seat: SeatName;
   readonly state: "absent" | "starting" | "running" | "exited";
-  /** Undefined while the seat is absent or starting. */
-  readonly pid: number | undefined;
-  readonly episodeLabel: string | undefined;
-  /** How it exited, once it has. */
-  readonly exit: SeatExit | undefined;
-}
-
-/** A screen as a wait sees it: its text and that text's hash, or neither when the seat has no screen. */
-export interface ScreenView {
-  readonly seat: SeatName;
-  readonly frame: string | undefined;
-  readonly hash: ScreenHash | undefined;
 }

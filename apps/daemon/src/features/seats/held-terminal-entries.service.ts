@@ -11,7 +11,7 @@ import type { SeatProcess, WriteOrigin } from "./seat-launcher.port.ts";
 import type { HolderConnection } from "./terminal-holder.port.ts";
 
 /*
- * The terminals this daemon drives in the terminal holder, one entry each (docs/architecture.md section 6):
+ * The terminals this daemon drives in the terminal holder, one entry each:
  * the seat process each one is, what it read and how it ended, and the holding they all share.
  */
 
@@ -50,11 +50,6 @@ interface HoldingState {
    * what a new terminal read before the spawn's answer reaches the code that makes its entry.
    */
   readonly unclaimed: Map<number, Unclaimed>;
-  /**
-   * Terminals the holder listed on a reconnect that no entry holds, while a spawn was pending: one may be that
-   * spawn's own terminal, so they are released only once no spawn is pending and none claimed them.
-   */
-  readonly untracked: Set<number>;
   outage: Outage | undefined;
   retry: TimerId | undefined;
   isConnecting: boolean;

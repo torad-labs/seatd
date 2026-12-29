@@ -7,9 +7,6 @@ import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
  * concurrently), writes skills and links into it, and opens a catalog rooted there.
  */
 
-const INDEX_HEADER =
-  "Local skills available (read the SKILL.md at the path when a task matches; do not load them otherwise):";
-
 async function inTempRoot(run: (root: string) => Promise<void>): Promise<void> {
   const root = `/tmp/seatd-acp-skills-${crypto.randomUUID()}`;
   try {
@@ -61,4 +58,4 @@ function byNameOf(found: DiscoveredSkills): ReadonlyMap<string, AgyCommand> {
   return new Map(found.commands.map((command) => [command.name, command]));
 }
 
-export { byNameOf, catalogIn, INDEX_HEADER, inTempRoot, link, makeDirs, workIn, writeSkill };
+export { byNameOf, catalogIn, inTempRoot, link, makeDirs, workIn, writeSkill };

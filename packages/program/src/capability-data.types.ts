@@ -180,7 +180,6 @@ interface KeyedScopeSpec {
   readonly keyField: string;
   readonly policy: "replace-by-key" | "reject-duplicate";
   readonly events: readonly string[];
-  readonly cleanupMs?: number;
 }
 
 type ScopeSpec = KeyedScopeSpec;

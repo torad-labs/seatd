@@ -25,7 +25,7 @@ test("detachDeadAcpSession emits the owed turn's final result and idle even whil
       message: { role: "assistant", content: [{ type: "text", text: "Prior answer" }] },
     }),
   ].join("\n");
-  const { harness, state, wakeup, logs, live } = await openDetachHarness({
+  const { harness, state, wakeup, live } = await openDetachHarness({
     resume: "claude-sess-prior",
     existingTranscript,
     port: counter.port,
@@ -60,5 +60,5 @@ test("detachDeadAcpSession emits the owed turn's final result and idle even whil
   await live.drawer.flushTranscript();
   expect(harness.emitted.filter((line) => line.type === "result")).toHaveLength(1);
   expect(harness.sessionMapWrites.map((write) => write.mapping.lastSyncedUuid)).toEqual([cursor]);
-  expect(logs.lines.some((line) => line.includes("detach step"))).toBe(false);
+  expect(harness.logs.some((line) => line.includes("detach step"))).toBe(false);
 });

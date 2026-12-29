@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
-import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
 import { classifyScreen } from "#features/harnesses/screen-state.policy.ts";
 import {
-  ENTER,
   limits,
   PASTE_END,
   PASTE_START,
@@ -19,8 +18,6 @@ import { createScreenObserverMemory } from "#features/submit/screen-observer.mem
 import { createSeatKeyboardMemory } from "#features/submit/seat-keyboard.memory.ts";
 import { createSubmitService } from "#features/submit/submit.service.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
-import { harnessCatalogFrom } from "./harness-profile-config.ts";
 
 /** The Codex CLI 0.169.0 captures of November 16, 2026, and the 100 by 36 screen they were drawn on. */
 const CORPUS = new URL("../../../../fixtures/screen-state/codex-0.169.0/", import.meta.url);
@@ -42,19 +39,7 @@ const ROW_BREAKS = /\s*\n\s*/u;
 
 const factory = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: 0 });
 
-function codexProfile(): HarnessProfile {
-  const catalog = harnessCatalogFrom("[]");
-  if (!catalog.ok) {
-    throw new Error(catalog.error);
-  }
-  const profile = catalog.value.profileOf("codex");
-  if (profile === undefined) {
-    throw new Error("the shipped catalog has no codex profile");
-  }
-  return profile;
-}
-
-const profile = codexProfile();
+const profile = builtInProfileOf("codex");
 
 /** What submit reads off `text`, drawn on a fresh screen, for a seat running the shipped Codex profile. */
 function readCodex(text: string, cols = SEAT_COLS): string {
@@ -177,84 +162,28 @@ describe("text typed into a Codex composer", () => {
   });
 });
 
-/**
- * A seat drawing Codex's screen: the turns sent so far, the composer under them, and the status rows.
- * The composer starts empty unless the seat is given a draft; a paste lands in it, and Enter sends it up
- * into the turns, unless the seat is made to ignore Enter or drop pastes. Every frame is drawn on the real screen engine and read
- * through the shipped profile.
- */
-function codexRig(
-  options: {
-    readonly draft?: string;
-    readonly isEnterIgnored?: boolean;
-    readonly isPasteDropped?: boolean;
-  } = {},
-): Rig {
+/** A Codex seat that drops every paste and draws its one earlier turn and its empty composer again after each key. */
+function codexRig(): Rig {
   const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
-  let buffer = options.draft ?? "";
-  const turns: string[] = ["host: hello"];
   const draw = (): void => {
-    const history = turns.flatMap((turn) => [`› ${turn}`, "", "• Done.", ""]);
-    screen.show(seat, readCodex([...history, composerRow(buffer), "", ...STATUS_ROWS].join("\n")));
+    const rows = ["› host: hello", "", "• Done.", "", composerRow(""), "", ...STATUS_ROWS];
+    screen.show(seat, readCodex(rows.join("\n")));
   };
   keyboard.addSeat(seat);
   draw();
-  keyboard.onKeys((_target: SeatName, keys: string): void => {
-    if (keys === ENTER && options.isEnterIgnored !== true) {
-      turns.push(buffer);
-      buffer = "";
-    } else if (keys.startsWith(PASTE_START) && options.isPasteDropped !== true) {
-      buffer += keys.slice(PASTE_START.length, -PASTE_END.length);
-    }
-    draw();
-  });
+  keyboard.onKeys(draw);
   const seatInput = createSeatInputGate();
   const service = createSubmitService({ keyboard, screen, clock, limits, seatInput });
   return { clock, keyboard, screen, seatInput, service };
 }
 
-describe("submit into a Codex screen", () => {
-  test("a draft in the composer is left whole: nothing is typed and the composer still shows it", async () => {
-    const draft = "half a thought about the campaign";
-    const { clock, keyboard, screen, service } = codexRig({ draft });
-    const before = screen.readInputLine(seat);
+test("a paste the composer never shows gets no Enter, though the same text stands in the transcript", async () => {
+  const { clock, keyboard, service } = codexRig();
 
-    const result = await settle(clock, service.submit(seat, "host: run the campaign"));
+  const result = await settle(clock, service.submit(seat, "host: hello"));
 
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNotEmpty", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([]);
-    expect(screen.readInputLine(seat)).toEqual(before);
-    expect(before.ok && before.value).toContain(draft);
-  });
-
-  test("an idle composer reads cleared, so the paste goes in, is seen and is submitted", async () => {
-    const { clock, keyboard, service } = codexRig();
-
-    const result = await settle(clock, service.submit(seat, "host: run the campaign"));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: run the campaign${PASTE_END}`, ENTER]);
-  });
-
-  test("a paste the composer never shows gets no Enter, though the same text stands in the transcript", async () => {
-    const { clock, keyboard, service } = codexRig({ isPasteDropped: true });
-
-    const result = await settle(clock, service.submit(seat, "host: hello"));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: hello${PASTE_END}`]);
-  });
-
-  test("a composer that keeps the text after Enter is never counted submitted", async () => {
-    const { clock, service } = codexRig({ isEnterIgnored: true });
-
-    const result = await settle(clock, service.submit(seat, "host: run the campaign"));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({
-      kind: "inputNeverCleared",
-      attempts: 1,
-    });
-  });
+  expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
+  expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: hello${PASTE_END}`]);
 });

@@ -1,6 +1,13 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { parseSeatName } from "#kernel/seat-name.ts";
-import { endAll, hostFacts, programArgv, type Started, sessionScopesOf, startIn } from "./_session-worlds.ts";
+import {
+  endAll,
+  hostFacts,
+  launchOf,
+  programArgv,
+  type Started,
+  sessionScopesOf,
+  startIn,
+} from "./_session-worlds.ts";
 
 /*
  * A daemon started by hand inside a seat and then asked to stop that seat ends the seat's processes, and neither
@@ -57,14 +64,8 @@ function isRunning(pid: number): boolean {
 test("a daemon that stops the seat it was started in ends the seat and nothing of its own", async () => {
   const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
   try {
-    const seat = parseSeatName("stop-own");
-    if (!seat.ok) {
-      throw new Error("bad seat name stop-own");
-    }
-    const launch = sessionScopesOf(`/tmp/seatd-stop-own-${crypto.randomUUID()}`).prepare(seat.value, {});
-    if (launch === undefined) {
-      throw new Error("no launch for stop-own");
-    }
+    const scopes = sessionScopesOf(`/tmp/seatd-stop-own-${crypto.randomUUID()}`);
+    const launch = launchOf(scopes, "stop-own");
     const { leader, child } = await startIn(started, { launch, argv: programArgv({ kind: "ignoresStop" }) });
     const strays = await startIn(started, { launch, argv: programArgv({ kind: "strays" }) });
     const { exitCode, written } = await stopFromInside(started, launch);

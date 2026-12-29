@@ -1,6 +1,7 @@
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { hostObserver } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { appendLine } from "#adapters/transcripts/_transcript-adapter-fixtures.ts";
+import { harnessLayoutOf } from "#adapters/transcripts/_transcript-layouts.ts";
 import {
   claudeTranscriptPath,
   jsonLines,
@@ -10,13 +11,14 @@ import {
 } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { createSeatReadingWork } from "#adapters/transcripts/seat-reading.adapter.ts";
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
-import type { ProcessRecordsLayout } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import { createPipeQueue } from "#features/messaging/pipe-queue.service.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
-import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
+import type { PipeLineOut } from "#features/seats/seat-pipe-input.types.ts";
+import { settle as settleTurns } from "#kernel/_settle.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import {
   CALLER_PID,
@@ -35,19 +37,13 @@ import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
 
 /*
  * What the busy pipe seat tests share: a Claude Desktop session that was busy when the daemon restarted
- * (docs/architecture.md section 4), read as the daemon reads it once the session's launcher has registered it again, its
- * running turn's last record a Bash tool call still running, and the seat's pipe inbox as the daemon wires it
- * (docs/harness-profiles.md section 14). The seat service, its episodes, the seat process, the transcript lookup and the pipe
+ * (docs/architecture.md), read as the daemon reads it once the session's launcher has registered it again, its running
+ * turn's last record a Bash tool call still running, and the seat's pipe inbox as the daemon wires it
+ * (docs/harness-profiles.md). The seat service, its episodes, the seat process, the transcript lookup and the pipe
  * inbox are the daemon's own; the files are on disk, and the clock is the world's.
  */
 
 const CLAUDE = builtInProfileOf("claude");
-/** Claude Code's layout under the test's home, as the profile's resolves under a home with no CLAUDE_CONFIG_DIR. */
-const LAYOUT: ProcessRecordsLayout = {
-  format: "processRecords",
-  recordsDir: ".claude/sessions",
-  projectsDir: ".claude/projects",
-};
 const WORK_DIR = "/home/m/lab";
 const REPLACEMENT_WORK_DIR = "/home/m/other";
 const REPLACEMENT_PID = 7200;
@@ -79,7 +75,7 @@ interface Rig {
 /** Claude Code's record of its live process, as 2.1.328 writes it, busy since a moment before the restart. */
 function writeRecord(homeDir: string, launchedAt: number): void {
   const busySince = launchedAt + BUSY_SINCE_MS;
-  const path = `${homeDir}/${LAYOUT.recordsDir}/${CALLER_PID}.json`;
+  const path = `${homeDir}/.claude/sessions/${CALLER_PID}.json`;
   writeFile(
     path,
     JSON.stringify({
@@ -136,15 +132,16 @@ function writeTranscripts(homeDir: string, launchedAt: number): string {
 type RigPrepare = (world: SeatWorld, seat: Planned) => Promise<void>;
 
 /** A busy Desktop session's pipe seat, launched resuming `RESUMED`, its daemon restarted, registered again. */
-async function rigged(homeDir: string, prepare?: RigPrepare): Promise<Rig> {
+async function rigged(
+  homeDir: string,
+  prepare: RigPrepare = (): Promise<void> => Promise.resolve(),
+): Promise<Rig> {
   const first = createSeatWorld({ isCapping: true, holding: HOLDING });
   const seat = await started(first);
   const launchedAt = episodeStartOf(first, seat.spawned);
   writeRecord(homeDir, launchedAt);
   const livePath = writeTranscripts(homeDir, launchedAt);
-  if (prepare !== undefined) {
-    await Promise.resolve(prepare(first, seat));
-  }
+  await prepare(first, seat);
   const again = await registerAgain(first, seat, RESTART);
   const processOf = createSeatProcessReader({ seats: again.next.seats, episodes: again.next.episodes });
   const declaration = { provider: "claude", workDir: WORK_DIR, harnessSessionId: RESUMED };
@@ -169,12 +166,12 @@ async function rigged(homeDir: string, prepare?: RigPrepare): Promise<Rig> {
   reading.takeTable({
     seats: { [SEAT]: { declaration, launchEnv: undefined, process: processOf(SEAT), binding: undefined } },
     seatProcesses: [],
-    layouts: { claude: LAYOUT },
+    layouts: { claude: harnessLayoutOf("claude") ?? null },
   });
   const transcripts = createTranscriptAdapter({
     processObserver: hostObserver(),
     homeDir,
-    layoutOf: () => LAYOUT,
+    layoutOf: harnessLayoutOf,
     getDeclaration: () => declaration,
     getProcess: processOf,
   });
@@ -196,12 +193,15 @@ function withRig(run: (rig: Rig) => Promise<void>, prepare?: RigPrepare): Promis
   });
 }
 
-/** The seat's pipe inbox as the daemon wires it, the uuid it gives the message fixed, and its once-a-second look. */
 interface PipeInboxOptions {
   readonly inbox?: TurnInboxRepository | undefined;
   readonly waiting?: readonly StoredTurnMessage[] | undefined;
 }
 
+/**
+ * The seat's pipe inbox as the daemon wires it, and its once-a-second look. The uuid its session gives the message is
+ * always MESSAGE_UUID, and the queue's own ids come from `newId`.
+ */
 function pipeInboxOf(
   rig: Rig,
   newId = (): string => MESSAGE_UUID,
@@ -230,9 +230,7 @@ function pipeInboxOf(
     newId,
   });
   const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-      await Promise.resolve();
-    }
+    await settleTurns(SETTLE_TURNS);
     await queue.settled();
   };
   return {
@@ -246,16 +244,25 @@ function pipeInboxOf(
   };
 }
 
-type LauncherAsk = ReturnType<PipeInputs["take"]>;
+type LauncherAsk = ReturnType<typeof takeLine>;
 
 /** The seat's launcher asks for its next line, as one that carries input always is, saying it wrote `written`. */
 function launcherAsks(rig: Rig, options: PipeTarget & { readonly written?: string }): LauncherAsk {
-  return rig.again.next.seats.pipes.inputs.take(SEAT, {
+  return takeLine(rig.again.next.seats.pipes.inputs, {
+    seat: SEAT,
     token: rig.token,
     written: options.written,
     childId: options.childId,
     cancelScope: options.cancelScope,
   });
+}
+
+/** The line the launcher's ask was answered with. */
+function lineIn(answer: Awaited<LauncherAsk>): PipeLineOut {
+  if (!answer.ok || answer.value === undefined) {
+    throw new Error("the launcher was handed no line");
+  }
+  return answer.value;
 }
 
 /** The launcher writes the line its ask was handed and asks again: the line, and that next ask. */
@@ -264,11 +271,8 @@ async function launcherWrote(
   asking: LauncherAsk,
   target: PipeTarget,
 ): Promise<{ readonly line: string; readonly next: LauncherAsk }> {
-  const taken = await asking;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  return { line: taken.value.line, next: launcherAsks(rig, { ...target, written: taken.value.id }) };
+  const { id, line } = lineIn(await asking);
+  return { line, next: launcherAsks(rig, { ...target, written: id }) };
 }
 
 /** Claude Code writes a record to the session's transcript, stamped with the world's clock. */
@@ -282,6 +286,7 @@ export {
   CLAUDE,
   launcherAsks,
   launcherWrote,
+  lineIn,
   MESSAGE_UUID,
   pipeInboxOf,
   sessionWrites,

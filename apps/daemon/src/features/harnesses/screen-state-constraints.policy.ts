@@ -1,15 +1,9 @@
 import { type Fields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
-import { err, ok, type Result } from "#kernel/result.ts";
+import { ok, type Result } from "#kernel/result.ts";
+import { readCount, readList } from "./configured-profile-fields.policy.ts";
 import { readPattern } from "./configured-profile-sections.policy.ts";
 import { SCREEN_NUMBER_KEYS, SCREEN_SELECTION_KEYS } from "./profile-keys.policy.ts";
 import type { ScreenNumberRange, ScreenSelection, ScreenStateRule } from "./screen-state.types.ts";
-
-function readMinimum(raw: unknown): Result<number, string> {
-  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 0) {
-    return err("screenState numeric limits must be non-negative safe integers");
-  }
-  return ok(raw);
-}
 
 function readSelection(raw: unknown): Result<ScreenSelection, string> {
   const fields = readFields(raw, {
@@ -32,7 +26,7 @@ function readSelection(raw: unknown): Result<ScreenSelection, string> {
   if (!ordinal.ok) {
     return ordinal;
   }
-  const first = readMinimum(value.first);
+  const first = readCount(value.first, { at: "screenState.selection.first", least: 0 });
   if (!first.ok) {
     return first;
   }
@@ -44,41 +38,24 @@ function readSelection(raw: unknown): Result<ScreenSelection, string> {
   });
 }
 
-function readRange(raw: unknown): Result<ScreenNumberRange, string> {
-  const fields = readFields(raw, { at: "screenState.numbers[]", keys: SCREEN_NUMBER_KEYS });
+function readRange(raw: unknown, at: string): Result<ScreenNumberRange, string> {
+  const fields = readFields(raw, { at, keys: SCREEN_NUMBER_KEYS });
   if (!fields.ok) {
     return fields;
   }
-  const capture = readText(fields.value.capture, "screenState.numbers[].capture");
+  const capture = readText(fields.value.capture, `${at}.capture`);
   if (!capture.ok) {
     return capture;
   }
-  const min = readMinimum(fields.value.min);
+  const min = readCount(fields.value.min, { at: `${at}.min`, least: 0 });
   if (!min.ok) {
     return min;
   }
-  const max = optional(fields.value.maxCapture, (present) =>
-    readText(present, "screenState.numbers[].maxCapture"),
-  );
+  const max = optional(fields.value.maxCapture, (present) => readText(present, `${at}.maxCapture`));
   if (!max.ok) {
     return max;
   }
   return ok({ capture: capture.value, min: min.value, maxCapture: max.value });
-}
-
-function readRanges(raw: unknown): Result<readonly ScreenNumberRange[], string> {
-  if (!Array.isArray(raw)) {
-    return err("screenState.numbers must be a list");
-  }
-  const ranges: ScreenNumberRange[] = [];
-  for (const definition of raw) {
-    const range = readRange(definition);
-    if (!range.ok) {
-      return range;
-    }
-    ranges.push(range.value);
-  }
-  return ok(ranges);
 }
 
 const DECIMAL = /^(?:0|[1-9]\d*)$/u;
@@ -133,7 +110,9 @@ export function readScreenConstraints(
   if (!selection.ok) {
     return selection;
   }
-  const ranges = optional(raw.numbers, readRanges);
+  const ranges = optional(raw.numbers, (present) =>
+    readList(present, { at: "screenState.numbers", read: readRange }),
+  );
   if (!ranges.ok) {
     return ranges;
   }

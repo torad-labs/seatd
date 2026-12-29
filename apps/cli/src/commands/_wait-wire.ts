@@ -7,7 +7,6 @@ interface RefusalReply {
   readonly reason: string;
   readonly ended?: {
     readonly exitCode?: number;
-    readonly signal?: string;
     readonly end?: string;
     readonly endedAt?: number;
   };

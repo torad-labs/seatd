@@ -1,7 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { endsOf, rowsShownFor } from "./_acp-carried-rows-scene.ts";
+import { taskRowId } from "./_acp-fake.ts";
 import { commandRun } from "./_acp-launch-session-scene.ts";
 import {
+  COUNTING,
   commandAllowedBySession,
   commandCall,
   heard,
@@ -10,13 +12,12 @@ import {
   recorded,
 } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned, waitFor } from "./_acp-owned-processes.ts";
-import { CONVERSATION, inReconnectScene, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
+import { CONVERSATION, inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
 import { startedUnder } from "./_acp-reconnect-shells.ts";
+import { repliesTo } from "./_acp-stop-connection-scene.ts";
 import { listedRowsOf } from "./_acp-stop-frames.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
-import { rowsShownOf } from "./_acp-task-rows.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
 
 /*
  * A Desktop command `stop_task` is answered by the connection that was live when it was asked, and that connection
@@ -28,22 +29,8 @@ import type { JsonRecord } from "./acp.types.ts";
 
 afterAll(endOwned);
 
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 const STOP_TEST_MS = 30_000;
 const NOT_YET_STOPPED = cameTo("pending");
-
-function rowsShownFor(scene: ReconnectScene, toolUseId: string): readonly unknown[] {
-  return rowsShownOf(scene.emitted, toolUseId);
-}
-
-function endsOf(scene: ReconnectScene, row: unknown): readonly JsonRecord[] {
-  return scene.emitted.filter((line) => line.subtype === "task_notification" && line.task_id === row);
-}
-
-function repliesTo(scene: ReconnectScene, row: string): readonly JsonRecord[] {
-  return scene.emitted.filter((line) => findControlReply([line], `stop-${row}`) !== undefined);
-}
 
 test(
   "a Stop still waiting to see its command end when agy is lost is answered once with its row listed again, signals once, and ends nothing of the call the next agy runs under the same id",
@@ -91,7 +78,7 @@ test(
         // Pressing Stop on that new call's row, which no shell runs yet, reaches nothing of the old command.
         expect(await scene.stop(next)).toMatchObject(cameTo("unidentified"));
 
-        expect(repliesTo(scene, row)).toHaveLength(1);
+        expect(repliesTo(scene.emitted, `stop-${row}`)).toHaveLength(1);
         expect(endsOf(scene, next)).toEqual([]);
         expect(endsOf(scene, row).map((ended) => ended.status)).not.toContain("completed");
         expect(isProcessRunning(shell.pid)).toBe(true);

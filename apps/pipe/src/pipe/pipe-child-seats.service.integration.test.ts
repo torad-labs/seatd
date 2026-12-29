@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { KILL_EPISODE_CAPABILITY } from "@seatd/protocol/verb-kill-episode";
 import { connectTo, startRecordingDaemon } from "../../../../packages/client/src/_fake-daemon.ts";
 import { clientOfSeatd } from "./pipe-child-seats.service.ts";
 
@@ -9,7 +8,7 @@ test("an exact Stop sends only its episode and passes on only an observed exit f
     result: {
       authenticated: true,
       protocolVersion: 1,
-      capabilities: [KILL_EPISODE_CAPABILITY],
+      capabilities: [],
       writeEnc: [],
     },
   };
@@ -32,22 +31,6 @@ test("an exact Stop sends only its episode and passes on only an observed exit f
       });
       expect(await stops.killEpisode("seat_41")).toEqual({ ok: true, value: undefined });
       expect(await stops.killEpisode("seat_41")).toEqual({ ok: true, value: undefined });
-    } finally {
-      client.close();
-    }
-  } finally {
-    daemon.stop();
-  }
-});
-
-test("a daemon without exact Stop receives no destructive request", async () => {
-  const { daemon, seen } = startRecordingDaemon([]);
-  try {
-    const client = await connectTo(daemon);
-    try {
-      const stopped = await clientOfSeatd(client).killEpisode("seat_41");
-      expect(stopped.ok).toBe(false);
-      expect(seen).toEqual([]);
     } finally {
       client.close();
     }

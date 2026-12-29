@@ -1,6 +1,6 @@
 import type { ClientEvent } from "@seatd/client/seatd-client";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { SeatSilenceMessage } from "@seatd/protocol/messages.types";
+import type { ScopedEventFields, SeatSilenceMessage } from "@seatd/protocol/messages.types";
 import {
   type SubscribeEventsFilter,
   writeSubscribeEventsFilter,
@@ -81,52 +81,27 @@ function seatEventLine(event: ClientEvent, isJson: boolean): Printable {
   return [toned(tone, name), " ", event.seat, suffix];
 }
 
-function scopedGroupOf(event: ClientEvent): string | null {
-  if ("group" in event) {
-    return event.group ?? null;
-  }
-  return null;
-}
-
-function scopedPidOf(event: ClientEvent): number | null {
-  if ("pid" in event) {
-    return event.pid ?? null;
-  }
-  return null;
-}
-
-function scopedIoOf(event: ClientEvent): string | null {
-  if ("io" in event && event.io !== undefined) {
-    return event.io;
-  }
-  return null;
-}
-
-function scopedActivityOf(event: ClientEvent): string | null {
-  if ("activity" in event && event.activity !== undefined) {
-    return event.activity;
-  }
-  return null;
-}
+type ScopedEvent = ScopedEventFields & { readonly kind: string; readonly seat: string };
 
 function scopedEventJson(event: ClientEvent, name: string): string {
+  const { group, pid, io, activity, seq, assessedActivity }: ScopedEvent = event;
   const base: Record<string, JsonValue> = {
     event: name,
     seat: event.seat,
-    group: scopedGroupOf(event),
-    pid: scopedPidOf(event),
-    io: scopedIoOf(event),
-    activity: scopedActivityOf(event),
+    group: group ?? null,
+    pid: pid ?? null,
+    io: io ?? null,
+    activity: activity ?? null,
   };
   if (event.kind === "exit") {
     base.exitCode = event.exitCode ?? null;
     base.signal = event.signal ?? null;
   }
-  if ("seq" in event && event.seq !== undefined) {
-    base.seq = event.seq;
+  if (seq !== undefined) {
+    base.seq = seq;
   }
-  if ("assessedActivity" in event && event.assessedActivity !== undefined) {
-    base.assessedActivity = event.assessedActivity;
+  if (assessedActivity !== undefined) {
+    base.assessedActivity = assessedActivity;
   }
   return JSON.stringify(base);
 }
@@ -137,18 +112,18 @@ function scopedEventLine(event: ClientEvent, isJson: boolean): Printable {
     return scopedEventJson(event, name);
   }
   const parts: string[] = [];
-  const group = scopedGroupOf(event);
-  if (group !== null) {
+  const { group, io, activity, assessedActivity }: ScopedEvent = event;
+  if (group !== undefined && group !== null) {
     parts.push(`group=${group}`);
   }
-  if ("io" in event && event.io !== undefined) {
-    parts.push(`io=${event.io}`);
+  if (io !== undefined) {
+    parts.push(`io=${io}`);
   }
-  if ("activity" in event && event.activity !== undefined) {
-    parts.push(`activity=${event.activity}`);
+  if (activity !== undefined) {
+    parts.push(`activity=${activity}`);
   }
-  if ("assessedActivity" in event && event.assessedActivity !== undefined) {
-    parts.push(`assessed=${event.assessedActivity}`);
+  if (assessedActivity !== undefined) {
+    parts.push(`assessed=${assessedActivity}`);
   }
   if (event.kind === "exit") {
     if (event.exitCode !== undefined) {

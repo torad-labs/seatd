@@ -1,14 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { hostBootId, hostPidDomain } from "../composition/platform.ts";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { type CarriedWorld, foldersUnder, inCarriedWorld, run } from "./_acp-carried-scene.ts";
 import { isProcessRunning, type Launched } from "./_acp-launch-witness-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import { createGenerations } from "./acp-launch-witness.adapter.ts";
 
 /*
  * What a translator does through a row it holds when a second runtime folder has, at its recovery root's name,
@@ -20,9 +17,6 @@ import { createGenerations } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 const PASSED_OVER = "is not asked for carried rows";
@@ -62,8 +56,6 @@ async function besideRoot(
     env: { ...runtimeEnvOf(world.root), [SECOND_VARIABLE]: second },
     isScheduleDenied: false,
     session: SESSION,
-    generations: createGenerations(),
-    facts: hostProcesses,
     host: { pidDomain: hostPidDomain(), bootId: hostBootId() },
     log: (line: string): void => {
       lines.push(line);

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type {
   ConnectionHooks,
@@ -47,14 +48,6 @@ function ownRoot(): string {
 afterAll(() => {
   Bun.spawnSync(["rm", "-rf", "--", ROOT]);
 });
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test socket path refused: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** Each test owns a path of its own, so the concurrent integration tests never share a name. */
 function socketPathFor(caseName: string): AbsolutePath {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
-import { asked, RUNNING, turnEnded, user } from "./_desktop-session.ts";
+import { asked, openDesktop, RUNNING, turnEnded, user } from "./_desktop-session.ts";
 import {
   DESKTOP_FULL_CATALOG,
   factEvent,
@@ -10,30 +10,13 @@ import {
   parseFrames,
   requireAction,
 } from "./_translator-test-fixtures.ts";
-import { DESKTOP_REQUIREMENTS } from "./desktop-translator.policy.ts";
 import { desktopTranslator } from "./desktop-translator.service.ts";
 import { translatorContract } from "./pipe-translator.contract.ts";
-import type { TranslatorSession } from "./pipe-translator.port.ts";
-import { openTranslator } from "./pipe-translator.service.ts";
 import { wireObject } from "./translator-wire.policy.ts";
 
 const SEQ_THREE = 3;
 const SEQ_FOUR = 4;
 const SEQ_FIVE = 5;
-
-async function openDesktop(sessionId: string): Promise<TranslatorSession> {
-  const opened = await openTranslator(desktopTranslator({ model: "gem-4-neon", effort: "medium" }), {
-    source: `pipe:${sessionId}`,
-    sessionId,
-    actor: "desktop",
-    generation: 1,
-    catalog: DESKTOP_FULL_CATALOG,
-  });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  return opened.session;
-}
 
 translatorContract("desktopTranslator", {
   create: () => desktopTranslator({ model: "gem-4-neon", effort: "high" }),
@@ -61,7 +44,7 @@ translatorContract("desktopTranslator", {
 });
 
 test("Desktop initializes, enters a turn, absorbs its steer and returns to idle with one result", async () => {
-  const session = await openDesktop("sess-1");
+  const session = await openDesktop();
   const initLine = asked("init-1", { subtype: "initialize" });
   expect(parseFrames((await session.onClient(initLine)).frames).map((frame) => frame.type)).toEqual([
     "control_response",
@@ -96,7 +79,6 @@ test("Desktop initializes, enters a turn, absorbs its steer and returns to idle 
   expect(endFrames[1]?.user_message_uuid).toBe("u-1");
   expect(endFrames[1]?.is_error).toBe(false);
   expect(endFrames[2]?.state).toBe("idle");
-  expect(DESKTOP_REQUIREMENTS.requiredInterfaces).toEqual(["conversation@1"]);
   await session.close();
 });
 
@@ -106,7 +88,7 @@ function permission(prompt: string, call: string, more: Fields, generation = 1):
 }
 
 test("desktopTranslator opens permission cards once and ignores duplicate late answers", async () => {
-  const session = await openDesktop("sess-perm");
+  const session = await openDesktop();
   const permOpen = await session.onStream(
     factEvent(permission("1:p1", "call-1", { input: { path: "a" } }), SEQ_FOUR),
   );

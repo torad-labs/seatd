@@ -95,15 +95,7 @@ test("a launch deny written while a location-free launch card is open refuses th
   try {
     await turn(world, 1);
     await write(world, "w-1", { deny: [START_SESSION] });
-    const card = cardOf(world, "call-1");
-    world.stdin.push({
-      type: "control_response",
-      response: wireObject([
-        ["subtype", "success"],
-        ["request_id", card?.request_id ?? ""],
-        ["response", { behavior: "allow" }],
-      ]),
-    });
+    answerCard(world, "call-1", { behavior: "allow" });
     await waitUntil(() => world.answers.length > 0, "agy's answer");
     expect(world.answers).toEqual([refused(1, BY_PERSON)]);
   } finally {

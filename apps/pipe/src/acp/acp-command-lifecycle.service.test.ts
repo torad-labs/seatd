@@ -5,6 +5,7 @@ import {
   createSessionHarness,
   findControlReply,
   type LineStream,
+  lifecycleOf,
 } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -23,12 +24,6 @@ const PEER_ORIGIN: JsonRecord = { kind: "peer", from: "local_sender" };
 
 function userLine(uuid: string, extra: JsonRecord = {}): JsonRecord {
   return { type: "user", uuid, ...extra, message: { role: "user", content: `message ${uuid}` } };
-}
-
-function lifecycleOf(emitted: readonly JsonRecord[]): readonly string[] {
-  return emitted
-    .filter((frame) => stringField(frame, "type") === "command_lifecycle")
-    .map((frame) => `${stringField(frame, "state")}:${stringField(frame, "command_uuid")}`);
 }
 
 /** Where in `emitted` a frame `matches` first: Infinity when none does. */

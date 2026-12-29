@@ -2,7 +2,7 @@ import type { Result } from "#kernel/result.ts";
 
 /**
  * What the declarations feature needs to know about the harness a provider names
- * (docs/harness-profiles.md section 4). The composition root answers it from the harness profiles.
+ * (docs/harness-profiles.md). The composition root answers it from the harness profiles.
  */
 export interface HarnessRules {
   /** Optional program data; an undescribed program starts with plain terminal behavior. */
@@ -19,7 +19,7 @@ export interface DeclaredHarness {
   readonly sessions: DeclaredSessions;
 }
 
-/** How a harness's sessions are started, kept and resumed (docs/cli-reference.md §3.3). */
+/** How a harness's sessions are started, kept and resumed (docs/cli-reference.md). */
 export interface DeclaredSessions {
   /**
    * The argv a fresh start runs with, and the session the new process runs when that is known.

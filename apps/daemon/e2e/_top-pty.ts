@@ -1,4 +1,5 @@
 import { RioScreen } from "@seatd/screen-engine";
+import { SEATD_ENTRY } from "./_cli.ts";
 
 /*
  * `seatd top` from the candidate source on a pseudo-terminal of its own, read back through the repo's screen engine
@@ -6,7 +7,6 @@ import { RioScreen } from "@seatd/screen-engine";
  * nothing but the private root and home a test gives, so no credential or root of the calling seat reaches it.
  */
 
-const SEATD_ENTRY = Bun.fileURLToPath(new URL("../../cli/src/cli/seatd-entry.ts", import.meta.url));
 const POLL_MS = 50;
 const WAIT_MS = 8000;
 const SIZE = { cols: 160, rows: 40 } as const;

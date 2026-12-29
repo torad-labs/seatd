@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type Batch, compileReactions } from "@seatd/program/reactions";
+import { storeDirectory } from "./_tap.ts";
 import { Batches, type BatchRecord } from "./batches.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -86,39 +87,32 @@ test("durable turns share capacity, preserve FIFO and isolate withdrawals across
 });
 
 test("reopen keeps an uncertain invocation charged until reconciliation of that exact run", () => {
-  const dir = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-batch.XXXXXX"]).stdout.toString().trim();
-  if (!dir) {
-    throw new Error("Missing batch database directory");
-  }
-  const path = `${dir}/workflows.sqlite`;
-  try {
-    const batch = { ...work("a", "b"), capacity: 1 };
-    let before: BatchRecord;
-    {
-      using db = new WorkflowStore(path);
-      const store = new Batches(db);
-      before = store.admit("client", plan, batch);
-      store.claim();
-      store.finish(run(before, "a"), unknown);
-    }
+  using dir = storeDirectory();
+  const path = `${dir.path}/workflows.sqlite`;
+  const batch = { ...work("a", "b"), capacity: 1 };
+  let before: BatchRecord;
+  {
     using db = new WorkflowStore(path);
     const store = new Batches(db);
-    const restored = store.admit("client", plan, batch);
-    expect(restored.slots.at(0)?.ticket).toEqual(before.slots.at(0)?.ticket);
-    expect(store.pending()).toEqual([restored]);
-    store.finish(run(before, "b"), done);
-    store.finish("unrelated", done);
-    expect(store.claim()).toEqual([]);
-    expect(states(store, "client")).toEqual(["quarantined", "queued"]);
-    store.finish(run(before, "a"), done);
+    before = store.admit("client", plan, batch);
     store.claim();
-    expect(states(store, "client")).toEqual(["settled", "active"]);
     store.finish(run(before, "a"), unknown);
-    store.finish(run(before, "b"), done);
-    expect(store.pending()).toEqual([]);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", dir]);
   }
+  using db = new WorkflowStore(path);
+  const store = new Batches(db);
+  const restored = store.admit("client", plan, batch);
+  expect(restored.slots.at(0)?.ticket).toEqual(before.slots.at(0)?.ticket);
+  expect(store.pending()).toEqual([restored]);
+  store.finish(run(before, "b"), done);
+  store.finish("unrelated", done);
+  expect(store.claim()).toEqual([]);
+  expect(states(store, "client")).toEqual(["quarantined", "queued"]);
+  store.finish(run(before, "a"), done);
+  store.claim();
+  expect(states(store, "client")).toEqual(["settled", "active"]);
+  store.finish(run(before, "a"), unknown);
+  store.finish(run(before, "b"), done);
+  expect(store.pending()).toEqual([]);
 });
 
 test("queue bounds count blocked clients and bind one service revision through cleanup", () => {

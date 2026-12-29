@@ -4,8 +4,10 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
 import { createCleanups } from "./_cleanups.ts";
 import { jsonOf, seatdAt } from "./_cli.ts";
-import { type BootedDaemon, connectRaw, unwrap } from "./_harness.ts";
+import { callFleet } from "./_fleet-verb.ts";
+import { type BootedDaemon, unwrap } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
+import { connectRaw } from "./_raw-connection.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -14,12 +16,8 @@ const id = "build";
 const task: JsonObject = { id, attempt: 1 };
 const assignment: JsonObject = { action: "assign", id, seat, goal: "package", criteria: "ci" };
 
-async function call(daemon: BootedDaemon, args: JsonObject): Promise<JsonObject> {
-  return unwrap(await daemon.host.call("fleet", { args, read: readFleetReply }));
-}
-
 async function snapshot(daemon: BootedDaemon): Promise<string> {
-  const result = await call(daemon, { action: "snapshot" });
+  const result = await callFleet(daemon.host, { action: "snapshot" });
   if (typeof result.cursor !== "string") {
     throw new Error("missing fleet cursor");
   }
@@ -49,7 +47,7 @@ test("only the bound worker reports; reading a report does not verify it", async
   expect(await agent.next()).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
   agent.send({ verb: "fleet", args: verify });
   expect(await agent.next()).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
-  const watched = await call(daemon, { action: "watch", after, timeoutMs: 0 });
+  const watched = await callFleet(daemon.host, { action: "watch", after, timeoutMs: 0 });
   expect(watched).toMatchObject({ isReset: false, tasks: [{ state: "reported", artifact: "sha-1" }] });
   expect(watched.events).toContainEqual(expect.objectContaining({ kind: "report", id }));
   const attention = await seatdAt(daemon.home.rootDir, ["fleet", "attention"]);
@@ -57,7 +55,9 @@ test("only the bound worker reports; reading a report does not verify it", async
   expect(attention.stdout).toContain("build#1");
   expect(attention.stdout).toContain("sha-1");
   expect(attention.stdout).not.toContain("--repo");
-  expect(await call(daemon, verify)).toMatchObject({ task: { state: "verified", verifier: "ci-run-1" } });
+  expect(await callFleet(daemon.host, verify)).toMatchObject({
+    task: { state: "verified", verifier: "ci-run-1" },
+  });
   const cleared = await seatdAt(daemon.home.rootDir, ["fleet", "attention"]);
   expect(cleared.exitCode).toBe(0);
   expect(cleared.stdout).not.toContain("build#1");
@@ -66,24 +66,24 @@ test("only the bound worker reports; reading a report does not verify it", async
 test("a checked result upgrades a manual sign-off and wakes a watching manager", async () => {
   const daemon = await cleanups.startDaemon();
   unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
-  await call(daemon, assignment);
+  await callFleet(daemon.host, assignment);
   const sha1Length = 40;
   const sha256Length = 64;
   const commit = "a".repeat(sha1Length);
   const digest = "b".repeat(sha256Length);
   const verifier = `git:${commit} exit:0 sha256:${digest}`;
   const verify = { action: "verify", ...task, verifier };
-  await call(daemon, { action: "report", ...task, artifact: commit });
-  await call(daemon, verify);
+  await callFleet(daemon.host, { action: "report", ...task, artifact: commit });
+  await callFleet(daemon.host, verify);
   const after = await snapshot(daemon);
   const check = { commit, digest, program: "c".repeat(sha256Length) };
-  await call(daemon, { ...verify, check });
-  const next = await call(daemon, { action: "watch", after, timeoutMs: 0 });
+  await callFleet(daemon.host, { ...verify, check });
+  const next = await callFleet(daemon.host, { action: "watch", after, timeoutMs: 0 });
   expect(next.events).toContainEqual(expect.objectContaining({ kind: "verify", id }));
   expect(next.tasks).toMatchObject([{ check, verifier }]);
   const list = await seatdAt(daemon.home.rootDir, ["fleet", "list"]);
   expect(list.stdout).toContain("1 checked  0 attested");
-  await call(daemon, { ...verify, check });
+  await callFleet(daemon.host, { ...verify, check });
   expect(next.cursor).toBe(await snapshot(daemon));
 });
 
@@ -95,18 +95,18 @@ test("a held process keeps its assignment after restart but an old watch must re
   unwrap(
     await first.host.call("spawn", { args: { seat, provider: "sh", detached: true }, read: readSpawnResult }),
   );
-  await call(first, assignment);
-  await call(first, { action: "block", ...task, reason: "review" });
+  await callFleet(first.host, assignment);
+  await callFleet(first.host, { action: "block", ...task, reason: "review" });
   const after = await snapshot(first);
   expect(await first.stop()).toBe(0);
   const second = await rig.bootOver(home, holder);
-  const state = await call(second, { action: "watch", after, timeoutMs: 0 });
+  const state = await callFleet(second.host, { action: "watch", after, timeoutMs: 0 });
   expect(state).toMatchObject({
     isReset: true,
     events: [],
     tasks: [{ id, state: "blocked", reason: "review" }],
   });
-  expect(await call(second, { action: "work", ...task })).toMatchObject({
+  expect(await callFleet(second.host, { action: "work", ...task })).toMatchObject({
     task: { state: "working", attempt: 1 },
   });
 });
@@ -114,14 +114,14 @@ test("a held process keeps its assignment after restart but an old watch must re
 test("a reused name cannot report against a lost assignment", async () => {
   const daemon = await cleanups.startDaemon();
   unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
-  await call(daemon, assignment);
+  await callFleet(daemon.host, assignment);
   unwrap(await daemon.host.stop(seat));
   const next = unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
   const agent = await connectRaw(daemon.root.config.socketPath, next.token);
   cleanups.add(() => agent.close());
   agent.send({ verb: "fleet", args: { action: "report", ...task, artifact: "late" } });
   expect(await agent.next()).toMatchObject({ ok: false });
-  expect(await call(daemon, { action: "retry", ...task, seat })).toMatchObject({
+  expect(await callFleet(daemon.host, { action: "retry", ...task, seat })).toMatchObject({
     task: { attempt: 2, state: "assigned" },
   });
 });
@@ -129,7 +129,7 @@ test("a reused name cannot report against a lost assignment", async () => {
 test("renaming wakes a role watching the fleet without changing ownership", async () => {
   const daemon = await cleanups.startDaemon({ roles: ["supervisor"] });
   unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
-  await call(daemon, assignment);
+  await callFleet(daemon.host, assignment);
   const after = await snapshot(daemon);
   const supervisor = await connectRaw(
     daemon.root.config.socketPath,
@@ -145,7 +145,7 @@ test("renaming wakes a role watching the fleet without changing ownership", asyn
     ok: true,
     result: { tasks: [{ id, seat: "renamed" }], seats: [{ seat: "renamed" }] },
   });
-  const changes = await call(daemon, { action: "watch", after, timeoutMs: 0 });
+  const changes = await callFleet(daemon.host, { action: "watch", after, timeoutMs: 0 });
   expect(changes.events).toContainEqual(expect.objectContaining({ kind: "renamed" }));
 });
 
@@ -154,27 +154,29 @@ test("a retry invalidates old dispatches and reports; only the verified new atte
   unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
   unwrap(await daemon.host.spawn({ seat: "tester", provider: "sh" }));
   const dependent: JsonObject = { ...assignment, id: "check", seat: "tester", dependsOn: [id] };
-  await call(daemon, assignment);
+  await callFleet(daemon.host, assignment);
   const request = async (args: JsonObject): Promise<boolean> =>
     (await daemon.host.call("fleet", { args, read: readFleetReply })).ok;
   expect(await request({ action: "retry", ...task, seat: "tester" })).toBe(false);
-  expect(await call(daemon, dependent)).toMatchObject({ task: { state: "pending", pendingOn: [id] } });
+  expect(await callFleet(daemon.host, dependent)).toMatchObject({
+    task: { state: "pending", pendingOn: [id] },
+  });
   const next = { id: "check", attempt: 1 };
   expect(await request({ action: "work", ...next })).toBe(false);
   expect(await request({ action: "dispatch", ...next, text: "too early" })).toBe(false);
   const stale = { action: "dispatch", ...task, text: "obsolete" };
-  await call(daemon, { action: "cancel", ...task });
+  await callFleet(daemon.host, { action: "cancel", ...task });
   expect(await daemon.host.call("fleet", { args: stale, read: readFleetReply })).toMatchObject({ ok: false });
-  await call(daemon, { action: "retry", ...task, seat });
+  await callFleet(daemon.host, { action: "retry", ...task, seat });
   expect(await daemon.host.call("fleet", { args: stale, read: readFleetReply })).toMatchObject({ ok: false });
-  expect((await call(daemon, { action: "show", ...task })).task).not.toHaveProperty("messageId");
-  expect((await call(daemon, { ...stale, attempt: 2 })).task).toHaveProperty("messageId");
+  expect((await callFleet(daemon.host, { action: "show", ...task })).task).not.toHaveProperty("messageId");
+  expect((await callFleet(daemon.host, { ...stale, attempt: 2 })).task).toHaveProperty("messageId");
   expect(await request({ action: "report", ...task, artifact: "obsolete" })).toBe(false);
-  await call(daemon, { action: "report", id, attempt: 2, artifact: "commit" });
+  await callFleet(daemon.host, { action: "report", id, attempt: 2, artifact: "commit" });
   expect(await request({ action: "work", ...next })).toBe(false);
-  await call(daemon, { action: "verify", id, attempt: 2, verifier: "ci-run" });
-  await call(daemon, { action: "archive", id, attempt: 2 });
-  expect(await call(daemon, { action: "show", ...task })).toMatchObject({
+  await callFleet(daemon.host, { action: "verify", id, attempt: 2, verifier: "ci-run" });
+  await callFleet(daemon.host, { action: "archive", id, attempt: 2 });
+  expect(await callFleet(daemon.host, { action: "show", ...task })).toMatchObject({
     task: { state: "cancelled", attempt: 1 },
   });
   const archived = await seatdAt(daemon.home.rootDir, ["fleet", "show", id, "2", "--json"]);
@@ -182,7 +184,9 @@ test("a retry invalidates old dispatches and reports; only the verified new atte
     ok: true,
     result: { task: { state: "verified", artifact: "commit", verifier: "ci-run" } },
   });
-  expect(await call(daemon, { action: "show", ...next })).toMatchObject({ task: { state: "assigned" } });
+  expect(await callFleet(daemon.host, { action: "show", ...next })).toMatchObject({
+    task: { state: "assigned" },
+  });
   expect(await request({ action: "work", ...next })).toBe(true);
   expect(await request(assignment)).toBe(false);
 });
@@ -190,7 +194,7 @@ test("a retry invalidates old dispatches and reports; only the verified new atte
 test("only managed dispatch can claim a receipt, even after a lost reply and worker exit", async () => {
   const daemon = await cleanups.startDaemon();
   unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
-  await call(daemon, assignment);
+  await callFleet(daemon.host, assignment);
   const address = String(unwrap(await daemon.host.list()).seats[0]?.id);
   const ordinary = unwrap(
     await daemon.host.sendMessage({
@@ -201,7 +205,7 @@ test("only managed dispatch can claim a receipt, even after a lost reply and wor
   );
   const send = { action: "dispatch", ...task, text: "package" };
   const show = { action: "show", ...task };
-  expect((await call(daemon, show)).task).not.toHaveProperty("messageId");
+  expect((await callFleet(daemon.host, show)).task).not.toHaveProperty("messageId");
   const delivered: { readonly task: FleetTask } | { readonly cursor: string } = unwrap(
     await daemon.host.call("fleet", { args: send, read: readFleetReply }),
   );
@@ -211,9 +215,9 @@ test("only managed dispatch can claim a receipt, even after a lost reply and wor
   const { messageId } = delivered.task;
   expect(messageId).not.toBe(ordinary.messageId);
   expect(unwrap(await daemon.host.deliveryStatus(messageId)).text).toBe("host: [fleet build#1] package");
-  await call(daemon, { action: "block", ...task, reason: "input" });
+  await callFleet(daemon.host, { action: "block", ...task, reason: "input" });
   unwrap(await daemon.host.stop(seat));
-  expect(await call(daemon, send)).toMatchObject({ task: { messageId, state: "blocked" } });
+  expect(await callFleet(daemon.host, send)).toMatchObject({ task: { messageId, state: "blocked" } });
   expect(
     await daemon.host.call("fleet", { args: { ...send, text: "different" }, read: readFleetReply }),
   ).toMatchObject({ ok: false });

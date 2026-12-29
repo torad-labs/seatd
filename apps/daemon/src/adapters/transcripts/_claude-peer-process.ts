@@ -12,18 +12,8 @@ process.on("SIGTERM", async (): Promise<void> => {
 });
 await Bun.stdout.write("ready\n");
 for await (const _chunk of Bun.stdin.stream()) {
-  const child = Bun.spawn(
-    [process.execPath, Bun.fileURLToPath(new URL("./_claude-peer-worker.ts", import.meta.url))],
-    {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  children.push(child);
-  const reader = child.stdout.getReader();
-  await reader.read();
-  reader.releaseLock();
+  // A helper whose creation changes topology without changing its parent's registration.
+  children.push(Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" }));
   await Bun.stdout.write("helper ready\n");
 }
 

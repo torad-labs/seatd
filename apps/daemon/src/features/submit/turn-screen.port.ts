@@ -1,7 +1,6 @@
 import type { Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
 import type { ScreenObserver } from "./screen-observer.port.ts";
-import type { SeatGone } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
 
 /**

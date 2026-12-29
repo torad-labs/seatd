@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { signalConsumer } from "./_signal-consumer.ts";
+import { withLedger } from "./_signal-ledger-file.ts";
 import { bindSignals } from "./signal-rules.policy.ts";
 import {
   type NativeSample,
@@ -62,18 +63,6 @@ function planned(store: SqliteSignalStore, schedule: UseSchedule): [ScheduledUse
   return [initial, reuse];
 }
 
-async function withLedger(run: (path: string) => Promise<void>): Promise<void> {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-consumption.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing temporary directory");
-  }
-  try {
-    await run(`${directory}/consumer.sqlite`);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
-}
-
 test("a lost trainer reply survives duplicate exports and relabeling without spending a second use", async () => {
   await withLedger(async (path) => {
     const trainer = Bun.file(`${path}.receipt`);
@@ -131,6 +120,7 @@ test("only the pinned complete training group and its scheduled consumer can cla
   const delivery = input(schedule);
   store.exports.acknowledge(schedule.consumer, schedule.publication, "native-approved");
   const [{ operation }] = planned(store, schedule);
+  // An operation id comes from the schedule alone, so a trainer can deduplicate by it whichever store planned it.
   expect(signalConsumer({ schedule })).toEqual(planned(store, schedule));
   expect(() => ledger.plan({ ...schedule, uses: ["initial", "extra"] })).toThrow();
   expect(() => ledger.plan({ ...schedule, consumer: "other" })).toThrow();
@@ -173,13 +163,8 @@ test("a turn belongs to its physical attempt and learner, not an export snapshot
 test("a different native view cannot retarget an existing schedule; revocation fences future uses", () => {
   using store = new SqliteSignalStore(":memory:");
   const schedule = authorize(store);
-  const operations = signalConsumer({ schedule });
-  expect(operations).toEqual(planned(store, schedule));
-  const [initial] = operations;
-  if (!initial) {
-    throw new Error("Missing initial operation");
-  }
-  const { operation } = initial;
+  const [{ operation }] = planned(store, schedule);
+  expect(signalConsumer({ schedule })).toEqual(planned(store, schedule));
   const alternate = { ...native, revision: 2 };
   store.register(alternate);
   const publication = store.exports.publishNative(alternate, {

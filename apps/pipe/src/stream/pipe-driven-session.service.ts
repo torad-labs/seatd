@@ -1,15 +1,15 @@
 import { SCOPE_VARIABLES } from "@seatd/host/scope-variables";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { envDenylistOf, isDenied, isSeatdOwnKey, isSeatIdentityKey } from "@seatd/protocol/seatd-environment";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { writePrivateJsonAtomic, writingFor } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
 import type { PipeAdapter } from "../drivers/pipe-adapter.port.ts";
 import { createRelay } from "../pipe/pipe-relay.service.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { exitCodeOf } from "../pipe/pipe-relayed-run.service.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
-import type { OpenTranslatorResult } from "../translators/pipe-translator.service.ts";
+import type { OpenedTranslator } from "../translators/pipe-translator.service.ts";
 import { LiveDriver } from "./pipe-live-driver.service.ts";
 import { nativeInput } from "./pipe-native-input.service.ts";
 import type { PipeStreamV2Session } from "./pipe-stream.service.ts";
@@ -29,7 +29,6 @@ const RAW: AdapterCatalog = {
   actions: { input: { type: "object", required: ["text"] }, interrupt: { type: "object" } },
   evidenceKinds: ["process"],
 };
-type Opened = Extract<OpenTranslatorResult, { ok: true }>;
 
 /**
  * The launcher's environment as its program gets it. `isPlaced`: with where the daemon placed the session as well, by
@@ -66,7 +65,7 @@ interface DrivenOptions {
 const FAILED = 1;
 type Configured = DrivenOptions & {
   readonly adapter: PipeAdapter | undefined;
-  readonly opened: Opened | undefined;
+  readonly opened: OpenedTranslator | undefined;
   /** Settles with the reason once a record that is required can no longer be kept. */
   readonly unrecorded: Promise<string>;
 };
@@ -98,10 +97,10 @@ async function endClientInput(driver: LiveDriver | undefined, live: PipeChild): 
 }
 /** The client can no longer be read. The program is told that no more comes, and goes on. */
 function loseInput({ live, stream, deps }: Link, error: unknown): void {
-  const detail = describeError(error);
+  const detail = messageOf(error);
   stream.publish({ kind: "gap", reason: "stream-incomplete", stream: "stdin", detail });
   void Promise.resolve(live.input?.end()).catch((failure: unknown) => {
-    deps.err(`seatd-pipe: the program's input was not closed: ${describeError(failure)}`);
+    deps.err(`seatd-pipe: the program's input was not closed: ${messageOf(failure)}`);
   });
 }
 
@@ -166,7 +165,7 @@ function saveCatalog({ adapter, directory, isManaged }: Configured, err: (line: 
     if (isManaged) {
       throw error;
     }
-    err(`seatd-pipe: the adapter's catalog was not saved: ${describeError(error)}`);
+    err(`seatd-pipe: the adapter's catalog was not saved: ${messageOf(error)}`);
   }
 }
 
@@ -211,7 +210,7 @@ function startProgram(
     try {
       writePrivateJsonAtomic(path, { ...program, exit });
     } catch (error) {
-      deps.err(`seatd-pipe: how the program ended was not recorded: ${describeError(error)}`);
+      deps.err(`seatd-pipe: how the program ended was not recorded: ${messageOf(error)}`);
     }
   }
   deps.onSignal(() => {
@@ -256,7 +255,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
         err: deps.err,
         stopped(error: unknown): void {
           // Nobody can speak to the program any more, so it gets the end of its input and may finish.
-          deps.err(`seatd-pipe: ${describeError(error)}; the program goes on without it`);
+          deps.err(`seatd-pipe: ${messageOf(error)}; the program goes on without it`);
           endInput();
         },
       });
@@ -276,7 +275,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
       kind: "gap",
       reason: "stream-incomplete",
       stream: "journal",
-      detail: describeError(error),
+      detail: messageOf(error),
     });
     code = FAILED;
     throw error;
@@ -295,5 +294,5 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
   return code;
 }
 
-export type { Configured, DrivenOptions, Opened };
+export type { Configured, DrivenOptions };
 export { drive, RAW };

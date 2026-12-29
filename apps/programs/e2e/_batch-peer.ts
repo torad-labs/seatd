@@ -16,8 +16,8 @@ interface Delivery {
   readonly request: Request;
 }
 
-function limit(): Limit {
-  return { deadline: Date.now() + WAIT_MS, signal: new AbortController().signal };
+function limit(ms: number = WAIT_MS): Limit {
+  return { deadline: Date.now() + ms, signal: new AbortController().signal };
 }
 
 // Only the native checker writes here. Every delivery creates a new file, even for a repeated key.
@@ -41,8 +41,8 @@ async function ledger(home: string): Promise<Application[]> {
   return rows;
 }
 
-async function waitForRelease(home: string, gate: string): Promise<void> {
-  await changed(home, limit(), async () => {
+async function waitForRelease(home: string, gate: string, ms?: number): Promise<void> {
+  await changed(home, limit(ms), async () => {
     if (await Bun.file(`${home}/${gate}`).exists()) {
       return true;
     }
@@ -99,4 +99,5 @@ async function peak(home: string, rows: readonly Application[]): Promise<number>
   );
 }
 
-export { type Application, applied, CHECKER, ledger, limit, peak };
+export type { Application, Delivery };
+export { applied, CHECKER, ledger, limit, peak, waitForRelease };

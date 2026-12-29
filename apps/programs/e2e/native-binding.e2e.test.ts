@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../daemon/e2e/_real-holder.ts";
-import { ENV, invoke, LIMIT_MS, PEER } from "./_native-binding-cli.ts";
+import { ENV, LIMIT_MS, PEER } from "./_native-binding-cli.ts";
+import { cli } from "./_program-session.ts";
 
 function dispatch(home: string): string {
   return `
@@ -34,18 +35,18 @@ test(
     try {
       const source = `${place.home}/dispatch.ts`;
       await Bun.write(source, dispatch(place.home));
-      await invoke(place, "run", source, "hello", "--id", "match");
+      await cli(place, "run", source, "hello", "--id", "match");
       const before = await daemon.host.programs.show({ id: "match" });
       expect(before).toMatchObject({
         cut: { phase: "closed", disposition: "success", values: { converted: "HELLO" } },
       });
-      await invoke(place, "run", source, "bye", "--id", "miss");
+      await cli(place, "run", source, "bye", "--id", "miss");
       expect(await daemon.host.programs.show({ id: "miss" })).toMatchObject({
         cut: { phase: "closed", disposition: "failure" },
       });
       await daemon.kill();
       daemon = await bootPlainDaemon(place, ENV);
-      await invoke(place, "replay", "match");
+      await cli(place, "replay", "match");
       expect(await daemon.host.programs.show({ id: "match" })).toMatchObject({
         cut: { phase: "closed", disposition: "success" },
       });
@@ -133,14 +134,14 @@ test(
       await Bun.write(source, preview(place.home, ledger));
       const other = `${place.home}/keeper.ts`;
       await Bun.write(other, preview(place.home, ledger, true));
-      const keeper = invoke(place, "run", other, "background", "--id", "other");
+      const keeper = cli(place, "run", other, "background", "--id", "other");
       const release = await Promise.race([
         waiting.promise,
         keeper.then((): never => {
           throw new Error("Second client left before admission");
         }),
       ]);
-      await invoke(place, "run", source, "preview", "--id", "sample");
+      await cli(place, "run", source, "preview", "--id", "sample");
       expect(await daemon.host.programs.show({ id: "sample" })).toMatchObject({
         cut: {
           phase: "closed",
@@ -165,7 +166,7 @@ test(
         .map((line): { name: string; pid: number } => JSON.parse(line));
       expect(calls.map((row) => row.name)).toEqual(["hold", "compile", "compile"]);
       expect(new Set(calls.map((row) => row.pid)).size).toBe(1);
-      await invoke(place, "replay", "sample");
+      await cli(place, "replay", "sample");
       expect(await Bun.file(ledger).text()).toBe(original);
     } finally {
       gate.stop(true);
@@ -214,7 +215,7 @@ export default program({
   ]
 });`,
       );
-      await invoke(place, "run", source, "initial", "--id", id);
+      await cli(place, "run", source, "initial", "--id", id);
       await change("first");
       await change("second");
       const expected = { activeKey: "second", epoch: 2, supersededKeys: ["first"] };
@@ -233,7 +234,7 @@ export default program({
         },
       });
       await daemon.host.stopProgram({ id });
-      await invoke(place, "replay", id);
+      await cli(place, "replay", id);
     } finally {
       await daemon.close();
       await removePlace(place);

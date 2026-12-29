@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Insertion } from "./pipe-relay.service.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import { askerNow, hasAsk, takeAnswerLine, writeToProgram } from "./pipe-start-answers.service.ts";
 import {
   type StartAsk,
@@ -31,16 +31,16 @@ import {
 } from "./pipe-start-model.policy.ts";
 
 /*
- * What a Desktop pipe seat's launcher does with its program's `ccd_session.start_session` calls
- * (docs/architecture.md section 2.1), whatever program runs under it: Claude, or a translator for another provider's
- * model. Before Claude Desktop sees a call it checks the model asked against the picker's list and answers a name
- * the list does not hold itself, with the list; a listed one passes as the program wrote it, or with the listed id in
- * place of the same name in another letter case, with a notice left that a session of its family may be about to
- * start. When Desktop's answer names the new session it addresses what was asked to that session, whose launcher
- * starts on it before its first turn (`pipe-start-intent.policy.ts`), and tells the program what the session
- * started on (`pipe-start-follow.service.ts`), or plainly why not. What a proposal asked is kept under its card.
- * Nothing here stops, clears or resends a turn, and nothing here can stop a line: whatever fails is said, and the
- * call and its answer pass as they were written.
+ * What a Desktop pipe seat's launcher does with its program's `ccd_session.start_session` calls, whatever program
+ * runs under it: Claude, or a translator for another provider's model. Before Claude Desktop sees a call it checks
+ * the model asked against the picker's list and answers a name the list does not hold itself, with the list; a listed
+ * one passes as the program wrote it, or with the listed id in place of the same name in another letter case, with a
+ * notice left that a session of its family may be about to start. When Desktop's answer names the new session it
+ * addresses what was asked to that session, whose launcher starts on it before its first turn
+ * (`pipe-start-intent.policy.ts`), and tells the program what the session started on
+ * (`pipe-start-follow.service.ts`), or plainly why not. What a proposal asked is kept under its card. Nothing here
+ * stops, clears or resends a turn, and nothing here can stop a line: whatever fails is said, and the call and its
+ * answer pass as they were written.
  */
 
 const SESSION_SERVER = "ccd_session";
@@ -76,7 +76,7 @@ function pendingFor(state: GateState, ask: StartAsk): PendingStart {
   let notice: string | undefined;
   let offerCard: string | undefined;
   if (ask.kind === "offer") {
-    offerCard = `offer-${(options.uuid ?? ((): string => crypto.randomUUID()))()}`;
+    offerCard = `offer-${crypto.randomUUID()}`;
     keepUnder(options, intent, { kind: "card", id: offerCard });
   } else if (ask.kind !== "proposal") {
     const noticed = noticedFor(state, ask, intent);
@@ -143,7 +143,7 @@ function guarded(options: StartGateOptions, step: () => boolean): boolean {
   try {
     return step();
   } catch (error: unknown) {
-    options.onError?.(`seatd-pipe: start_session handling failed: ${describeError(error)}`);
+    options.onError(`seatd-pipe: start_session handling failed: ${messageOf(error)}`);
     return false;
   }
 }

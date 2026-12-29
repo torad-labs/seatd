@@ -19,8 +19,7 @@ import { recordTranscript } from "./acp-turn-transcript.service.ts";
 
 /*
  * Streaming message and content-block emission for `acp-turn.service.ts`: opens/closes Claude `message_start`,
- * `content_block_*`, `assistant`, `task_started`, `background_tasks_changed`, `thinking_tokens`, and live
- * subagent progress frames.
+ * `content_block_*`, `assistant`, `background_tasks_changed` and `thinking_tokens` frames.
  */
 
 const THINKING_HEARTBEAT_MS = 1000;

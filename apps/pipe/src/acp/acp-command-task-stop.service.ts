@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type CommandStopped, finishCommandStop, type OtherWay } from "./acp-command-stop-ask.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { CommandStopResult, StopSignal } from "./acp-session-deps.types.ts";
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -187,7 +187,7 @@ async function stopCommandTask(state: AcpSessionState, stop: RowStop, target: Co
   }
   // Not an immediate reply still under way: the request is answered, and a command may outlive the session.
   void endOnceSeen(state, command, { ended: result.ended, how }).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: stop_task ${taskId}: its late end was not drawn (${describeError(error)})`);
+    state.deps.log(`seatd-pipe: stop_task ${taskId}: its late end was not drawn (${messageOf(error)})`);
   });
 }
 

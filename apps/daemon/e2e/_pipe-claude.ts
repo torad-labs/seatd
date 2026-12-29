@@ -259,8 +259,6 @@ const control = async (read: Line): Promise<void> => {
     await backgroundTask(read, request.tool_use_id);
   } else if (request.subtype === "stop_task") {
     stopTask(read, String(request.task_id));
-  } else if (request.subtype === "interrupt" && !isSilent) {
-    await endTurn();
   }
 };
 

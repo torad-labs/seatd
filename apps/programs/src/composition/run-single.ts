@@ -1,20 +1,15 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
-import { deterministicUuidV4 } from "../run/cluster-order.policy.ts";
-import {
-  endpointChecker,
-  type Live,
-  openEndpoint,
-  retireEndpoint,
-  type Spec,
-} from "../run/endpoint.adapter.ts";
+import { capBinding, deterministicUuidV4 } from "../run/cluster-order.policy.ts";
+import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "../run/endpoint.adapter.ts";
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
+import type { Live } from "../run/lifetime.types.ts";
 import type { Admission, Binding, Cut, Journal } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
-import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
+import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { callerTurn } from "./managed-caller.ts";
 import type { ContinueRun } from "./run-host.types.ts";
 
@@ -23,7 +18,7 @@ interface SingleDriveContext {
   readonly continuation?: Promise<ContinueRun>;
   readonly root: string;
   readonly rows: Endpoints;
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly host: { readonly signal?: AbortSignal; changed(run: string): void };
   scheduleWake?(run: string, deadline: number): void;
 }
@@ -98,17 +93,12 @@ async function syncSingleEpochAndFinalizers(
   options: { readonly live: Live; readonly signal: AbortSignal },
 ): Promise<void> {
   const existingRow = ctx.rows.read(run);
-  if (existingRow !== undefined) {
-    const fenced = fenceSupersededEpoch(ctx.rows.broker, existingRow, cut);
-    if (fenced.epoch !== (existingRow.activeEpoch ?? 1)) {
-      ctx.rows.save({ ...existingRow, activeEpoch: fenced.epoch });
-    }
+  if (existingRow === undefined) {
+    return;
   }
+  const row = fenceSupersededEpoch(ctx.rows, existingRow, cut);
   if (cut.phase !== "closed" && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
-    const row = ctx.rows.read(run);
-    if (row !== undefined) {
-      await drainSingleFinalizers(ctx, row, options);
-    }
+    await drainSingleFinalizers(ctx, row, options);
   }
 }
 function commitWasmProof(ctx: SingleDriveContext, spec: Spec, cut: Cut): boolean {
@@ -193,7 +183,6 @@ async function driveSingle(
   }
   const isShared = isExclusiveSharedSingle(row, spec.endpoint);
   const workspace = canonicalWorkspace(spec.endpoint.template.cwd);
-  let acquiredLock = false;
   if (isShared) {
     ctx.rows.acquireWorkspaceLock(
       workspace.environmentId,
@@ -201,7 +190,6 @@ async function driveSingle(
       spec.run,
       spec.endpoint.template.id,
     );
-    acquiredLock = true;
   }
   let live: Live;
   try {
@@ -213,9 +201,8 @@ async function driveSingle(
       });
     }
     if (spec.endpoint.confinement?.provider === "isolate") {
-      const realm = { run: spec.run, id: spec.endpoint.template.id, revision: 1 };
       live = {
-        binding: { launch: spec.key, realm, child: spec.endpoint.template.id, generation: 1 },
+        binding: capBinding(spec.run, spec.endpoint.template.id, spec.key),
         source: `isolate:${spec.key}`,
         child: 1,
         attempt: 1,
@@ -228,7 +215,7 @@ async function driveSingle(
     signal.throwIfAborted();
     ctx.rows.bind(row, live, ctx.journal);
   } catch (error) {
-    if (acquiredLock && ctx.rows.read(spec.run)?.live === undefined) {
+    if (isShared && ctx.rows.read(spec.run)?.live === undefined) {
       ctx.rows.releaseWorkspaceLock(workspace.environmentId, spec.run, true);
     }
     throw error;
@@ -277,7 +264,7 @@ async function settleSingle(
   }
   if (isExclusiveSharedSingle(row, plan.endpoint)) {
     const clean = options.isClean && finalizerError === undefined && retireFailure === undefined;
-    ctx.rows.releaseWorkspaceLock(canonicalEnvironmentId(plan.endpoint.template.cwd), run, clean);
+    ctx.rows.releaseWorkspaceLock(canonicalWorkspace(plan.endpoint.template.cwd).environmentId, run, clean);
   }
   if (retireFailure !== undefined) {
     throw retireFailure;

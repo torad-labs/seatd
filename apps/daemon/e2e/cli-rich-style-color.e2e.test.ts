@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { envOf, hasEscape, hasSgr, linesOf, type RichWorld, richWorld, stripEscapes } from "./_rich-cli.ts";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { hasEscape, hasSgr, linesOf, type RichWorld, richWorld } from "./_rich-cli.ts";
 import { untilScreenShows } from "./_rich-screen.ts";
 
 /*
@@ -47,7 +48,7 @@ describe("color is decided by the stream and the switches", () => {
     expect((await world.pty(args, { cols: GRID.wide, env: envOf("TERM=dumb") })).out).toBe(pipe.out);
     const auto = await world.pty(["--color", "auto", ...args], { cols: GRID.wide, env: envOf("NO_COLOR=") });
     expect(hasSgr(auto.raw)).toBe(true);
-    expect(stripEscapes(auto.out)).toBe(pipe.out);
+    expect(Bun.stripANSI(auto.out)).toBe(pipe.out);
     const forced = await world.pipe([...args, "--color", "always"]);
     expect(hasSgr(forced.out)).toBe(true);
     expect((await world.pipe(["--color=always", ...args], { env: envOf("NO_COLOR=1") })).out).toBe(
@@ -73,15 +74,15 @@ describe("a refusal", () => {
     const piped = await world.pipe(args);
     expect(piped.code).toBe(EXIT.unknown);
     expect(piped.out).toBe("");
-    expect(piped.err).toBe(stripEscapes(run.err));
-    const [first = "", second = ""] = linesOf(stripEscapes(run.err));
+    expect(piped.err).toBe(Bun.stripANSI(run.err));
+    const [first = "", second = ""] = linesOf(Bun.stripANSI(run.err));
     expect(first).toStartWith(`✗ seatd status bad\\u001b]52;c;${btoa("evil")}\\u0007: unknown seat: `);
     expect(second).toBe(`  UNKNOWN_SEAT · exit ${EXIT.unknown}`);
     const colored = await world.pty([...args, "--color", "always"], { isErrOnTerminal: true });
     expect(colored.code).toBe(EXIT.unknown);
     expect(colored.raw).not.toContain(`${ESC}]`);
     expect(colored.raw).not.toContain(BEL);
-    expect(stripEscapes(colored.out)).toBe(piped.err);
+    expect(Bun.stripANSI(colored.out)).toBe(piped.err);
   });
 
   test("usage and missing credentials keep distinct exit codes across streams", async () => {
@@ -94,7 +95,7 @@ describe("a refusal", () => {
       expect(piped.err).toContain(reason);
       const terminal = await world.pty([...args]);
       expect(terminal.code).toBe(code);
-      expect(stripEscapes(terminal.err)).toBe(piped.err);
+      expect(Bun.stripANSI(terminal.err)).toBe(piped.err);
     }
   });
 });

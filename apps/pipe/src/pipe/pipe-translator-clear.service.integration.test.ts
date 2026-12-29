@@ -9,7 +9,6 @@ import {
   FABLE,
   freshIdOf,
   GEMINI,
-  INITIALIZE,
   initOf,
   inputOf,
   launchArgsOn,
@@ -25,19 +24,20 @@ import {
 import type { FakeProcess } from "./_pipe-host.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
 import { acceptSwitch, replayedLinesMatch } from "./_pipe-switch-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 /*
  * A `/clear` typed in a Desktop session that runs on a translator (Gemini through `--agy`, GPT through `--codex`)
- * leaves the person where a clear on Claude Code leaves them (32-pipe-seats.md section 2.1). Claude Code 2.1.336,
- * measured: it moves to a new, empty conversation and tells Desktop in this order: `conversation_reset` under the old
- * conversation (trigger `clear`, the typed message's uuid), `system:init` under the new one, the typed message echoed
- * back, and a `result` under the new one; `/reset` and `/new` do the same. A translator would pass the words on to its
- * model as a prompt, which then answers "Cleared" with the whole old conversation still in its context. So the
- * launcher keeps the line from the program and starts a fresh translator for the same model on a new conversation id,
- * resuming nothing, and gives Desktop those four frames, so Desktop follows the new conversation and a later model
- * switch continues it. A clear that comes while a turn runs (Desktop sends one at once only when the person sends it
- * as "next") is run once that turn's `result` has passed, as Claude Code runs it, and Desktop's other lines go on to
- * the program meanwhile. A session on plain Claude gets the line itself and clears natively.
+ * leaves the person where a clear on Claude Code leaves them. Claude Code 2.1.336, measured: it moves to a new, empty
+ * conversation and tells Desktop in this order: `conversation_reset` under the old conversation (trigger `clear`, the
+ * typed message's uuid), `system:init` under the new one, the typed message echoed back, and a `result` under the new
+ * one; `/reset` and `/new` do the same. A translator would pass the words on to its model as a prompt, which then
+ * answers "Cleared" with the whole old conversation still in its context. So the launcher keeps the line from the
+ * program and starts a fresh translator for the same model on a new conversation id, resuming nothing, and gives
+ * Desktop those four frames, so Desktop follows the new conversation and a later model switch continues it. A clear
+ * that comes while a turn runs (Desktop sends one at once only when the person sends it as "next") is run once that
+ * turn's `result` has passed, as Claude Code runs it, and Desktop's other lines go on to the program meanwhile. A
+ * session on plain Claude gets the line itself and clears natively.
  */
 
 const SECOND = 2;

@@ -1,28 +1,14 @@
-import type { PipeTarget } from "#kernel/pipe-target.ts";
+import type { PipeTarget, PipeTargetLookup, PipeTargetSnapshot } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { LauncherWait } from "./submit.port.ts";
+import type { TranscriptMark } from "./turn-inbox.types.ts";
 
 /**
- * How a pipe seat's inbox reaches the program its caller runs (docs/harness-profiles.md section 14): one line at a time into
+ * How a pipe seat's inbox reaches the program its caller runs (docs/harness-profiles.md): one line at a time into
  * the program's input through the seat's launcher, as Claude Desktop writes its own, and the program's transcript
  * read for what became of each message. seatd never reads the program's output, which goes to the caller whole, so
  * the program's answer to a line seatd writes is not seatd's to read: only the transcript says.
  */
-/** What a pipe message takes from the current child: its target, replacement generation, and whether one is awaited. */
-export interface PipeTargetSnapshot {
-  readonly target: PipeTarget | undefined;
-  readonly generation: number;
-  readonly isPending: boolean;
-}
-
-/**
- * What a replacement generation's target is now: ready, still awaited, or gone before a child named it. `generation` is
- * the one that answers, a later one than asked for while the conversation went on through every replacement since.
- */
-export type PipeTargetLookup =
-  | { readonly kind: "waiting" }
-  | { readonly kind: "gone" }
-  | { readonly kind: "target"; readonly target: PipeTarget | undefined; readonly generation: number };
-
 export interface PipeSession {
   /** The current launcher has asked for relayed input. */
   isReady?(seat: SeatName): boolean;
@@ -33,8 +19,8 @@ export interface PipeSession {
   launcherRefusal?(
     seat: SeatName,
   ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined;
-  targetSnapshot?(seat: SeatName): PipeTargetSnapshot;
-  targetForGeneration?(seat: SeatName, generation: number): PipeTargetLookup;
+  targetSnapshot(seat: SeatName): PipeTargetSnapshot;
+  targetForGeneration(seat: SeatName, generation: number): PipeTargetLookup;
   /**
    * Writes one message as a turn of its own under `uuid`; `isNow` sends it ahead of the running turn, and `isProgram`
    * tells the program, where its profile says how, that no person wrote it.
@@ -70,7 +56,7 @@ export interface PipeSession {
    */
   hasBegun(seat: SeatName, uuid: string): boolean;
   /** Where the seat's transcript ends now: a read from it sees only what is written after. */
-  mark(seat: SeatName): PipeMark;
+  mark(seat: SeatName): TranscriptMark;
   /** What the transcript shows past `from` of the messages watched, and where the read ended. */
   read(seat: SeatName, watch: PipeWatch): PipeRead;
 }
@@ -82,9 +68,6 @@ export interface PipeMessageLine {
   readonly isProgram?: boolean | undefined;
   readonly target?: PipeTarget | undefined;
 }
-
-/** What a line no launcher took yet waits for. */
-export type PipeLineWait = "launcher-busy" | "launcher-not-asking";
 
 /**
  * What became of a line. `written`: the launcher wrote it; `unconfirmed`: it was handed over and the launcher never
@@ -99,7 +82,7 @@ export type PipeWrite =
   | {
       readonly kind: "notTaken";
       readonly reason: string;
-      readonly wait?: PipeLineWait | undefined;
+      readonly wait?: LauncherWait["wait"] | undefined;
       /** The launcher gave the line back until what runs before it is through, so it goes in after that. */
       readonly isHandedBack?: true | undefined;
     }
@@ -116,14 +99,8 @@ export type PipeTaskStop =
       readonly detail: string;
     };
 
-/** An opaque place in the seat's transcript. */
-export interface PipeMark {
-  readonly path: string | undefined;
-  readonly offset: number;
-}
-
 export interface PipeWatch {
-  readonly from: PipeMark;
+  readonly from: TranscriptMark;
   readonly uuids: readonly string[];
   readonly texts: readonly string[];
   readonly uuidOnly?: readonly string[] | undefined;
@@ -137,7 +114,7 @@ export interface PipeWatch {
  * as Claude Code writes a prompt it queues; and how many said one left it, naming none (`dequeued`).
  */
 export interface PipeRead {
-  readonly mark: PipeMark;
+  readonly mark: TranscriptMark;
   readonly started: ReadonlySet<string>;
   readonly absorbed: ReadonlySet<string>;
   readonly dropped: ReadonlySet<string>;

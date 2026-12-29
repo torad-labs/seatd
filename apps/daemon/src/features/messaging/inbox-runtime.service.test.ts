@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createManualClock } from "@seatd/host/manual-clock.memory";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { endedWith, messageFor } from "./_turn-inbox-contract-fixtures.ts";
 import { digestOf } from "./_turn-queue-world.ts";
 import { createInboxFolderMemory } from "./inbox-folder.memory.ts";
@@ -15,14 +16,6 @@ import { TURN_INBOX_KEPT_MS } from "./turn-inbox.types.ts";
 
 const TICK_MS = 1000;
 const HOUR_MS = 3_600_000;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
 
 function rig(
   startMs = 0,
@@ -49,6 +42,10 @@ function rig(
       list: (): readonly InboxSeat[] => [
         { key: builder, run: 1, names: [builder], canTakeTurns: true, isPipe: false },
       ],
+      runOf: (): number => 1,
+      isClosing: (): boolean => false,
+      inputAccepted: (): void => undefined,
+      isPipeRunAlive: (): Promise<boolean> => Promise.resolve(false),
     },
     listener,
     folder,

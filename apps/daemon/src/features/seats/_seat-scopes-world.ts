@@ -2,7 +2,7 @@ import type { ContainmentMembership } from "@seatd/host/containment-membership.p
 import type { ScopeLaunch, ScopeLimits, SeatScopes } from "./seat-scopes.port.ts";
 
 /*
- * The world SeatScopes' suite runs in (seat-scopes.contract.ts, .dev/plans/macos-support, milestones 04 and 10): what
+ * The world SeatScopes' suite runs in (seat-scopes.contract.ts): what
  * each implementation's test hands the suite, so the suite starts programs in scopes without knowing how.
  */
 

@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord } from "../acp/acp.types.ts";
-import { recordField, wireObject } from "../acp/acp-json.policy.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
 import { notice, type RunningCommand, THREAD_ID } from "./_codex-restart-fake.ts";
 import { outlivingFirst, rowsFrom, rowsLeft, toldOf, warningsOf } from "./_codex-restart-told.ts";
 import {
@@ -23,7 +22,6 @@ import {
   startedWith,
   stoppedTurns,
   terminalsEnded,
-  wasWithdrawn,
 } from "./_codex-restart-work.ts";
 import {
   ask,
@@ -228,21 +226,6 @@ test("a named subagent Codex would not stop is ended with it, and what it had ju
   await restartNow(world);
   expect(outlivingFirst(world)).toEqual([`more-${started}`]);
   expect(warningsOf(world)).toEqual([expect.stringContaining(`more ${started}`)]);
-  await closeWorld(world);
-});
-
-test("a subagent's open approval goes with the Codex that asked, which is told no", async () => {
-  const world = await openRestartWorld();
-  await leaveAgentWorking(world, "Rewrite the parser");
-  const first = lastCodex(world);
-  const approval = { threadId: AGENT_ID, turnId: AGENT_TURN, itemId: "cmd-9", command: "rm -r build" };
-  first.emit({ ...notice("item/commandExecution/requestApproval", approval), id: 71 });
-  const cardOf = (): JsonRecord | undefined =>
-    world.emitted.find((line) => JSON.stringify(recordField(line, "request") ?? {}).includes("rm -r build"));
-  await waitUntil(() => cardOf() !== undefined, "the approval shown");
-  await restartNow(world);
-  expect(wasWithdrawn(world, cardOf() ?? {})).toBe(true);
-  expect(first.replies).toContainEqual({ id: 71, result: { decision: "decline" } });
   await closeWorld(world);
 });
 

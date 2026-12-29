@@ -7,9 +7,6 @@ import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import { framed, recordOf } from "./pipe-lines.policy.ts";
 
 function jsonlAdapter(catalog: AdapterCatalog, field: string): PipeAdapter {
-  if (!isName(field)) {
-    throw new Error("missing JSONL name field");
-  }
   return lineAdapter(catalog, (source) => ({
     act(action: DriverAction): DriverResult {
       return accepted([framed({ ...action.payload, [field]: action.name })]);

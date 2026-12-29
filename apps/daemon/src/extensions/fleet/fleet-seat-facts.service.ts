@@ -32,10 +32,6 @@ function standingOf(fact: Exclude<SeatFact, { readonly kind: "removed" | "screen
 /** The phases whose state carries the generation's exit. */
 const EXIT_PHASES: ReadonlySet<string> = new Set(["exitedAwaitingScope", "settled", "stuck"]);
 
-function isExitPhase(phase: string): boolean {
-  return EXIT_PHASES.has(phase);
-}
-
 function stopped(old: Presence, standing: Standing | undefined): boolean {
   return standing?.phase !== "live" || old.pid !== standing.pid || standing.id !== old.id;
 }
@@ -97,7 +93,7 @@ export function factRecorder(recording: Recording): (fact: SeatFact) => void {
         id,
         pid,
         phase,
-        ...(isExitPhase(phase) && { exitedAt: previous?.exitedAt ?? at }),
+        ...(EXIT_PHASES.has(phase) && { exitedAt: previous?.exitedAt ?? at }),
       });
       feed.note({ kind: phase, id, at });
     }

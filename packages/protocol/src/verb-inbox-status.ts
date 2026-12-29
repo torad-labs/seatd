@@ -2,14 +2,9 @@ import { argumentsOf, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { memberOrUnknown, type OrUnknown, objectOf, requireString } from "./result-field-readers.ts";
-import {
-  DURABLE_INBOX_CAPABILITY,
-  RESOLVE_SESSION_VERB,
-  type ResolveSessionArguments,
-  type ResolveSessionResult,
-} from "./verb-resolve-session.ts";
+import { DURABLE_INBOX_CAPABILITY } from "./verb-resolve-session.ts";
 import type { VerbShape as InboxStatusVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -18,10 +13,9 @@ declare module "./verb-set.types.ts" {
 }
 
 /*
- * `inboxStatus`, the turn inbox's store read on `seatd.sock` (35-durable-turn-inbox.md section 6.4): an item's stored
- * answers, for a seat that has no socket because its run ended or no daemon was up. It reads the store alone, so it
- * answers for as long as the store keeps the item, whatever became of its seat. Behind `durable-inbox`, which
- * `resolveSession` adds to the hello.
+ * `inboxStatus`, the turn inbox's store read on `seatd.sock`: an item's stored answers, for a seat that has no socket
+ * because its run ended or no daemon was up. It reads the store alone, so it answers for as long as the store keeps
+ * the item, whatever became of its seat. Behind `durable-inbox`, which `resolveSession` adds to the hello.
  */
 
 const INBOX_STATUS_REFUSALS = ["unknown-id"] as const;
@@ -34,13 +28,13 @@ interface InboxStatusArguments {
   readonly id: string;
 }
 
-/** A file sent with his words, as the item names it (section 7). */
+/** A file sent with his words, as the item names it. */
 interface InboxItemAttachment {
   readonly path: string;
   readonly name?: string;
 }
 
-/** His words and files as sent, and when seatd stored them, ISO-8601 UTC (section 6.2). */
+/** His words and files as sent, and when seatd stored them, ISO-8601 UTC. */
 interface InboxItem {
   readonly text: string;
   readonly attachments: readonly InboxItemAttachment[];
@@ -49,7 +43,7 @@ interface InboxItem {
 
 /**
  * The item's answers as they were written, oldest first, the last one where it stands. A field this build does not
- * know is kept (section 6.1). `sent`, the wire's `item`, is there while the item is not over.
+ * know is kept. `sent`, the wire's `item`, is there while the item is not over.
  */
 interface InboxStatusFound {
   readonly kind: "found";
@@ -166,8 +160,8 @@ function itemJson(sent: InboxItem): JsonObject {
 }
 
 /**
- * The reply's JSON. A refusal carries `durable: true`, as `unknown-id` does on a seat's socket (section 6.6): this
- * daemon keeps every item, so an id it does not hold was never stored or is past its keeping.
+ * The reply's JSON. A refusal carries `durable: true`, as `unknown-id` does on a seat's socket: this daemon keeps
+ * every item, so an id it does not hold was never stored or is past its keeping.
  */
 function inboxStatusJson(result: InboxStatusResult): JsonObject {
   if (result.kind === "refused") {
@@ -181,13 +175,7 @@ function inboxStatusJson(result: InboxStatusResult): JsonObject {
 }
 
 const INBOX_STATUS_VERB: VerbSpec<InboxStatusArguments, InboxStatusResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: undefined,
   capability: DURABLE_INBOX_CAPABILITY,
@@ -195,17 +183,5 @@ const INBOX_STATUS_VERB: VerbSpec<InboxStatusArguments, InboxStatusResult> = {
   readResult: readInboxStatusResult,
 };
 
-/**
- * The turn inbox's two verbs on `seatd.sock`, which the table spreads in as one entry: `resolveSession`, which adds
- * `durable-inbox` to the hello, and `inboxStatus`, behind it.
- */
-const INBOX_STORE_VERBS: {
-  readonly resolveSession: VerbSpec<ResolveSessionArguments, ResolveSessionResult>;
-  readonly inboxStatus: VerbSpec<InboxStatusArguments, InboxStatusResult>;
-} = {
-  resolveSession: RESOLVE_SESSION_VERB,
-  inboxStatus: INBOX_STATUS_VERB,
-};
-
 export type { InboxItem, InboxStatusArguments, InboxStatusResult };
-export { INBOX_STATUS_VERB, INBOX_STORE_VERBS, inboxStatusJson };
+export { INBOX_STATUS_VERB, inboxStatusJson };

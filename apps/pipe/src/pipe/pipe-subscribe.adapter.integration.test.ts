@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { PipeEventDecoder } from "@seatd/protocol/pipe-events";
-
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { firstChunk } from "./_pipe-launcher-scene.adapter.ts";
 import { ownStateHome } from "./_pipe-state-home.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
@@ -17,16 +17,6 @@ const LAST_LINE = `${LINES}\n`;
 
 function removeDir(path: string): void {
   Bun.spawnSync(["/bin/sh", "-c", 'rm -rf "$1"', "--", path]);
-}
-
-async function firstChunk(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const first = await reader.read();
-  reader.releaseLock();
-  if (first.done) {
-    throw new Error("stream ended before the first write");
-  }
-  return first.value;
 }
 
 function createEventCollector(): {

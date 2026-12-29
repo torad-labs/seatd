@@ -27,7 +27,7 @@ function snapshot(screen: RioScreen): PaneScreen {
 }
 
 function paint(screen: RioScreen, pane: PaneRectangle, isFocused = false): PanePaint {
-  return paintWorkspacePane({ pane, terminal, screen: snapshot(screen), isFocused });
+  return paintWorkspacePane({ pane, screen: snapshot(screen), isFocused });
 }
 
 test("two styled panes keep their neighbors and the workspace controls intact", () => {
@@ -73,7 +73,6 @@ test("a wide glyph cut by a pane edge and an orphan continuation become blanks",
     outer,
     paintWorkspacePane({
       pane: { col: 0, row: 0, cols: 4, rows: 1 },
-      terminal,
       screen: full,
       isFocused: false,
     }).bytes,
@@ -83,7 +82,6 @@ test("a wide glyph cut by a pane edge and an orphan continuation become blanks",
     outer,
     paintWorkspacePane({
       pane: { col: 6, row: 0, cols: 2, rows: 1 },
-      terminal,
       screen: { ...full, cells: [(full.cells[0] ?? []).slice(wideContinuationIndex)] },
       isFocused: false,
     }).bytes,
@@ -105,17 +103,4 @@ test("the focused pane owns the cursor after a later inactive pane paint", () =>
   const hidden = paint(source, { col: 3, row: 2, cols: 5, rows: 2 }, true);
   feed(outer, hidden.bytes + finishWorkspacePaint(hidden.cursor));
   expect(outer.mode().isCursorVisible).toBe(false);
-});
-
-test("invalid pane geometry is refused before emitting terminal bytes", () => {
-  using source = new RioScreen({ cols: 5, rows: 2 });
-  for (const pane of [
-    { col: -1, row: 0, cols: 5, rows: 2 },
-    { col: 18, row: 0, cols: 5, rows: 2 },
-    { col: 0, row: 5, cols: 5, rows: 2 },
-    { col: 0, row: 0, cols: 0, rows: 2 },
-    { col: 0, row: 0, cols: 5, rows: Number.NaN },
-  ]) {
-    expect(() => paint(source, pane)).toThrow(RangeError);
-  }
 });

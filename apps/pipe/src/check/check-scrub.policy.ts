@@ -13,7 +13,7 @@ const SCRUBBED = "[scrubbed]";
 /** Field names that hold a credential, as headers, JSON and config files spell them. */
 const CREDENTIAL_NAME =
   /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api[-_]?key|password|passwd|secret|client[-_]?secret|private[-_]?key|token|(?:access|refresh|id|auth|session|bearer)[-_]?token)$/iu;
-/** Environment variable names that hold one: upper case, ending in TOKEN, SECRET, PASSWORD, API_KEY or KEY_ID. */
+/** Environment variable names that hold one: upper case, ending in a word for a secret or an API key. */
 const CREDENTIAL_VARIABLE = /^[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIALS?)$/u;
 const SCHEME_VALUE = /\b(?<scheme>Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gu;
 const QUERY_VALUE =

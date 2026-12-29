@@ -1,12 +1,11 @@
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { basenameOf, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { ProviderFileFacts, ProviderTrustContext, ProviderVerdict } from "./provider-trust.types.ts";
 
 // The legacy program restrictions exist only behind SEATD_EXEC_POLICY=profiles.
 /**
  * Directories only root can write on Linux, the only places a provider is found without
- * configuration (`server/Dispatch.kt:107`). The legacy also listed `/opt/homebrew/bin`, which is
- * macOS's Homebrew folder, owned by the user. The lookup checks no ownership, so trusting it would
- * trust a program anyone running as that user can replace. seatd runs on Linux only, so it is gone.
+ * configuration (`server/Dispatch.kt:107`). `/opt/homebrew/bin` is left out: the user owns it and the
+ * lookup checks no ownership, so trusting it would trust a program anyone running as that user can replace.
  */
 const TRUSTED_EXEC_DIRS: readonly string[] = ["/usr/bin", "/bin", "/usr/local/bin"];
 
@@ -29,10 +28,6 @@ const HOME_PROVIDER_BLOCKLIST_SEGMENTS: readonly string[] = [
   ".sdkman",
   "node_modules",
 ];
-
-function basenameOf(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
 
 function dirnameOf(path: string): string {
   const slash = path.lastIndexOf("/");
@@ -129,8 +124,7 @@ function isTrustedLocalHarnessPath(provider: string, context: ProviderTrustConte
   if (TRUSTED_EXEC_DIRS.includes(dirnameOf(provider))) {
     return true;
   }
-  const override = context.settings.localHarnessOverride?.trim();
-  return override !== undefined && override.length > 0 && override === provider;
+  return context.settings.localHarnessOverride?.trim() === provider;
 }
 
 function isAllowedProvider(provider: string, context: ProviderTrustContext): boolean {
@@ -208,7 +202,7 @@ function buildTrustedSearchPath(context: ProviderTrustContext): string {
 /**
  * Whether a file name is one of the login shells a shell seat runs. Trust runs one only from a trusted
  * system directory, as a shell, behind the shell seat's submit wall, so no harness profile may claim
- * one of these names for an agent (docs/harness-profiles.md section 3).
+ * one of these names for an agent.
  */
 function isLoginShellName(name: string): boolean {
   return TRUSTED_SHELL_BASENAMES.includes(name);

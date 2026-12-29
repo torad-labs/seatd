@@ -5,7 +5,7 @@ import { isNameTaken } from "./seat-names.service.ts";
 import { isLeaderThere } from "./seat-pipe-leader.service.ts";
 
 /*
- * A renamed pipe seat across a restart of the daemon (docs/architecture.md section 4, docs/architecture.md section 5). No
+ * A renamed pipe seat across a restart of the daemon. No
  * terminal holder hands a pipe seat to the next daemon: its caller keeps the process and registers it again under the
  * name it was launched under, and the next daemon opens a new episode that continues the process's. The rename
  * stored for the process waits for that registration, and the seat is called by its new name again from it. Once the

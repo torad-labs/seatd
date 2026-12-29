@@ -1,76 +1,45 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "@seatd/host/logger.memory";
-import { createManualClock } from "@seatd/host/manual-clock.memory";
-import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
-import { specFor } from "#features/seats/_held-terminals-world.ts";
+import { connected, spawned, terminalOf, type World } from "#features/seats/_held-terminals-world.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
-import { createTerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
+import type { SeatProcess } from "#features/seats/seat-launcher.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
-import { createSeatWorld, seatNamed } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { bytes, frameOf } from "./_seats-fixtures.ts";
 
-const FIRST_HOLDER_PID = 8000;
-const HOLDER_PID = 600;
-const REPLAY_BYTES = 2048;
 /** The grid the seat's terminal is resized to after its spawn grid. */
 const RESIZED = { cols: 120, rows: 40 };
 
-function makeHolding(
-  holder: ReturnType<typeof createTerminalHolderMemory>,
-  clock: ReturnType<typeof createManualClock>,
-  logger: ReturnType<typeof createMemoryLogger>,
-): ReturnType<typeof createHeldTerminals> {
-  const processes = createProcessSignalsMemory();
-  processes.run(HOLDER_PID);
-  return createHeldTerminals({
-    holder,
-    clock,
-    logger,
-    limits: DEFAULT_HOLDING_LIMITS,
-    processes,
-  });
+/** The seats of the next daemon over what `previous` held, with the open episode of each process it kept, by name. */
+function nextDaemonOver(previous: World, kept: Readonly<Record<string, SeatProcess>>): SeatWorld {
+  const { holder, clock, logger, processes } = previous;
+  const holding = createHeldTerminals({ holder, clock, logger, limits: DEFAULT_HOLDING_LIMITS, processes });
+  const world = createSeatWorld({ holding });
+  for (const [name, { pid }] of Object.entries(kept)) {
+    world.episodes.open({
+      seat: seatNamed(name),
+      provider: "/usr/bin/claude",
+      pid,
+      scope: undefined,
+      startedAt: clock.now(),
+      label: undefined,
+      labels: NO_LABELS,
+    });
+  }
+  return world;
 }
 
 describe("seat adoption with a throwing replay", () => {
   test("falls back to a fresh screen at replay.size without failing startup or other seats", async () => {
-    const clock = createManualClock();
-    const logger = createMemoryLogger();
-    const holder = createTerminalHolderMemory({
-      firstPid: FIRST_HOLDER_PID,
-      holderPid: HOLDER_PID,
-      replayBytes: REPLAY_BYTES,
-      now: () => clock.now(),
-    });
-    const firstHolding = makeHolding(holder, clock, logger);
-    await firstHolding.takeOver();
-    const firstStarted = await firstHolding.launcher.spawn(specFor("lab-1"));
-    const secondStarted = await firstHolding.launcher.spawn(specFor("lab-2"));
-    if (!(firstStarted.ok && secondStarted.ok)) {
-      throw new Error("spawn on memory holder failed");
-    }
-    const [firstTerminal, secondTerminal] = holder.terminals;
-    if (firstTerminal === undefined || secondTerminal === undefined) {
-      throw new Error("missing held terminals");
-    }
+    const previous = await connected();
+    const first = await spawned(previous, "lab-1");
+    const second = await spawned(previous, "lab-2");
+    const firstTerminal = terminalOf(previous, first.process.pid);
     firstTerminal.emit(bytes("bad replay payload"));
-    secondTerminal.emit(bytes("healthy replay"));
-    firstHolding.detach();
+    terminalOf(previous, second.process.pid).emit(bytes("healthy replay"));
+    previous.holding.detach();
 
-    const world = createSeatWorld({ holding: makeHolding(holder, clock, logger) });
-    for (const [name, pid] of [
-      ["lab-1", firstStarted.value.pid],
-      ["lab-2", secondStarted.value.pid],
-    ] as const) {
-      world.episodes.open({
-        seat: seatNamed(name),
-        provider: "/usr/bin/claude",
-        pid,
-        scope: undefined,
-        startedAt: clock.now(),
-        label: undefined,
-        labels: NO_LABELS,
-      });
-    }
+    const world = nextDaemonOver(previous, { "lab-1": first.process, "lab-2": second.process });
     world.engines.breakNextFeed();
 
     await expect(world.seats.takeOver()).resolves.toBeDefined();
@@ -84,34 +53,13 @@ describe("seat adoption with a throwing replay", () => {
 
 describe("seat adoption with a replay that cannot be restored", () => {
   test("opens a clean screen at the size the terminal was last resized to, not the size it was spawned at", async () => {
-    const clock = createManualClock();
-    const logger = createMemoryLogger();
-    const holder = createTerminalHolderMemory({
-      firstPid: FIRST_HOLDER_PID,
-      holderPid: HOLDER_PID,
-      replayBytes: REPLAY_BYTES,
-      now: () => clock.now(),
-    });
-    const firstHolding = makeHolding(holder, clock, logger);
-    await firstHolding.takeOver();
-    const started = await firstHolding.launcher.spawn(specFor("lab-1"));
-    if (!started.ok) {
-      throw new Error("spawn on memory holder failed");
-    }
-    started.value.resize(RESIZED);
-    holder.terminals[0]?.emit(bytes("drawn after the resize"));
-    firstHolding.detach();
+    const previous = await connected();
+    const { process } = await spawned(previous, "lab-1");
+    process.resize(RESIZED);
+    terminalOf(previous, process.pid).emit(bytes("drawn after the resize"));
+    previous.holding.detach();
 
-    const world = createSeatWorld({ holding: makeHolding(holder, clock, logger) });
-    world.episodes.open({
-      seat: seatNamed("lab-1"),
-      provider: "/usr/bin/claude",
-      pid: started.value.pid,
-      scope: undefined,
-      startedAt: clock.now(),
-      label: undefined,
-      labels: NO_LABELS,
-    });
+    const world = nextDaemonOver(previous, { "lab-1": process });
     world.engines.failNextCreate("the screen library returned no handle");
 
     await expect(world.seats.takeOver()).resolves.toBeDefined();

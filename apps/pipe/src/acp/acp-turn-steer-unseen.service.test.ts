@@ -1,14 +1,8 @@
 import { expect, test } from "bun:test";
 import { updateOf } from "./_acp-fake-connection.ts";
-import {
-  END_TURN,
-  promptsOf,
-  promptTextOf,
-  type ReadScene,
-  type SeenAgy,
-  startReadScene,
-} from "./_acp-steer-read-scene.ts";
+import { agyAt, END_TURN, givenCount, type ReadScene, startReadScene } from "./_acp-steer-read-scene.ts";
 import { echoesAndWarningsOf, shownOf } from "./_acp-steer-read-shown.ts";
+import { promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 
 /*
  * A read seen decides; with none, a Stop, an exit or a failure gives a message again, to the same `agy` only once
@@ -29,21 +23,6 @@ const CUT_AT = 40;
 const FINISH_ROUNDS = 4;
 /** The first `agy`, the one relaunched after it exits, and one more should that one exit too. */
 const THREE_AGYS = 3;
-
-function agyAt(scene: ReadScene, at: number): SeenAgy {
-  const seen = scene.agys[at];
-  if (seen === undefined) {
-    throw new Error(`the scene has no agy ${at}`);
-  }
-  return seen;
-}
-
-/** How many prompts, to any `agy`, gave `text`. */
-function givenCount(scene: ReadScene, text: string): number {
-  return scene.agys
-    .flatMap((seen) => promptsOf(seen.agy).map((_, at) => promptTextOf(seen.agy, at + 1)))
-    .filter((given) => given.includes(text)).length;
-}
 
 /** `agy` number `at` runs a command to its end: a step of its own finishes. */
 function act(scene: ReadScene, at: number, id: string): void {
@@ -79,7 +58,7 @@ async function stops(scene: ReadScene, ids: readonly string[], text: string): Pr
 async function finishAll(scene: ReadScene): Promise<void> {
   for (let round = 0; round < FINISH_ROUNDS; round += 1) {
     for (const seen of scene.agys) {
-      for (let nth = 1; nth <= promptsOf(seen.agy).length; nth += 1) {
+      for (let nth = 1; nth <= promptCalls(seen.agy).length; nth += 1) {
         seen.finish(nth, END_TURN);
       }
     }

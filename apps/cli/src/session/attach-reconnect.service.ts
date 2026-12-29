@@ -1,6 +1,7 @@
 import { WRITE_ENCODING } from "@seatd/protocol/capabilities";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
-import { type AttachEnd, attachLost, DETACHED, detailOf, SEAT_GONE } from "./attach-end.policy.ts";
+import { type AttachEnd, attachLost, DETACHED, SEAT_GONE } from "./attach-end.policy.ts";
 import { restoreTerminal, startRealTimer } from "./attach-session.service.ts";
 import { DetachGate, detachChordName } from "./detach-gate.policy.ts";
 import { chooseInputCodec } from "./input-codec.policy.ts";
@@ -20,23 +21,6 @@ const RECONNECT_TIMING: ReconnectTiming = Object.freeze({
   maxDelayMs: 1000,
   seatGoneAfterMs: 10_000,
 });
-const CLOSED_LISTENER_CODES: ReadonlySet<string> = new Set([
-  "EBADF",
-  "ENOTTY",
-  "EIO",
-  "EPIPE",
-  "ENXIO",
-  "ENODEV",
-  "ECONNRESET",
-  "ERR_STREAM_DESTROYED",
-]);
-
-function isClosedListenerError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return CLOSED_LISTENER_CODES.has(error.code);
-  }
-  return false;
-}
 
 /** The line the terminal shows while the attach reconnects. */
 function reconnectingLine(about: {
@@ -79,7 +63,7 @@ class Reconnect<T> {
     tty.writeNotice(reconnectingLine({ seat, detail, prefixChar }));
     void this.tryAgain({ delayMs: this.timing.firstDelayMs, unknownForMs: undefined }).catch(
       (error: unknown): void => {
-        this.settle({ kind: "ended", end: attachLost(detailOf(error)) });
+        this.settle({ kind: "ended", end: attachLost(messageOf(error)) });
       },
     );
     const outcome = await this.ending.promise;
@@ -152,13 +136,7 @@ class Reconnect<T> {
     this.outcome = outcome;
     this.gate.close();
     for (const dispose of this.disposers.splice(0)) {
-      try {
-        dispose();
-      } catch (error: unknown) {
-        if (!isClosedListenerError(error)) {
-          this.options.tty.writeNotice(`attach: listener cleanup failed: ${detailOf(error)}`);
-        }
-      }
+      dispose();
     }
     this.ending.resolve(outcome);
   }

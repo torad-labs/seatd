@@ -1,8 +1,9 @@
 import { describeFailure } from "@seatd/client/client-failure";
 import type { LocalViewport, SeatdClient, WriteRequest } from "@seatd/client/seatd-client";
 import type { WriteEncoding } from "@seatd/protocol/capabilities";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type ViewportInput, ViewportMouseMapper } from "@seatd/protocol/viewport-input";
-import { type AttachEnd, attachLost, connectionEnd, DETACHED, detailOf } from "./attach-end.policy.ts";
+import { type AttachEnd, attachLost, connectionEnd, DETACHED } from "./attach-end.policy.ts";
 import { DETACH_PREFIX_WAIT_MS, DetachGate } from "./detach-gate.policy.ts";
 import { chooseInputCodec, type InputCodec } from "./input-codec.policy.ts";
 
@@ -86,9 +87,7 @@ export class KeyForwarder {
   /** Delayed mapper literals take the same detach gate as bytes released by a keyboard read. */
   private forwardKeys(segment: string): void {
     const outcome = this.gate.accept(segment);
-    if (outcome.forwarded.length > 0) {
-      this.sendWrite(outcome.forwarded);
-    }
+    this.sendWrite(outcome.forwarded);
     this.waitOnHeldPrefix();
     if (outcome.shouldDetach) {
       this.detachOnceWritesAnswer();
@@ -113,10 +112,7 @@ export class KeyForwarder {
       this.sendWrite(this.gate.accept(this.codec.read(this.mouse.flush())).forwarded);
     }
     // `attach/Attach.kt:212-220`.
-    const heldPrefix = this.gate.flushPending();
-    if (heldPrefix.length > 0) {
-      this.sendWrite(heldPrefix);
-    }
+    this.sendWrite(this.gate.flushPending());
     this.gate.close();
   }
 
@@ -163,9 +159,7 @@ export class KeyForwarder {
       return;
     }
     const request = writeRequestOf(this.options.seat, this.codec.carry(forwarded), this.codec.encoding);
-    const outcome = this.options.client
-      .write(request)
-      .then(endOfWrite, (error: unknown) => attachLost(`write failed: ${detailOf(error)}`));
+    const outcome = this.options.client.write(request).then(endOfWrite);
     this.inFlight.add(outcome);
     void outcome.then(
       (failure) => {
@@ -176,7 +170,7 @@ export class KeyForwarder {
       },
       (error: unknown) => {
         this.inFlight.delete(outcome);
-        this.options.finish(attachLost(`write failed: ${detailOf(error)}`));
+        this.options.finish(attachLost(`write failed: ${messageOf(error)}`));
       },
     );
   }
@@ -201,10 +195,7 @@ export class KeyForwarder {
       if (this.options.isEnded()) {
         return;
       }
-      const heldPrefix = this.gate.flushPending();
-      if (heldPrefix.length > 0) {
-        this.sendWrite(heldPrefix);
-      }
+      this.sendWrite(this.gate.flushPending());
     });
   }
 
@@ -223,7 +214,7 @@ export class KeyForwarder {
         this.options.finish(DETACHED);
       },
       (error: unknown) => {
-        this.options.finish(attachLost(`detach wait failed: ${detailOf(error)}`));
+        this.options.finish(attachLost(`detach wait failed: ${messageOf(error)}`));
       },
     );
   }

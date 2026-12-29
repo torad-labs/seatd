@@ -152,19 +152,9 @@ async function runConsole(args: readonly string[]): Promise<void> {
       throw error;
     }
     await Bun.stderr.write(
-      "Open the console as the owner of a running daemon with integrated program support. Check --root. Seatd v0.4.0 uses a separate workflows.sock and cannot serve this console. Keep active work on its original runtime; try the updated CLI and daemon together on a fresh private root.\n",
+      `${error.message}\nOpen the console as the owner of a running daemon with integrated program support. Check --root. Seatd v0.4.0 uses a separate workflows.sock and cannot serve this console. Keep active work on its original runtime; try the updated CLI and daemon together on a fresh private root.\n`,
     );
     process.exitCode = 1;
-  }
-}
-
-if (Bun.main === import.meta.path && !import.meta.dir.startsWith("/$bunfs/")) {
-  const args = Bun.argv.slice(2);
-  if (args[0]?.startsWith("/") !== true || args.length > 2) {
-    await Bun.stderr.write("Usage: bun run apps/programs/src/console.ts /absolute/ROOT [ROLE]\n");
-    process.exitCode = 1;
-  } else {
-    await runConsole(args);
   }
 }
 

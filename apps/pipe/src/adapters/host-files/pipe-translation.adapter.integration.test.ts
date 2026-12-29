@@ -1,25 +1,13 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { submitSocketAction } from "../../stream/_stream-input.ts";
+import { rmSync, statSync } from "node:fs";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { TRANSLATOR_PEER_PATH } from "../../translators/_stdio-translator-peer.adapter.ts";
+import { ENTRY, env, launch, PEER, parent, registered, send, sender } from "./_managed-launch.ts";
 import { until } from "./_wait-for-file.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
-const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
-const sender = "meter";
-const source = "review";
-const env: Record<string, string> = {};
-env.PATH = "/usr/bin:/bin";
-
-function folder(): string {
-  return mkdtempSync(`${realpathSync("/tmp")}/pv2-r-`);
-}
-
 test("a translator that fails at the end is said, and a caller that read only part does not see success", async () => {
-  const root = folder();
+  const root = parent();
   try {
     const path = `${root}/profile.json`;
     const pipeTranslator = {
@@ -54,7 +42,7 @@ test("a translator that fails at the end is said, and a caller that read only pa
 const FLOOD_BYTES = 4_194_304;
 const STALL_MS = 350;
 test("stalled passthrough stdout backpressures the child and resumes without losing bytes", async () => {
-  const root = folder();
+  const root = parent();
   const dir = `${root}/run`;
   const path = `${dir}/journal.ndjson`;
   const cmd = [process.execPath, ENTRY, "--check", "--v2", dir, "--translator", "passthrough", "--"];
@@ -83,53 +71,24 @@ test("stalled passthrough stdout backpressures the child and resumes without los
   }
 });
 
-function managed(dir: string, mode: string): Bun.Subprocess<"ignore", "ignore", "pipe"> {
-  const cmd = [process.execPath, ENTRY, "--managed-v2", dir, "--name", sender, "--root", dir, "--"];
-  return Bun.spawn([...cmd, process.execPath, PEER, "claude-stream", mode], {
-    env: {
-      ...env,
-      [SEATD_VARIABLE.managedSource.current]: source,
-      [SEATD_VARIABLE.managedAdapter.current]: "claude-stream",
-    },
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-}
-
-async function send(dir: string, id: string, fields: JsonObject = {}): Promise<JsonValue> {
-  const path = `${dir}/owner.token`;
-  await until(path, () => true);
-  const token = (await Bun.file(path).text()).trim();
-  return await submitSocketAction(`${dir}/actions.sock`, {
-    token,
-    action: {
-      sender,
-      id,
-      source,
-      workId: `${id}:1`,
-      class: "ordinary",
-      kind: "input",
-      expectedGeneration: 1,
-      expectedChild: 1,
-      payload: { text: id },
-      ...fields,
-    },
-  });
+/** An input of its own work, both named for `id`. */
+function work(id: string): JsonObject {
+  return { id, workId: `${id}:1`, payload: { text: id } };
 }
 
 test("a self-start between work owners charges neither the last nor the next input", async () => {
-  const root = folder();
+  const root = parent();
   const dir = `${root}/run`;
-  const proc = managed(dir, "handover");
+  const proc = launch(root, "claude-stream", "handover");
   try {
-    expect(await send(dir, "first")).toMatchObject({ outcome: "accepted" });
+    const token = await registered(root);
+    expect(await send(dir, token, work("first"))).toMatchObject({ outcome: "accepted" });
     await until(`${dir}/journal.ndjson`, () =>
       openPipeJournalReader(dir)
         .reader.after(0)
         .some((frame) => frame.kind === "fact" && frame.fact === "turnEnded"),
     );
-    expect(await send(dir, "second")).toMatchObject({ outcome: "accepted" });
+    expect(await send(dir, token, work("second"))).toMatchObject({ outcome: "accepted" });
     expect(await proc.exited).toBe(0);
     const usage = await Bun.file(`${dir}/usage.json`).json();
     expect(usage.records).toMatchObject([
@@ -146,21 +105,22 @@ test("a self-start between work owners charges neither the last nor the next inp
 });
 
 test("cancelling after entry but before the reply retires the receiver before another assignment", async () => {
-  const root = folder();
+  const root = parent();
   const dir = `${root}/run`;
-  const proc = managed(dir, "open");
+  const proc = launch(root, "claude-stream", "open");
   try {
-    expect(await send(dir, "first")).toMatchObject({ outcome: "accepted" });
+    const token = await registered(root);
+    expect(await send(dir, token, work("first"))).toMatchObject({ outcome: "accepted" });
     await until(`${dir}/journal.ndjson`, () =>
       openPipeJournalReader(dir)
         .reader.after(0)
         .some((frame) => frame.kind === "outcome" && frame.status === "entered"),
     );
-    const cancel = { class: "control", kind: "cancel_work", workId: "first:1", payload: {} };
-    const receipt = await send(dir, "cancel", cancel);
+    const cancel = { id: "cancel", class: "control", kind: "cancel_work", workId: "first:1", payload: {} };
+    const receipt = await send(dir, token, cancel);
     expect(receipt).toMatchObject({ outcome: "applied", cancellation: { disposition: "retire" } });
-    expect(await send(dir, "cancel", cancel)).toEqual(receipt);
-    expect(await send(dir, "second")).toMatchObject({ outcome: "refused", reason: "retired" });
+    expect(await send(dir, token, cancel)).toEqual(receipt);
+    expect(await send(dir, token, work("second"))).toMatchObject({ outcome: "refused", reason: "retired" });
   } finally {
     proc.kill("SIGKILL");
     await proc.exited;

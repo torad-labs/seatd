@@ -2,8 +2,9 @@ import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client"
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { Terminal } from "@xterm/xterm";
 import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { createServer, parseSocketPath } from "#server/daemon-server.service.ts";
+import { createServer } from "#server/daemon-server.service.ts";
 import { createFakeTerminal, type FakeTerminal, until } from "../../../../cli/src/session/_fake-terminal.ts";
 import { runAttachSession } from "../../../../cli/src/session/attach-session.service.ts";
 import { printed, type SeatProcess, type World } from "./_connection-world.ts";
@@ -44,17 +45,13 @@ async function removeSocketFile(socketPath: string): Promise<void> {
 /** The real native attach session and Unix socket, with xterm at the external TTY edge. */
 async function focusCli(world: World, seat: SeatName, terminal: Terminal): Promise<FocusCli> {
   const socketPath = `/tmp/seatd-focus-${crypto.randomUUID()}.sock`;
-  const path = parseSocketPath(socketPath);
-  if (!path.ok) {
-    throw new Error("invalid focus fixture socket path");
-  }
   const server = createServer({
     listener: createUnixSocketListener(),
     features: world.features.ports,
     clock: world.clock,
     logger: createMemoryLogger(),
   });
-  const bound = await server.listen(path.value);
+  const bound = await server.listen(absolute(socketPath));
   if (!bound.ok) {
     throw new Error(bound.error.reason);
   }

@@ -1,7 +1,6 @@
-import type { IsolationState } from "@seatd/protocol/isolation.types";
-
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { IsolationState } from "#kernel/isolation.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 
 import type { SeatName } from "#kernel/seat-name.ts";

@@ -1,10 +1,9 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
-import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
-import { SEATD_MIGRATIONS } from "./migrations.ts";
+import { migrate } from "./_older-schema.ts";
+import { withOwnDatabase } from "./_own-database-file.ts";
 
 /** Migration 22 gave a delivery its episode, so a store written before it is at 21. */
 const BEFORE_DELIVERY_EPISODES = 21;
-/** Each store is a file of its own under this folder. */
 
 /** One episode a seatd at schema 21 recorded: its seat, when it began and, once it was over, when it ended. */
 interface OldEpisode {
@@ -60,10 +59,7 @@ function writeOldStore(path: string, store: OldStore): void {
     older.run("PRAGMA journal_mode = WAL");
     older.run("PRAGMA foreign_keys = ON");
     older.transaction(() => {
-      for (const migration of SEATD_MIGRATIONS.slice(0, BEFORE_DELIVERY_EPISODES)) {
-        older.run(migration);
-      }
-      older.run(`PRAGMA user_version = ${BEFORE_DELIVERY_EPISODES}`);
+      migrate(older, { to: BEFORE_DELIVERY_EPISODES });
       older.run("INSERT INTO daemon_runs (id, pid, started_at) VALUES (1, 4242, 0)");
       const episode = older.query<Record<string, never>, SQLQueryBindings[]>(
         "INSERT INTO episodes (id, daemon_run_id, seat, provider, started_at, ended_at, end_reason) VALUES (?, 1, ?, '/usr/bin/claude', ?, ?, ?)",
@@ -85,13 +81,10 @@ function writeOldStore(path: string, store: OldStore): void {
 
 /** Runs `run` on the path of a `seatd.db` as a seatd at schema 21 left it with `store`, and removes the file after. */
 export function withSchema21Store(store: OldStore, run: (path: string) => void): void {
-  const path = ownDatabasePath("sqlite-schema-21-store");
-  try {
+  withOwnDatabase("sqlite-schema-21-store", (path) => {
     writeOldStore(path, store);
     run(path);
-  } finally {
-    removeOwnDatabase(path);
-  }
+  });
 }
 
 export type { OldStore };

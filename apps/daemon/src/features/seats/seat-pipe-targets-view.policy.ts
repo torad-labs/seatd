@@ -1,5 +1,4 @@
-import type { PipeTarget } from "#kernel/pipe-target.ts";
-import type { PipeTargetLookup, PipeTargetSnapshot } from "./seat-pipe-input.types.ts";
+import type { PipeTarget, PipeTargetLookup, PipeTargetSnapshot } from "#kernel/pipe-target.ts";
 import type { TargetState } from "./seat-pipe-targets.policy.ts";
 
 /*

@@ -12,7 +12,6 @@ import {
   handlerOf,
   type VerbContext,
   type VerbHandler,
-  type WaitingVerbContext,
   type WaitingVerbHandler,
   waitingHandlerOf,
 } from "#kernel/verb-handler.ts";
@@ -32,7 +31,7 @@ type ManagedMessage =
   | { caller: Principal; messageId: string };
 
 /**
- * The most a `sendMessage` text may take once stamped with its sender (docs/cli-reference.md §4.3),
+ * The most a `sendMessage` text may take once stamped with its sender (docs/cli-reference.md),
  * 64 KiB. The outbox row carries the stamped text twice, as `text` and as `normalizedHash`, so a
  * `deliveryStatus` reply stays near 128 KiB at most and always fits a frame.
  */
@@ -42,28 +41,9 @@ const MAX_STAMPED_MESSAGE_BYTES = 65_536;
 const MAX_IDEMPOTENCY_KEY_BYTES = 1024;
 
 /**
- * A `sendMessage` whose stamped text would take more than the outbox answers in one
- * `deliveryStatus` reply. The port's text.
- */
-function messageTooLargeFailure(byteLength: number, maxByteLength: number): WireFailure {
-  return {
-    code: "MALFORMED",
-    reason: `message too large: the stamped text takes ${byteLength} bytes, at most ${maxByteLength} fit`,
-  };
-}
-
-/** A `sendMessage` idempotency key longer than `deliveryStatus` answers beside its text. The port's text. */
-function idempotencyKeyTooLargeFailure(byteLength: number, maxByteLength: number): WireFailure {
-  return {
-    code: "MALFORMED",
-    reason: `idempotencyKey too large: it takes ${byteLength} bytes, at most ${maxByteLength} fit`,
-  };
-}
-
-/**
  * The sender a message is stamped with, taken from the authenticated principal and from nothing the
- * frame carries (§4.3): a caller cannot name itself. The host stamps `host`, and a role its bare
- * name (docs/architecture.md section 2.2). A seat stamps itself. An attach principal is a person at a terminal, not an author, so it
+ * frame carries: a caller cannot name itself. The host stamps `host`, and a role its bare
+ * name (docs/architecture.md). A seat stamps itself. An attach principal is a person at a terminal, not an author, so it
  * has no sender and the verb is refused; authorization already keeps it out, and this holds the line
  * if a looser authorizer ever lets it through.
  */
@@ -75,7 +55,7 @@ function senderOf(context: MessagingContext): string | undefined {
     case "role":
       return principal.role;
     case "seat":
-      // A seat renamed while it runs signs with the name it is called by (docs/architecture.md section 5).
+      // A seat renamed while it runs signs with the name it is called by (docs/architecture.md).
       return context.features.seats.nameOf(principal.seat);
     case "attach":
       return undefined;
@@ -106,14 +86,20 @@ function sizeRefusalOf(
   }
   const stampedBytes = jsonStringBytes(stored);
   if (stampedBytes > MAX_STAMPED_MESSAGE_BYTES) {
-    return messageTooLargeFailure(stampedBytes, MAX_STAMPED_MESSAGE_BYTES);
+    return {
+      code: "MALFORMED",
+      reason: `message too large: the stamped text takes ${stampedBytes} bytes, at most ${MAX_STAMPED_MESSAGE_BYTES} fit`,
+    };
   }
   if (message.idempotencyKey === undefined) {
     return undefined;
   }
   const keyBytes = jsonStringBytes(message.idempotencyKey);
   if (keyBytes > MAX_IDEMPOTENCY_KEY_BYTES) {
-    return idempotencyKeyTooLargeFailure(keyBytes, MAX_IDEMPOTENCY_KEY_BYTES);
+    return {
+      code: "MALFORMED",
+      reason: `idempotencyKey too large: it takes ${keyBytes} bytes, at most ${MAX_IDEMPOTENCY_KEY_BYTES} fit`,
+    };
   }
   return undefined;
 }
@@ -123,25 +109,16 @@ function sendRequestOf(
   sender: string,
   recipient: SeatName,
 ): SendMessageRequest & WorkBoundSend {
-  let request: SendMessageRequest & WorkBoundSend = {
+  return {
     recipient,
     recipientEpisode: parseSeatId(args.seat),
     text: args.text,
     sender,
+    ...(args.idempotencyKey !== undefined && { idempotencyKey: args.idempotencyKey }),
+    ...(args.delivery !== undefined && { delivery: args.delivery }),
+    ...(args.verbatim === true && { verbatim: args.verbatim }),
+    ...(args.workId !== undefined && { workId: args.workId }),
   };
-  if (args.idempotencyKey !== undefined) {
-    request = { ...request, idempotencyKey: args.idempotencyKey };
-  }
-  if (args.delivery !== undefined) {
-    request = { ...request, delivery: args.delivery };
-  }
-  if (args.verbatim === true) {
-    request = { ...request, verbatim: true };
-  }
-  if (args.workId !== undefined) {
-    request = { ...request, workId: args.workId };
-  }
-  return request;
 }
 
 /**
@@ -166,7 +143,7 @@ function routeOf(
 }
 
 /**
- * One outbox row as JSON (§4.1): the columns by their wire names, an unset column as `null`, then the facts a
+ * One outbox row as JSON: the columns by their wire names, an unset column as `null`, then the facts a
  * caller needs to say what the row means without reading the reason's words.
  */
 function deliveryRowOf(
@@ -187,7 +164,7 @@ function deliveryRowOf(
     priorMatches: row.priorMatches,
     enqueuedAt: row.enqueuedAt,
     updatedAt: row.updatedAt,
-    // Why the last confirmation poll left the row actuated (§4.4); null when it recorded none.
+    // Why the last confirmation poll left the row actuated; null when it recorded none.
     lastCheck: row.lastCheck ?? null,
     route: routeOf(row, seats),
     failureKind: row.failureKind ?? failureKindOf(row.failureReason),
@@ -248,7 +225,7 @@ function runSendMessage(context: MessagingContext, args: SendMessageArguments): 
 }
 
 async function runDeliveryStatus(
-  context: WaitingVerbContext<MessagingVerbPorts>,
+  context: MessagingContext,
   args: DeliveryStatusArguments,
 ): Promise<VerbReply> {
   const { messaging } = context.features;
@@ -280,14 +257,14 @@ export function sendFailureOf(failure: SendFailure): WireFailure {
   return { code: "MALFORMED", reason: failure.reason };
 }
 
-/** `deliveryStatus` for an id the outbox never issued (docs/cli-reference.md §3.4). */
+/** `deliveryStatus` for an id the outbox never issued (docs/cli-reference.md). */
 export function unknownMessageFailure(): WireFailure {
   return { code: "BACKEND_DENIED", reason: "unknown message id" };
 }
 
 /**
- * The messaging block: a message enqueued for a seat and its outbox row read back (docs/cli-reference.md
- * §4). It needs the outbox's enqueue and row read, and whether the daemon knows the recipient.
+ * The messaging block: a message enqueued for a seat and its outbox row read back (docs/cli-reference.md).
+ * It needs the outbox's enqueue and row read, and whether the daemon knows the recipient.
  */
 export interface MessagingVerbPorts {
   managedMessage?(input: ManagedMessage): Promise<ParseResult<JsonObject>> | undefined;

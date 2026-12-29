@@ -258,11 +258,5 @@ async function endHeard(watcher: SeatdClient, seat: string): Promise<{ readonly 
   return { ended: Promise.race([heard, overdue]).finally(() => clearTimeout(timer)) };
 }
 
-/** The seat's exit as its subscriber hears it, or a failure naming a seat still stopping once `END_WAIT_MS` passed. */
-async function endOf(watcher: SeatdClient, seat: string): Promise<unknown> {
-  const { ended } = await endHeard(watcher, seat);
-  return await ended;
-}
-
 export type { GatedSystemd, HolderSeen };
-export { END_WAIT_MS, endHeard, endOf, gatedSystemd, POLL_MS, withDaemon };
+export { END_WAIT_MS, endHeard, gatedSystemd, POLL_MS, withDaemon };

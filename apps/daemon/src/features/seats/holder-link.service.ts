@@ -24,7 +24,7 @@ import type {
 } from "./terminal-holder.port.ts";
 
 /*
- * The connection to the terminal holder (docs/architecture.md section 6.4): each link's events, and the
+ * The connection to the terminal holder: each link's events, and the
  * reconnects after a drop, which decide from what the holder still lists which processes lived through it.
  */
 
@@ -77,16 +77,9 @@ function resumeSameHolder(holding: Holding, connection: HolderConnection): void 
       connection.release(id);
     }
   }
-  const { state } = holding;
-  // Only this connection's list says which terminals stand untracked now.
-  state.untracked.clear();
+  // No spawn is pending here: a connection that ends fails its spawns before it is reported lost.
   for (const id of [...listed.keys()].filter((listedId) => !isTracked(holding, listedId))) {
-    if (state.pendingSpawns > 0) {
-      // It may be the terminal a pending spawn started, whose answer has not reached its entry yet.
-      state.untracked.add(id);
-    } else {
-      releaseUntracked(holding, { connection, id });
-    }
+    releaseUntracked(holding, { connection, id });
   }
 }
 
@@ -107,7 +100,6 @@ function reconnected(holding: Holding, connection: HolderConnection): void {
     endEveryProcess(holding);
     state.instance = connection.identity.instance;
     state.left.clear();
-    state.untracked.clear();
   }
   state.released.clear();
   state.listener?.answered({ isNew: !isSameHolder });

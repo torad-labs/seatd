@@ -5,7 +5,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { GroupContainment, GroupReading, HeldCaps } from "./group-containment.port.ts";
 
 /*
- * Seat groups (28-seat-groups.md): a caller names a group, sets caps on the containment its seats run in, and reads
+ * Seat groups: a caller names a group, sets caps on the containment its seats run in, and reads
  * what it uses and which seats are in it. A name is checked before the host is asked anything, and every cap asked
  * is checked against its ceiling before any is set, so a refused call changes nothing.
  */

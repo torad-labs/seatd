@@ -2,7 +2,6 @@
 
 type SeatFrame = Readonly<Record<string, unknown>>;
 
-/** One line as the ledger reads it. */
 interface DesktopRequest {
   readonly kind: "request";
   readonly requestId: string;

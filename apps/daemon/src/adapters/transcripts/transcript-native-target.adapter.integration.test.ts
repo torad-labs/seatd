@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   adapterFor,
   claudeTranscriptPath,
-  seatNamed,
   withHome,
   writeClaudeRecord,
   writeFile,

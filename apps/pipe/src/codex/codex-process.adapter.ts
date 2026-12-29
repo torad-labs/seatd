@@ -1,9 +1,9 @@
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord, SessionRecordStore } from "../acp/acp.types.ts";
 import { createTranslatorAgyState } from "../acp/acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { parseCodexBridgeConfig } from "../acp/acp-bridge-config.policy.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import {
   claudeSessionRecordPathOf,
   createSessionMapStore,
@@ -19,6 +19,7 @@ import { removeAttachedSync, saveAttachedSync } from "../adapters/host-files/att
 import { realFolderOf } from "../adapters/host-files/real-place.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { hostProcesses, signalsOver } from "../composition/platform.ts";
+import { FORWARDED_SIGNALS, signalExitOf } from "../pipe/pipe-signals.policy.ts";
 import type { CodexConnection, CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { createCodexChannel } from "./codex-channel.adapter.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
@@ -53,7 +54,6 @@ function startCodexProcess(
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly children: Set<CodexProcess>;
     readonly closeKillGraceMs?: number | undefined;
-    readonly requestTimeoutMs?: number | undefined;
   },
 ): { readonly connection: CodexConnection | undefined; readonly reason: string } {
   const codexBinary = Bun.which(options.binary) ?? options.binary;
@@ -77,7 +77,7 @@ function startCodexProcess(
     (): boolean => options.children.delete(proc),
     (error: unknown): void => {
       options.children.delete(proc);
-      writeCodexStderr(`seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
+      writeCodexStderr(`seatd-pipe --codex: child exit watch failed: ${messageOf(error)}`);
     },
   );
   const channel = createCodexChannel({
@@ -85,7 +85,6 @@ function startCodexProcess(
     stdout: proc.stdout,
     stderr: proc.stderr,
     exited: proc.exited,
-    requestTimeoutMs: options.requestTimeoutMs,
     close: (): void => closeCodexProcess(proc, { killGraceMs: options.closeKillGraceMs }),
     onError: writeCodexStderr,
   });
@@ -101,19 +100,12 @@ function startCodexProcess(
   return { connection, reason: "" };
 }
 
-const SIGNAL_EXIT_BASE = 128;
-const STOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"] as const;
 // These signals use the same numbers on both of the supported hosts.
 const SIGNAL_NUMBERS: ReadonlyMap<string, number> = signalNumbersOf("linux");
 
 function watchSignals(begin: (code: number) => void): Disposable {
-  const stops = STOP_SIGNALS.map((signal): (() => void) => {
-    const number = SIGNAL_NUMBERS.get(signal);
-    const listener = (): void => {
-      if (number !== undefined) {
-        begin(SIGNAL_EXIT_BASE + number);
-      }
-    };
+  const stops = FORWARDED_SIGNALS.map((signal): (() => void) => {
+    const listener = (): void => begin(signalExitOf(SIGNAL_NUMBERS, signal));
     process.on(signal, listener);
     return (): void => {
       process.off(signal, listener);

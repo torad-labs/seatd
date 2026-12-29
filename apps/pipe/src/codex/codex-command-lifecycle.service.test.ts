@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, findControlReply, lifecycleOf } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord } from "../acp/acp.types.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import {
@@ -23,12 +22,6 @@ import {
 
 /** Long enough for the session to read a line pushed to its stdin; Codex's start is held, so nothing races it. */
 const READ_SETTLE_MS = 20;
-
-function lifecycleOf(emitted: readonly JsonRecord[]): readonly string[] {
-  return emitted
-    .filter((frame) => stringField(frame, "type") === "command_lifecycle")
-    .map((frame) => `${stringField(frame, "state")}:${stringField(frame, "command_uuid")}`);
-}
 
 test("a message sent while a Codex turn runs is told queued at once, and started only when its own turn begins", async () => {
   const world = openWorld(DEFAULT_EDGES);

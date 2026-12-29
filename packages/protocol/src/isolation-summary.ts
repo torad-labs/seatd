@@ -2,7 +2,7 @@ import { isJsonObjectValue } from "./field-readers.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 
-const RESOURCE = /^res_[a-f0-9]{32}$/u;
+const ISOLATION_RESOURCE_ID = /^res_[a-f0-9]{32}$/u;
 function readIsolation(value: JsonValue | undefined): IsolationSummary | undefined {
   if (!isJsonObjectValue(value)) {
     return;
@@ -11,7 +11,7 @@ function readIsolation(value: JsonValue | undefined): IsolationSummary | undefin
   if (mode !== "ephemeral" && mode !== "openshell") {
     return;
   }
-  if (typeof resourceId !== "string" || !RESOURCE.test(resourceId)) {
+  if (typeof resourceId !== "string" || !ISOLATION_RESOURCE_ID.test(resourceId)) {
     return;
   }
   if (
@@ -39,4 +39,4 @@ function isolationFields(summary: IsolationSummary | undefined): JsonObject {
   return { isolation: { ...summary } };
 }
 
-export { isolationFields, readIsolation };
+export { ISOLATION_RESOURCE_ID, isolationFields, readIsolation };

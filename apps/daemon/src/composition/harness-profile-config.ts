@@ -21,11 +21,8 @@ function switchOverridesIn(
   text: string,
   profiles: readonly HarnessProfile[],
 ): ReadonlyMap<string, readonly PipeModelSwitch[]> {
-  const entries: unknown = JSON.parse(text);
+  const entries: readonly unknown[] = JSON.parse(text);
   const overrides = new Map<string, readonly PipeModelSwitch[]>();
-  if (!Array.isArray(entries)) {
-    return overrides;
-  }
   for (const [index, entry] of entries.entries()) {
     const profile = profiles[index];
     if (profile !== undefined && isFields(entry) && Object.hasOwn(entry, "pipeModelSwitches")) {

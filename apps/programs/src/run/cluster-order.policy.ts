@@ -1,4 +1,9 @@
-import type { Capability, ClusterSpec, EndpointCapability } from "@seatd/program/capabilities";
+import {
+  actionsOf,
+  type Capability,
+  type ClusterSpec,
+  type EndpointCapability,
+} from "@seatd/program/capabilities";
 import type { CapabilityLive, IsolateLive, Lifetime, Live, SubprogramLive } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
@@ -25,6 +30,11 @@ function deterministicUuidV4(parts: readonly string[]): string {
   return `${p1}-${p2}-${p3}-${p4}-${p5}`;
 }
 
+/** The first generation of one capability's binding in a run. */
+function capBinding(run: string, id: string, launch: string, child = id): Binding {
+  return { launch, realm: { run, id, revision: 1 }, child, generation: 1 };
+}
+
 function isolateLiveOf(row: Lifetime, cap: EndpointCapability, profile: string): IsolateLive {
   const launchKey = capLaunchKey(row.key, cap.id);
   return {
@@ -32,12 +42,7 @@ function isolateLiveOf(row: Lifetime, cap: EndpointCapability, profile: string):
     launchKey,
     profile,
     epoch: row.activeEpoch ?? 1,
-    binding: {
-      launch: launchKey,
-      realm: { run: row.run, id: cap.id, revision: 1 },
-      child: cap.id,
-      generation: 1,
-    },
+    binding: capBinding(row.run, cap.id, launchKey),
   };
 }
 
@@ -46,12 +51,7 @@ function subprogramLiveOf(row: Lifetime, cap: EndpointCapability): SubprogramLiv
   return {
     kind: "subprogram",
     launchKey,
-    binding: {
-      launch: launchKey,
-      realm: { run: row.run, id: cap.id, revision: 1 },
-      child: cap.id,
-      generation: 1,
-    },
+    binding: capBinding(row.run, cap.id, launchKey),
   };
 }
 
@@ -60,22 +60,12 @@ interface ResolvedCapabilityAction {
   readonly action: string;
 }
 
-function capabilityActions(cap: Capability): readonly string[] {
-  if (cap.kind === "service") {
-    return cap.actions;
-  }
-  if (cap.kind === "daemon-stream") {
-    return [];
-  }
-  return cap.endpoint.actions;
-}
-
 function qualifiedAction(cap: Capability, actionName: string): ResolvedCapabilityAction | undefined {
   if (!actionName.startsWith(`${cap.id}.`)) {
     return undefined;
   }
   const action = actionName.slice(cap.id.length + 1);
-  const actions = capabilityActions(cap);
+  const actions = actionsOf(cap);
   if (actions.includes(action) || actions.includes(actionName)) {
     return { capability: cap, action };
   }
@@ -98,7 +88,7 @@ function resolveCapabilityAction(
   }
   const matches: ResolvedCapabilityAction[] = [];
   for (const cap of caps) {
-    if (capabilityActions(cap).includes(actionName)) {
+    if (actionsOf(cap).includes(actionName)) {
       matches.push({ capability: cap, action: actionName });
     }
   }
@@ -201,34 +191,23 @@ function projectContractReceipt(row: Lifetime, request: Request, original: Recei
   if (receipt.fields?.assisted === true) {
     receipt = { ...receipt, assisted: true };
   }
-  const effect = row.plan.objective.contract?.effects[request.action];
-  if (effect === undefined) {
+  const outcomes = row.plan.objective.contract?.effects[request.action]?.outcomes;
+  if (outcomes === undefined || !Object.hasOwn(outcomes, receipt.outcome)) {
     return { ...receipt, request };
   }
-  const { outcome } = receipt;
-  if (!Object.hasOwn(effect.outcomes, outcome)) {
-    return { ...receipt, outcome, request };
-  }
-  const shape = effect.outcomes[outcome];
-  if (shape === undefined) {
-    return { ...receipt, outcome, request };
-  }
-  const requiredKeys = Object.keys(shape);
-  if (requiredKeys.length === 0) {
-    return { ...receipt, outcome, request, fields: {} };
-  }
-  const projected: Record<string, NonNullable<Receipt["fields"]>[string]> = {};
-  for (const key of requiredKeys) {
+  const fields: Record<string, NonNullable<Receipt["fields"]>[string]> = {};
+  for (const key of Object.keys(outcomes[receipt.outcome] ?? {})) {
     const value = receipt.fields?.[key];
     if (value !== undefined) {
-      projected[key] = value;
+      fields[key] = value;
     }
   }
-  return { ...receipt, outcome, request, fields: projected };
+  return { ...receipt, request, fields };
 }
 
 export type { ResolvedCapabilityAction };
 export {
+  capBinding,
   capLaunchKey,
   deterministicUuidV4,
   isolateLiveOf,

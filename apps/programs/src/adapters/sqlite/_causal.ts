@@ -3,7 +3,7 @@ import { on, program, reduce } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
 import type { Binding } from "../../run/reactions.types.ts";
 import { verifiedPlan } from "./_verified-plan.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const run = "paired";
@@ -108,7 +108,7 @@ function admitPair(store: WorkflowStore, permissions: Permissions): void {
     },
   });
   const plan = verifiedPlan(draft);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(
     {
       principal: "host",

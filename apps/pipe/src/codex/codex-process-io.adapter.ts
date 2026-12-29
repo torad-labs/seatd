@@ -1,8 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SessionRecordStore, UserSessionTitle } from "../acp/acp.types.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
-import { linesOfBytes } from "../acp/acp-files.adapter.ts";
-import type { ByteReader } from "../pipe/pipe-stream.types.ts";
-import { isClosedPipeError } from "./codex-channel-io.adapter.ts";
+import { isClosedPipeError } from "../acp/acp-error.policy.ts";
+import { bytesOfReader, linesOfBytes } from "../acp/acp-files.adapter.ts";
 
 /*
  * Subprocess stdio, stdin-reader disposal, and serialized session-record helpers for `codex-process.adapter.ts`.
@@ -19,7 +18,7 @@ function writeCodexStderr(line: string): void {
 
 function logCodexStreamError(label: string, error: unknown): void {
   if (!isClosedPipeError(error)) {
-    writeCodexStderr(`seatd-pipe --codex: ${label}: ${describeError(error)}`);
+    writeCodexStderr(`seatd-pipe --codex: ${label}: ${messageOf(error)}`);
   }
 }
 
@@ -65,20 +64,6 @@ function closeCodexProcess(
   );
 }
 
-function stdinBytes(reader: ByteReader): AsyncIterable<Uint8Array> {
-  return {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
-      next: async (): Promise<IteratorResult<Uint8Array>> => {
-        const read = await reader.read();
-        if (read.done) {
-          return { value: undefined, done: true };
-        }
-        return { value: read.value, done: false };
-      },
-    }),
-  };
-}
-
 /** Reads lines from `stream`, cancelling on abort and tolerating a locked reader during forced shutdown. */
 function openCodexInput(
   stream: ReadableStream<Uint8Array>,
@@ -92,7 +77,7 @@ function openCodexInput(
   };
   signal.addEventListener("abort", end, { once: true });
   return {
-    lines: linesOfBytes(stdinBytes(reader)),
+    lines: linesOfBytes(bytesOfReader(reader)),
     [Symbol.dispose](): void {
       signal.removeEventListener("abort", end);
       try {

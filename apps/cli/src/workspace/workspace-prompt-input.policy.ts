@@ -23,9 +23,6 @@ class WorkspacePromptInput {
   private readonly decoder = new TextDecoder("utf-8", DECODER_OPTIONS);
   private sequence: WorkspacePromptSequence | undefined;
 
-  get hasPendingInput(): boolean {
-    return this.sequence?.hasPendingInput === true;
-  }
   accept(bytes: Uint8Array): PromptInputResult {
     let index = 0;
     while (index < bytes.length) {

@@ -2,7 +2,7 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
-import { type ClientPrincipal, formatPrincipal, type Principal, type RoleName } from "#kernel/principal.ts";
+import type { ClientPrincipal, Principal, RoleName } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type AttachLedger, createAttachLedger } from "./attach-ledger.service.ts";
@@ -52,9 +52,6 @@ function authenticate(context: AccessContext, token: string): Result<Principal, 
 }
 
 function identify(context: AccessContext, token: string): SeatName | undefined {
-  if (token.length === 0) {
-    return undefined;
-  }
   const principal = context.deps.tokens.resolve(token);
   if (principal?.kind === "seat") {
     return principal.seat;
@@ -73,10 +70,7 @@ function issueSeatToken(
   context: AccessContext,
   grant: { readonly seat: SeatName; readonly token: string },
 ): void {
-  context.deps.tokens.issue(grant.token, {
-    principal: { kind: "seat", seat: grant.seat },
-    expiresAt: undefined,
-  });
+  context.deps.tokens.issue(grant.token, { kind: "seat", seat: grant.seat });
 }
 
 /** Whether no grant holds the token, or the seat's own does. */
@@ -88,25 +82,10 @@ function isSeatTokenFree(
   return principal === undefined || (principal.kind === "seat" && principal.seat === grant.seat);
 }
 
-/** Each principal once, in the order it first appears. */
-function distinctPrincipals(principals: readonly Principal[]): Principal[] {
-  const seen = new Set<string>();
-  const distinct: Principal[] = [];
-  for (const principal of principals) {
-    const name = formatPrincipal(principal);
-    if (!seen.has(name)) {
-      seen.add(name);
-      distinct.push(principal);
-    }
-  }
-  return distinct;
-}
-
 function revokeSeat(context: AccessContext, seat: SeatName): readonly Principal[] {
   // The attach tokens first, then the seat's own grants.
   const attachSessions = context.ledger.closeSessionsOf(seat);
-  const revoked = context.deps.tokens.revokeSeat(seat);
-  return distinctPrincipals([...attachSessions, ...revoked]);
+  return [...attachSessions, ...context.deps.tokens.revokeSeat(seat)];
 }
 
 function mintAttachToken(
@@ -122,7 +101,7 @@ function mintAttachToken(
     seat,
     isSeatLive: command.isSeatLive,
     isQuiesced: command.isQuiesced,
-    breach: ledger.breachOf({ requester, seat, now }),
+    breach: ledger.breachOf({ requester, seat }),
     // The machine takes the token and the mint id as given, so a refused mint spends two draws of
     // randomness. It writes no journal line, which is the flood surface the caps guard (`Auth.kt:174-177`).
     token: deps.ids.token(TOKEN_BYTES),
@@ -147,7 +126,7 @@ function publishClientTokens(context: AccessContext): Result<void, ClientTokenWr
       return written;
     }
     // Issuing retires the token this client held before, so a role is one live token, as the host is.
-    tokens.issue(token, { principal: client, expiresAt: undefined });
+    tokens.issue(token, client);
   }
   return ok();
 }
@@ -209,8 +188,8 @@ export interface AccessServiceDeps {
   readonly tokens: TokenRepository;
   readonly clientTokens: ClientTokenRepository;
   /**
-   * The configured client roles, in configured order (`SEATD_ROLES`, docs/architecture.md
-   * section 2). Each is issued a standing token at each start, as the host is.
+   * The configured client roles, in configured order (`SEATD_ROLES`). Each is issued a standing
+   * token at each start, as the host is.
    */
   readonly roles: readonly RoleName[];
   readonly journal: JournalRepository;
@@ -234,7 +213,7 @@ export interface AccessService {
   /** Whether a principal may call a verb on a target, by the pure policy. */
   authorize(request: AuthorizationRequest): AuthorizationDecision;
   /**
-   * The live seat a token names, for `identify` (docs/architecture.md section 3), or undefined
+   * The live seat a token names, for `identify`, or undefined
    * for every other token: unknown, empty, the host's, a role's, an attach token, or a seat token
    * revoked at its process's exit. It reads the token map and changes nothing, so an attach grant
    * is never spent by it.
@@ -244,7 +223,7 @@ export interface AccessService {
   mintSeatToken(seat: SeatName): string;
   /**
    * The seat's token again, as a previous run of this daemon minted it, for a seat whose process the
-   * terminal holder kept running across the restart (docs/architecture.md section 6.2).
+   * terminal holder kept running across the restart.
    */
   restoreSeatToken(seat: SeatName, token: string): void;
   /**
@@ -253,9 +232,8 @@ export interface AccessService {
    */
   isSeatTokenFree(seat: SeatName, token: string): boolean;
   /**
-   * Kills the seat's token (`Dispatch.kt:579`) and, a port choice that 05-ports.md records, every
-   * attach token for it. Returns the principals whose live connections the server must now destroy
-   * (06-state-machines.md section 7).
+   * Kills the seat's token (`Dispatch.kt:579`) and, unlike the legacy, every attach token for it.
+   * Returns the principals whose live connections the server must now destroy.
    */
   revokeSeat(seat: SeatName): readonly Principal[];
   /** Mints a single-use attach token for the host, a role or a seat, or says why it refused. */
@@ -279,7 +257,7 @@ export interface AccessService {
  * Access decides who may call what: the host's token and each role's, one token per seat, and
  * single-use attach tokens minted for one seat and one connection. The attach-token machine owns every rule about a minted
  * token's life; this service keeps the counters the machine is told about, runs its effects through
- * the ports, and answers the verb (06-state-machines.md section 7).
+ * the ports, and answers the verb.
  */
 export function createAccessService(deps: AccessServiceDeps): AccessService {
   const { tokens, journal, logger, limits } = deps;

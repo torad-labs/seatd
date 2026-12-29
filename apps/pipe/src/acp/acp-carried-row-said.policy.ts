@@ -50,16 +50,4 @@ function isRowSaid(said: Partial<RowSaid>): boolean {
   );
 }
 
-/** What a row is told of its invocation by what its record says, and no more: an earlier record's row is as it was. */
-function rowSaidFields(said: RowSaid): { readonly invocation?: string; readonly task?: string } {
-  let fields: { readonly invocation?: string; readonly task?: string } = {};
-  if (said.invocation !== undefined) {
-    fields = { ...fields, invocation: said.invocation };
-  }
-  if (said.task !== undefined) {
-    fields = { ...fields, task: said.task };
-  }
-  return fields;
-}
-
-export { isRowSaid, rowSaidFields, rowSaidIn };
+export { isRowSaid, rowSaidIn };

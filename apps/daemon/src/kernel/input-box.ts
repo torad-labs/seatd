@@ -94,9 +94,9 @@ export interface PasteFold {
 }
 
 /**
- * Where a harness that draws no input box shows its composer, read from its screen-state rules
- * (30-screen-state.md), so submit reads only what is typed there and not the transcript and status rows
- * around it. A harness profile's `screenState` describes it, and submit reads a frame by it.
+ * Where a harness that draws no input box shows its composer, read from its screen-state rules, so
+ * submit reads only what is typed there and not the transcript and status rows around it. A harness
+ * profile's `screenState` describes it, and submit reads a frame by it.
  */
 export interface InputComposer {
   /**
@@ -119,3 +119,11 @@ export interface InputComposer {
  * or, for a program with neither, its whole screen.
  */
 export type InputKind = "box" | "composer" | "screen";
+
+/**
+ * The text without whitespace. A program wraps a long line where it likes, drops the space it wraps at, shows a tab
+ * as spaces and joins messages it moves back by newlines, so the box is searched for text by its words alone.
+ */
+export function squeezed(text: string): string {
+  return text.replaceAll(/\s+/gu, "");
+}

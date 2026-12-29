@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { CSI } from "@seatd/screen-engine/terminal-style";
 import { createFakeTerminal, until, untilRetrying } from "../../cli/src/session/_fake-terminal.ts";
 import { runWorkspaceCli } from "../../cli/src/workspace/workspace-cli.service.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { drive, lastSpecOf, unwrap } from "./_harness.ts";
 import {
-  CSI,
   environment,
   PREFIX,
   realPair,
@@ -24,7 +24,7 @@ test(
   async () => {
     const daemon = await realPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups });
+    const { tty, screen, ended } = viewer({ daemon, workspace, cleanups });
     await until(
       () => screen.frame().includes("LEFT界") && screen.frame().includes("RIGHT"),
       "both real terminals in split panes",
@@ -52,9 +52,9 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const watch = await viewer({ daemon, workspace, cleanups, isReadOnly: true, cols: 40, rows: 12 });
+    const watch = viewer({ daemon, workspace, cleanups, isReadOnly: true, cols: 40, rows: 12 });
     await until(() => watch.screen.frame().includes("Watch"), "independent Watch");
-    const control = await viewer({ daemon, workspace, cleanups });
+    const control = viewer({ daemon, workspace, cleanups });
     await until(() => control.screen.frame().includes("ready"), "simultaneous Control");
     watch.tty.type(`${PREFIX}o`);
     control.tty.type("control-focus");
@@ -95,7 +95,7 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups });
+    const { tty, screen, ended } = viewer({ daemon, workspace, cleanups });
     await until(() => tty.written.join("").includes("ready"), "complete initial paint");
     await Bun.sleep(SETTLE_MS);
     tty.type(`${CSI}200~first`);
@@ -122,7 +122,7 @@ test(
     expect(recording.typedInto("right").join("")).not.toContain(`${CSI}<0;`);
     tty.completeOutput();
     // The pane drops a mouse report sent before its paint at the new size is received, and at a load near 150 that
-    // paint came after any fixed wait (lane, 19:41 CT November 17, 2026): the split report is typed until one lands.
+    // paint came after any fixed wait: the split report is typed until one lands.
     await untilRetrying(() => recording.typedInto("right").join("").includes(`${CSI}<0;3;1M`), {
       attempt: () => {
         tty.type(`${CSI}<0;3;`);
@@ -180,17 +180,13 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups, false);
     const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups });
+    const { tty, screen, ended } = viewer({ daemon, workspace, cleanups });
     await until(() => screen.frame().includes("ready"), "initial program paint");
     tty.type(`${PREFIX}o`);
     await until(() => screen.frame().includes("> right"), "plain program focus");
     expect(screen.mode().isBracketedPaste).toBe(true);
     const payload = `${PREFIX}d${PREFIX}!literal é🌍`;
-    let pasted = payload;
-    if (screen.mode().isBracketedPaste) {
-      pasted = `${CSI}200~${payload}${CSI}201~`;
-    }
-    tty.type(pasted);
+    tty.type(`${CSI}200~${payload}${CSI}201~`);
     await until(() => recording.typedInto("right").join("").includes(payload), "literal pasted chords");
     expect(recording.typedInto("right").join("")).not.toContain(`${CSI}200~`);
     expect(tty.isRaw).toBe(true);
@@ -205,7 +201,7 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups });
+    const { tty, screen, ended } = viewer({ daemon, workspace, cleanups });
     await until(() => screen.frame().includes("ready"), "initial program paint");
     tty.type(`${PREFIX}!\u001b`);
     await until(() => screen.frame().includes("Launch JSON"), "prompt before Escape timeout");
@@ -271,7 +267,7 @@ test(
     expect(refusedTty.isRaw).toBe(false);
     expect(refusedTty.written).toEqual([]);
 
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups });
+    const { tty, screen, ended } = viewer({ daemon, workspace, cleanups });
     await until(() => screen.frame().includes("ready"), "initial program paint");
     tty.type(`${CSI}200~before`);
     await until(() => recording.typedInto("left").join("").includes("before"), "input before deletion");

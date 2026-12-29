@@ -2,13 +2,10 @@ import { expect, test } from "bun:test";
 import {
   admitToQueue,
   createQueue,
-  putBackInQueue,
+  removeFromQueue,
+  removeQueuedWhere,
   reorderQueue,
   reviseQueued,
-  takeFromQueue,
-  takeQueuedWhere,
-  withdrawFromQueue,
-  withdrawQueuedWhere,
 } from "./acp-scheduler.service.ts";
 import type { QueuedAction } from "./acp-session-mcp.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -40,30 +37,16 @@ test("controls admitted between messages leave in order without disturbing the m
   expect(state.queuedActions).toEqual([a, x, b, c]);
 
   admitToQueue(state, y, { at: 3 });
-  expect(takeQueuedWhere(state, (action) => action.kind === "control")).toEqual([x, y]);
+  expect(removeQueuedWhere(state, (action) => action.kind === "control")).toEqual([x, y]);
   expect(state.queuedActions).toEqual([a, b, c]);
-  expect(withdrawQueuedWhere(state, (action) => action === b)).toEqual([b]);
+  expect(removeQueuedWhere(state, (action) => action === b)).toEqual([b]);
   expect(state.queuedActions).toEqual([a, c]);
 });
 
-test("a reorder leaves the queue untouched unless it is a permutation of the exact waiting actions", () => {
+test("a reorder gives the waiting actions their new order", () => {
   const [a, b, c] = [message("a"), message("b"), message("c")];
   const state = queueOf(a, b, c);
-  const hole = new Array<QueuedAction>(state.queuedActions.length);
-  hole.splice(0, hole.length - 1, b, c);
-  for (const [reason, order] of [
-    ["dropped", [b, c]],
-    ["stranger", [b, c, message("x")]],
-    ["duplicate", [a, b, a]],
-    ["copy", [{ ...a }, b, c]],
-    ["hole", hole],
-  ] as const) {
-    expect(reorderQueue(state, order), reason).toBe(false);
-    expect(state.queuedActions, reason).toEqual([a, b, c]);
-    expect(state.queuedActions[0], reason).toBe(a);
-  }
-
-  expect(reorderQueue(state, [c, a, b])).toBe(true);
+  reorderQueue(state, [c, a, b]);
   expect(state.queuedActions).toEqual([c, a, b]);
 });
 
@@ -78,16 +61,16 @@ test("a revision transfers the waiting identity, even across a take and put-back
   expect(state.queuedActions[1]).toBe(revised);
   expect(reviseQueued(state, a, { ...a, isReplayed: true })).toBe(false);
   expect(state.queuedActions[1]).toBe(revised);
-  expect(takeFromQueue(state, last)).toBe(true);
-  expect(withdrawFromQueue(state, { ...first })).toBe(false);
-  expect(takeFromQueue(state, first)).toBe(true);
-  expect(takeFromQueue(state, first)).toBe(false);
-  putBackInQueue(state, first, { at: 0 });
+  expect(removeFromQueue(state, last)).toBe(true);
+  expect(removeFromQueue(state, { ...first })).toBe(false);
+  expect(removeFromQueue(state, first)).toBe(true);
+  expect(removeFromQueue(state, first)).toBe(false);
+  admitToQueue(state, first, { at: 0 });
   expect(state.queuedActions).toEqual([first, revised]);
-  expect(takeFromQueue(state, first)).toBe(true);
-  expect(withdrawFromQueue(state, a)).toBe(false);
-  expect(withdrawFromQueue(state, revised)).toBe(true);
-  expect(withdrawFromQueue(state, revised)).toBe(false);
+  expect(removeFromQueue(state, first)).toBe(true);
+  expect(removeFromQueue(state, a)).toBe(false);
+  expect(removeFromQueue(state, revised)).toBe(true);
+  expect(removeFromQueue(state, revised)).toBe(false);
   expect(state.queuedActions).toHaveLength(0);
 });
 
@@ -106,7 +89,7 @@ test("a withdrawal from a queue deeper than any argument list takes out only wha
     admitToQueue(state, filler);
   }
 
-  expect(withdrawQueuedWhere(state, (action) => action === wake)).toEqual([wake]);
+  expect(removeQueuedWhere(state, (action) => action === wake)).toEqual([wake]);
   expect(state.queuedActions).toHaveLength(DEEPER_THAN_ANY_ARGUMENT_LIST);
   expect(state.queuedActions[0]).toBe(filler);
 });

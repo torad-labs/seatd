@@ -1,6 +1,7 @@
 import { compareKey } from "./field-schema.policy.ts";
 import { possibleFromIntent } from "./program-checks.policy.ts";
 import type { Exit, Source } from "./program-data.types.ts";
+import { isSuccessfulStop } from "./proof-events.policy.ts";
 
 function exitsByEvent(source: Source): Map<string, readonly Exit[]> {
   const patches = new Map(source.reducers.map((reducer) => [reducer.when, reducer]));
@@ -71,7 +72,7 @@ function requireInitialEvidence(index: ReadonlyMap<string, readonly Exit[]>): vo
         prior.set(exit.port, event);
         queue.push(exit.port);
       }
-      if (exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated")) {
+      if (isSuccessfulStop(exit)) {
         const path = initialPath(event, prior);
         throw new Error(`${path.join(" → ")}: missing independent proof`);
       }
@@ -82,12 +83,7 @@ function requireInitialEvidence(index: ReadonlyMap<string, readonly Exit[]>): vo
 function terminalProofs(index: ReadonlyMap<string, readonly Exit[]>): string[] {
   const events: string[] = [];
   for (const [event, exits] of index) {
-    if (
-      exits.some(
-        (exit) =>
-          exit.kind === "stop" && (exit.disposition === "success" || exit.disposition === "graduated"),
-      )
-    ) {
+    if (exits.some(isSuccessfulStop)) {
       events.push(event);
     }
   }

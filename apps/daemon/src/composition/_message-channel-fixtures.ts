@@ -1,4 +1,3 @@
-import type { StartForm } from "@seatd/host/process-start";
 import {
   hostPidDomain,
   type Inbox,
@@ -10,10 +9,9 @@ import {
   transcript,
 } from "#adapters/transcripts/_message-channel-files.ts";
 import { processScopeFixture } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import { seatNamed, withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
+import { withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { holdRollouts } from "#adapters/transcripts/_transcript-rollouts.ts";
 import type {
-  ProcessObservation,
   ProcessObserver,
   ProcessOwner,
   ProcessWriters,
@@ -23,9 +21,14 @@ import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapt
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { RecordedStartForm, TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { MessageChannel } from "#features/messaging/message-channel.port.ts";
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createMessageChannels } from "./message-channels.ts";
+
+/** The environment variable an owned root is named by. */
+const OWNED_ROOT_KEY = "SEATD_TEST_ROOT";
 
 type Selection = "known" | "bound" | "none";
 type Sessions = ReturnType<typeof createTranscriptAdapter>;
@@ -101,6 +104,70 @@ function channelFor(
   });
 }
 
+interface OwnedRoot {
+  readonly home: string;
+  readonly observer: ProcessObserver;
+  readonly process: SeatProcess;
+  /** The folder the seat was launched with in OWNED_ROOT_KEY, which its layout's folders are read under. */
+  readonly launchRoot: string;
+}
+
+/** What the seat's harness is known by: its name, the session it declares, and what its records call their identity. */
+interface OwnedSession {
+  readonly seat: string;
+  readonly provider: string;
+  readonly sessionId: string;
+  readonly pidField: string;
+  readonly procStartField: string;
+}
+
+/** A message channel and transcript lookup over one real process whose layout names its root by OWNED_ROOT_KEY. */
+function ownedRootMessaging(
+  { home, observer, process, launchRoot }: OwnedRoot,
+  session: OwnedSession,
+): Pick<MessageChannelWorld, "channel" | "seat" | "sessions"> {
+  const template = `\${${OWNED_ROOT_KEY}}`;
+  const layout: TranscriptLayout = {
+    format: "processRecords",
+    recordsDir: `${template}/.claude/sessions`,
+    projectsDir: `${template}/.claude/projects`,
+    pidField: session.pidField,
+    procStartField: session.procStartField,
+    procStartForms: claudeStartForms(),
+  };
+  const launchEnv = { [OWNED_ROOT_KEY]: launchRoot };
+  const sessions = createTranscriptAdapter({
+    homeDir: home,
+    processObserver: observer,
+    sessionBindings: createSessionBindingRepositoryMemory(),
+    getDeclaration: () => ({
+      provider: session.provider,
+      workDir: home,
+      harnessSessionId: session.sessionId,
+    }),
+    layoutOf: () => layout,
+    getLaunchEnv: () => launchEnv,
+    getProcess: () => process,
+    listSeatProcesses: () => [],
+  });
+  const channel = createMessageChannels({
+    clock: { now: () => 0 },
+    homeDir: home,
+    observer,
+    pidDomain: hostPidDomain(),
+    sessions,
+    isPipeSeat: () => true,
+    processOf: () => process,
+    envOf: () => launchEnv,
+    harnessOf: () => ({
+      ...builtInProfileOf("claude"),
+      transcripts: layout,
+      messagePacing: { minIntervalMs: 1, duplicateWindowMs: 0, maxOutstanding: 1 },
+    }),
+  });
+  return { channel, seat: seatNamed(session.seat), sessions };
+}
+
 function bindWanted(sessions: Sessions, seat: SeatName): void {
   const inspected = sessions.inspectSession(seat);
   const selected = sessions.bindSession(seat, {
@@ -126,21 +193,22 @@ function missableObserver(real: ProcessObserver): {
 } {
   let isObservationMissing = false;
   const observer: ProcessObserver = {
-    observe: (target: ProcessOwner, options?: { readonly isFresh?: boolean }): ProcessObservation => {
+    observe: (target: ProcessOwner, options?: { readonly isFresh?: boolean }): SeatProcessObservation => {
       if (isObservationMissing) {
         return { kind: "unknown", sampledAt: Date.now(), reason: "scope observation temporarily incomplete" };
       }
       return real.observe(target, options);
     },
-    revalidate: (target: ProcessOwner, observation: ProcessObservation): boolean =>
+    revalidate: (target: ProcessOwner, observation: SeatProcessObservation): boolean =>
       real.revalidate(target, observation),
-    writers: (target: number | ProcessOwner, options?: { readonly isFresh?: boolean }): ProcessWriters => {
+    lineage: real.lineage,
+    writers: (target: ProcessOwner, options?: { readonly isFresh?: boolean }): ProcessWriters => {
       if (isObservationMissing) {
         return { kind: "unknown" };
       }
       return real.writers(target, options);
     },
-    startAs: (identity: string, form: StartForm): string | undefined => real.startAs(identity, form),
+    startAs: real.startAs,
   };
   return {
     observer,
@@ -204,4 +272,4 @@ async function withMessageChannelWorld(
 }
 
 export type { MessageChannelWorld };
-export { bindWanted, claudeStartForms, withMessageChannelWorld };
+export { bindWanted, layoutFor, OWNED_ROOT_KEY, ownedRootMessaging, sessionsFor, withMessageChannelWorld };

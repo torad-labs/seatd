@@ -1,5 +1,5 @@
-import { describeError } from "./pipe-relay-framing.policy.ts";
-import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { SYSTEM_TIMER, type TimeoutOutcome } from "./pipe-timer.service.ts";
 
 /*
  * Bounded stream draining and iterative async loop helpers for `seatd-pipe`:
@@ -35,6 +35,18 @@ function runUntilDone<State>(
   });
 }
 
+/** Takes `rows` one at a time, each once `step` is done with the one before it. */
+function eachRow<T>(rows: readonly T[], step: (row: T, index: number) => Promise<void>): Promise<void> {
+  return runUntilDone(0, async (index) => {
+    const row = rows[index];
+    if (row === undefined) {
+      return { kind: "done" };
+    }
+    await step(row, index);
+    return { kind: "continue", next: index + 1 };
+  });
+}
+
 interface DrainTrigger {
   /** Remove the waiter as soon as its read completes, rather than retaining every lost race until exit. */
   listen(wake: (ms: number) => void): () => void;
@@ -66,18 +78,6 @@ function createDrainTrigger(): DrainTrigger {
       }
     },
   };
-}
-
-type ReadOutcome =
-  | { readonly kind: "chunk"; readonly value: Uint8Array }
-  | { readonly kind: "done" }
-  | { readonly kind: "timedOut" };
-
-function toReadOutcome(result: IteratorResult<Uint8Array>): ReadOutcome {
-  if (result.done === true) {
-    return { kind: "done" };
-  }
-  return { kind: "chunk", value: result.value };
 }
 
 const GRACE_TICK_MS = 100;
@@ -165,11 +165,11 @@ async function readWithTicks<Value>(
   return result;
 }
 
-async function readWithGrace(
+function readWithGrace(
   pending: Promise<IteratorResult<Uint8Array>>,
   graceMs: number,
-): Promise<ReadOutcome> {
-  const outcome = await readWithTicks(
+): Promise<TimeoutOutcome<IteratorResult<Uint8Array>>> {
+  return readWithTicks(
     pending,
     { waitedMs: 0 },
     {
@@ -178,23 +178,19 @@ async function readWithGrace(
       after: SYSTEM_TIMER.after,
     },
   );
-  if (outcome.kind === "timeout") {
-    return { kind: "timedOut" };
-  }
-  return toReadOutcome(outcome.value);
 }
 
 async function nextReadOutcome(
   iterator: AsyncIterator<Uint8Array>,
   drain: DrainTrigger | undefined,
   state: { drainGraceMs: number | undefined },
-): Promise<ReadOutcome> {
+): Promise<TimeoutOutcome<IteratorResult<Uint8Array>>> {
   const pending = iterator.next();
   if (state.drainGraceMs !== undefined) {
     return await readWithGrace(pending, state.drainGraceMs);
   }
   if (drain === undefined) {
-    return toReadOutcome(await pending);
+    return { kind: "value", value: await pending };
   }
   const closing = Promise.withResolvers<number>();
   const release = drain.listen(closing.resolve);
@@ -204,7 +200,7 @@ async function nextReadOutcome(
       state.drainGraceMs = winner;
       return await readWithGrace(pending, winner);
     }
-    return toReadOutcome(winner);
+    return { kind: "value", value: winner };
   } finally {
     release();
   }
@@ -219,7 +215,7 @@ function cancelIterator(
   }
   const cancelled = Promise.resolve(iterator.return());
   void cancelled.catch((error: unknown) => {
-    onError?.(`seatd-pipe: child stdout reader cancel failed: ${describeError(error)}`);
+    onError?.(`seatd-pipe: child stdout reader cancel failed: ${messageOf(error)}`);
   });
 }
 
@@ -236,15 +232,15 @@ async function readStreamWithDrain(
   const state: { drainGraceMs: number | undefined } = { drainGraceMs: undefined };
   await runUntilDone(undefined, async (): Promise<LoopStep<undefined>> => {
     const outcome = await nextReadOutcome(iterator, options.drain, state);
-    if (outcome.kind === "done") {
-      return { kind: "done" };
-    }
-    if (outcome.kind === "timedOut") {
+    if (outcome.kind === "timeout") {
       cancelIterator(iterator, options.onError);
       return { kind: "done" };
     }
+    if (outcome.value.done === true) {
+      return { kind: "done" };
+    }
     try {
-      await options.onChunk(outcome.value);
+      await options.onChunk(outcome.value.value);
     } catch (error) {
       // An abandoned but still open read end can leave a live writer stuck on a full pipe.
       cancelIterator(iterator, options.onError);
@@ -254,7 +250,5 @@ async function readStreamWithDrain(
   });
 }
 
-type TimeoutOutcome<Value> = { readonly kind: "value"; readonly value: Value } | { readonly kind: "timeout" };
-
-export type { DrainTrigger, LoopStep, TimeoutOutcome };
-export { createDrainTrigger, readStreamWithDrain, readWithTicks, runUntilDone };
+export type { DrainTrigger, LoopStep };
+export { createDrainTrigger, eachRow, readStreamWithDrain, readWithTicks, runUntilDone };

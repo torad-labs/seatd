@@ -81,11 +81,6 @@ function saveEntry(swap: Swap, input: { readonly name: string; readonly into: st
   flushPath(input.into, swap.disk);
 }
 
-/** The swap's record of `name`, as the journal has it. */
-function entryOf(swap: Swap, name: string): SwapName {
-  return swap.journal.names.find((entry) => entry.name === name) ?? { name, was: "absent" };
-}
-
 /**
  * Puts one name of the old build back. The new entry in its place is kept in `next/` first (or, for a name the old
  * build did not have, moved there), so nothing of either build is lost and a later run may still go forward.
@@ -120,20 +115,20 @@ function restoreBuild(swap: Swap): void {
  * Places one name of the ready build: its entry renamed over the folder's. An old entry no longer kept, as one an undo
  * cut off part way had put back, is kept again first, so the replaced build stays whole.
  */
-function placeName(swap: Swap, name: string): void {
+function placeName(swap: Swap, entry: SwapName): void {
   const staging = stagingOf(swap);
-  const entry = entryOf(swap, name);
-  if (entry.was !== "absent" && entryAt(`${swap.folder}/${name}`).kind !== "absent") {
-    saveEntry(swap, { name, into: `${staging}/kept` });
+  const here = `${swap.folder}/${entry.name}`;
+  if (entry.was !== "absent" && entryAt(here).kind !== "absent") {
+    saveEntry(swap, { name: entry.name, into: `${staging}/kept` });
   }
-  renameSync(`${staging}/next/${name}`, `${swap.folder}/${name}`);
+  renameSync(`${staging}/next/${entry.name}`, here);
 }
 
 /** Restore the target without committing the swap: a pending migration may still need either direction. */
 function placeRemaining(swap: Swap): void {
   for (const entry of swap.journal.names) {
     if (entryAt(`${stagingOf(swap)}/next/${entry.name}`).kind !== "absent") {
-      placeName(swap, entry.name);
+      placeName(swap, entry);
     }
   }
   flushPath(swap.folder, swap.disk);

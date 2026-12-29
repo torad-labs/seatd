@@ -3,7 +3,7 @@ import { advanceMonitors } from "@seatd/program/monitor";
 import type { Choice, Controller, ControllerIntent, Exit, Fields } from "@seatd/program/reactions";
 import { isProofEvent } from "@seatd/program/reactions";
 import { decide } from "./choice.policy.ts";
-import { cancelAllAwakeables, drainFinalizers, pushFinalizers } from "./finalizer.policy.ts";
+import { pushFinalizers, released } from "./finalizer.policy.ts";
 import {
   buildAwakeableCut,
   buildEmitStep,
@@ -39,7 +39,7 @@ function applyChoice(
     readonly seq: number;
     readonly eventPayload: Fields;
     readonly depth: number;
-    readonly at?: number | undefined;
+    readonly at: number;
   },
 ): Cut {
   const { rule, choice, seq, eventPayload, depth, at } = options;
@@ -80,7 +80,7 @@ function propose(
     readonly seq: number;
     readonly eventPayload?: Fields;
     readonly depth?: number;
-    readonly at?: number | undefined;
+    readonly at: number;
   },
 ): Cut {
   const { rule, seq, at } = options;
@@ -122,7 +122,7 @@ function propose(
 function selected(
   admission: Admission,
   cut: Cut & { selection: Selection; values: Fields },
-  options: { readonly seq: number; readonly at?: number },
+  options: { readonly seq: number; readonly at: number },
 ): Cut {
   const { seq, at } = options;
   const rule = admission.plan.bank[cut.event];
@@ -153,12 +153,9 @@ function applyStop(
 ): Cut {
   const { plan } = admission;
   if (options.intent.disposition === "failure" || options.intent.disposition === "exhausted") {
-    const finalizers = drainFinalizers(next.finalizers);
-    const awakeables = cancelAllAwakeables(next.awakeables);
     return {
       ...next,
-      ...(finalizers !== undefined && { finalizers }),
-      ...(awakeables !== undefined && { awakeables }),
+      ...released(next),
       phase: "closed",
       disposition: options.intent.disposition,
       owner: admission.principal,
@@ -192,12 +189,9 @@ function applyRequest(
 ): Cut {
   const { seq, id, intent, eventPayload } = options;
   if (next.remaining <= (admission.plan.objective.duties?.length ?? 0)) {
-    const finalizers = drainFinalizers(next.finalizers);
-    const awakeables = cancelAllAwakeables(next.awakeables);
     return {
       ...next,
-      ...(finalizers !== undefined && { finalizers }),
-      ...(awakeables !== undefined && { awakeables }),
+      ...released(next),
       phase: "closed",
       disposition: "exhausted",
       owner: admission.principal,
@@ -236,7 +230,7 @@ function apply(
     readonly intent: Exit;
     readonly eventPayload?: Fields;
     readonly depth?: number;
-    readonly at?: number | undefined;
+    readonly at: number;
   },
 ): Cut {
   const { seq, id, intent, at } = options;
@@ -255,10 +249,10 @@ function apply(
     });
   }
   if (intent.kind === "awakeable") {
-    return buildAwakeableCut(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
+    return buildAwakeableCut(admission, next, { seq, id, intent, eventPayload, at });
   }
   if (intent.kind === "attach" || intent.kind === "request") {
-    return applyRequest(admission, next, { seq, id, intent, eventPayload, at: at ?? 0 });
+    return applyRequest(admission, next, { seq, id, intent, eventPayload, at });
   }
   let returned: Fields[string] | undefined;
   if (intent.evidence !== undefined) {

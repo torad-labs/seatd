@@ -1,5 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
+import { contextSizeOf } from "../acp/acp-control.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { warningFrame } from "../acp/acp-notifications.policy.ts";
 import { savingOrWarning } from "../acp/acp-prompt-blocks.policy.ts";
@@ -23,7 +24,6 @@ import { endTurnSteps } from "./codex-stop-step.service.ts";
 import { beginTurn, nameStartedTurn } from "./codex-turn-completion.service.ts";
 import { userInputOf } from "./codex-turn-input.policy.ts";
 import { turnEndOf } from "./codex-turn-outcomes.policy.ts";
-import { contextTokensOf } from "./codex-usage.policy.ts";
 
 /** Where the session's next turn works: by the permission mode, working folder and added folders it holds now. */
 function placeOf(state: CodexState): CodexPlace {
@@ -101,7 +101,7 @@ function saveThreadPlace(state: CodexState, live: LiveCodex): void {
     return state.deps.sessionMap
       ?.write(live.sessionId, { agySessionId: live.threadId, lastSyncedUuid: place })
       .catch((error: unknown): void => {
-        state.deps.log(`seatd-pipe --codex: session map write failed: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe --codex: session map write failed: ${messageOf(error)}`);
       });
   });
 }
@@ -204,7 +204,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       error: end.error,
       durationMs,
       usage: state.lastUsage,
-      contextTokens: contextTokensOf(state.lastUsage),
+      contextTokens: contextSizeOf(state.lastUsage),
       model: turnModel,
       window: state.contextWindow,
     });
@@ -213,7 +213,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
   } finally {
     withdrawTurnAsks(state);
     await live.sessionRecord.write({ isBusy: false, sessionId: live.sessionId }).catch((error: unknown) => {
-      state.deps.log(`seatd-pipe --codex: session record idle write failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe --codex: session record idle write failed: ${messageOf(error)}`);
     });
   }
 }

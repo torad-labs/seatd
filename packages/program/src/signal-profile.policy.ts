@@ -1,3 +1,4 @@
+import { actionsOf } from "./capability-actions.policy.ts";
 import type { BindingRule } from "./capability-data.types.ts";
 import { compareKey, type Shape } from "./field-schema.policy.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
@@ -165,14 +166,9 @@ function checkObservations(objective: CheckObjective): void {
   }
   for (const cap of objective.caps ?? []) {
     if (cap.kind !== "daemon-stream" && cap.endpoint) {
-      let { actions } = cap.endpoint;
-      if (cap.kind === "service") {
-        ({ actions } = cap);
-      }
-      check(cap.id, cap.endpoint, actions);
+      check(cap.id, cap.endpoint, actionsOf(cap));
     }
   }
 }
 
-export type { BindingRule } from "./capability-data.types.ts";
 export { bindingRules, checkObservations };

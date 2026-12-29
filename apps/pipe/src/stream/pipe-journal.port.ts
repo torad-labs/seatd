@@ -12,55 +12,32 @@ type PipeJournalAppendResult =
   | { readonly ok: false; readonly reason: string };
 
 interface PipeJournalRecovery {
-  readonly committedSeq: number;
   readonly truncatedBytes: number;
   readonly gapFrame: PipeStreamV2Frame | undefined;
 }
 
-type PipeJournalReadRequest =
-  | { readonly kind: "range"; readonly fromSeq: number; readonly toSeq: number }
-  | {
-      readonly kind: "after";
-      readonly cursorSeq: number;
-      readonly maxPendingFrames?: number;
-      readonly maxPendingBytes?: number;
-    }
-  | {
-      readonly kind: "snapshot";
-      readonly seq?: number;
-      readonly maxPendingFrames?: number;
-      readonly maxPendingBytes?: number;
-    };
-
 interface PipeJournalListener {
-  onSnapshot?(snapshot: PipeStreamSnapshot): void;
-  /** Returns `false` when the reader cannot accept immediately (triggers slow-reader queue accounting). */
+  /** Returns `false` when the reader takes no more: it is given nothing after that, not even the end. */
   onFrame(frame: PipeStreamV2Frame): boolean;
-  onCutOff?(reason: string, lastDeliveredSeq: number): void;
   onEnd?(): void;
 }
 
 interface PipeJournalSubscription {
-  readonly id: string;
-  readonly isActive: boolean;
-  readonly lastDeliveredSeq: number;
   unsubscribe(): void;
 }
 
 interface PipeJournalReadOnly {
   identity(): PipeIdentityMapping;
   health(): PipeJournalState;
-  range(fromSeq: number, toSeq: number): readonly PipeStreamV2Frame[];
-  after(cursorSeq: number, options?: { readonly limit?: number }): readonly PipeStreamV2Frame[];
+  after(cursorSeq: number): readonly PipeStreamV2Frame[];
   /** Kept frames from a sequence on, each read when it is asked for. Ends once nothing later is recorded. */
   from(seq: number): Iterable<PipeStreamV2Frame>;
   snapshotAt(seq?: number): PipeStreamSnapshot;
-  watermarkOf(consumer: string): PipeConsumerWatermark | undefined;
 }
 
 interface PipeJournal extends PipeJournalReadOnly {
   canAdmitInput(): boolean;
-  updateIdentity(patch: PipeIdentityPatch, options?: { readonly at?: number }): PipeIdentityMapping;
+  updateIdentity(patch: PipeIdentityPatch): PipeIdentityMapping;
   descriptorOpened(): void;
   descriptorSettled(): void;
   append(
@@ -68,9 +45,9 @@ interface PipeJournal extends PipeJournalReadOnly {
     options?: { readonly child?: number; readonly at?: number },
   ): PipeJournalAppendResult;
   seal(exitCode: number, options?: { readonly at?: number }): PipeJournalAppendResult;
-  acknowledge(consumer: string, seq: number, options?: { readonly at?: number }): PipeConsumerWatermark;
-  subscribe(request: PipeJournalReadRequest, listener: PipeJournalListener): PipeJournalSubscription;
-  subscriberCount(): number;
+  acknowledge(consumer: string, seq: number): PipeConsumerWatermark;
+  /** Gives `listener` every kept frame after `cursorSeq`, then each new one as it is recorded. */
+  subscribe(cursorSeq: number, listener: PipeJournalListener): PipeJournalSubscription;
 }
 
 export type {
@@ -78,7 +55,6 @@ export type {
   PipeJournalAppendResult,
   PipeJournalListener,
   PipeJournalReadOnly,
-  PipeJournalReadRequest,
   PipeJournalRecovery,
   PipeJournalSubscription,
 };

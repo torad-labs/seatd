@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { pipeInputRefusal } from "#features/seats/seat-pipe-process.service.ts";
 import { PIPE_START_TIMEOUT_MS } from "#features/seats/seat-pipes.service.ts";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
 import {
   CALLER_PID,
   CALLER_SECRET,
@@ -11,17 +12,17 @@ import {
   RESTART,
   registerAgain,
   SEAT,
-  scopeNamed,
   started,
 } from "./_pipe-seat-world.ts";
-import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
 import { SCOPE_VARIABLE } from "./_seat-world-scopes.ts";
+import { NO_CHANGE } from "./_seats-fixtures.ts";
 
 /*
- * Pipe seats (32-pipe-seats.md), over the real seat service wired as the daemon root wires it (`_seat-world.ts`):
- * a seat whose caller starts its process with its own input and output, which the daemon admits, scopes, lists,
- * ends and refuses to type into, and which a caller can register again after a restart of the daemon. How the daemon
- * follows the process's leader is in `seats-pipe-leader.test.ts`.
+ * Pipe seats, over the real seat service wired as the daemon root wires it (`_seat-world.ts`): a seat whose caller
+ * starts its process with its own input and output, which the daemon admits, scopes, lists, ends and refuses to type
+ * into, and which a caller can register again after a restart of the daemon. How the daemon follows the process's
+ * leader is in `seats-pipe-leader.test.ts`.
  */
 
 const SCOPE_WRAPPER = ["seatd-memory-scope"];
@@ -115,15 +116,7 @@ describe("a running pipe seat", () => {
   test("allows a kill to stop the scope but only its caller can restart the process", async () => {
     const world = createSeatWorld({ isCapping: true });
     const { scope } = await started(world);
-    const respawned = await world.seats.respawn(SEAT, {
-      argv: undefined,
-      workDir: undefined,
-      env: undefined,
-      unsetEnv: undefined,
-      shouldRemainOnExit: undefined,
-      outputLog: undefined,
-      requester: spawnRequest(SEAT).requester,
-    });
+    const respawned = await world.seats.respawn(SEAT, NO_CHANGE);
     expect(respawned).toEqual({ ok: false, error: { kind: "pipeSeat", seat: SEAT } });
     expect(world.seats.isAlive(SEAT)).toBe(true);
     expect(world.scopes.stops).not.toContain(scope);

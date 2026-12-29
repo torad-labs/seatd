@@ -6,19 +6,7 @@
  * compiling down to standard `ProgramPlan` data with sealed examiner grading.
  */
 import { compose, fragment } from "@seatd/program/fragments";
-import {
-  type CleanupIntent,
-  type Contract,
-  type Controller,
-  MAX_REQUESTS,
-  on,
-  program,
-  programAction,
-  reduce,
-  type Shape,
-  type Source,
-  spec,
-} from "@seatd/program/program";
+import { type Contract, MAX_REQUESTS, program, type Source, spec } from "@seatd/program/program";
 import {
   capture as createCapture,
   labels as createLabels,
@@ -29,44 +17,28 @@ import {
 import { episode as createEpisode } from "./episode.ts";
 import { exercise as createExercise } from "./exercise.ts";
 import type { GradingSuite } from "./grading.ts";
-import type {
-  BatchManifest,
-  CaptureClass,
-  CaptureSpec,
-  EnvironmentConfig,
-  EnvironmentDescriptor,
-  LabelRule,
-  LessonConfig,
-  LessonPlan,
-  PrepareConfig,
-  PreparePlan,
-  Project,
-  Receipt,
-  Recipe,
-  Slot,
-  TrialsConfig,
-  TrialsPlan,
-  ViewSpec,
-} from "./gym.types.ts";
-import { lesson as createLesson, interactiveBody, refused, startWithCleanup as start } from "./lesson.ts";
+import type { BatchManifest, LabelRule, Project, Receipt, Recipe } from "./gym.types.ts";
 import {
-  trainingReview as createTrainingReview,
+  closedShape,
+  lesson as createLesson,
+  failOn,
+  finish,
+  interactiveBody,
+  refused,
+  remember,
+  startWithCleanup,
+} from "./lesson.ts";
+import { trainingReview as createTrainingReview } from "./review.ts";
+import {
   lessonAttachment as makeLessonAttachment,
   REVIEW_AUDIT_INPUT_SHAPE as reviewAuditInputShape,
   REVIEW_COMPLETED_SHAPE as reviewCompletedShape,
   REVIEW_SETTLED_SHAPE as reviewSettledShape,
   REVIEW_SKIPPED_SHAPE as reviewSkippedShape,
-} from "./review.ts";
+} from "./review-shapes.policy.ts";
 import { environment as createEnvironment, isPositive, slotsFor } from "./roles.ts";
 import { trialCounts as countTrials } from "./trial-counts.ts";
-import {
-  type Attempt,
-  type AttemptReceipt,
-  validReceipt as isReceipt,
-  results as orderedResults,
-  settleTrials as settle,
-  type TrialOutcome,
-} from "./trial-results.ts";
+import { results as orderedResults, settleTrials as settle } from "./trial-results.ts";
 
 const trialCounts: typeof countTrials = countTrials;
 const trainingReview: typeof createTrainingReview = createTrainingReview;
@@ -75,7 +47,15 @@ const REVIEW_AUDIT_INPUT_SHAPE: typeof reviewAuditInputShape = reviewAuditInputS
 const REVIEW_COMPLETED_SHAPE: typeof reviewCompletedShape = reviewCompletedShape;
 const REVIEW_SETTLED_SHAPE: typeof reviewSettledShape = reviewSettledShape;
 const REVIEW_SKIPPED_SHAPE: typeof reviewSkippedShape = reviewSkippedShape;
-const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
+const environment: typeof createEnvironment = createEnvironment;
+const prepare: typeof createPrepare = createPrepare;
+const trials: typeof createTrials = createTrials;
+const capture: typeof createCapture = createCapture;
+const view: typeof createView = createView;
+const lesson: typeof createLesson = createLesson;
+const exercise: typeof createExercise = createExercise;
+const episode: typeof createEpisode = createEpisode;
+const settleTrials: typeof settle = settle;
 
 function wrap(instance: string, source: Source): Source {
   return compose(instance, [fragment(instance, source)], { terminals: [instance] });
@@ -97,20 +77,13 @@ function project(recipe: Recipe, source: Source, request: { action: string; cont
   };
 }
 
-function failed(when: string): Controller {
-  return on({ id: `fail.${when}`, when }, ({ stop }) => stop("failure"));
-}
-
-const remember = reduce({ id: "pin", when: "program.started" }, { subject: "subject" });
-const finish = on({ id: "complete", when: "closed" }, ({ stop }) => stop("success"));
-
 /** One request per trial. The native binding enforces the step bound in its pinned subject. */
 function native(recipe: Recipe): Project {
   const source = program({
     name: recipe.name,
     initial: { subject: "" },
     reducers: [remember],
-    rules: [start("episode"), finish, failed("interrupted")],
+    rules: [startWithCleanup("episode"), finish, failOn("interrupted")],
   });
   const contract = spec({
     scope: recipe.name,
@@ -121,20 +94,6 @@ function native(recipe: Recipe): Project {
     },
   });
   return project(recipe, source, { action: "episode", contract });
-}
-
-function reset(action = "reset", cleanup?: CleanupIntent): Controller {
-  return start(action, cleanup);
-}
-
-/** Both fresh and subsequent observations pin the exact epoch and revision consumed by the step. */
-function step(when: "ready" | "advanced", action = "step"): Controller {
-  const turn = programAction(action, { subject: "string", epoch: "string", observationVersion: "string" });
-  return {
-    id: `act.${when}`,
-    when,
-    intent: turn.from({ subject: "subject", epoch: "epoch", observationVersion: "observationVersion" }),
-  };
 }
 
 function interactive(recipe: Recipe): Project {
@@ -155,25 +114,9 @@ function interactive(recipe: Recipe): Project {
   return project(recipe, source, { action: body.action, contract });
 }
 
-function member(batch: BatchManifest, candidate: Slot): boolean {
-  return batch.slots.some(({ id, subject }) => id === candidate.id && subject === candidate.subject);
-}
-
 /** Reduce trial receipts strictly in manifest order, rejecting duplicates or invalid receipts. */
 function reduceTrials(plan: { readonly batch: BatchManifest }, receipts: readonly Receipt[]): Receipt[] {
-  return results(plan.batch, receipts);
-}
-
-function environment(name: string, config: EnvironmentConfig): EnvironmentDescriptor {
-  return createEnvironment(name, config);
-}
-
-function prepare(name: string, config: PrepareConfig): PreparePlan {
-  return createPrepare(name, config);
-}
-
-function trials(name: string, config: TrialsConfig): TrialsPlan {
-  return createTrials(name, config);
+  return orderedResults(plan.batch, receipts);
 }
 
 function labels(rules: readonly LabelRule[]): readonly LabelRule[];
@@ -183,48 +126,6 @@ function labels(input: GradingSuite | readonly LabelRule[]): GradingSuite | read
     return input;
   }
   return createLabels(input);
-}
-
-function capture(classes: readonly CaptureClass[], options?: { readonly retention?: number }): CaptureSpec {
-  return createCapture(classes, options);
-}
-
-function view(
-  name: string,
-  config: {
-    readonly purpose: ViewSpec["purpose"];
-    readonly subscriber: string;
-    readonly fields: readonly string[];
-    readonly rules: readonly LabelRule[];
-    readonly capture: CaptureSpec;
-    readonly isRequired?: true;
-  },
-): ViewSpec {
-  return createView(name, config);
-}
-
-function lesson(name: string, config: LessonConfig): LessonPlan {
-  return createLesson(name, config);
-}
-
-const exercise: typeof createExercise = createExercise;
-const episode: typeof createEpisode = createEpisode;
-
-function results(batch: BatchManifest, receipts: readonly Receipt[]): Receipt[] {
-  return orderedResults(batch, receipts);
-}
-
-function validReceipt(slot: Slot, row: unknown): row is Receipt {
-  return isReceipt(slot, row);
-}
-
-function settleTrials(
-  plan: TrialsPlan,
-  admitted: readonly Attempt[],
-  receipts: readonly AttemptReceipt[],
-  stoppedAfter?: number,
-): TrialOutcome {
-  return settle(plan, admitted, receipts, stoppedAfter);
 }
 
 export type { EpisodeConfig } from "./episode.ts";
@@ -282,7 +183,6 @@ export {
   labels,
   lesson,
   lessonAttachment,
-  member,
   native,
   prepare,
   REVIEW_AUDIT_INPUT_SHAPE,
@@ -290,14 +190,10 @@ export {
   REVIEW_SETTLED_SHAPE,
   REVIEW_SKIPPED_SHAPE,
   reduceTrials,
-  reset,
-  results,
   settleTrials,
-  step,
   trainingReview,
   trialCounts,
   trials,
-  validReceipt,
   view,
   wrap,
 };

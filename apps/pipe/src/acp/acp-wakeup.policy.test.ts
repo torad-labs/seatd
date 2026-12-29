@@ -1,11 +1,7 @@
 import { expect, test } from "bun:test";
 import { usageOfSessionUpdate } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
-import {
-  backgroundTaskFromText,
-  chatQuestionReadOf,
-  parseWakeupStepsFromChunk,
-} from "./acp-wakeup.policy.ts";
+import { chatQuestionReadOf, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Behavior tests for pure reactive wakeup parsing (`agy` `transcript.jsonl`), JSON-encoded transcript arg
@@ -247,56 +243,3 @@ test("a window capacity or incomplete step breakdown alone gives no context meas
 });
 
 const CUT_READ_STEP = 12;
-
-test("matches a background task's id to its progress and terminal messages, not cron and timer nudges", () => {
-  const task = backgroundTaskFromText(
-    "Tool is running as a background task with task id: sess/task-9558\nTask Description: gh pr checks 882\n",
-  );
-  expect(task).toEqual({ taskId: "sess/task-9558", description: "gh pr checks 882\n" });
-  const chunk = [
-    JSON.stringify({
-      type: "SYSTEM_MESSAGE",
-      content:
-        "[Message] timestamp=2026-11-29T01:15:36Z sender=sess/task-9558 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 600s: gh pr checks 882 --watch --interval 15",
-    }),
-    JSON.stringify({
-      type: "SYSTEM_MESSAGE",
-      content:
-        "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-24T11:35:22Z sender=sess/task-4436 priority=MESSAGE_PRIORITY_HIGH content=Overnight health check (iteration 1)\n</SYSTEM_MESSAGE>",
-    }),
-    JSON.stringify({
-      type: "SYSTEM_MESSAGE",
-      content:
-        "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-24T11:33:06Z sender=sess/task-73 priority=MESSAGE_PRIORITY_HIGH content=Timer expired waiting for task-53.\n</SYSTEM_MESSAGE>",
-    }),
-    JSON.stringify({
-      type: "SYSTEM_MESSAGE",
-      content:
-        '[Message] timestamp=2026-11-29T01:17:02Z sender=sess/task-9558 priority=MESSAGE_PRIORITY_LOW content=Task id "sess/task-9558" was canceled with result:\nTool execution was canceled',
-    }),
-    JSON.stringify({
-      type: "SYSTEM_MESSAGE",
-      content:
-        '[Message] timestamp=2026-11-29T01:17:05Z sender=sess/task-9559 priority=MESSAGE_PRIORITY_HIGH content=Task id "sess/task-9559" failed with result:\nBoom',
-    }),
-    JSON.stringify({
-      type: "SYSTEM_MESSAGE",
-      content:
-        '[Message] timestamp=2026-11-29T01:17:09Z sender=sess/task-9560 priority=MESSAGE_PRIORITY_HIGH content=Task id "sess/task-9560" finished.',
-    }),
-    JSON.stringify({
-      type: "SYSTEM_MESSAGE",
-      content:
-        '[Message] timestamp=2026-11-29T01:17:10Z sender=sess/task-9561 priority=MESSAGE_PRIORITY_LOW content=Task id "sess/task-9561" was canceled.',
-    }),
-  ].join("\n");
-  expect(parseWakeupStepsFromChunk(chunk)).toMatchObject([
-    { kind: "wakeup_message", sender: "sess/task-9558", taskId: undefined, status: "running" },
-    { kind: "wakeup_message", sender: "sess/task-4436", taskId: undefined, status: "running" },
-    { kind: "wakeup_message", sender: "sess/task-73", taskId: undefined, status: "running" },
-    { kind: "wakeup_message", sender: "sess/task-9558", taskId: task?.taskId, status: "stopped" },
-    { kind: "wakeup_message", sender: "sess/task-9559", taskId: "sess/task-9559", status: "failed" },
-    { kind: "wakeup_message", sender: "sess/task-9560", taskId: "sess/task-9560", status: "completed" },
-    { kind: "wakeup_message", sender: "sess/task-9561", taskId: "sess/task-9561", status: "stopped" },
-  ]);
-});

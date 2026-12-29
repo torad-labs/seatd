@@ -22,13 +22,10 @@ import { hostSignals } from "../composition/platform.ts";
 /** What the system says of a group: it has one of the number (`known`), or it has none (`gone`). */
 type GroupState = "known" | "gone";
 
-/** What is asked of the system about a group. */
-interface GroupReads {
-  /** Whether the system has a process group of this number at all; one it has may hold only exited processes. */
-  isKnown(pgid: number): boolean;
-}
-
-/** Asks the system with a signal that is none. An answer that says nothing of the group is thrown on. */
+/**
+ * Whether the system has a process group of this number at all, asked with a signal that is none; one it has may hold
+ * only exited processes. An answer that says nothing of the group is thrown on.
+ */
 function isGroupKnown(pgid: number): boolean {
   const presence = hostSignals().groupPresenceOf(pgid);
   if (presence === "unknown") {
@@ -37,30 +34,16 @@ function isGroupKnown(pgid: number): boolean {
   return presence === "known";
 }
 
-const HOST_READS: GroupReads = { isKnown: isGroupKnown };
-
-/** What `reads` says of the group. Answered as a promise for the callers that await it; nothing is waited on. */
-function groupStateFrom(pgid: number, reads: GroupReads): Promise<GroupState> {
+/** What the system says of the group. Answered as a promise for the callers that await it; nothing is waited on. */
+function groupStateOf(pgid: number): Promise<GroupState> {
   try {
-    if (reads.isKnown(pgid)) {
+    if (isGroupKnown(pgid)) {
       return Promise.resolve("known");
     }
     return Promise.resolve("gone");
   } catch (error: unknown) {
     return Promise.reject(error);
   }
-}
-
-function groupStateOf(pgid: number): Promise<GroupState> {
-  return groupStateFrom(pgid, HOST_READS);
-}
-
-/**
- * The system's reads for one pass over many groups. Each group is asked of the system itself, when it is asked
- * about: there is nothing read once to share between them.
- */
-function groupReadsOfOnePass(): GroupReads {
-  return HOST_READS;
 }
 
 /**
@@ -74,5 +57,5 @@ function isMemberSeenRunning(facts: ProcessFacts, pgid: number): boolean {
   return members.kind === "known" && members.value.length > 0;
 }
 
-export type { GroupReads, GroupState };
-export { groupReadsOfOnePass, groupStateFrom, groupStateOf, isMemberSeenRunning };
+export type { GroupState };
+export { groupStateOf, isMemberSeenRunning };

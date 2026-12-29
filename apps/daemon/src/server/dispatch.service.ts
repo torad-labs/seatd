@@ -48,12 +48,12 @@ interface DispatchRuntime {
  * A running extension's verb takes a core verb's steps in the same order: the class check before
  * the parse, the parse, the quiesce gate, then the call (docs/architecture.md section 6.3). It
  * never launches a seat, so the admission gate does not apply. A verb no extension serves is unknown.
- * A waiting call runs until it answers (docs/agent-integration.md, Waiting verbs); any other answers at once.
+ * A waiting call runs until it answers; any other answers at once.
  */
-function executeExtensionVerb(
+async function executeExtensionVerb(
   runtime: DispatchRuntime,
   request: DispatchRequest,
-): DispatchOutcome | Promise<DispatchOutcome> {
+): Promise<DispatchOutcome> {
   const { features, gates, inFlight } = runtime;
   const { principal, realm, verb, args } = request;
   const extensionVerb = extensionVerbOf(features.extensions, verb);
@@ -68,7 +68,11 @@ function executeExtensionVerb(
     return { kind: "refused", failure: quiesceGateFailure() };
   }
   if (checked.value.kind === "waiting") {
-    return runWaitingCall(runtime, { request, call: checked.value.call, timeoutMs: checked.value.timeoutMs });
+    return await runWaitingCall(runtime, {
+      request,
+      call: checked.value.call,
+      timeoutMs: checked.value.timeoutMs,
+    });
   }
   const leave = inFlight.enter(verb);
   try {
@@ -179,12 +183,10 @@ async function executeCoreVerb<Name extends VerbName>(
       args: parsed.value,
       connectionLost: request.connectionLost,
     });
-  } catch (error) {
+  } finally {
     leave();
-    throw error;
   }
   try {
-    leave();
     const spelled = spelledAsCalled(ran, { verb, spelling: targetSpellingOf({ features, verb, args }) });
     return withUnknownSeatDetail(runtime, { verb, rawArgs: args, resolvedArgs: parsed.value }, spelled);
   } catch (error) {
@@ -194,19 +196,12 @@ async function executeCoreVerb<Name extends VerbName>(
   }
 }
 
-/**
- * Always a promise, so a throw from an extension's own code is a rejection as a core verb's is: the
- * extension verb runs in the executor, which turns a throw into a rejection and runs at once, and a
- * waiting call's promise is followed.
- */
 function executeVerb(runtime: DispatchRuntime, request: DispatchRequest): Promise<DispatchOutcome> {
   const { verb } = request;
   if (isVerbName(verb)) {
     return executeCoreVerb(runtime, { verb, request });
   }
-  return new Promise<DispatchOutcome>((resolve) => {
-    resolve(executeExtensionVerb(runtime, request));
-  });
+  return executeExtensionVerb(runtime, request);
 }
 
 export type { DispatchOutcome } from "./dispatch-outcome.types.ts";

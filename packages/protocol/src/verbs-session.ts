@@ -3,13 +3,13 @@ import { argumentsOf } from "./field-readers.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type IdentifyResult, readIdentifyResult } from "./verb-results-session.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /** The one verb whose wire name is snake_case (legacy `attach_token_mint`). Kept as a value so
  *  the verb maps can key on it without a snake_case member name. */
 export const ATTACH_TOKEN_MINT = "attach_token_mint" as const;
 
-/** The token `identify` asks about (docs/architecture.md section 3). */
+/** The token `identify` asks about. */
 export interface IdentifyArguments {
   readonly token: string;
 }
@@ -25,13 +25,7 @@ export function parseIdentify(args: JsonObject | undefined): ParseResult<Identif
 
 /** Behind `token-identify`: which seat a token names. Any principal but an attach one may ask. */
 export const IDENTIFY_VERB: VerbSpec<IdentifyArguments, IdentifyResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["granted", "host"],
-  },
+  access: CORE_VERB_ACCESS.observeGranted,
   waits: false,
   targetArgument: undefined,
   capability: CAPABILITY.tokenIdentify,

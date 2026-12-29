@@ -8,7 +8,7 @@ import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
 /* Where a journal's end, its readers and its disk meet. */
 
-const FULL = { reason: "ENOSPC", isPersistent: true };
+const FULL = "ENOSPC";
 const SEGMENT_BYTES = 262_144;
 const KEPT_BYTES = 600_000;
 /** More than the recent frames that are kept at hand. */
@@ -46,13 +46,12 @@ test("the end stays in the file it falls in, however full that is", async () => 
 test("a journal that lacks only its end is not sealed for anyone", async () => {
   await inFolder((root) => {
     const directory = `${root}/journal`;
-    let failure: typeof FULL | undefined;
+    let failure: string | undefined;
     const opened = openPipeJournalFiles({ directory, isRequired: false, failAppend: () => failure });
     const live: PipeStreamV2Frame[] = [];
-    opened.journal.subscribe(
-      { kind: "after", cursorSeq: 0 },
-      { onFrame: (frame: PipeStreamV2Frame): boolean => live.push(frame) > 0 },
-    );
+    opened.journal.subscribe(0, {
+      onFrame: (frame: PipeStreamV2Frame): boolean => live.push(frame) > 0,
+    });
     say(opened.journal, "one\n");
     failure = FULL;
     expect(opened.journal.seal(0)).toMatchObject({ ok: true, frame: { isSealed: false } });
@@ -148,7 +147,7 @@ test("whoever loses the race for a new journal's folder leaves the winner's alon
 
 test("what the disk never took still reaches a reader that held on to it, in its place", async () => {
   await inFolder((root) => {
-    let failure: typeof FULL | undefined;
+    let failure: string | undefined;
     const { journal, close } = openPipeJournalFiles({
       directory: `${root}/journal`,
       isRequired: false,
@@ -156,15 +155,12 @@ test("what the disk never took still reaches a reader that held on to it, in its
     });
     say(journal, "kept\n");
     const range = new FrameRange(1);
-    const reading = journal.subscribe(
-      { kind: "after", cursorSeq: journal.identity().lastSeq },
-      {
-        onFrame: (frame: PipeStreamV2Frame): boolean => {
-          range.add(frame, false);
-          return true;
-        },
+    const reading = journal.subscribe(journal.identity().lastSeq, {
+      onFrame: (frame: PipeStreamV2Frame): boolean => {
+        range.add(frame, false);
+        return true;
       },
-    );
+    });
     failure = FULL;
     const lost = sayMany(journal);
     reading.unsubscribe();
@@ -179,7 +175,7 @@ test("what the disk never took still reaches a reader that held on to it, in its
 test("a sequence that was given out is not given out again after a crash", async () => {
   await inFolder((root) => {
     const directory = `${root}/journal`;
-    let failure: typeof FULL | undefined;
+    let failure: string | undefined;
     const opened = openPipeJournalFiles({ directory, isRequired: false, failAppend: () => failure });
     say(opened.journal, "kept\n");
     failure = FULL;
@@ -213,7 +209,8 @@ test("a line that is whole and unknown is never cut away, and one of an earlier 
     const earlier = { v: 2, source, child: 1, seq: lastSeq + 1, at: 1, ...sampled };
     appendFileSync(file, `${JSON.stringify(earlier)}\n`);
     const recovered = openPipeJournalFiles({ directory, isExisting: true });
-    expect(recovered.recovery).toMatchObject({ truncatedBytes: 0, committedSeq: lastSeq + 1 });
+    expect(recovered.recovery.truncatedBytes).toBe(0);
+    expect(recovered.journal.identity().lastSeq).toBe(lastSeq + 1);
     recovered.close();
 
     appendFileSync(file, `${JSON.stringify({ ...earlier, seq: lastSeq + 2, kind: "later" })}\n`);

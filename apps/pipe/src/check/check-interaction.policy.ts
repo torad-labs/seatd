@@ -1,6 +1,6 @@
-import { stringField } from "../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { resultsNaming } from "./check-events.policy.ts";
 import { type InteractionWitness, readWitness, wordDigestsOf } from "./check-interaction-record.policy.ts";
+import { counted } from "./check-measure.policy.ts";
 import type { Measure, Verdict } from "./check-result.types.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
@@ -16,16 +16,7 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
 const NAME = "the first message's own turn answered it";
 
 function judged(verdict: Verdict, note: string): Measure {
-  return {
-    name: NAME,
-    ms: undefined,
-    isEndSeen: true,
-    boundMs: undefined,
-    isInformation: false,
-    verdict,
-    note,
-    waitingBehind: [],
-  };
+  return counted(NAME, { verdict, note });
 }
 
 function witnessesOf(timeline: readonly Observation[]): readonly InteractionWitness[] {
@@ -33,13 +24,6 @@ function witnessesOf(timeline: readonly Observation[]): readonly InteractionWitn
     .filter((observation) => observation.source === "driver")
     .map((observation) => readWitness(observation.record))
     .filter((witness): witness is InteractionWitness => witness !== undefined);
-}
-
-function desktopResultsOf(timeline: readonly Observation[], uuid: string): readonly JsonRecord[] {
-  return timeline
-    .filter((observation) => observation.source === "desktopOut" && observation.record.type === "result")
-    .map((observation) => observation.record)
-    .filter((record) => stringField(record, "user_message_uuid") === uuid);
 }
 
 /** Why the one successful turn the first message opened is not its answer; nothing when it is. */
@@ -62,10 +46,10 @@ function turnFaultOf(
   if (entered.generation !== turn.generation) {
     return "the first message entered its turn on another connection than the turn ended on";
   }
-  if (turn.reply === undefined) {
+  if (turn.replyWords === undefined) {
     return "its turn ended with no reply";
   }
-  const words = new Set(turn.reply.words);
+  const words = new Set(turn.replyWords);
   if (!wordDigestsOf(turn.salt, first.reply).every((word) => words.has(word))) {
     return `its turn's final reply did not say ${first.reply}`;
   }
@@ -73,14 +57,14 @@ function turnFaultOf(
 }
 
 function desktopFaultOf(timeline: readonly Observation[], first: SentMessage): string | undefined {
-  const results = desktopResultsOf(timeline, first.uuid);
+  const results = resultsNaming(timeline, [first]);
   if (results.length === 0) {
     return "Desktop was given no result for the first message";
   }
   if (results.length > 1) {
     return `Desktop was given ${results.length} results for the first message`;
   }
-  if (results.some((result) => result.is_error !== false)) {
+  if (results.some(({ record }) => record.is_error !== false)) {
     return "Desktop's result for the first message is an error";
   }
   return undefined;

@@ -1,8 +1,9 @@
 import type { Presence } from "@seatd/host/process-signals.port";
+import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { type Recording, readyRunIn, recordingOf, writeReadyFiles } from "./_pipe-escape-recording.ts";
-import { ESCAPE_MARKER, type EscapeEnv, type SelfCommand } from "./pipe-escape.policy.ts";
+import { ESCAPE_MARKER, type EscapeEnv } from "./pipe-escape.policy.ts";
 import type { PipeEscapeDeps } from "./pipe-escape.service.ts";
-import { type HandoffClaim, type HandoffRead, handoffFileOf } from "./pipe-escape-handoff.policy.ts";
+import { type HandoffClaim, handoffFileOf } from "./pipe-escape-handoff.policy.ts";
 import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
 
 /*
@@ -202,15 +203,11 @@ function folderDepsOf(options: EdgeOptions, recording: Recording): FolderDeps {
       recording.writtenHandoffs.push({ path, contents });
       return true;
     },
-    readHandoff: (path: string): HandoffRead => {
-      if ((options.isHandoffRefused ?? false) === true) {
-        return { kind: "refused" };
+    readHandoff: (path: string): string | undefined => {
+      if (options.isHandoffRefused === true) {
+        return undefined;
       }
-      const contents = recording.files.get(path);
-      if (contents === undefined) {
-        return { kind: "absent" };
-      }
-      return { kind: "read", text: contents };
+      return recording.files.get(path);
     },
     claimHandoff: (path: string): HandoffClaim => {
       if (options.hasClaimError === true) {
@@ -279,6 +276,12 @@ function edgeOf(options: EdgeOptions): Edge {
   return { ...recording, deps };
 }
 
+/** "waiting" on the event loop's next turn, to race a run that is to be still going by then. */
+async function nextTurn(): Promise<"waiting"> {
+  await Bun.sleep(0);
+  return "waiting";
+}
+
 export type { Edge, EdgeOptions };
 export {
   ARGS,
@@ -290,6 +293,7 @@ export {
   LAUNCHER_PID,
   MANAGER_SOCKET,
   MANAGER_SOCKET_EXIT,
+  nextTurn,
   RUNTIME_DIR,
   SECRET,
   SIGKILL_EXIT,

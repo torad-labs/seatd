@@ -4,7 +4,6 @@
  * reader one stuck read every so often, and a seat that recovers is read again within the pause it was given.
  */
 
-/** The first pause. */
 const FIRST_PAUSE_MS = 30_000;
 /** The longest pause, however often the seat's files held the reader up. */
 const MOST_PAUSE_MS = 600_000;

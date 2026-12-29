@@ -4,7 +4,8 @@ import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
-import { findPeerKey, peerPathExists, preparePeerFolder, writePeerKey } from "./peer-files.adapter.ts";
+import { peerPathExists, preparePeerFolder } from "./peer-files.adapter.ts";
+import { findPeerKey, writePeerKey } from "./peer-key-files.adapter.ts";
 
 /*
  * Integration tests for `peer-files.adapter.ts` and `peer-key-files.adapter.ts`:

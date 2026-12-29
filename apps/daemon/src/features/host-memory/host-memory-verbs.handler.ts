@@ -1,7 +1,7 @@
 import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { MemoryWaitArguments } from "@seatd/protocol/verb-memory-wait";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import { type WaitingVerbContext, type WaitingVerbHandler, waitingHandlerOf } from "#kernel/verb-handler.ts";
+import { type VerbContext, type WaitingVerbHandler, waitingHandlerOf } from "#kernel/verb-handler.ts";
 import type { HostMemoryService } from "./host-memory.service.ts";
 
 /** Said in place of a figure the host does not give, so no caller is ever told a wrong one. */
@@ -13,7 +13,7 @@ function refused(reason: string): VerbReply {
 }
 
 async function runWaitMemory(
-  context: WaitingVerbContext<HostMemoryVerbPorts>,
+  context: VerbContext<HostMemoryVerbPorts>,
   args: MemoryWaitArguments,
 ): Promise<VerbReply> {
   const outcome = await context.features.hostMemory.wait({

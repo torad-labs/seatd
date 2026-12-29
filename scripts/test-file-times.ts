@@ -1,6 +1,6 @@
 // What each test file took, read from the JUnit report `bun test` writes for the check. The check prints the slowest,
-// so every run's record says where its time went, and the next trim starts from it (31-container-check.md). A file's
-// own suite is the one named for the file; the describes inside it are suites too, named for themselves.
+// so every run's record says where its time went. A file's own suite is the one named for the file; the describes
+// inside it are suites too, named for themselves.
 
 const TESTSUITE = /<testsuite\b(?<tag>[^>]*)>/gu;
 const NAME = /\bname="(?<value>[^"]*)"/u;

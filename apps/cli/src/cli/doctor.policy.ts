@@ -42,10 +42,9 @@ export interface DoctorCheck {
 }
 
 /**
- * The capabilities the CLI needs of a daemon: attach in both modes, `write` encodings, and the three
- * fleet groups under their seatd names, which a daemon from before 10e answers under its `fleet-*` ones
- * (docs/cli-reference.md section 5). An extension's capability is never one: a daemon that runs no extension is
- * fully usable (docs/architecture.md section 6).
+ * The capabilities the CLI needs of a daemon: attach in both modes, `write` encodings, and the three fleet groups. An
+ * extension's capability is never one: a daemon that runs no extension is fully usable (docs/architecture.md section
+ * 6).
  */
 export const REQUIRED_CAPABILITIES: readonly Capability[] = [
   CAPABILITY.attachEventDiverged,
@@ -57,7 +56,7 @@ export const REQUIRED_CAPABILITIES: readonly Capability[] = [
   CAPABILITY.seatStatus,
 ];
 
-/** The required capabilities a daemon did not advertise under either name, each by its seatd name. */
+/** The required capabilities a daemon did not advertise. */
 export function missingCapabilities(advertised: readonly string[]): readonly Capability[] {
   return REQUIRED_CAPABILITIES.filter((capability) => !isCapabilityAdvertised(advertised, capability));
 }

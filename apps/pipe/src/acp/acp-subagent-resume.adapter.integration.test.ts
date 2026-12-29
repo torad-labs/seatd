@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { updateOf } from "./_acp-fake-connection.ts";
-import { openingAgy, resultsOf, sessionOver } from "./_acp-stop-connection-scene.ts";
-import { POLL_MS, subagentFixture, waitFor, writeReview } from "./_acp-subagent-watch-scene.ts";
+import { openingAgy, sessionOver } from "./_acp-stop-connection-scene.ts";
+import { resultsIn } from "./_acp-stop-frames.ts";
+import { POLL_MS, spawnForReview, subagentFixture, writeReview } from "./_acp-subagent-watch-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { wireObject } from "./acp-json.policy.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 import type { AgyNews } from "./agy-connection.types.ts";
 
@@ -17,7 +17,6 @@ import type { AgyNews } from "./agy-connection.types.ts";
  * conversation `agy` names for the spawn.
  */
 
-const REVIEW_PROMPT = "Review the changes";
 const STALE = "11111111-1111-4111-8111-111111111111";
 const NAMED = "22222222-2222-4222-8222-222222222222";
 const STALE_STEP = "Stale sibling step";
@@ -27,18 +26,7 @@ const SETTLE_POLLS = 8;
 const MTIME_GAP_MS = 25;
 
 function spawn(): AgyNews {
-  return updateOf({
-    sessionUpdate: "tool_call",
-    toolCallId: CALL,
-    name: "invoke_subagent",
-    title: "Reviewer",
-    kind: "other",
-    rawInput: wireObject([
-      ["Prompt", REVIEW_PROMPT],
-      ["Role", "Reviewer"],
-      ["TypeName", "research"],
-    ]),
-  });
+  return updateOf({ ...spawnForReview(CALL), title: "Reviewer", kind: "other" });
 }
 
 function working(): AgyNews {
@@ -81,30 +69,6 @@ test("a conversation begun here draws the transcript its spawn's prompt matches,
   expect(progressOf(emitted, STALE_STEP)).toHaveLength(1);
 });
 
-test("a conversation Desktop resumes draws nothing from a prompt match, and the progress of the conversation agy names", async () => {
-  await using fixture = subagentFixture();
-  await writeReview(fixture.brain, STALE, STALE_STEP);
-  await Bun.sleep(MTIME_GAP_MS);
-  await writeReview(fixture.brain, NAMED, NAMED_STEP);
-  const turn = Promise.withResolvers<AgentAnswer>();
-  const agy = openingAgy({ updates: [spawn()], end: turn.promise });
-  const session = sessionOver([agy], portOver(fixture.home), { argv: ["--resume=claude-session-1"] });
-  const { emitted } = session.harness;
-
-  session.say("Review it");
-  await waitUntil(() => emitted.some((line) => line.subtype === "task_started"), "the subagent");
-  await Bun.sleep(SETTLE_POLLS * POLL_MS);
-  expect(emitted.filter((line) => line.subtype === "task_progress")).toEqual([]);
-
-  agy.emit(named(NAMED));
-  await waitUntil(() => progressOf(emitted, NAMED_STEP).length > 0, "the named conversation's progress");
-  turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await session.finish();
-
-  expect(progressOf(emitted, NAMED_STEP)).toHaveLength(1);
-  expect(progressOf(emitted, STALE_STEP)).toEqual([]);
-});
-
 test("an agy replaced under a conversation draws nothing from a prompt match in its new connection, and what the new one names", async () => {
   await using fixture = subagentFixture();
   const oldTurn = Promise.withResolvers<AgentAnswer>();
@@ -120,7 +84,7 @@ test("an agy replaced under a conversation draws nothing from a prompt match in 
   await writeReview(fixture.brain, STALE, STALE_STEP);
   old.closeIncoming();
   oldTurn.resolve({ kind: "ended" });
-  await waitUntil(() => resultsOf(emitted) === 1, "the dead turn's end");
+  await waitUntil(() => resultsIn(emitted) === 1, "the dead turn's end");
   await Bun.sleep(MTIME_GAP_MS);
   await writeReview(fixture.brain, NAMED, NAMED_STEP);
 
@@ -132,7 +96,7 @@ test("an agy replaced under a conversation draws nothing from a prompt match in 
   next.emit(named(NAMED));
   await waitUntil(() => progressOf(emitted, NAMED_STEP).length > 0, "the named conversation's progress");
   nextTurn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await waitFor(() => resultsOf(emitted) === 2);
+  await waitUntil(() => resultsIn(emitted) === 2, "the second turn's end");
   await session.finish();
 
   expect(progressOf(emitted, NAMED_STEP)).toHaveLength(1);

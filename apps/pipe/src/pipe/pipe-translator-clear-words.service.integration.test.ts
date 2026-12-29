@@ -23,14 +23,14 @@ import { SCOPE, until } from "./_pipe-scene.ts";
 import { EXIT_REPORT_MS } from "./pipe-exit-report.service.ts";
 
 /*
- * What Desktop is told of a clear on a translated session that did not go as typed says what happened
- * (32-pipe-seats.md section 2.1): a request of Desktop's the stopped program never answered was not done because the
- * conversation was cleared, not because a model was changed; and when neither a fresh translator nor the one before
- * could be started, the typed message is answered that the conversation was not cleared, not that a model was kept.
- * A fresh translator that took over is the clear done, even when it dies at once or seatd never hears of it: Desktop is
- * given what the clear owes it, once, and nothing that says it was not cleared. A model switch whose program stopped
- * taking input at once never had the switch taken, so it goes back to the program it replaced, as a refusal does, and
- * Desktop is told the model was not changed; only when that program cannot take input either does the session end.
+ * What Desktop is told of a clear on a translated session that did not go as typed says what happened: a request of
+ * Desktop's the stopped program never answered was not done because the conversation was cleared, not because a model
+ * was changed; and when neither a fresh translator nor the one before could be started, the typed message is answered
+ * that the conversation was not cleared, not that a model was kept. A fresh translator that took over is the clear
+ * done, even when it dies at once or seatd never hears of it: Desktop is given what the clear owes it, once, and
+ * nothing that says it was not cleared. A model switch whose program stopped taking input at once never had the switch
+ * taken, so it goes back to the program it replaced, as a refusal does, and Desktop is told the model was not changed;
+ * only when that program cannot take input either does the session end.
  */
 
 const CONTEXT_ASK =

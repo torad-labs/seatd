@@ -1,6 +1,6 @@
+import { squeezed } from "#kernel/input-box.ts";
 import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 import type { InputLine } from "./submit.types.ts";
-import { squeezed } from "./turn-pieces.policy.ts";
 
 /**
  * The input region shows the text's last rows and nothing else. An input box holds only so many rows,

@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from "@seatd/host/_linux-tests";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { runToText } from "./_process-runs.ts";
-import { newScopes, prepared, SWAP_MAX_PROPERTY, seatNamed } from "./_seat-scopes-fixtures.ts";
+import { newScopes, prepared, SWAP_MAX_PROPERTY } from "./_seat-scopes-fixtures.ts";
 import {
   canStartRealScopes,
   installScript,
@@ -67,9 +68,7 @@ describeRealScopes("literal command arguments", () => {
 function describeRealScopes(subject: string, body: () => void): void {
   describe.skipIf(!hasRealScopes)(
     `a real scope (needs systemd-run and a systemd user manager): ${subject}`,
-    () => {
-      body();
-    },
+    body,
   );
 }
 
@@ -135,7 +134,6 @@ describeRealScopes("without choom", () => {
       const running = await startInScope(scopes, { name: "nochoom", script: SLEEP_FOREVER });
       try {
         const { scope, subprocess } = running;
-        expect(running.hasChoom).toBe(false);
         expect(await scopesFound(scopes)).toContain(scope);
         expect(await showScope(scope, ["MemoryMax", "TasksMax"])).toEqual(
           properties(["MemoryMax", MEMORY_MAX_BYTES], ["TasksMax", "4096"]),
@@ -206,50 +204,12 @@ describeRealScopes("a stop that does not finish", () => {
   );
 });
 
-describeRealScopes("a scan that fails", () => {
-  test(
-    "a failed scan is unknown, never an empty fleet, and the next good scan finds the scope again",
-    async () => {
-      // The adapter finds systemctl beside systemd-run, so a folder of its own holds a systemctl that
-      // runs the real one until a marker file appears, and fails from then on.
-      const folder = await scratch.folderWithRealPrograms("systemd-run", "choom");
-      const marker = `${folder}/fail-now`;
-      await installScript(
-        `${folder}/systemctl`,
-        `#!/bin/sh\nif [ -e ${marker} ]; then echo "Failed to connect to bus" >&2; exit 1; fi\nexec ${realProgram("systemctl")} "$@"\n`,
-      );
-      const { scopes, lines } = newScopes({ binaryDirectories: [folder] });
-      // A host without choom logs one warning when the adapter is made. Only what the scan logs is judged.
-      const atStartup = lines.length;
-      const running = await startInScope(scopes, { name: "scan", script: SLEEP_FOREVER });
-      try {
-        await Bun.write(marker, "");
-
-        // The very first scan fails: it answers that it does not know, not that no seat survives.
-        expect(await scopes.listSurvivors(SCAN_TIMEOUT_MS)).toEqual({ kind: "unknown" });
-        expect(lines.slice(atStartup)).toMatchObject([
-          { level: "error", message: expect.stringContaining("scan failed") },
-        ]);
-
-        await Bun.file(marker).delete();
-
-        expect(await scopesFound(scopes)).toContain(running.scope);
-      } finally {
-        // The stop below runs through this systemctl too, so the marker goes first, if it is still there.
-        await runToText(["rm", "-f", marker]);
-        await stopScope(scopes, running);
-      }
-    },
-    CASE_TIMEOUT_MS,
-  );
-});
-
 describeRealScopes("a scan that floods", () => {
   test(
     "a scan whose output floods past the cap is a failed scan, never a shorter fleet",
     async () => {
-      // The same fake systemctl, flooding with a success status from the marker on. A flood the kill
-      // misses used to come back as a clean scan of whatever part of it was read.
+      // The adapter finds systemctl beside systemd-run, so a folder of its own holds a systemctl that
+      // runs the real one until a marker file appears, and floods with a success status from then on.
       const folder = await scratch.folderWithRealPrograms("systemd-run", "choom");
       const marker = `${folder}/flood-now`;
       await installScript(

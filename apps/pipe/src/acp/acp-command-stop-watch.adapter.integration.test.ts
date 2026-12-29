@@ -1,8 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
-import { stopNamed, stopsUnder, tokenNamed, watchNamed } from "./_acp-launch-stops-scene.ts";
+import { linesOf } from "./_acp-counting-job.ts";
+import { stopNamed, stopsUnder, tokenNamed, watchNamed, watchOf } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
+  COUNTING,
   commandCall,
   heard,
   inScene,
@@ -14,7 +16,6 @@ import {
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
-import type { CommandStopResult } from "./acp-session-deps.types.ts";
 
 /*
  * The watch of a witnessed launch that signals nothing (`watchCommand`), with its real parts: the hook, the shim, real
@@ -30,8 +31,6 @@ const PLAIN = { isScheduleDenied: false };
 const AT_ONCE_MS = 20;
 /** Long enough for several looks of a watch at a group that still runs. */
 const SEVERAL_LOOKS_MS = 150;
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** Ends at the first stop signal it is sent. */
 const ENDS_AT_ONCE = "echo ready; exec sleep 30";
 /** A stop's wait shorter than the longest a watch leaves between two looks. */
@@ -64,18 +63,6 @@ async function after(watched: Promise<boolean> | undefined, ms: number): Promise
   return await Promise.race([watched, Bun.sleep(ms).then((): "watching" => "watching")]);
 }
 
-/** The watch a stop that did not see its command end is left waiting on. */
-function watchOf(result: CommandStopResult): Promise<boolean> {
-  if (result.outcome !== "pending") {
-    throw new Error(`the stop answered ${result.outcome}, not pending`);
-  }
-  return result.ended;
-}
-
-function signalsIn(said: string): readonly string[] {
-  return said.split("\n").filter((line) => line === "term");
-}
-
 test("a watch signals nothing, and says the command gone only once every process of it has ended", async () => {
   await inScene(PLAIN, async (scene) => {
     const { child, said } = await serving(scene, "call-watch");
@@ -94,7 +81,7 @@ test("a watch signals nothing, and says the command gone only once every process
       endGroup();
       expect(await watched).toBe(true);
       expect(isProcessRunning(child.pid)).toBe(false);
-      expect(signalsIn(await said.rest())).toEqual([]);
+      expect(linesOf(await said.rest(), "term")).toBe(0);
       // A fresh connection can still tell the ended job from a launch it never saw.
       const reopened = launchesOf(scene);
       expect(await watchNamed(reopened, "call-watch")).toBe(true);
@@ -147,7 +134,7 @@ test("a stop of a command already watched still signals it, once, and both wait 
       expect(isProcessRunning(child.pid)).toBe(true);
       endGroup();
       expect(await watched).toBe(true);
-      expect(signalsIn(await said.rest())).toHaveLength(1);
+      expect(linesOf(await said.rest(), "term")).toBe(1);
     } finally {
       endGroup();
     }
@@ -218,7 +205,7 @@ test("a leaderless group is watched but never signalled, and Stop reports gone o
       expect(await watched).toBe(true);
       expect(isProcessRunning(left)).toBe(false);
       const output = await said.rest();
-      expect(signalsIn(output)).toEqual([]);
+      expect(linesOf(output, "term")).toBe(0);
       expect(output).not.toContain("signalled");
       expect(await stopNamed(stops, target)).toEqual({ outcome: "none" });
       stops.close();

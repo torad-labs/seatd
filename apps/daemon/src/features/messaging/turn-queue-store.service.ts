@@ -3,7 +3,7 @@ import { storedAnswerOf } from "./turn-inbox-answers.service.ts";
 import type { AnsweredMessage, AnsweringState } from "./turn-queue-state.service.ts";
 
 /*
- * The turn queues' writes to the turn inbox's store (35-durable-turn-inbox.md section 3.2). Each is one synchronous
+ * The turn queues' writes to the turn inbox's store. Each is one synchronous
  * statement, written in the same turn of the event loop as the change it records and before anything is sent or
  * reaches the seat for it. A write that throws stops the step it stands before.
  */
@@ -34,7 +34,6 @@ function rowOf(state: AnsweringState, message: AnsweredMessage): StoredTurnMessa
     messageId: message.stored.messageId,
     seat: state.seat,
     id: message.id,
-    origin: "socket",
     sender: message.from,
     ...(message.stored.senderPeer !== undefined && { senderPeer: message.stored.senderPeer }),
     text: message.text,

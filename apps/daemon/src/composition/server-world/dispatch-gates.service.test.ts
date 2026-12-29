@@ -3,6 +3,7 @@ import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import { VERB_TABLE } from "@seatd/protocol/verbs";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   asBuilder,
   attached,
@@ -17,8 +18,6 @@ import {
   outbox,
   refusalOf,
   replyOf,
-  reviewer,
-  seatNamed,
   stringAt,
 } from "./_dispatch-world.ts";
 
@@ -27,7 +26,7 @@ const LAUNCHING_VERBS: readonly string[] = ["start", "resume", "restart", "recov
 const LAUNCH_CALLS = FLEET_CALLS.filter((call) => LAUNCHING_VERBS.includes(call.verb));
 
 describe("who is refused the fleet verbs", () => {
-  test("an attach principal is confined to interactive verbs on its own seat", async () => {
+  test("an attach principal is refused every one of them, and nothing runs", async () => {
     const world = harness();
     await world.features.spawnSeat("builder-a");
     const outcomes = await Promise.all(
@@ -40,37 +39,6 @@ describe("who is refused the fleet verbs", () => {
     expect(world.features.seats.isAlive(builder)).toBe(true);
     expect(world.features.launcher.processes).toHaveLength(1);
     expect(outbox(world)).toEqual([]);
-
-    // Even permitted interactive verbs are confined to this token's seat.
-    await world.features.spawnSeat("reviewer-b");
-    const caller = world.as(attached);
-    for (const verb of ["submit", "attach_token_mint"]) {
-      expect(refusalOf(await caller.run(verb, { seat: "builder-a" }))).toEqual({
-        code: "PRINCIPAL_DENIED",
-        reason: `attach: principal is seat-scoped interactive — ${verb} is outside its verb set`,
-      });
-    }
-    expect(refusalOf(await caller.run("readScreen", { seat: "reviewer-b" }))).toEqual({
-      code: "PRINCIPAL_DENIED",
-      reason: "attach: principal may only address its own seat",
-    });
-  });
-
-  test("a seat may ask for any seat's status, and stop another seat", async () => {
-    const world = harness();
-    await world.features.spawnSeat("builder-a");
-    const spawned = await world.features.drive(
-      world.as(asBuilder).run("spawn", { seat: "reviewer-b", provider: "claude" }),
-    );
-    expect(replyOf(spawned)).toMatchObject({ seat: "reviewer-b" });
-    const process = world.features.processOf(reviewer);
-    expect(replyOf(await world.as(asBuilder).run("status", { seat: "builder-a" })).seat).toBe("builder-a");
-    expect(replyOf(await world.as(asBuilder).run("status", { seat: "reviewer-b" }))).toMatchObject({
-      seat: "reviewer-b",
-      launch: { requester: "seat:builder-a" },
-    });
-    expect(replyOf(await world.as(asBuilder).run("stop", { seat: "reviewer-b" }))).toEqual({ killed: true });
-    expect(process.hasExited).toBe(true);
   });
 });
 

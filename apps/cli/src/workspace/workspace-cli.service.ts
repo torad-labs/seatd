@@ -1,6 +1,7 @@
-import { CLI_VARIABLE } from "@seatd/client/fleet-root";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readVariable } from "@seatd/protocol/variable-names";
 import { createProcessEndAdapter } from "../adapters/process-end/process-end.adapter.ts";
 import { createTtyAdapter, type TtyPort } from "../adapters/tty/tty.adapter.ts";
@@ -39,7 +40,7 @@ async function attachWorkspace(input: {
     windowId: command.flags.get("--window"),
     paneId: command.flags.get("--pane"),
   });
-  const setting = readVariable(environment.env, CLI_VARIABLE.attachPrefix);
+  const setting = readVariable(environment.env, SEATD_VARIABLE.attachPrefix);
   if (!setting.ok) {
     throw new Error("detach prefix environment settings disagree");
   }
@@ -92,11 +93,8 @@ function printRefusal(input: {
   readonly look: Look;
 }): void {
   const { command, error, output, look } = input;
-  let reason = String(error);
-  if (error instanceof Error) {
-    reason = error.message;
-  }
-  printFailure({ command, failure: { exitCode: EXIT_CODE.refused, error: "REFUSED", reason }, output, look });
+  const failure = { exitCode: EXIT_CODE.refused, error: "REFUSED", reason: messageOf(error) };
+  printFailure({ command, failure, output, look });
 }
 
 /**

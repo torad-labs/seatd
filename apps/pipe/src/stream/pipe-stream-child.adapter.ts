@@ -1,6 +1,7 @@
 import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import type { PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { ChildCapture, type ChildSubscriber } from "../pipe/pipe-child-capture.adapter.ts";
 import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import {
@@ -87,13 +88,6 @@ function createGuardedInput(actions: StreamV2ManagedActions | undefined, rawInpu
     },
     end: (): void | Promise<void> => rawInput.end(),
   };
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 async function endQuietly(input: RelaySink): Promise<void> {

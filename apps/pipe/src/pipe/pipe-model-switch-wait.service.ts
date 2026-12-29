@@ -1,7 +1,5 @@
 import { type Boundary, boundaryOf, drainRequest } from "../translator-drain.policy.ts";
-import { typedClearOf } from "./pipe-clear.policy.ts";
 import { isStopLine, stoppedResultLine, typedMessageUuidOf } from "./pipe-held-stop.policy.ts";
-import { modelOfControlLine } from "./pipe-model-switch.policy.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { ControlDecision } from "./pipe-relay.types.ts";
 
@@ -144,14 +142,6 @@ function isTurnRunningIn(state: Pick<WaitState, "activeSwitch" | "openTurn">): b
   return state.openTurn?.isTurnOpen() === true;
 }
 
-function isWaitForSwitchOrClear(waitingSwap: SwitchState["waitingSwap"]): boolean {
-  return (
-    waitingSwap === undefined ||
-    modelOfControlLine(waitingSwap.line) !== undefined ||
-    typedClearOf(waitingSwap.line) !== undefined
-  );
-}
-
 /**
  * Desktop's Stop while a model switch or a typed clear is in progress, in any of its waits (for the program before it
  * to finish its queued work, or for the new program's answer), or right after a wait resolved and before a queued
@@ -167,13 +157,7 @@ function isWaitForSwitchOrClear(waitingSwap: SwitchState["waitingSwap"]): boolea
  */
 function stopHeldMessages(state: WaitState, line: string): ControlDecision | undefined {
   const { openTurn, stdoutRelay, waitingSwap } = state;
-  if (
-    !isWaitForSwitchOrClear(waitingSwap) ||
-    openTurn === undefined ||
-    stdoutRelay === undefined ||
-    isTurnRunningIn(state) ||
-    !isStopLine(line)
-  ) {
+  if (openTurn === undefined || stdoutRelay === undefined || isTurnRunningIn(state) || !isStopLine(line)) {
     return undefined;
   }
   let waitedFor: string | undefined;

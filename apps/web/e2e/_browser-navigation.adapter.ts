@@ -1,17 +1,19 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { type DecodedFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Page } from "playwright";
+import { readFrames } from "./_terminal-resize.adapter.ts";
 
 interface NavigationRequest {
   readonly verb: string;
   readonly seat: string | undefined;
 }
 
-function navigationRequest(frame: DecodedFrame): NavigationRequest | undefined {
-  if (frame.kind !== "payload" || !isJsonObjectValue(frame.payload)) {
+function navigationRequest(sent: JsonValue): NavigationRequest | undefined {
+  if (!isJsonObjectValue(sent)) {
     return undefined;
   }
-  const { verb, args } = frame.payload;
+  const { verb, args } = sent;
   if (typeof verb !== "string") {
     return undefined;
   }
@@ -28,14 +30,8 @@ function navigationRequests(page: Page): readonly NavigationRequest[] {
   page.on("websocket", (socket) => {
     const decoder = new FrameDecoder();
     socket.on("framesent", ({ payload }) => {
-      let bytes: Uint8Array;
-      if (typeof payload === "string") {
-        bytes = new TextEncoder().encode(payload);
-      } else {
-        bytes = payload;
-      }
-      for (const frame of decoder.push(bytes).frames) {
-        const request = navigationRequest(frame);
+      for (const sent of readFrames(payload, decoder)) {
+        const request = navigationRequest(sent);
         if (request !== undefined) {
           requests.push(request);
         }
@@ -51,6 +47,19 @@ function initialTargetUrl(invitation: string, query: string): string {
   return url.href;
 }
 
+/** The browser session a pairing reply grants. */
+function credentialOf(reply: unknown): string {
+  if (
+    typeof reply !== "object" ||
+    reply === null ||
+    !("credential" in reply) ||
+    typeof reply.credential !== "string"
+  ) {
+    throw new Error("The pairing reply holds no credential.");
+  }
+  return reply.credential;
+}
+
 /** Public pairing supports creating layout metadata before any browser terminal exists. */
 async function pairWithoutTerminal(invitation: string): Promise<string> {
   const url = new URL(invitation);
@@ -60,17 +69,10 @@ async function pairWithoutTerminal(invitation: string): Promise<string> {
     headers: { origin: url.origin, "content-type": "application/json" },
     body: JSON.stringify({ code }),
   });
-  const result: unknown = await response.json();
-  if (
-    !response.ok ||
-    typeof result !== "object" ||
-    result === null ||
-    !("credential" in result) ||
-    typeof result.credential !== "string"
-  ) {
-    throw new Error("The public invitation did not produce a credential.");
+  if (!response.ok) {
+    throw new Error("The public invitation was refused.");
   }
-  return result.credential;
+  return credentialOf(await response.json());
 }
 
 function terminalRequests(requests: readonly NavigationRequest[]): readonly NavigationRequest[] {
@@ -79,4 +81,4 @@ function terminalRequests(requests: readonly NavigationRequest[]): readonly Navi
   );
 }
 
-export { initialTargetUrl, navigationRequests, pairWithoutTerminal, terminalRequests };
+export { credentialOf, initialTargetUrl, navigationRequests, pairWithoutTerminal, terminalRequests };

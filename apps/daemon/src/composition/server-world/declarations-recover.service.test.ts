@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeclarationsFailure } from "#features/declarations/declarations.service.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { err, ok } from "#kernel/result.ts";
 import {
   answeredAtOnce,
@@ -12,10 +13,10 @@ import {
   launchedAs,
   launchesOf,
   runningAdHoc,
-  seatNamed,
+  storeRow,
   worldAt,
 } from "./_declarations-world.ts";
-import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
+import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /** How far into a wait the test undeclares the seat that is waiting. */
 const UNDECLARED_AFTER_MS = 100;
@@ -30,22 +31,6 @@ const loneRefused = err<DeclarationsFailure>({
   kind: "nameRefused",
   refusal: { kind: "loneSurrogate", index: 4 },
 });
-
-/** A row as one stored before the rules for a new name, which the verbs that make a seat now refuse. */
-function storedBeforeTheRule(world: MemoryFeatures, seat: string): void {
-  world.declarationRows.put({
-    seat: seatNamed(seat),
-    provider: "claude",
-    workDir: "/a",
-    model: undefined,
-    effort: "high",
-    extraArgs: [],
-    harnessSessionId: undefined,
-    endpoint: undefined,
-    declaredAt: 1,
-    updatedAt: 1,
-  });
-}
 
 describe("recover starts what is declared", () => {
   test("skips live seats, continues past a failed launch and retries only the missing seat", async () => {
@@ -97,7 +82,6 @@ describe("start on a live seat leaves the declaration as it was", () => {
         model: "m1",
         effort: "low",
         extraArgs: ["--new"],
-        harnessSessionId: "h1",
       }),
     );
 
@@ -186,7 +170,7 @@ describe("a new seat name must be valid Unicode and fit in 64 UTF-8 bytes", () =
 describe("a longer name stored before the bound", () => {
   test("a longer row stored before the bound fails in recover with the reason, and undeclare still removes it", async () => {
     const world = createMemoryFeatures();
-    storedBeforeTheRule(world, pastBound);
+    storeRow(world, { seat: pastBound });
 
     const recovered = await world.drive(world.declarations.recover());
     const resumed = await answeredAtOnce(world.declarations.resume({ seat: pastBound }));
@@ -207,10 +191,10 @@ describe("a longer name stored before the bound", () => {
 describe("a stored name with a lone surrogate", () => {
   // Only what both stores do is checked here. The memory store keeps the name as it was put, so its
   // recover lists the row as failed. The daemon's SQLite store reads a lone surrogate back as three U+FFFD,
-  // a name that finds no row, so there recover skips it (19-contracts.md section 5). Neither starts it.
+  // a name that finds no row, so there recover skips it. Neither starts it.
   test("a row stored before the rule is started by no verb, recover included, and it is still found and undeclared", async () => {
     const world = createMemoryFeatures();
-    storedBeforeTheRule(world, loneName);
+    storeRow(world, { seat: loneName });
 
     const recovered = await world.drive(world.declarations.recover());
     const started = await answeredAtOnce(world.declarations.start({ seat: loneName }));

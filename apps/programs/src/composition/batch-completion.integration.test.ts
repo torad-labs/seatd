@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { type Batch, compileReactions, verifyBatch } from "@seatd/program/reactions";
+import { type Batch, verifyBatch } from "@seatd/program/reactions";
 import { storeDirectory } from "../adapters/sqlite/_tap.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { binding, objective, rules } from "./_inspection.ts";
+import { binding, workerPlan } from "./_inspection.ts";
 import { BatchRunner } from "./batch-runner.ts";
 import { runCoordinator } from "./run-coordinator.ts";
 
@@ -15,19 +15,7 @@ const THREE_SLOTS = 3;
 const RECEIVED = 3;
 const REDUCED = 4;
 const id = "documents";
-const draft = compileReactions("inspection", rules, {
-  objective: {
-    ...objective,
-    endpoint: {
-      template: { id: "worker", adapter: "test", argv: ["worker"], cwd: "/tmp", workspace: "isolated" },
-      catalog: { adapter: "test", revision: "v1" },
-      actions: ["inspect"],
-      cleanupMs: 5000,
-    },
-  },
-});
-
-const plan = verifiedPlan(draft);
+const plan = verifiedPlan(workerPlan("isolated"));
 
 function batch(size: number, completion: NonNullable<Batch["completion"]>): Batch {
   const slots = Array.from({ length: size }, (_, index) => ({ id: String(index), subject: "page" }));
@@ -195,7 +183,7 @@ test("shouldPreemptOnStop immediately transitions active siblings to withdrawing
 
 function settled(db: WorkflowStore, run: string, outcome: string, result: "proven" | "failed"): void {
   const rows = new Endpoints(db);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const row = { run, key: run, plan, subject: "page", started: 1 };
   const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
   rows.bind(row, live, journal);

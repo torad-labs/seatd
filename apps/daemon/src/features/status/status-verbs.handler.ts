@@ -24,7 +24,7 @@ import { reportedStateOf } from "./status-activity.policy.ts";
 
 type StatusContext = VerbContext<StatusVerbPorts>;
 
-/** The most `status` answers of the newest assistant text, its end kept (docs/cli-reference.md §5), 64 KiB. */
+/** The most `status` answers of the newest assistant text, its end kept, 64 KiB. */
 const MAX_LAST_ASSISTANT_BYTES = 65_536;
 
 /** Leads a `lastAssistant.text` whose beginning was cut to fit `MAX_LAST_ASSISTANT_BYTES`. */
@@ -71,16 +71,6 @@ function pressureOf(pressure: StatusPressureSnapshot | undefined): StatusPressur
   };
 }
 
-/**
- * One status object (§5), every section beside the source that produced it. An absent section is
- * `null` and its source says `none`. The declaration section names provider, working directory,
- * model and effort only. The argv a seat runs is answered in `launch` instead, as its process was executed with
- * it and held to a budget: every process of this user reads it in `/proc/<pid>/cmdline` already, and a seat
- * whose program draws nothing can be told apart by nothing else. The assistant text comes from a transcript
- * tail of up to 4 MiB, so it is held to `MAX_LAST_ASSISTANT_BYTES`: its newest end is kept, led by
- * `LAST_ASSISTANT_CUT_MARKER` when anything was cut. The run's pressure follows `launch`, only when something in it is
- * set, and then that its program changed scope, only when it did, so any other seat's reply is what it was before each.
- */
 function activitySectionOf(activity: NonNullable<StatusResult["activity"]>): JsonObject {
   return {
     // Protocol 1 clients know only the original four states; evidence carries an unknown assessment.
@@ -101,6 +91,16 @@ function activitySectionOf(activity: NonNullable<StatusResult["activity"]>): Jso
   };
 }
 
+/**
+ * One status object, every section beside the source that produced it. An absent section is
+ * `null` and its source says `none`. The declaration section names provider, working directory,
+ * model and effort only. The argv a seat runs is answered in `launch` instead, as its process was executed with
+ * it and held to a budget: every process of this user reads it in `/proc/<pid>/cmdline` already, and a seat
+ * whose program draws nothing can be told apart by nothing else. The assistant text comes from a transcript
+ * tail of up to 4 MiB, so it is held to `MAX_LAST_ASSISTANT_BYTES`: its newest end is kept, led by
+ * `LAST_ASSISTANT_CUT_MARKER` when anything was cut. The run's pressure follows `launch`, only when something in it is
+ * set, and then that its program changed scope, only when it did, so any other seat's reply is what it was before each.
+ */
 function statusObjectOf(status: StatusResult): JsonObject {
   const { process, screen, episode, declaration } = status;
   const result: JsonObject = {
@@ -144,21 +144,21 @@ async function runStatus(context: StatusContext, args: SeatArguments): Promise<V
   const { features } = context;
   const seat = parseSeatName(args.seat);
   if (!seat.ok) {
-    return Promise.resolve({ kind: "refused", failure: invalidSeatNameFailure(args.seat) });
+    return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
   const status = await features.status.status(seat.value);
   if (!status.ok) {
-    return Promise.resolve({ kind: "refused", failure: statusFailureOf(status.error) });
+    return { kind: "refused", failure: statusFailureOf(status.error) };
   }
-  return Promise.resolve({ kind: "reply", result: statusObjectOf(status.value) });
+  return { kind: "reply", result: statusObjectOf(status.value) };
 }
 
-/** `status` on a seat the daemon has no process for (docs/cli-reference.md §5). */
+/** `status` on a seat the daemon has no process for. */
 export function statusFailureOf(failure: StatusFailure): WireFailure {
   return seatUnknownFailure(failure.seat);
 }
 
-/** The status block: one seat's sourced status object (docs/cli-reference.md §5), over the status service. */
+/** The status block: one seat's sourced status object, over the status service. */
 export interface StatusVerbPorts {
   readonly status: Pick<StatusService, "status">;
 }

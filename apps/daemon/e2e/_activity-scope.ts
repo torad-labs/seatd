@@ -1,4 +1,5 @@
 import { createContainmentMembershipMemory } from "@seatd/host/containment-membership.memory";
+import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
@@ -6,7 +7,11 @@ import type { ProcessSpec, SeatLauncher, SeatProcess } from "#features/seats/sea
 import { EVERY_CAP_HELD } from "#features/seats/seat-scopes.memory.ts";
 import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import type { BootOptions } from "./_harness.ts";
+import { type BootedDaemon, type BootOptions, unwrap } from "./_harness.ts";
+
+/** How long a seat's activity has to settle, and how long each look at it waits for the next. */
+const DEADLINE_MS = 5000;
+const POLL_MS = 10;
 
 /**
  * Only scope membership is scripted; pid, start, threads and syscalls remain the kernel's, read through the host's
@@ -84,4 +89,22 @@ export function blockedActivityServer(): {
       server.stop(true);
     },
   };
+}
+
+/** The seat's first status that `accepts` takes, read until one comes. */
+export async function statusWhen(
+  daemon: BootedDaemon,
+  seat: string,
+  options: { accepts(status: StatusResult): boolean },
+): Promise<StatusResult> {
+  const deadline = Date.now() + DEADLINE_MS;
+  let latest: StatusResult | undefined;
+  while (Date.now() < deadline) {
+    latest = unwrap(await daemon.host.status(seat));
+    if (options.accepts(latest)) {
+      return latest;
+    }
+    await Bun.sleep(POLL_MS);
+  }
+  throw new Error(`activity never settled: ${JSON.stringify(latest?.activity)}`);
 }

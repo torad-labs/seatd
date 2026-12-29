@@ -72,13 +72,6 @@ async function connectV2(socketPath: string, request: SocketRequest): Promise<So
         peer.end();
       },
       close(): void {
-        buffer += decoder.decode();
-        let newline = buffer.indexOf("\n");
-        while (newline !== -1) {
-          lines.push(buffer.slice(0, newline));
-          buffer = buffer.slice(newline + 1);
-          newline = buffer.indexOf("\n");
-        }
         isClosed = true;
         changed.resolve();
         closed.resolve();
@@ -183,7 +176,7 @@ test("Pipe Stream v2 socket serves range, snapshot+tail, ack, and preserves jour
       SEQ_FOUR,
       SEQ_FIVE,
     ]);
-    expect(post.reader.watermarkOf("workflow")?.ackSeq).toBe(SEQ_THREE);
+    expect(post.reader.snapshotAt().watermarks).toMatchObject({ workflow: { ackSeq: SEQ_THREE } });
   } finally {
     server.close();
     opened.close();

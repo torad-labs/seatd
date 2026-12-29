@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { resultsIn } from "./_acp-stop-frames.ts";
-import { answer, closeSession, conversationOf, held, inSession, turn, turnEnd } from "./_acp-stop-scene.ts";
+import { answer, conversationOf, held, inSession, turn, turnEnd } from "./_acp-stop-scene.ts";
 import { agyDies, listedSchedules, toolDone, toolInFlight } from "./_acp-stop-session-scene.ts";
 import { isJsonRecord } from "./acp-json.policy.ts";
 
@@ -36,7 +36,7 @@ for (const drop of DROPS) {
       expect(world.agyCount()).toBe(TWO_PROCESSES);
       expect(resultsIn(world.frames)).toBe(0);
       await answer(session, "Finished the work.");
-      expect(await closeSession(session)).toBe(0);
+      expect(await session.world.close()).toBe(0);
       const given = (await messagesGivenIn(world.root)).map((message) => message.text);
       expect(given.filter((text) => text.includes("Start the work."))).toHaveLength(1);
       expect(resultsIn(world.frames)).toBe(1);
@@ -71,7 +71,7 @@ test("a quota error after an MCP call and tool result on a running agy ends the 
     expect(resultsIn(world.frames)).toBe(TWO_RESULTS);
 
     await agyDies(session);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(resultsIn(world.frames)).toBe(TWO_RESULTS);
     const quotaMentions = world.frames.filter((frame) => JSON.stringify(frame).includes(QUOTA));
     expect(quotaMentions).toHaveLength(1);
@@ -87,7 +87,7 @@ test("a quota failure and exit after a tool result end once without replay on th
     expect(world.frames.filter((frame) => JSON.stringify(frame).includes(QUOTA))).toHaveLength(1);
     await turn(session, "New work after reset.");
     expect(await conversationOf(session)).toBe(conversationId);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(resultsIn(world.frames)).toBe(TWO_RESULTS);
     const given = await messagesGivenIn(world.root);
     expect(given.filter(({ text }) => text.includes("Start the work."))).toHaveLength(1);
@@ -110,7 +110,7 @@ test("an idle agy killed after reporting an open quota error neither repeats the
     await turn(session, "Message on the next agy.");
     expect(await conversationOf(session)).toBe(conversationId);
     expect(world.agyCount()).toBe(TWO_PROCESSES);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(resultsIn(world.frames)).toBe(TWO_RESULTS);
     const quotaMentions = world.frames.filter((frame) => JSON.stringify(frame).includes(QUOTA));
     expect(quotaMentions).toHaveLength(1);
@@ -134,7 +134,7 @@ test("the packaged Desktop launcher continues on the same agy when stream-json s
     expect(world.agyCount()).toBe(1);
     expect(resultsIn(world.frames)).toBe(0);
     await answer(session, "Recovered on the running agy.");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(resultsIn(world.frames)).toBe(1);
     expect(JSON.stringify(world.frames)).toContain("Recovered on the running agy.");
   });

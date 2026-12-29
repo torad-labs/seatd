@@ -1,28 +1,22 @@
-import type { Endpoint, Fields } from "@seatd/program/reactions";
+import type { Fields } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Admission, Entry } from "../../run/reactions.types.ts";
 import { issuer, resolvePath, verdictOrigin } from "./causal.sqlite.ts";
-import { declarations, training } from "./tap-fields.sqlite.ts";
+import { type BindingRule, declarations, training } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
-type BindingRule = NonNullable<Endpoint["signals"]>[number];
-type Address = [string, string, number, string, string];
+interface NotedReceipt {
+  readonly key: string;
+  readonly version: number;
+  readonly kind: string;
+  readonly entry: Entry;
+  readonly admission: Admission;
+}
 
 // Compare normalized values on the approved channel. A host note about a
 // different subject, suite, version or event never enters this projection.
-function contradiction(db: WorkflowStore["db"], address: Address, wire: string): string[] | undefined {
-  const [run, key, version, operation, kind] = address;
-  const row = db
-    .query<{ entry: string; admission: string }, [string, string]>(
-      `SELECT entry,admission FROM reaction_entries JOIN reaction_runs USING(run)
-     WHERE run=? AND json_extract(entry,'$.input.receipt.request.operation')=?
-     AND json_extract(entry,'$.input.kind')='receipt'`,
-    )
-    .get(run, operation);
-  if (!row) {
-    return;
-  }
-  const entry: Entry = JSON.parse(row.entry);
+function contradiction(noted: NotedReceipt, wire: string): string[] | undefined {
+  const { key, version, kind, entry, admission } = noted;
   if (entry.input.kind !== "receipt") {
     return;
   }
@@ -36,7 +30,6 @@ function contradiction(db: WorkflowStore["db"], address: Address, wire: string):
   ) {
     return;
   }
-  const admission: Admission = JSON.parse(row.admission);
   const owner = issuer(admission, request.action);
   if (owner === undefined) {
     return;

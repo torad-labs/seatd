@@ -1,17 +1,11 @@
 import { chmodSync, closeSync, lstatSync, openSync } from "node:fs";
+import { codeOf } from "@seatd/protocol/thrown-error";
 
 const PERMISSIONS = 0o1000;
 const OWNER_ONLY_FILE_MODE = 0o600;
 /** The files SQLite keeps beside a database in WAL mode. */
 const WAL_COMPANION_SUFFIXES: readonly string[] = ["-wal", "-shm"];
 const MISSING = "ENOENT";
-
-function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
 
 /** Sets an existing file to 0600; a file that is not there is left not there. */
 function sealIfPresent(path: string): void {

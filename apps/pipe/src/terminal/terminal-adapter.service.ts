@@ -112,17 +112,17 @@ class TerminalFacts implements Protocol {
     return [this.#source.fact("input", { input, status }, { parents: [sent] })];
   }
 
-  #end(reply: string | null, detail?: string): AdapterFact[] {
+  #end(
+    status: "succeeded" | "incomplete" | "replaced",
+    reply: string | null,
+    detail?: string,
+  ): AdapterFact[] {
     const open = this.#open;
     if (open === undefined) {
       return [];
     }
     this.#open = undefined;
     const { turn, opener, contributors, id } = open;
-    let status = "succeeded";
-    if (reply === null) {
-      status = "incomplete";
-    }
     return [
       this.#source.fact(
         "turnEnded",
@@ -160,12 +160,12 @@ class TerminalFacts implements Protocol {
       case "ended": {
         const { reply } = said;
         if (said.isInterrupted === true) {
-          return this.#end(null, "the turn was interrupted at the terminal");
+          return this.#end("incomplete", null, "the turn was interrupted at the terminal");
         }
         if (typeof reply === "string") {
-          return this.#end(reply);
+          return this.#end("succeeded", reply);
         }
-        return this.#end(null);
+        return this.#end("incomplete", null);
       }
       default:
         return [];
@@ -174,20 +174,7 @@ class TerminalFacts implements Protocol {
 
   retire(): readonly AdapterFact[] {
     const lost = [...this.#sent.keys()].flatMap((input) => this.#gone(input, "uncertain"));
-    const open = this.#open;
-    if (open === undefined) {
-      return lost;
-    }
-    this.#open = undefined;
-    const { turn, opener, contributors, id } = open;
-    return [
-      ...lost,
-      this.#source.fact(
-        "turnEnded",
-        { turn, opener, contributors, unconfirmed: [], status: "replaced", reply: null },
-        { parents: [id], evidence: "transcript" },
-      ),
-    ];
+    return [...lost, ...this.#end("replaced", null)];
   }
 }
 

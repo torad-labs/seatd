@@ -1,40 +1,24 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
 import { ctrlLetter, focusAway, pasteFocusProbe, startFocusProbe } from "./_terminal-focus.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
 import { terminalText } from "./_terminal-modes.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  JOURNEY_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 test(
   "touch Ctrl survives generated focus reports and applies to exactly the next user key",
   async () => {
-    if (world === undefined) {
-      throw new Error("The isolated browser fixture did not start.");
-    }
     const context = await newBrowserContext({
       viewport: { width: 1200, height: 900 },
       permissions: ["clipboard-read", "clipboard-write"],
     });
     try {
       const page = await context.newPage();
-      const response = await page.goto(world.invitations.control);
+      const response = await page.goto(startedWorld().invitations.control);
       expect(response, "control navigation response").not.toBeNull();
       expect(response?.status()).toBe(HTTP_OK);
       await startFocusProbe(page);

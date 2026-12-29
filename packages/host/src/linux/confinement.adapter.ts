@@ -4,11 +4,13 @@ import {
   type ConfinementAvailability,
   type ConfinementBackend,
   type ConfinementLaunchSpec,
-  isPathWithin,
   validateConfinementSpec,
 } from "../confinement.port.ts";
-import { createLinuxBrokerPair, type LinuxBrokerPair } from "./broker-channel.adapter.ts";
-import { buildBwrapArgs, buildSafeEnv, DEFAULT_PATH, shellQuote } from "./confinement-args.policy.ts";
+import { assertDisjoint, buildSafeEnv, DEFAULT_PATH, shellQuote } from "../confinement-launch.ts";
+import type { BrokerPair } from "../posix/broker-channel.ts";
+import { spawnWithBroker } from "../posix/confined-spawn.ts";
+import { createLinuxBrokerPair } from "./broker-channel.adapter.ts";
+import { buildBwrapArgs } from "./confinement-args.policy.ts";
 
 interface LinuxConfinementOptions {
   /** Override path to bubblewrap (`bwrap`) binary; set to empty string to disable. */
@@ -16,6 +18,7 @@ interface LinuxConfinementOptions {
 }
 
 const PREFLIGHT_TIMEOUT_MS = 5000;
+const UNAVAILABLE_REASON = "no verified Linux bwrap confinement backend available";
 
 function resolveBinary(override: string | undefined, name: string): string | undefined {
   if (override !== undefined) {
@@ -52,7 +55,7 @@ async function probeBwrap(bwrap: string): Promise<boolean> {
         workspace,
         deniedPaths: [secretDir],
       },
-      { workspace, scratchDir: undefined, denied: [secretDir], env },
+      { workspace, denied: [secretDir], env },
     );
     const proc = Bun.spawn([bwrap, ...args], {
       stdin: "ignore",
@@ -67,32 +70,14 @@ async function probeBwrap(bwrap: string): Promise<boolean> {
   }
 }
 
-function requireDirectory(path: string, label: string): string {
-  const resolved = tryRealpath(path);
-  if (resolved === undefined || !lstatSync(resolved).isDirectory()) {
-    throw new Error(`confinement_invalid_spec: ${label} does not exist: ${path}`);
-  }
-  return resolved;
-}
-
-function assertDisjoint(candidate: string, denied: ReadonlySet<string>, label: string): void {
-  for (const blocked of denied) {
-    if (isPathWithin(candidate, blocked) || isPathWithin(blocked, candidate)) {
-      throw new Error(`confinement_invalid_spec: resolved ${label} overlaps denied path ${blocked}`);
-    }
-  }
-}
-
 function resolvePaths(spec: ConfinementLaunchSpec): {
   readonly workspace: string;
-  readonly scratchDir: string | undefined;
   readonly denied: readonly string[];
 } {
-  const { workspace, scratchDir, denied } = validateConfinementSpec(spec);
-  const resolvedWorkspace = requireDirectory(workspace, "workspace directory");
-  let resolvedScratch: string | undefined;
-  if (scratchDir !== undefined) {
-    resolvedScratch = requireDirectory(scratchDir, "scratchDir");
+  const { workspace, denied } = validateConfinementSpec(spec);
+  const resolvedWorkspace = tryRealpath(workspace);
+  if (resolvedWorkspace === undefined || !lstatSync(resolvedWorkspace).isDirectory()) {
+    throw new Error(`confinement_invalid_spec: workspace directory does not exist: ${workspace}`);
   }
   const allDenied = new Set<string>(denied);
   for (const entry of denied) {
@@ -101,53 +86,16 @@ function resolvePaths(spec: ConfinementLaunchSpec): {
       allDenied.add(real);
     }
   }
-  assertDisjoint(resolvedWorkspace, allDenied, "workspace");
-  if (resolvedScratch !== undefined) {
-    assertDisjoint(resolvedScratch, allDenied, "scratchDir");
-  }
-  return { workspace: resolvedWorkspace, scratchDir: resolvedScratch, denied: [...allDenied] };
-}
-
-function spawnWithBroker(
-  cmd: readonly string[],
-  options: {
-    readonly workspace: string;
-    readonly env: Readonly<Record<string, string>>;
-    readonly timeoutMs: number | undefined;
-    readonly input: string | undefined;
-    readonly brokerPair: LinuxBrokerPair | undefined;
-  },
-): Bun.Subprocess<Blob | "ignore", "pipe", "pipe"> {
-  const common = {
-    cwd: options.workspace,
-    env: options.env,
-    ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs, killSignal: "SIGKILL" as const }),
-  };
-  if (options.input !== undefined) {
-    return Bun.spawn([...cmd], {
-      ...common,
-      stdin: new Blob([options.input]),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-  }
-  let stdio: ["ignore", "pipe", "pipe"] | ["ignore", "pipe", "pipe", number] = ["ignore", "pipe", "pipe"];
-  if (options.brokerPair !== undefined) {
-    stdio = ["ignore", "pipe", "pipe", options.brokerPair.childFd];
-  }
-  return Bun.spawn([...cmd], { ...common, stdio });
+  assertDisjoint({ path: resolvedWorkspace, label: "workspace" }, allDenied);
+  return { workspace: resolvedWorkspace, denied: [...allDenied] };
 }
 
 function launchLinuxConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
-  const { workspace, scratchDir, denied } = resolvePaths(spec);
-  const shouldAttachBroker = spec.shouldAttachBroker === true;
-  if (shouldAttachBroker && spec.stdin !== undefined) {
-    throw new Error("Choose either broker messaging or plain input");
-  }
-  const env = buildSafeEnv(spec, workspace, shouldAttachBroker);
-  const cmdArgs = buildBwrapArgs(spec, { workspace, scratchDir, denied, env });
-  let brokerPair: LinuxBrokerPair | undefined;
-  if (shouldAttachBroker) {
+  const { workspace, denied } = resolvePaths(spec);
+  const env = buildSafeEnv(spec, { workspace, tmpDir: "/tmp" });
+  const cmdArgs = buildBwrapArgs(spec, { workspace, denied, env });
+  let brokerPair: BrokerPair | undefined;
+  if (spec.shouldAttachBroker === true) {
     brokerPair = createLinuxBrokerPair();
   }
   let child: ReturnType<typeof spawnWithBroker>;
@@ -190,36 +138,32 @@ function launchLinuxConfined(binary: string, spec: ConfinementLaunchSpec): Confi
 function createLinuxConfinement(options: LinuxConfinementOptions = {}): ConfinementBackend {
   let cachedBinary: string | undefined;
 
-  async function verify(): Promise<ConfinementAvailability> {
-    if (cachedBinary !== undefined) {
-      return { available: true, backend: "linux-bwrap" };
+  async function verifiedBinary(): Promise<string | undefined> {
+    if (cachedBinary === undefined) {
+      const bwrap = resolveBinary(options.bwrapPath, "bwrap");
+      if (bwrap !== undefined && (await probeBwrap(bwrap))) {
+        cachedBinary = bwrap;
+      }
     }
-    const bwrap = resolveBinary(options.bwrapPath, "bwrap");
-    if (bwrap !== undefined && (await probeBwrap(bwrap))) {
-      cachedBinary = bwrap;
-      return { available: true, backend: "linux-bwrap" };
-    }
-    return {
-      available: false,
-      reason: "no verified Linux bwrap confinement backend available",
-    };
+    return cachedBinary;
   }
 
   return {
-    preflight: verify,
+    async preflight(): Promise<ConfinementAvailability> {
+      if ((await verifiedBinary()) === undefined) {
+        return { available: false, reason: UNAVAILABLE_REASON };
+      }
+      return { available: true, backend: "linux-bwrap" };
+    },
 
     async spawn(spec: ConfinementLaunchSpec): Promise<ConfinedProcess> {
-      const availability = await verify();
-      if (!availability.available) {
-        throw new Error(`confinement_unavailable: ${availability.reason}`);
+      const binary = await verifiedBinary();
+      if (binary === undefined) {
+        throw new Error(`confinement_unavailable: ${UNAVAILABLE_REASON}`);
       }
-      if (cachedBinary === undefined) {
-        throw new Error("confinement_unavailable: missing confinement binary");
-      }
-      return launchLinuxConfined(cachedBinary, spec);
+      return launchLinuxConfined(binary, spec);
     },
   };
 }
 
-export type { LinuxConfinementOptions };
 export { createLinuxConfinement };

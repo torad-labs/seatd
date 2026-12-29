@@ -9,7 +9,6 @@ import { CSI, isSameStyle, sgrFor } from "@seatd/screen-engine/terminal-style";
 const RESET = `${CSI}0m`;
 const HIDE_CURSOR = `${CSI}?25l`;
 const SHOW_CURSOR = `${CSI}?25h`;
-const MAX_TERMINAL_CELLS = 1_000_000;
 
 /** All positions are zero based terminal cells, never string or UTF-16 offsets. */
 interface PaneRectangle {
@@ -31,31 +30,10 @@ interface PanePaint {
   readonly cursor: ScreenCursor | undefined;
 }
 
-/** The caller supplies its current physical grid, including space reserved for its own controls. */
 interface PanePaintRequest {
   readonly pane: PaneRectangle;
-  readonly terminal: { readonly cols: number; readonly rows: number };
   readonly screen: PaneScreen;
   readonly isFocused: boolean;
-}
-
-function requireRectangle(request: PanePaintRequest): void {
-  const { pane, terminal } = request;
-  const dimensions = [pane.col, pane.row, pane.cols, pane.rows, terminal.cols, terminal.rows];
-  if (
-    dimensions.some((value) => !Number.isSafeInteger(value)) ||
-    pane.col < 0 ||
-    pane.row < 0 ||
-    pane.cols < 1 ||
-    pane.rows < 1 ||
-    terminal.cols < 1 ||
-    terminal.rows < 1 ||
-    terminal.cols * terminal.rows > MAX_TERMINAL_CELLS ||
-    pane.col + pane.cols > terminal.cols ||
-    pane.row + pane.rows > terminal.rows
-  ) {
-    throw new RangeError("workspace pane must fit inside the current terminal grid");
-  }
 }
 
 function narrowCell(cell: RioScreenCell): string {
@@ -113,7 +91,6 @@ function projectedCursor(request: PanePaintRequest): ScreenCursor | undefined {
  * into a sibling. The owner applies the focused cursor after all pane writes drain.
  */
 export function paintWorkspacePane(request: PanePaintRequest): PanePaint {
-  requireRectangle(request);
   const { pane, screen } = request;
   let bytes = "";
   for (let row = 0; row < pane.rows; row += 1) {

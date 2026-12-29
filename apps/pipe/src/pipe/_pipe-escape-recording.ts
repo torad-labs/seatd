@@ -34,20 +34,12 @@ interface Gate {
 }
 
 function gateOf(): Gate {
-  let markSpawn: (() => void) | undefined;
+  const spawned = Promise.withResolvers<void>();
   let held: (() => void) | undefined;
   const ticks: (() => void)[] = [];
   return {
-    whenSpawned: new Promise<void>((resolve) => {
-      markSpawn = (): void => {
-        resolve();
-      };
-    }),
-    markSpawned: (): void => {
-      if (markSpawn !== undefined) {
-        markSpawn();
-      }
-    },
+    whenSpawned: spawned.promise,
+    markSpawned: (): void => spawned.resolve(),
     hold: (release: () => void): void => {
       held = release;
     },
@@ -200,23 +192,9 @@ function readyRunIn(recording: Recording, path: string): ExactProcess | PidOnly 
   });
 }
 
-/** The hand-off folder a spawn's environment names through the marker, or nothing when it names none. */
-function handoffDirOf(env: Readonly<Record<string, string>>): string {
-  for (const [name, value] of Object.entries(env)) {
-    if (name === ESCAPE_MARKER) {
-      return value;
-    }
-  }
-  return "";
-}
-
 /** The folder the latest spawn handed its environment over in, where the run inside's events land. */
 function latestHandoffDirOf(recording: Recording): string {
-  const last = recording.spawned.at(-1);
-  if (last === undefined) {
-    return "";
-  }
-  return handoffDirOf(last.env);
+  return recording.spawned.at(-1)?.env[ESCAPE_MARKER] ?? "";
 }
 
 export type { Recording, SpawnedRun };

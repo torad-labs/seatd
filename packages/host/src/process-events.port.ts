@@ -48,8 +48,8 @@ interface ProcessEvents {
    */
   readonly coverage: "complete" | "partial";
   /**
-   * Tells `hear` of every process that descends from `root` from now on, and first of those that already do. `root`
-   * itself is not told of.
+   * Tells `hear` of every process that descends from `root` from now on, and first of those that already do. Of `root`
+   * itself it tells when it is replaced and when it ends, never that it started.
    */
   follow(root: number, hear: (event: ProcessEvent) => void): Following;
   /** The caller waits for what has happened by now. Only a source that gathers events before it passes them on has it. */

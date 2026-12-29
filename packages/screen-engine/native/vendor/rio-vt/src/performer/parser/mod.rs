@@ -50,15 +50,15 @@ pub struct Parser {
     decode_buf: Vec<u32>,
 }
 
+/// seatd patch: cap OSC sequence accumulation so an unterminated OSC cannot exhaust daemon memory; see PATCHES.md.
+const MAX_OSC_BYTES: usize = 65_536;
+
 /// OSC accumulator with a fixed-size inline buffer and a heap fallback.
 ///
 /// The first `OSC_FIXED_LEN` bytes of any OSC sequence land in `fixed`
 /// (zero allocation). On overflow, the populated prefix of `fixed` is copied
 /// into `overflow` once and all subsequent writes go to the `Vec` only — so
 /// at any moment a single backing slice holds the contiguous payload.
-/// seatd patch: cap OSC sequence accumulation so an unterminated OSC cannot exhaust daemon memory; see PATCHES.md.
-const MAX_OSC_BYTES: usize = 65_536;
-
 struct OscBuffer {
     fixed: [u8; OSC_FIXED_LEN],
     fixed_len: usize,

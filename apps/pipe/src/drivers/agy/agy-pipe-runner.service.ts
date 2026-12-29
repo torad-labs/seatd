@@ -1,4 +1,4 @@
-import { describeError } from "../../acp/acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgySettings } from "../../acp/agy-connection.types.ts";
 import { AgyEndedEarly } from "./agy-ended-early.policy.ts";
 import type { AgyLine, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
@@ -28,9 +28,10 @@ class AgyRunner {
   started: AgySettings;
   /** Settled once the newest process takes messages, or ended first; none once it is known which. */
   starting: PromiseWithResolvers<void> | undefined;
-  /** The end of the process before the running one: two never run one conversation at once. */
+  /** A reconnect in progress. */
   reopening: Promise<number> | undefined;
   generation = 0;
+  /** The end of the process before the running one: two never run one conversation at once. */
   ending: Promise<void> = Promise.resolve();
   /** Why the process or turn failed, in `agy`'s own words. */
   refusal: string | undefined;
@@ -63,7 +64,7 @@ class AgyRunner {
     try {
       await startSignedIn(run, this.deps);
     } catch (error: unknown) {
-      const message = describeError(error);
+      const message = messageOf(error);
       const { effort } = this.settings;
       if (effort === undefined || !isEffortRefusal(message)) {
         throw error;

@@ -10,23 +10,19 @@ import {
 const host: LaunchHost = {
   localHarnessOverride: undefined,
   loginShell: undefined,
-  isRegularFile: (): boolean => false,
 };
 
 test("a login shell falls back when SHELL is unset or not an absolute path", () => {
   const rule = { kind: "loginShell", fallback: "/bin/sh" } as const;
   for (const loginShell of [undefined, "zsh"]) {
-    expect(executableToLaunch(rule, { ...host, loginShell })).toEqual({ ok: true, value: "/bin/sh" });
+    expect(executableToLaunch(rule, { ...host, loginShell })).toBe("/bin/sh");
   }
 });
 
 test("a local harness starts at the operator's override path", () => {
   const local = { kind: "localHarness", basename: "openclaw" } as const;
   const localHarnessOverride = "/srv/harness/openclaw";
-  expect(executableToLaunch(local, { ...host, localHarnessOverride })).toEqual({
-    ok: true,
-    value: localHarnessOverride,
-  });
+  expect(executableToLaunch(local, { ...host, localHarnessOverride })).toBe(localHarnessOverride);
 });
 
 /** An environment from its entries, the way it is read: variable names are not identifiers. */

@@ -1,5 +1,5 @@
 import type { HelloMismatch } from "@seatd/client/client-failure";
-import { socketPathIn } from "@seatd/client/fleet-connection";
+import { socketPathIn } from "@seatd/client/daemon-address";
 import { chooseTokenSource, describeTokenSource } from "@seatd/client/fleet-root";
 import { fileErrorCause, isMissingFile, resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { createSeatdClient } from "@seatd/client/seatd-client";
@@ -24,7 +24,7 @@ import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import { installedOf } from "../upgrade/installed-folder.service.ts";
 import { daemonBuildsOf } from "./daemon-builds.service.ts";
-import { holderAnswers, installedServices, translatedHere, userBus } from "./diagnostics-host.adapter.ts";
+import { installedServices, isAnsweringAt, translatedHere, userBus } from "./diagnostics-host.adapter.ts";
 import { agentCheckLines } from "./doctor-agents.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
@@ -35,7 +35,7 @@ import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.ser
  * each check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
  */
 
-/** The terminal holder's socket in the root (docs/architecture.md section 4). */
+/** The terminal holder's socket in the root. */
 const HOLDER_SOCKET = "holder.sock";
 
 function check(name: DoctorCheck["name"], status: DoctorStatus, detail: string): DoctorCheck {
@@ -190,7 +190,7 @@ async function holderCheck(root: Result<string, string>, isDaemonAnswering: bool
     return check("holder", "skipped", "needs the root");
   }
   const holderPath = pathInRoot(root.value, HOLDER_SOCKET);
-  if (await holderAnswers(holderPath)) {
+  if (await isAnsweringAt(holderPath)) {
     return check("holder", "ok", holderPath);
   }
   if (isDaemonAnswering) {

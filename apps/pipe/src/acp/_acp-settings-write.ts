@@ -44,5 +44,4 @@ async function answerTo(settings: JsonValue | undefined): Promise<WriteAnswer> {
   };
 }
 
-export type { WriteAnswer };
 export { answerTo };

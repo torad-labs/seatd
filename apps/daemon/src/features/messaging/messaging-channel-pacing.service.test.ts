@@ -34,7 +34,6 @@ function channelState(
       isPaused: () => false,
     },
     channels: {
-      supports: (): boolean => true,
       prepare: (
         _message: ChannelMessage,
         outstanding: number,

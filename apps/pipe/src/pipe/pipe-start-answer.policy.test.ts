@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { answerLine, callLine, callOf, RPC_ID } from "./_pipe-start-lines.ts";
 import { CHILD } from "./_pipe-start-scene.ts";
-import { wireOf } from "./_pipe-start-wire.ts";
 import {
   proposedTaskOf,
   startedSessionOf,
@@ -11,9 +10,8 @@ import {
 } from "./pipe-start-call.policy.ts";
 
 /*
- * Answering a program's `ccd_session` calls and reading Desktop's answers (32-pipe-seats.md section 2.1): how a refused
- * call is answered as Desktop answers a failed tool, what an answer says, the note added to it, and what it says was
- * started or proposed.
+ * Answering a program's `ccd_session` calls and reading Desktop's answers: how a refused call is answered as Desktop
+ * answers a failed tool, what an answer says, the note added to it, and what it says was started or proposed.
  */
 
 test("a refused call is answered as Desktop answers a failed tool: an error result under the call's own ids", () => {
@@ -24,8 +22,8 @@ test("a refused call is answered as Desktop answers a failed tool: an error resu
     type: "control_response",
     response: {
       subtype: "success",
-      ...wireOf([["request_id", "req-1"]]),
-      response: wireOf([
+      ...Object.fromEntries([["request_id", "req-1"]]),
+      response: Object.fromEntries([
         [
           "mcp_response",
           { jsonrpc: "2.0", id: RPC_ID, result: { isError: true, content: [{ type: "text", text }] } },
@@ -74,7 +72,7 @@ test("only an addressed control response is an answer; without a text block no n
     [
       JSON.stringify({
         type: "control_response",
-        response: { subtype: "success", ...wireOf([["request_id", "req-1"]]) },
+        response: { subtype: "success", ...Object.fromEntries([["request_id", "req-1"]]) },
       }),
       { requestId: "req-1", text: "", isError: true },
     ],

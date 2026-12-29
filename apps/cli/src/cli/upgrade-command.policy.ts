@@ -28,10 +28,7 @@ export function buildUpgrade(tokens: CommandTokens): Result<UpgradeCommand, stri
   if (isCheck && shouldAbandonLegacyWorkflows) {
     return err("--abandon-legacy-workflows cannot be used with --check");
   }
-  const extra: { readonly shouldAbandonLegacyWorkflows?: true } = {};
-  if (shouldAbandonLegacyWorkflows) {
-    Object.assign(extra, { shouldAbandonLegacyWorkflows: true });
-  }
+  const extra = { ...(shouldAbandonLegacyWorkflows && { shouldAbandonLegacyWorkflows: true }) };
   if (isCheck) {
     return ok({ name: "upgrade", mode: { kind: "check" } });
   }

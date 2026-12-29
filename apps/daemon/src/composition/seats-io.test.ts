@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_CAPTURE_LINES } from "@seatd/protocol/verb-capture";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { holdTurn, textOf, typedInto } from "./_seat-input-turn.ts";
-import { createSeatWorld, exitsHeard, outputHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, outputHeard, spawnRequest, until } from "./_seat-world.ts";
 import { bytes, frameOf, RESIZED_COLS, RESIZED_ROWS, screenSize } from "./_seats-fixtures.ts";
 
 /*
@@ -59,7 +61,10 @@ describe("output the screen engine rejects", () => {
     expect(exitsHeard(watched)).toEqual([]);
     expect(world.stampOf(seat.episode)).toBeUndefined();
     expect(frameOf(world, seat.seat)?.split("\n")[0]).toBe("recovered");
-    expect(world.screens.capture(seat.seat)).toMatchObject({ ok: true, value: { isTruncated: true } });
+    expect(world.screens.capture(seat.seat, DEFAULT_CAPTURE_LINES)).toMatchObject({
+      ok: true,
+      value: { isTruncated: true },
+    });
     expect(world.logger.lines().filter((line) => line.level === "error")).toEqual([
       {
         level: "error",
@@ -90,7 +95,10 @@ describe("output the screen engine rejects", () => {
     ]);
     // The old screen stays readable, and says it missed what came after.
     expect(frameOf(world, seat.seat)?.split("\n")[0]).toBe("before");
-    expect(world.screens.capture(seat.seat)).toMatchObject({ ok: true, value: { isTruncated: true } });
+    expect(world.screens.capture(seat.seat, DEFAULT_CAPTURE_LINES)).toMatchObject({
+      ok: true,
+      value: { isTruncated: true },
+    });
     expect(world.screens.isIncomplete(seat.seat)).toBe(true);
   });
 });

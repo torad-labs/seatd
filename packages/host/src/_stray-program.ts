@@ -1,8 +1,8 @@
 /*
- * The program the containment suites' real worlds start in a containment (.dev/plans/macos-support, milestone 10):
- * it starts processes that get away from it in the ways a seat's do, writes each one's pid on a line of its own, then
- * `ready`, and waits until it is ended. Every process it starts is Bun waiting, never a system binary, since macOS
- * shows no other process the environment of its own. It holds nothing platform-bound.
+ * The program the containment suites' real worlds start in a containment: it starts processes that get away from it
+ * in the ways a seat's do, writes each one's pid on a line of its own, then `ready`, and waits until it is ended.
+ * Every process it starts is Bun waiting, never a system binary, since macOS shows no other process the environment
+ * of its own. It holds nothing platform-bound.
  *
  * Its arguments are what it starts, in order:
  * - `own-session`: a child that starts its own session and keeps its environment.

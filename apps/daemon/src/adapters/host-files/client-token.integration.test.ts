@@ -13,9 +13,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute, roleNamed } from "#kernel/_seat-names.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
-import { type ClientPrincipal, parseRoleName } from "#kernel/principal.ts";
+import type { ClientPrincipal } from "#kernel/principal.ts";
 import { createClientTokenRepository } from "./client-token.adapter.ts";
 
 /** A seat or host token is 32 random bytes, so 64 hex characters. */
@@ -37,14 +37,6 @@ const READABLE_FILE_MODE = 0o644;
 /** A mode keeps its permission bits in its low nine bits, and its file type above them. */
 const PERMISSION_BITS_MODULUS = 0o1000;
 
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path is not absolute: ${raw}`);
-  }
-  return parsed.value;
-}
-
 /** A source whose tokens are known, so a test can name the sibling file a write will use. */
 const knownIds: IdSource = {
   uuid: () => crypto.randomUUID(),
@@ -59,11 +51,7 @@ function repositoryAt(root: string): ReturnType<typeof createClientTokenReposito
 const host: ClientPrincipal = { kind: "host" };
 
 function roleOf(raw: string): ClientPrincipal {
-  const parsed = parseRoleName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test role name ${raw} is not valid`);
-  }
-  return { kind: "role", role: parsed.value };
+  return { kind: "role", role: roleNamed(raw) };
 }
 
 function permissionsOf(path: string): number {
@@ -148,7 +136,7 @@ describe("client token repository, when a step fails", () => {
 
       const result = repository.write(host, SEAT_TOKEN);
 
-      expect(result).toMatchObject({ ok: false, error: { step: "prepareRoot", path } });
+      expect(result).toMatchObject({ ok: false, error: { path } });
     });
   });
 
@@ -163,7 +151,7 @@ describe("client token repository, when a step fails", () => {
 
       expect(result).toMatchObject({
         ok: false,
-        error: { step: "writeTemp", path, reason: `EEXIST: file already exists, open '${foreign}'` },
+        error: { path, reason: `EEXIST: file already exists, open '${foreign}'` },
       });
       expect(readFileSync(foreign, "utf8")).toBe("somebody else's file");
       expect(readdirSync(directory)).toEqual([`host.token.${KNOWN_TEMP_NAME}.tmp`]);
@@ -178,7 +166,7 @@ describe("client token repository, when a step fails", () => {
 
       const result = repository.write(host, SEAT_TOKEN);
 
-      expect(result).toMatchObject({ ok: false, error: { step: "rename", path } });
+      expect(result).toMatchObject({ ok: false, error: { path } });
       expect(readdirSync(directory)).toEqual(["host.token"]);
     });
   });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DONE_RESULT_MAX_BYTES, DONE_VERB, WORK_ID_MAX_BYTES } from "./verb-done.ts";
-import { SEAT_DONE_VERBS } from "./verb-seat-result.ts";
+import { RESULT_VERB } from "./verb-seat-result.ts";
 
 /** A reason's slug: what a caller branches on. */
 function slugOf(args: Record<string, unknown>): string {
@@ -28,13 +28,13 @@ test("a completion must fit both its result and work-id byte budgets", () => {
 
 describe("result's arguments and replies", () => {
   test("an episode is a seat_<episode> id or nothing", () => {
-    expect(SEAT_DONE_VERBS.result.parseArguments({ seat: "a", episode: "seat_3" }).ok).toBe(true);
-    expect(SEAT_DONE_VERBS.result.parseArguments({ seat: "a" }).ok).toBe(true);
-    expect(SEAT_DONE_VERBS.result.parseArguments({ seat: "a", episode: "3" }).ok).toBe(false);
+    expect(RESULT_VERB.parseArguments({ seat: "a", episode: "seat_3" }).ok).toBe(true);
+    expect(RESULT_VERB.parseArguments({ seat: "a" }).ok).toBe(true);
+    expect(RESULT_VERB.parseArguments({ seat: "a", episode: "3" }).ok).toBe(false);
   });
 
   test("a state this build does not know reads as unknown", () => {
-    expect(SEAT_DONE_VERBS.result.readResult({ state: "paused", seat: "a", episode: "seat_3" })).toEqual({
+    expect(RESULT_VERB.readResult({ state: "paused", seat: "a", episode: "seat_3" })).toEqual({
       ok: true,
       value: { state: "unknown", seat: "a", episode: "seat_3", reason: undefined },
     });

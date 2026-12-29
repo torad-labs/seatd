@@ -1,20 +1,14 @@
-import { FLEET_CAPABILITY, type FleetSnapshot, readFleetReply } from "@seatd/protocol/fleet";
+import { FLEET_CAPABILITY, readFleetReply } from "@seatd/protocol/fleet";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import type { FleetCommand } from "../cli/fleet-command.policy.ts";
 import { reportFailure, reportOutcome, viewOf } from "../cli/report.service.ts";
-import { fleetLines } from "../views/fleet-view.policy.ts";
+import { fleetLines, isSnapshot, type Reply } from "../views/fleet-view.policy.ts";
 import { showChanges } from "./fleet-changes.service.ts";
 import { fleetCurrentCommand } from "./fleet-current.service.ts";
 import { dispatchFleet } from "./fleet-dispatch.service.ts";
 import { reviewFleet } from "./fleet-review.service.ts";
 import { followFleet } from "./fleet-watch.service.ts";
-
-type Reply = Extract<ReturnType<typeof readFleetReply>, { ok: true }>["value"];
-
-function isSnapshot(reply: Reply): reply is Extract<Reply, FleetSnapshot> {
-  return typeof reply.cursor === "string";
-}
 
 export async function fleetCommand(
   command: FleetCommand,
@@ -61,9 +55,6 @@ export async function fleetCommand(
   return reportOutcome(report, {
     outcome,
     view: (wire: Reply) => {
-      if (report.isJson) {
-        return viewOf({ wire, out: [] });
-      }
       const out = fleetLines(wire, {
         root: context.root,
         now: Date.now(),

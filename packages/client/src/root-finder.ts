@@ -7,26 +7,8 @@ import {
   type RootRefusal,
   settleRoot,
 } from "@seatd/protocol/root-folder";
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import type { Environment } from "@seatd/protocol/variable-names";
-
-/** The system's code on a failed look, when it gave one. */
-function codeOf(lookError: unknown): string | undefined {
-  if (typeof lookError !== "object" || lookError === null || !("code" in lookError)) {
-    return undefined;
-  }
-  if (typeof lookError.code === "string") {
-    return lookError.code;
-  }
-  return undefined;
-}
-
-/** What a failed look says for itself: an error's message, else the thrown value as text. */
-function messageOf(lookError: unknown): string {
-  if (lookError instanceof Error) {
-    return lookError.message;
-  }
-  return String(lookError);
-}
 
 /** Whether the legacy root's host token is there. `Bun.file(...).stat()` follows a link, as the daemon's look does. */
 async function findLegacyProof(path: string): Promise<ProofFinding> {
@@ -37,7 +19,7 @@ async function findLegacyProof(path: string): Promise<ProofFinding> {
     }
     return { kind: "none" };
   } catch (lookError) {
-    return findingOfLookFailure(codeOf(lookError), messageOf(lookError));
+    return findingOfLookFailure(lookError);
   }
 }
 

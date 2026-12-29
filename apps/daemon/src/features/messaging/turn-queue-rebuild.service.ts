@@ -40,17 +40,10 @@ function forgetOver<Message extends AnsweredMessage>(
   },
   cutoff: WallMs,
 ): void {
-  const kept: Message[] = [];
-  for (const message of state.messages) {
-    if (message.finalAt !== undefined && message.finalAt <= cutoff) {
-      state.byId.delete(message.id);
-    } else {
-      kept.push(message);
-    }
-  }
-  state.messages.length = 0;
-  for (const message of kept) {
-    state.messages.push(message);
+  const over = state.messages.filter(({ finalAt }) => finalAt !== undefined && finalAt <= cutoff);
+  for (const message of over) {
+    state.byId.delete(message.id);
+    state.messages.splice(state.messages.indexOf(message), 1);
   }
 }
 

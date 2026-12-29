@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { type Principal, parseRoleName } from "#kernel/principal.ts";
 import {
   ANSWERS_AS_HOST,
   type ConnectionProbe,
@@ -23,18 +22,10 @@ import {
   tokenPeer,
   type World,
 } from "./_connection-world.ts";
+import { gym } from "./_dispatch-world.ts";
 
 // Connections a test opens together on one token.
 const CONNECTIONS_ON_ONE_TOKEN = 3;
-
-/** A configured role's principal, by the name `SEATD_ROLES` would give it. */
-function roleOf(raw: string): Principal {
-  const parsed = parseRoleName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test role name ${raw} is not valid`);
-  }
-  return { kind: "role", role: parsed.value };
-}
 
 /** Connections on `token`, opened together. */
 function peersOn(world: World, token: string): Promise<Peer[]> {
@@ -78,7 +69,7 @@ describe("concurrent connections on one token", () => {
 
     closedGym.connection.hooks.closed();
     // What the composition root delivers when it reissues the gym's token.
-    world.features.deliverRevoked([roleOf("gym")]);
+    world.features.deliverRevoked([gym]);
     expect(gyms.map((peer) => peer.connection.transport.isDestroyed)).toEqual([false, true, true]);
     expect(await probeAll(openHosts)).toEqual(allAnswerAs("host"));
     expect(await probeAll(orchestrators)).toEqual(allAnswerAs("orchestrator"));

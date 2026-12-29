@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, refusal, stop, withdrawal } from "./_acp-model-trace-lines.ts";
+import { answer, refusal, sendNow, stop, withdrawal } from "./_acp-model-trace-lines.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
-import { wireObject } from "./acp-json.policy.ts";
 import type { PressQueue } from "./acp-send-now.types.ts";
 
 /*
@@ -13,19 +12,6 @@ import type { PressQueue } from "./acp-send-now.types.ts";
 
 const TOO_LATE = "it was answered too late while it was the next message to run";
 
-/** Send now on `user-2`, answered `too_late`, with the queue at the press when the trace holds it. */
-function tooLate(atPress?: PressQueue): readonly TraceEvent[] {
-  const request = wireObject([
-    ["subtype", "update_queued_message"],
-    ["message_uuid", "user-2"],
-    ["priority", "now"],
-  ]);
-  return [
-    { kind: "control", id: "d-1", request, ...(atPress !== undefined && { atPress }) },
-    answer("d-1", { outcome: "too_late" }),
-  ];
-}
-
 /** `user-1` runs and the others wait as `atPress` says when Send now on `user-2` is answered `too_late`. */
 function pressed(atPress: Partial<PressQueue>, before: readonly TraceEvent[] = []): readonly string[] {
   const snapshot = { queue: [], taken: undefined, stopped: [], withdrawn: [], ...atPress };
@@ -35,7 +21,7 @@ function pressed(atPress: Partial<PressQueue>, before: readonly TraceEvent[] = [
     ...sent,
     { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
     ...before,
-    ...tooLate(snapshot),
+    ...sendNow("too_late", "user-2", { atPress: snapshot }),
     { kind: "settled", failure: undefined },
   ];
   return sendNowViolations(trace).map(({ subject }) => subject);
@@ -80,7 +66,7 @@ test("a message a Stop reached stays stopped when its withdrawal, asked for befo
       ...stop("d-s"),
       answered,
       { kind: "user", uuid: "user-2" },
-      ...tooLate(),
+      ...sendNow("too_late"),
       { kind: "settled", failure: undefined },
     ];
     return sendNowViolations(trace).map(({ subject }) => subject);

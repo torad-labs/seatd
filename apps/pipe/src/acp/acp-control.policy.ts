@@ -52,8 +52,13 @@ function countOf(record: JsonRecord, keys: readonly string[], absent?: number): 
   return absent;
 }
 
-function hasNonZeroUsage(u: TurnUsage): boolean {
-  return u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens > 0;
+/** How full the context is, as Desktop's meter counts it: a model call's input, cached or not, and its output. */
+function contextSizeOf(usage: TurnUsage): number {
+  return usage.inputTokens + usage.cacheReadInputTokens + usage.cacheCreationInputTokens + usage.outputTokens;
+}
+
+function hasNonZeroUsage(usage: TurnUsage): boolean {
+  return contextSizeOf(usage) > 0;
 }
 
 /** Preserve partial counters for Desktop, but only a complete split can stand in for a missing total. */
@@ -172,6 +177,7 @@ export {
   AUTH_REQUIRED_CODE,
   CLOSED_BEFORE_ANSWER,
   CLOSED_UNANSWERED,
+  contextSizeOf,
   EMPTY_USAGE,
   hasNonZeroUsage,
   permissionOutcomeOf,

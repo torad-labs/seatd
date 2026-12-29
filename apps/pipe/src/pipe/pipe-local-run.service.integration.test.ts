@@ -110,10 +110,10 @@ test("a missing harness map is logged once and the built-in translator still rec
   ]);
 });
 
-test("an old daemon gets neither a seat nor swap reports, even as Desktop switches models", async () => {
+test("a daemon that runs no pipe seats is asked for none and told nothing, even as Desktop switches models", async () => {
   const env = { ...CALLER_ENV, [HOST_SESSION_VARIABLE]: DESKTOP_SESSION };
   await inScene(
-    { hasSwapReports: false, pipeSpawn: switchPlan(PROGRAM, PROGRAM_ARGS) },
+    { hasPipeSeats: false, pipeSpawn: switchPlan(PROGRAM, PROGRAM_ARGS) },
     async ({ daemon, host, deps }) => {
       wireHost(host);
       const running = runPipe(

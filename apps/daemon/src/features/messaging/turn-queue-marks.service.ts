@@ -24,7 +24,8 @@ function raisedAnswer(head: QueuedMessage): TurnEntryAnswer {
   };
 }
 
-function isQueueActive(state: QueueState): boolean {
+/** Whether the queue still drives the seat's run its messages were sent to. */
+function isQueueActive(state: { readonly isEnded: boolean; isCurrent?(): boolean }): boolean {
   return !state.isEnded && state.isCurrent?.() !== false;
 }
 
@@ -136,4 +137,4 @@ async function enterHead(state: QueueState, head: QueuedMessage): Promise<TurnEn
   }
 }
 
-export { enterHead, hasStartedTyping, isQueueActive, raisedAnswer };
+export { enterHead, isQueueActive };

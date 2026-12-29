@@ -1,5 +1,5 @@
 import { stringField } from "./acp-json.policy.ts";
-import { putBackInQueue, reorderQueue } from "./acp-scheduler.service.ts";
+import { admitToQueue, reorderQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
@@ -34,9 +34,9 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
     return queued.steerOrder === undefined || queued.steerOrder > order;
   });
   if (at < 0) {
-    putBackInQueue(state, entry, { at: state.queuedActions.length });
+    admitToQueue(state, entry);
   } else {
-    putBackInQueue(state, entry, { at });
+    admitToQueue(state, entry, { at });
   }
 }
 

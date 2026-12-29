@@ -1,10 +1,11 @@
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
 import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
+import type { ProcessOwner } from "./process-observation.types.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
 import type { KnownSeatProcess, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
 
@@ -80,7 +81,7 @@ type ReaderAnswer =
   /** The reader took its start, and answers orders from now on. */
   | { readonly kind: "ready" }
   /** The answer to the oldest order not yet answered, and how long the reader spent on it by its own clock. */
-  | { readonly kind: "processes"; readonly observation: ProcessObservation; readonly tookMs: number }
+  | { readonly kind: "processes"; readonly observation: SeatProcessObservation; readonly tookMs: number }
   | { readonly kind: "transcript"; readonly evidence: TranscriptEvidence; readonly tookMs: number }
   | { readonly kind: "failed"; readonly reason: string; readonly tookMs: number }
   /** Not an answer: the reader's lookup found the session a seat's process runs, for the daemon to record. */
@@ -134,12 +135,10 @@ interface SeatReaderDeps {
 
 /** The daemon's seat reader: each read answers undefined when the reader cannot make it now. */
 interface SeatReader {
-  /** The seat's processes. */
   processes(
     seat: SeatName,
     request: { readonly owner: ProcessOwner; readonly isFresh: boolean },
-  ): Promise<ProcessObservation | undefined>;
-  /** What the seat's transcript says. */
+  ): Promise<SeatProcessObservation | undefined>;
   transcript(seat: SeatName, ask: TranscriptAsk): Promise<TranscriptEvidence | undefined>;
   close(): Promise<void>;
 }

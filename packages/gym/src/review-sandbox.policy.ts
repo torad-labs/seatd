@@ -1,3 +1,5 @@
+import { normalizeAbsolutePath } from "@seatd/host/confinement.port";
+import type { ReviewAuditInput } from "./review.types.ts";
 import { buildReviewFindingJsonSchema } from "./review-finding.policy.ts";
 
 type SealedTargetKind = "directory" | "file" | "missing";
@@ -13,7 +15,6 @@ interface ReviewSandboxSpec {
   readonly sandboxExecutable: string;
   readonly claudeArgv: readonly string[];
   readonly cwd: string;
-  readonly homeDir: string;
   readonly existingClaudeScratchDirs: readonly string[];
   readonly readableTmpPaths?: readonly string[] | undefined;
   readonly scratchTmpDir?: string | undefined;
@@ -33,26 +34,11 @@ interface BuildClaudeReviewArgsOptions {
 
 const UNSAFE_SBPL = /["\\\r\n\0]/u;
 
-function normalizePosixPath(rawPath: string): string {
-  const parts = rawPath.split("/");
-  const stack: string[] = [];
-  for (const segment of parts) {
-    if (segment === "..") {
-      stack.pop();
-    } else if (segment !== "" && segment !== ".") {
-      stack.push(segment);
-    }
-  }
-  return `/${stack.join("/")}`;
-}
-
-function isPathEqualOrWithin(candidatePath: string, boundaryPath: string): boolean {
-  const candidate = normalizePosixPath(candidatePath);
-  const boundary = normalizePosixPath(boundaryPath);
-  if (boundary === "/") {
-    return true;
-  }
-  return candidate === boundary || candidate.startsWith(`${boundary}/`);
+/** The files and folders a review input names, so every boundary check reads the same trimmed paths. */
+function absoluteInputPaths(input: ReviewAuditInput): readonly string[] {
+  return [input.triesPath, input.logsPath, input.dataPath, input.historyPath]
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.startsWith("/"));
 }
 
 function buildClaudeReviewArgv(options: BuildClaudeReviewArgsOptions): readonly string[] {
@@ -76,16 +62,9 @@ function buildClaudeReviewArgv(options: BuildClaudeReviewArgsOptions): readonly 
     "--max-turns",
     String(options.maxTurns),
   ];
-  const seenDirs = new Set<string>();
-  for (const rawDir of options.addDirs ?? []) {
-    const trimmed = rawDir.trim();
-    if (trimmed.startsWith("/")) {
-      const normalized = normalizePosixPath(trimmed);
-      if (!seenDirs.has(normalized)) {
-        seenDirs.add(normalized);
-        args.push("--add-dir", normalized);
-      }
-    }
+  const absoluteDirs = (options.addDirs ?? []).map((dir) => dir.trim()).filter((dir) => dir.startsWith("/"));
+  for (const dir of new Set(absoluteDirs.map(normalizeAbsolutePath))) {
+    args.push("--add-dir", dir);
   }
   if (options.model !== undefined && options.model.trim().length > 0) {
     args.push("--model", options.model.trim());
@@ -103,19 +82,16 @@ function sealedMounts(
   const mounts = new Map<string, Exclude<SealedTargetKind, "missing">>();
   for (const target of targets) {
     if (target.kind !== "missing") {
-      mounts.set(normalizePosixPath(target.realPath), target.kind);
+      mounts.set(normalizeAbsolutePath(target.realPath), target.kind);
     }
   }
   return mounts;
 }
 
 function appendReadableTmpMounts(args: string[], spec: ReviewSandboxSpec): void {
-  const seen = new Set<string>();
-  for (const rawPath of [spec.cwd, ...(spec.readableTmpPaths ?? [])]) {
-    const normalized = normalizePosixPath(rawPath);
-    if (normalized.startsWith("/tmp/") && !seen.has(normalized)) {
-      seen.add(normalized);
-      args.push("--ro-bind", normalized, normalized);
+  for (const path of new Set([spec.cwd, ...(spec.readableTmpPaths ?? [])].map(normalizeAbsolutePath))) {
+    if (path.startsWith("/tmp/")) {
+      args.push("--ro-bind", path, path);
     }
   }
 }
@@ -139,7 +115,7 @@ function buildLinuxBwrapLaunch(spec: ReviewSandboxSpec): readonly string[] {
   appendReadableTmpMounts(args, spec);
 
   for (const scratchSubdir of spec.existingClaudeScratchDirs) {
-    args.push("--tmpfs", normalizePosixPath(scratchSubdir));
+    args.push("--tmpfs", normalizeAbsolutePath(scratchSubdir));
   }
 
   for (const [mountPath, kind] of sealedMounts(spec.sealedTargets)) {
@@ -166,7 +142,7 @@ function sbplQuote(rawPath: string): string {
 }
 
 function darwinVariants(rawPath: string): readonly string[] {
-  const normalized = normalizePosixPath(rawPath);
+  const normalized = normalizeAbsolutePath(rawPath);
   const variants = new Set<string>([normalized]);
   if (normalized.startsWith("/tmp/") || normalized === "/tmp") {
     variants.add(`/private${normalized}`);
@@ -231,10 +207,4 @@ function buildConfinedReviewCommand(spec: ReviewSandboxSpec): readonly string[] 
 }
 
 export type { BuildClaudeReviewArgsOptions, ResolvedSealedPath, ReviewSandboxSpec, SealedTargetKind };
-export {
-  buildClaudeReviewArgv,
-  buildConfinedReviewCommand,
-  buildDarwinSeatbeltProfile,
-  isPathEqualOrWithin,
-  normalizePosixPath,
-};
+export { absoluteInputPaths, buildClaudeReviewArgv, buildConfinedReviewCommand, buildDarwinSeatbeltProfile };

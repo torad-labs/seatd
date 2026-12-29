@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { CLOSE, OPEN, type Step, stepOf, text } from "./_acp-prompt-steps.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import {
   createPromptReads,
@@ -16,25 +17,7 @@ import {
  * the bridge does not know. The bridge sees what `agy` wrote later, after more prompts were given, or not at all.
  */
 
-const OPEN = "<USER_REQUEST>";
-const CLOSE = "</USER_REQUEST>";
-const NOTE =
-  "<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-27T10:00:00-06:00.\n</ADDITIONAL_METADATA>";
 const REPORT = "Also write a report";
-
-interface Step {
-  readonly content: string | undefined;
-  readonly isTruncated: boolean;
-}
-
-function text(words: string): JsonRecord {
-  return { type: "text", text: words };
-}
-
-/** The step `agy` writes when it reads a prompt whose text is `body`. */
-function stepOf(body: string): Step {
-  return { content: `${OPEN}\n${body}\n${CLOSE}\n${NOTE}`, isTruncated: false };
-}
 
 // Most messages say one of two things, so two outstanding prompts often hold the same text.
 const COMMON_WORDS = ["ok", "1"] as const;

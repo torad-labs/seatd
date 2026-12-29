@@ -5,7 +5,7 @@ import { objectOf } from "@seatd/protocol/result-field-readers";
 import { type FakeDaemon, HELLO, startFakeDaemon, TOKEN } from "./_fake-daemon.ts";
 import { callWaiting } from "./seatd-client.ts";
 
-/** A waiting verb through `callWaiting` (09-wire-protocol.md, Waiting verbs), against a daemon that speaks protocol 1 by hand. */
+/** A waiting verb through `callWaiting`, against a daemon that speaks protocol 1 by hand. */
 
 /** The deadline the calls here ask for. */
 const DEADLINE_MS = 2000;
@@ -75,7 +75,7 @@ async function seenAtLeast(seen: Seen, count: number): Promise<void> {
   }
 }
 
-describe("a waiting call's connection (09-wire-protocol.md, Waiting verbs)", () => {
+describe("a waiting call's connection", () => {
   test("is its own, carries the deadline, and closes once the call is answered", async () => {
     const { daemon, seen } = waitingDaemon(() => ({ ok: true, result: { met: true } }));
     const met = await callWaiting(connectionTo(daemon), {

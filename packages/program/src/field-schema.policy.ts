@@ -59,6 +59,10 @@ function compareKey(left: string, right: string): Order {
   return 0;
 }
 
+function byKey([left]: readonly [string, unknown], [right]: readonly [string, unknown]): Order {
+  return compareKey(left, right);
+}
+
 function validateObjectNode(
   node: Record<string, unknown>,
   registry: SchemaRegistry,
@@ -193,11 +197,8 @@ function normalizeFieldSchema(node: FieldSchema): FieldSchema {
   switch (node.kind) {
     case "object": {
       const properties: Record<string, FieldSchema> = {};
-      for (const key of Object.keys(node.properties).toSorted(compareKey)) {
-        const child = node.properties[key];
-        if (child !== undefined) {
-          properties[key] = normalizeFieldSchema(child);
-        }
+      for (const [key, child] of Object.entries(node.properties).toSorted(byKey)) {
+        properties[key] = normalizeFieldSchema(child);
       }
       return {
         kind: "object",
@@ -224,21 +225,14 @@ function normalizeFieldSchema(node: FieldSchema): FieldSchema {
   }
 }
 
-function validateSchemaRegistry(registry: SchemaRegistry | undefined): SchemaRegistry {
-  if (registry === undefined) {
-    return {};
-  }
+function validateSchemaRegistry(registry: SchemaRegistry): SchemaRegistry {
   if (!isRecord(registry) || Object.keys(registry).length > MAX_KEYS) {
     throw new Error("Expected bounded schema registry");
   }
   const normalized: Record<string, FieldSchema> = {};
-  for (const key of Object.keys(registry).toSorted(compareKey)) {
+  for (const [key, entry] of Object.entries(registry).toSorted(byKey)) {
     if (!isToken(key)) {
       throw new Error(`Invalid schema name: ${key}`);
-    }
-    const entry = registry[key];
-    if (entry === undefined) {
-      throw new Error(`Missing schema entry: ${key}`);
     }
     validateNode(entry, registry, { depth: 0, refs: new Set([key]) });
     normalized[key] = normalizeFieldSchema(entry);
@@ -246,7 +240,7 @@ function validateSchemaRegistry(registry: SchemaRegistry | undefined): SchemaReg
   return normalized;
 }
 
-function validateShape(shape: Shape, registry: SchemaRegistry = {}): void {
+function validateShape(shape: Shape, registry: SchemaRegistry): void {
   if (!isRecord(shape) || Object.keys(shape).length > MAX_KEYS) {
     throw new Error("Expected bounded program fields");
   }
@@ -271,4 +265,4 @@ export type {
   Shape,
   UnionSchema,
 };
-export { compareKey, normalizeFieldSchema, validateSchemaRegistry, validateShape };
+export { byKey, compareKey, normalizeFieldSchema, validateSchemaRegistry, validateShape };

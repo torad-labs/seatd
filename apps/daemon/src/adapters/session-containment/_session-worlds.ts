@@ -1,19 +1,25 @@
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
-import { linesUntilReady, STRAY_PROGRAM, SYSTEM_SHELL_PROGRAM } from "@seatd/host/_stray-world";
-import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import {
+  arrival,
+  environmentWith,
+  killQuietly,
+  linesUntilReady,
+  STRAY_PROGRAM,
+  SYSTEM_SHELL_PROGRAM,
+} from "@seatd/host/_stray-world";
+import { createCryptoIdSource } from "@seatd/host/crypto-id-source.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { parseProcessStart } from "@seatd/host/process-start";
-import { SCOPE_VARIABLES } from "@seatd/host/scope-variables";
 import { createSessionMembership, sweep } from "@seatd/host/session-membership";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { Program, ScopeWorld, StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { ScopeLaunch, SeatScopes } from "#features/seats/seat-scopes.port.ts";
-import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { createSessionScopes } from "./seat-scopes.adapter.ts";
 
 /*
@@ -23,8 +29,6 @@ import { createSessionScopes } from "./seat-scopes.adapter.ts";
  * environment. It holds nothing platform-bound, so the suites run on Linux in the ordinary check and on a Mac.
  */
 
-const HEX_RADIX = 16;
-const HEX_DIGITS_PER_BYTE = 2;
 const RUN_LENGTH = 8;
 const ROOT_TAG_HEX = 8;
 /** The suite's stop timeout, and how long a stop of the suite's waits for its hangup. */
@@ -43,36 +47,12 @@ const HOST_ACTS_MS = 1500;
 /** A world's last sweep of what it started, past any one test's processes. */
 const SWEEP_PROCESSES = 4096;
 
-const ids: IdSource = {
-  uuid: () => crypto.randomUUID(),
-  token: (bytes: TokenBytes) =>
-    Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) =>
-      byte.toString(HEX_RADIX).padStart(HEX_DIGITS_PER_BYTE, "0"),
-    ).join(""),
-};
-
 const factsOfThisPlatform: () => ProcessFacts = ofThisPlatform<() => ProcessFacts>({
   linux: createLinuxProcessFacts,
   darwin: createDarwinProcessFacts,
 });
 /** This host's processes, read once per run as the daemon reads them. */
 const hostFacts: ProcessFacts = factsOfThisPlatform();
-
-/** The runner's environment less any placement it carries, with a launch's variables laid over. */
-function environmentWith(variables: Readonly<Record<string, string>>): Record<string, string | undefined> {
-  const base: Record<string, string | undefined> = { ...Bun.env };
-  for (const name of SCOPE_VARIABLES) {
-    delete base[name];
-  }
-  return { ...base, ...variables };
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
 
 /** Signals by pid, bound to the start the stop found it with, over the host's own process signals. */
 function pidsOver(facts: ProcessFacts): Pick<PidControl, "signal"> {
@@ -98,12 +78,21 @@ function sessionScopesOf(root: string, facts: ProcessFacts = hostFacts): SeatSco
   return createSessionScopes({
     facts,
     pids: pidsOver(facts),
-    ids,
+    ids: createCryptoIdSource(),
     logger: createMemoryLogger(),
     root: { tag: tagOf(root), isDefault: false },
     stopTimeoutMs: STOP_TIMEOUT_SECONDS * MILLIS_PER_SECOND,
     ownProcesses: () => [{ pid: process.pid }],
   });
+}
+
+/** What a program is started with in the scope `scopes` prepare for the seat `name`. */
+function launchOf(scopes: SeatScopes, name: string): ScopeLaunch {
+  const launch = scopes.prepare(seatNamed(name), {});
+  if (launch === undefined) {
+    throw new Error(`no launch for ${name}`);
+  }
+  return launch;
 }
 
 /** Bun holding `mebibytes` it has written to, with one child, writing the child's pid and `ready`. */
@@ -140,25 +129,6 @@ function programArgv(program: Program): readonly string[] {
   return [...STRAY_PROGRAM, "idle"];
 }
 
-/** How long a process started through a second scope's launch may take to arrive in it, and how often it is looked for. */
-const ARRIVAL_MS = 20_000;
-const ARRIVAL_LOOK_MS = 25;
-
-/** Waits until `pid` is inside scope `id`, as a launch with a wrapper places it a moment after it starts. */
-async function arrival(
-  membership: ContainmentMembership,
-  placed: { readonly id: string; readonly pid: number; readonly until: number },
-): Promise<void> {
-  if (membership.membership({ id: placed.id, leader: placed.pid }, placed.pid) === "inside") {
-    return;
-  }
-  if (performance.now() > placed.until) {
-    throw new Error(`process ${placed.pid} never arrived in ${placed.id}`);
-  }
-  await Bun.sleep(ARRIVAL_LOOK_MS);
-  await arrival(membership, placed);
-}
-
 /** What a world started: each program, the pids they wrote, and the scopes they ran in, all ended at its end. */
 interface Started {
   readonly subprocesses: Bun.Subprocess[];
@@ -183,21 +153,6 @@ async function startIn(
   const [child = 0, ...strays] = await linesUntilReady(subprocess);
   started.pids.push(child, ...strays);
   return { leader: subprocess.pid, child, strays };
-}
-
-function killQuietly(pid: number): void {
-  // A program that wrote no pid wrote 0, and a signal to 0 or below reaches a whole group of this runner's.
-  if (pid <= 1) {
-    return;
-  }
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch (error) {
-    if (errorCodeOf(error) !== "ESRCH") {
-      throw error;
-    }
-    // Gone already.
-  }
 }
 
 /** Ends everything the world started: its programs, what they wrote, and whatever still carries one of its scopes. */
@@ -258,8 +213,7 @@ function sessionScopeWorld(): ScopeWorld {
       const begun = await startIn(started, { launch, argv: programArgv(program) });
       if (program.kind === "nests") {
         started.scopes.add(program.inner.scope);
-        const until = performance.now() + ARRIVAL_MS;
-        await arrival(membership, { id: program.inner.scope, pid: begun.child, until });
+        await arrival(membership, { id: program.inner.scope, pid: begun.child });
       }
       return begun;
     },
@@ -274,4 +228,4 @@ function sessionScopeWorld(): ScopeWorld {
 }
 
 export type { Started };
-export { endAll, hostFacts, pidsOver, programArgv, sessionScopesOf, sessionScopeWorld, startIn };
+export { endAll, hostFacts, launchOf, pidsOver, programArgv, sessionScopesOf, sessionScopeWorld, startIn };

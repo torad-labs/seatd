@@ -1,9 +1,9 @@
 import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import type { WorkspaceFiles } from "#features/seats/seat-isolation.port.ts";
 import type { Workspace } from "#features/seats/seat-isolation.types.ts";
+import { ISOLATION_RESOURCE_ID } from "#kernel/isolation.ts";
 
 const OCTAL = 8;
-const RESOURCE = /^res_[a-f0-9]{32}$/u;
 const PRIVATE = 0o700;
 const FOLDERS = ["workspace", "home", "tmp", "xdg", "xdg/config", "xdg/cache", "xdg/data", "xdg/state"];
 
@@ -30,7 +30,7 @@ function identity(root: string): Workspace {
 
 export function workspaceFiles(rootDir: string): WorkspaceFiles {
   function pathOf(id: string): string {
-    if (!RESOURCE.test(id)) {
+    if (!ISOLATION_RESOURCE_ID.test(id)) {
       throw new Error("invalid_resource");
     }
     return `${realpathSync(rootDir)}/isolated/ephemeral/${id}`;

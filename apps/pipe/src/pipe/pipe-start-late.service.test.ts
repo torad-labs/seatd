@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
 import {
   CARBON,
   CARBON_MAX_EFFORT,
@@ -11,9 +13,7 @@ import {
   NOW_MS,
   OPUS,
 } from "./_pipe-start-scene.ts";
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 import { createLateStart, type LateStart } from "./pipe-start-late.service.ts";
-import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
@@ -32,11 +32,14 @@ interface LateScene {
   readonly work: { isRunning: boolean };
 }
 
-const DONE: JsonObject = { result: { content: [{ type: "text", text: "Done." }] } };
+const DONE: JsonRecord = { result: { content: [{ type: "text", text: "Done." }] } };
 
 /** The control line Desktop sends the session's program for a model or an effort, whoever chose it. */
-function controlLine(chosen: { readonly model?: unknown; readonly effort?: unknown }): string {
-  let request: JsonObject = { subtype: "set_model", model: chosen.model };
+function controlLine(chosen: {
+  readonly model?: JsonValue | undefined;
+  readonly effort?: JsonValue | undefined;
+}): string {
+  let request: JsonRecord = { subtype: "set_model", model: chosen.model };
   if (chosen.effort !== undefined) {
     request = { subtype: "apply_flag_settings", settings: { effortLevel: chosen.effort } };
   }
@@ -50,7 +53,7 @@ function controlLine(chosen: { readonly model?: unknown; readonly effort?: unkno
 }
 
 /** A session's late start and its Desktop, which sends the program each setting it is asked for before it answers. */
-function lateScene(answer: JsonObject = DONE, onSet?: (late: LateStart) => void): LateScene {
+function lateScene(answer: JsonRecord = DONE, onSet?: (late: LateStart) => void): LateScene {
   const store = createMemoryStartRecords();
   const asked: unknown[] = [];
   const said: string[] = [];
@@ -59,9 +62,9 @@ function lateScene(answer: JsonObject = DONE, onSet?: (late: LateStart) => void)
     hostSession: CHILD,
     args: desktopArgs({ model: FABLE_LAUNCH, effort: "xhigh" }),
     store,
-    forward: (_server: string, message: JsonObject): Promise<JsonObject> => {
+    forward: (_server: string, message: JsonRecord): Promise<JsonRecord> => {
       asked.push(message.params);
-      if (isPlainRecord(message.params) && isPlainRecord(message.params.arguments)) {
+      if (isJsonRecord(message.params) && isJsonRecord(message.params.arguments)) {
         late.onControlLine(controlLine(message.params.arguments));
       }
       onSet?.(late);

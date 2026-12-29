@@ -3,18 +3,11 @@ import { createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connection.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
-import {
-  CLEAR_UUID,
-  GEMINI,
-  INITIALIZE,
-  launchArgsOn,
-  OLD_ID,
-  onSession,
-  typed,
-} from "./_pipe-clear-scene.ts";
+import { CLEAR_UUID, GEMINI, launchArgsOn, OLD_ID, onSession, typed } from "./_pipe-clear-scene.ts";
 import { control, feedThrough, type Scene } from "./_pipe-drain-scene.ts";
 import { childInput } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 const BARRIER = '{"type":"system","subtype":"output-barrier"}';
 const AFTER_MESSAGES = control("after-M", "get_binary_version");
@@ -116,7 +109,7 @@ function geminiOn(scene: Scene): Gemini {
     stdin.end();
   };
   return {
-    ...childInput(scene, stdin),
+    ...childInput(scene.first, stdin),
     calls,
     real,
     emitted: h.emitted,

@@ -1,26 +1,29 @@
-import { CLI_VARIABLE } from "@seatd/client/fleet-root";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { readVariable } from "@seatd/protocol/variable-names";
+import { readVariable, type VariableNames } from "@seatd/protocol/variable-names";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import type { ParsedCommand } from "./command-line.policy.ts";
 
 // A blank seat token normally counts as unset. Fleet must not turn it into a host assignment.
 function hasBlankSeatToken(env: CliEnvironment["env"]): boolean {
-  const { current, former } = CLI_VARIABLE.seatToken;
+  const { current, former } = SEATD_VARIABLE.seatToken;
   return [current, ...former].some((name) => env[name]?.trim() === "");
+}
+
+function isAnyNamed(env: CliEnvironment["env"], variables: readonly VariableNames[]): boolean {
+  return variables.some(({ current, former }) =>
+    [current, ...former].some((name) => env[name] !== undefined),
+  );
 }
 
 // Even an empty or conflicting credential alias must prevent fallback to the host token.
 function hasNonHostCredential(env: CliEnvironment["env"]): boolean {
-  return [CLI_VARIABLE.attachToken, CLI_VARIABLE.seatToken].some(({ current, former }) =>
-    [current, ...former].some((key) => env[key] !== undefined),
-  );
+  return isAnyNamed(env, [SEATD_VARIABLE.attachToken, SEATD_VARIABLE.seatToken]);
 }
 
-// A Done names no seat: the seat token names it, so a caller without one has no run to end.
-function hasSeatToken(env: CliEnvironment["env"]): boolean {
-  const { current, former } = CLI_VARIABLE.seatToken;
-  return [current, ...former].some((name) => (env[name]?.trim() ?? "") !== "");
+/** Whether any of the token's names holds one, two that conflict included. */
+function holdsToken(env: CliEnvironment["env"], token: VariableNames): boolean {
+  const held = readVariable(env, token);
+  return !held.ok || held.value !== undefined;
 }
 
 const REFUSAL = {
@@ -35,12 +38,11 @@ type CredentialRefusal = (typeof REFUSAL)[keyof typeof REFUSAL];
 
 // Neither spend a one-shot attach token nor mistake its holder for the owner.
 function hasAttachToken(env: CliEnvironment["env"]): boolean {
-  const attach = readVariable(env, CLI_VARIABLE.attachToken);
-  return !attach.ok || attach.value !== undefined;
+  return holdsToken(env, SEATD_VARIABLE.attachToken);
 }
 
 function fleetRefusal(isCurrent: boolean, env: CliEnvironment["env"]): CredentialRefusal | undefined {
-  const seat = readVariable(env, CLI_VARIABLE.seatToken);
+  const seat = readVariable(env, SEATD_VARIABLE.seatToken);
   if (isCurrent && seat.ok && seat.value === undefined) {
     return REFUSAL.current;
   }
@@ -56,14 +58,12 @@ export function credentialRefusal(
 ): CredentialRefusal | undefined {
   if (
     command.name === "isolate" &&
-    (hasNonHostCredential(env) ||
-      [SEATD_VARIABLE.roleToken, SEATD_VARIABLE.daemonToken].some(({ current, former }) =>
-        [current, ...former].some((key) => env[key] !== undefined),
-      ))
+    (hasNonHostCredential(env) || isAnyNamed(env, [SEATD_VARIABLE.roleToken, SEATD_VARIABLE.daemonToken]))
   ) {
     return REFUSAL.isolate;
   }
-  if (command.name === "done" && !hasSeatToken(env)) {
+  // A Done names no seat: the seat token names it, so a caller without one has no run to end.
+  if (command.name === "done" && !holdsToken(env, SEATD_VARIABLE.seatToken)) {
     return REFUSAL.done;
   }
   if (command.name === "attemptLeases" && hasNonHostCredential(env)) {

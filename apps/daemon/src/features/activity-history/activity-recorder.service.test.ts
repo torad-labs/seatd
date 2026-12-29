@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { type ActivityChange, createActivityRecorder } from "./activity-recorder.service.ts";
 
 /*
@@ -10,14 +10,6 @@ import { type ActivityChange, createActivityRecorder } from "./activity-recorder
 const MAX_ENTRIES = 3;
 /** The times the readings are made at, in milliseconds, and the window starts the test asks for. */
 const AT = { third: 3000, betweenSecondAndThird: 2500, afterAll: 9000, beforeAll: 500 } as const;
-
-function seatNamed(raw: string): SeatName {
-  const seat = parseSeatName(raw);
-  if (!seat.ok) {
-    throw new Error(`${raw} is not a seat name`);
-  }
-  return seat.value;
-}
 
 const FLIP = seatNamed("flip");
 

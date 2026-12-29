@@ -3,7 +3,8 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
+import { TOKEN } from "./_attach-run-fixtures.ts";
 import { type Daemon, MESSAGE_ID, type Reaction, startDaemon } from "./_stand-in-messaging-daemon.ts";
 import { deliveryStatusCommand, sendMessageCommand } from "./messaging.handler.ts";
 
@@ -12,24 +13,6 @@ import { deliveryStatusCommand, sendMessageCommand } from "./messaging.handler.t
  * daemon, and the command run against them. Integration tests run side by side, so every run starts its own
  * daemon and ends it itself.
  */
-
-/** A seat or host token is 64 hex digits long. */
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
-
-function sink(): { readonly output: Output; readonly out: string[]; readonly err: string[] } {
-  const out: string[] = [];
-  const err: string[] = [];
-  const output: Output = {
-    out: (line: string): void => {
-      out.push(line);
-    },
-    err: (line: string): void => {
-      err.push(line);
-    },
-  };
-  return { out, err, output };
-}
 
 async function connectedClient(daemon: Daemon): Promise<SeatdClient> {
   const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
@@ -50,6 +33,21 @@ interface DaemonKind {
   readonly reaction: Reaction;
   readonly statusAnswer?: JsonValue;
   readonly acceptedAnswer?: JsonValue;
+}
+
+/** An output that keeps what a command prints, line by line. */
+export function sink(): { readonly output: Output; readonly out: string[]; readonly err: string[] } {
+  const out: string[] = [];
+  const err: string[] = [];
+  const output: Output = {
+    out: (line: string): void => {
+      out.push(line);
+    },
+    err: (line: string): void => {
+      err.push(line);
+    },
+  };
+  return { out, err, output };
 }
 
 /** What `sendMessage` exits with when the daemon cannot be reached or refuses, and when a wait is left unsettled. */
@@ -112,16 +110,14 @@ export async function runSend(input: {
       readStdin: async () => input.stdin ?? "",
     },
   };
-  let command: CommandOf<"sendMessage"> = {
+  const command: CommandOf<"sendMessage"> = {
     name: "sendMessage",
     seat: "builder-a",
     text: input.text,
     isWait: input.isWait,
     idempotencyKey: undefined,
+    ...(input.delivery !== undefined && { delivery: input.delivery }),
   };
-  if (input.delivery !== undefined) {
-    command = { ...command, delivery: input.delivery };
-  }
   try {
     const code = await sendMessageCommand(command, context);
     return { code, out: written.out, err: written.err };

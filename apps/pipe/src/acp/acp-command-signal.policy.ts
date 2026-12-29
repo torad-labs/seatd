@@ -6,14 +6,6 @@ import type { Delivery } from "@seatd/host/process-signals.port";
  * the system's word about the group at that instant, and nothing here turns one into a stop.
  */
 
-/**
- * What became of the signal (`Delivery`, `@seatd/host/process-signals.port`): `sent` when the system took it; `gone`
- * when that life of the shell or its group has ended, which is a command that ended between the read and the signal;
- * `refused` when the system would not deliver it (as macOS does for a group whose processes have all exited) or what
- * the host shows is no longer the witnessed group; `unknown` when the host would not say, and nothing was sent.
- */
-type SignalDelivery = Delivery;
-
 /** What a stop does next: what it records of the signal, and how it answers. */
 interface AfterSignal {
   /** `sent` completes the stop's record; `forget` removes it, so that a later stop may still signal the launch. */
@@ -26,16 +18,17 @@ interface AfterSignal {
   readonly answer: "joined" | "none" | "unsignalled";
 }
 
-const AFTER: Readonly<Record<SignalDelivery, AfterSignal>> = {
+/** macOS refuses a signal to a group whose processes have all exited, so what is left of it is read again. */
+const AFTER: Readonly<Record<Delivery, AfterSignal>> = {
   sent: { mark: "sent", answer: "joined" },
   gone: { mark: "forget", answer: "none" },
   refused: { mark: "forget", answer: "unsignalled" },
   unknown: { mark: "forget", answer: "unsignalled" },
 };
 
-function afterSignal(delivery: SignalDelivery): AfterSignal {
+function afterSignal(delivery: Delivery): AfterSignal {
   return AFTER[delivery];
 }
 
-export type { AfterSignal, SignalDelivery };
+export type { AfterSignal };
 export { afterSignal };

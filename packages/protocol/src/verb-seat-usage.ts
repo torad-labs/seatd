@@ -2,14 +2,14 @@ import { argumentsOf, strictOptionalStringArrayField } from "./field-readers.ts"
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type ResourceUse, readResourceUse } from "./resource-use.ts";
-import { isNumber, objectOf, requireNullable, requireString } from "./result-field-readers.ts";
+import { eachOf, isNumber, objectOf, requireNullable, requireString } from "./result-field-readers.ts";
 import type { VerbShape as SeatUsageVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /**
- * `seatUsage`, whole: what it takes and answers, its line in the verb set's types and its spec (docs/agent-integration.md,
- * 28-seat-groups.md). It reads what each seat's own scope uses, as `groupStatus` reads a group's, for a seat in a group
- * and a seat in none alike.
+ * `seatUsage`, whole: what it takes and answers, its line in the verb set's types and its spec
+ * (docs/agent-integration.md). It reads what each seat's own scope uses, as `groupStatus` reads a group's, for a seat
+ * in a group and a seat in none alike.
  */
 
 declare module "./verb-set.types.ts" {
@@ -114,26 +114,18 @@ function readSeatUsageResult(result: JsonValue): ParseResult<SeatUsageResult> {
   if (!shape.ok) {
     return shape;
   }
-  const raw = shape.value.seats;
-  if (!Array.isArray(raw)) {
-    return malformed("reply has no seats");
-  }
-  const seats: SeatUsage[] = [];
-  for (const element of raw) {
-    const usage = readSeatUsage(element);
-    if (!usage.ok) {
-      return usage;
-    }
-    seats.push(usage.value);
+  const seats = eachOf(shape.value, "seats", { read: readSeatUsage });
+  if (!seats.ok) {
+    return seats;
   }
   const { accounting } = shape.value;
   if (accounting === undefined) {
-    return ok({ seats });
+    return ok({ seats: seats.value });
   }
   if (accounting !== "summed") {
     return malformed("reply's accounting is not summed");
   }
-  return ok({ seats, accounting });
+  return ok({ seats: seats.value, accounting });
 }
 
 function isSeatUsageGap(usage: SeatUsage): usage is SeatUsageGap {
@@ -142,17 +134,11 @@ function isSeatUsageGap(usage: SeatUsage): usage is SeatUsageGap {
 
 /** Names no seat it addresses, so an attach principal, which may act only on its own seat, is refused it. */
 const SEAT_USAGE_VERB: VerbSpec<SeatUsageArguments, SeatUsageResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: undefined,
   capability: SEAT_USAGE_CAPABILITY,
-  addedCapabilities: [{ capability: SEAT_USAGE_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: SEAT_USAGE_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseSeatUsage,
   readResult: readSeatUsageResult,
 };

@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { describe, expect, test } from "../_darwin-tests.ts";
+import { known } from "../_process-facts-run.ts";
 import { createRealProcessWorld } from "../_process-world.ts";
+import { firstLine } from "../posix/_signal-world.ts";
 import { processFactsContract } from "../process-facts.contract.ts";
 import type { ProcessFact, ProcessIdentity, Read } from "../process-facts.port.ts";
 import { createDarwinProcessFacts } from "./process-facts.adapter.ts";
@@ -49,13 +51,6 @@ function darwinFacts(): ReturnType<typeof createDarwinProcessFacts> {
   return made;
 }
 
-function known<Value>(read: Read<Value>): Value {
-  if (read.kind !== "known") {
-    throw new Error(`expected a known read, read ${JSON.stringify(read)}`);
-  }
-  return read.value;
-}
-
 /** Starts `argv` with nothing on its terminal streams, runs `body` with it, and ends and reaps it however the body ends. */
 async function withChild(
   start: {
@@ -78,18 +73,6 @@ async function withChild(
     child.kill("SIGKILL");
     await child.exited;
   }
-}
-
-/** The first line a child writes. */
-async function firstLine(child: Bun.Subprocess<"ignore", "pipe", "ignore">): Promise<string> {
-  let written = "";
-  for await (const chunk of child.stdout) {
-    written += new TextDecoder().decode(chunk);
-    if (written.includes("\n")) {
-      break;
-    }
-  }
-  return written.slice(0, written.indexOf("\n"));
 }
 
 /** Until ps, which the adapter under test has no part in, shows the process as a zombie. */
@@ -239,32 +222,5 @@ describe("macOS's reads of open files and commands", () => {
         await Bun.sleep(SETTLE_MS);
         expect(known(darwinFacts().fact(child.pid)).command).toBe(LONG_COMMAND);
       });
-    }));
-});
-
-/** The variables Claude Code sets for ps: the C locale, and UTC. */
-const LOCALE = "LC_ALL";
-const ZONE = "TZ";
-
-/** What Claude Code runs on macOS to record a process's start (2.1.175 and 2.1.328 alike), trimmed as it trims it. */
-async function claudeCodeStartOf(pid: number): Promise<string> {
-  const ps = Bun.spawn(["ps", "-o", "lstart=", "-p", String(pid)], {
-    env: { ...Bun.env, [LOCALE]: "C", [ZONE]: "UTC" },
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const printed = await new Response(ps.stdout).text();
-  await ps.exited;
-  return printed.trim();
-}
-
-describe("macOS's starts as programs record them", () => {
-  test("a start's UTC ctime form is what Claude Code's own command prints for the process", () =>
-    withChild({ argv: ["sleep", "600"] }, async (child) => {
-      await Bun.sleep(SETTLE_MS);
-      const { start } = known(darwinFacts().fact(child.pid));
-      expect(known(darwinFacts().identity(child.pid)).start).toBe(start);
-      expect(darwinFacts().startAs(start, "utc-ctime-seconds")).toBe(await claudeCodeStartOf(child.pid));
-      expect(darwinFacts().startAs(start, "start")).toBe(start);
     }));
 });

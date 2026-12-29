@@ -32,7 +32,7 @@ export type SeatFact =
       readonly phase: SeatPhase;
     }
   | {
-      /** A live seat's program was replaced under it (docs/architecture.md section 2.1): same episode, a new leader. */
+      /** A live seat's program was replaced under it: same episode, a new leader. */
       readonly kind: "leaderReplaced";
       readonly revision: number;
       readonly seat: SeatName;

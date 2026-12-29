@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { line, ROOT, seatNamed, settle, takingTurns, world } from "./_inbox-sockets-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { line, ROOT, settle, takingTurns, world } from "./_inbox-sockets-world.ts";
 import { createInboxTransportMemory } from "./inbox-transport.memory.ts";
 
 test("stopping with a pipe cancel and terminal entry pending closes both without changing their rows", async () => {

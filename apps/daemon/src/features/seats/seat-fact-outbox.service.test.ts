@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord, SeatState } from "./seat.types.ts";
 import { createSeatFactOutbox } from "./seat-fact-outbox.service.ts";
 import type { SeatFact } from "./seat-facts.port.ts";
@@ -12,16 +12,8 @@ import type { SeatFact } from "./seat-facts.port.ts";
  * in commit order. Only record changes that publish a fact take a revision.
  */
 
-function seatOf(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`invalid seat ${raw}`);
-  }
-  return parsed.value;
-}
-
-const SEAT = seatOf("worker");
-const OTHER = seatOf("other");
+const SEAT = seatNamed("worker");
+const OTHER = seatNamed("other");
 const EPISODE = parseSeatId("seat_7");
 const LEADER = 41;
 const SUCCESSOR = 42;
@@ -179,9 +171,9 @@ describe("a tentative operation", () => {
     const killsAnotherThenFails = (): void => {
       outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
       outbox.committed({ kind: "screen", seat: OTHER, change: "closed" });
-      throw new Error("the extension failed after stopping another seat");
+      throw new Error("the launch failed after stopping another seat");
     };
-    expect(() => outbox.tentatively(SEAT, killsAnotherThenFails)).toThrow("the extension failed");
+    expect(() => outbox.tentatively(SEAT, killsAnotherThenFails)).toThrow("the launch failed after stopping");
     expect(heard).toEqual([{ kind: "screen", revision: FIRST, seat: OTHER, change: "closed" }]);
   });
 });

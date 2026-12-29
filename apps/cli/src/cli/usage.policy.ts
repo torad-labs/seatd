@@ -1,9 +1,9 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { ATTEMPT_USAGE } from "./attempt-leases-help.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
-import type { CommandName } from "./command-line.policy.ts";
+import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_USAGE } from "./done-help.policy.ts";
-import { type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
+import { HELP_FAMILIES, type HelpFamilyName } from "./help-family.policy.ts";
 import { SIGNAL_USAGE } from "./signal-help.policy.ts";
 import { SUBSCRIBE_USAGE } from "./subscribe-help.policy.ts";
 import { WAIT_USAGE } from "./wait-help.policy.ts";
@@ -19,13 +19,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "rename <seat> <new-name>",
     "call the seat by a new name, its harness session too (not a pipe seat's, which its caller keeps); a running seat still answers to the name its process was launched under, and a pipe seat keeps the new name when its launcher connects again or seatd restarts",
   ],
-  setModel: [
-    "set-model <seat> <model>",
-    "switch a live pipe seat's model through its own Desktop session or, without Desktop control, its launcher",
-  ],
+  setModel: ["set-model <seat> <model>", "switch a live pipe seat's model through its own Desktop session"],
   setEffort: [
     "set-effort <seat> <effort>",
-    "set a live pipe seat's thinking effort (the level the program names, such as low, medium, high or max) through its own Desktop session or, without Desktop control, its launcher",
+    "set a live pipe seat's thinking effort (the level the program names, such as low, medium, high or max) through its own Desktop session",
   ],
   answer: [
     "answer <seat> [--tool-use <id>] [--answers <json>] [--annotations <json>] [--deny] [--message <text>]",
@@ -259,7 +256,7 @@ export type HelpTopic = CommandName | HelpFamilyName;
 /** A command's synopsis, its name first, and what it does. */
 export function usageLineOf(topic: HelpTopic): readonly [synopsis: string, summary: string] {
   if (topic === "workspace" || topic === "inbox" || topic === "workflow") {
-    return helpFamilyOf(topic).usage;
+    return HELP_FAMILIES[topic].usage;
   }
   return COMMAND_USAGE[topic];
 }

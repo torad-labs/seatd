@@ -9,7 +9,7 @@ import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { PidControl, TreeStop } from "./seat-pipe.port.ts";
 import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
-import type { PipeInputsDeps, PipeReplacements } from "./seat-pipe-input.types.ts";
+import type { PipeInputsDeps } from "./seat-pipe-input.types.ts";
 import type { KilledLaunches } from "./seat-pipe-killed.service.ts";
 import type {
   PipeAdoption,
@@ -19,7 +19,7 @@ import type {
   PipeRegistration,
   PipeReport,
 } from "./seat-pipe-launch.port.ts";
-import { isLeaderThere, type PipeLeader } from "./seat-pipe-leader.service.ts";
+import { isLeaderThere } from "./seat-pipe-leader.service.ts";
 import { type PipeProfileLookups, planOf, switchesOf } from "./seat-pipe-plan.service.ts";
 import { startPipeProcess } from "./seat-pipe-process.service.ts";
 import {
@@ -50,10 +50,10 @@ interface PipeLaunchesDeps extends PipeProfileLookups, Pick<PipeInputsDeps, "qui
   readonly clock: Clock;
   readonly logger: Logger;
   readonly membership: ContainmentMembership;
-  readonly pids: (PidControl & TreeStop) | undefined;
+  readonly pids: PidControl & TreeStop;
   readonly credentials: Pick<SeatCredentials, "isFree">;
   readonly killed: KilledLaunches;
-  readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
+  onProcessReplaced(seat: SeatName, pid: number): void;
   onAdoptRefused(refusal: PipeAdoptRefusal): void;
 }
 
@@ -75,35 +75,28 @@ interface PipeLaunches {
 
 interface Pipes extends PipeState {
   readonly deps: PipeLaunchesDeps;
-  onEnded?(seat: SeatName, token: string): void;
-  isLauncherPresent?(seat: SeatName): boolean;
-  replacements?: PipeReplacements;
+  readonly inputs: PipeInputs;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
 function run(
   pipes: Pipes,
-  leader: PipeLeader & {
-    readonly plan: PipePlan;
-    readonly reportConnection?: AbortSignal | undefined;
-    readonly replacement?: number | undefined;
-  },
+  leader: RunningLeader & { readonly replacement?: number | undefined },
 ): SeatProcess {
-  const key = {};
   const { token } = leader.plan;
   const timing = {
     livenessPollMs: PIPE_LIVENESS_POLL_MS,
-    isLauncherPresent: (seat: SeatName): boolean => pipes.isLauncherPresent?.(seat) === true,
+    isLauncherPresent: pipes.inputs.isLauncherPresent,
     reportConnectionOf: (seat: SeatName): AbortSignal | undefined =>
       pipes.running.get(seat)?.reportConnection,
   };
   const started = startPipeProcess({ ...pipes.deps, ...timing }, leader, {
     onDisposed: (): void => {
-      if (pipes.running.get(leader.seat)?.key === key) {
+      if (pipes.running.get(leader.seat)?.started === started) {
         pipes.running.delete(leader.seat);
       }
       pipes.deps.killed.released(leader.seat, { token, scope: leader.scope });
-      pipes.onEnded?.(leader.seat, token);
+      pipes.inputs.onSeatEnded(leader.seat, token);
     },
   });
   pipes.running.set(leader.seat, {
@@ -111,12 +104,10 @@ function run(
     scope: leader.scope,
     plan: leader.plan,
     pid: leader.pid,
-    key,
     started,
     replacement: leader.replacement ?? 0,
     isReplacing: false,
     reportConnection: leader.reportConnection,
-    finish: started.finish,
   });
   return started.process;
 }
@@ -193,7 +184,7 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       const leader = { pid: adoption.pid, scope: adoption.scope, plan };
       if (adoption.replacement !== undefined && adoption.replacement > 0) {
         const { replacement, conversationSince } = adoption;
-        pipes.replacements?.adopted(spec.owner.seat, adoption.token, { replacement, conversationSince });
+        pipes.inputs.adoptedReplacing(spec.owner.seat, adoption.token, { replacement, conversationSince });
       }
       return Promise.resolve(
         ok(
@@ -241,7 +232,7 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
     }
     reportReplaced(
       pipes,
-      { ...pipes.deps, ...(pipes.replacements !== undefined && { replacements: pipes.replacements }) },
+      { ...pipes.deps, inputs: pipes.inputs },
       {
         seat,
         token,
@@ -254,7 +245,7 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
   } else if (running.isReplacing) {
     running.isReplacing = false;
     running.started.cancelReplace();
-    pipes.replacements?.cleared(seat, token);
+    pipes.inputs.clearedReplacing(seat, token);
   }
   return ok(running.plan);
 }
@@ -264,7 +255,7 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
     pipes,
     {
       ...pipes.deps,
-      ...(pipes.replacements !== undefined && { replacements: pipes.replacements }),
+      inputs: pipes.inputs,
       startRunning: (leader: RunningLeader): SeatProcess => run(pipes, leader),
     },
     sent,
@@ -272,27 +263,20 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
 }
 
 function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
-  const pipes: Pipes = { deps, waiting: new Map(), running: new Map() };
+  const running: PipeState["running"] = new Map();
   const inputs = createPipeInputs({
     generation: deps.pipeGeneration,
     quiesced: deps.quiesced,
     clock: deps.clock,
     runningOf: (seat: SeatName) => {
-      const running = pipes.running.get(seat);
+      const token = running.get(seat)?.token;
       const session = deps.sessionOf(seat);
-      if (running !== undefined && session !== undefined) {
-        return { token: running.token, session };
+      if (token !== undefined && session !== undefined) {
+        return { token, session };
       }
     },
   });
-  pipes.onEnded = inputs.onSeatEnded;
-  pipes.isLauncherPresent = inputs.isLauncherPresent;
-  pipes.replacements = {
-    adopted: inputs.adoptedReplacing,
-    began: inputs.beganReplacing,
-    ended: inputs.endedReplacing,
-    cleared: inputs.clearedReplacing,
-  };
+  const pipes: Pipes = { deps, inputs, waiting: new Map(), running };
   return {
     switchesOf: (executable: AbsolutePath) => switchesOf(pipes.deps, executable),
     launch: () => launchNew(pipes),

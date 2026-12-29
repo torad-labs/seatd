@@ -1,13 +1,16 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { ActivityChange, SeatActivityHistory } from "@seatd/protocol/verb-activity-history";
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
+import { processStart } from "#adapters/transcripts/_sleeping-process.ts";
 import type {
-  ObservedProcess,
-  ProcessObservation,
   ProcessObserver,
   ProcessOwner,
   ProcessWriters,
 } from "#adapters/transcripts/process-observation.types.ts";
+import type {
+  SeatObservedProcess,
+  SeatProcessObservation,
+} from "#features/seats/seat-process-inspection.port.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
 
 /*
@@ -26,6 +29,9 @@ const POLLS = 250;
 
 /** A sim seat holds no files the test reads. */
 const NO_WRITERS: ProcessWriters = { kind: "unknown" };
+
+/** Every sim seat's process keeps one start, which no program could have recorded. */
+const SIM_START = processStart(1);
 
 /** Every sim seat exits at the first write it is sent. */
 const EXIT_AT_FIRST_WRITE: SimScript = {
@@ -55,10 +61,10 @@ function activityEdge(): ActivityEdge {
   };
   return {
     observer: {
-      observe: (owner: ProcessOwner): ProcessObservation => {
-        const process: ObservedProcess = {
+      observe: (owner: ProcessOwner): SeatProcessObservation => {
+        const process: SeatObservedProcess = {
           pid: owner.pid,
-          identity: "sim",
+          identity: SIM_START,
           run: runOf(owner.pid),
           cpuTicks: 0,
           tty: 0,
@@ -75,6 +81,8 @@ function activityEdge(): ActivityEdge {
         };
       },
       revalidate: (): boolean => true,
+      // The activity tests check no process against a seat.
+      lineage: () => ({ kind: "unknown", sampledAt: Date.now(), reason: "the rig walks no lineage" }),
       writers: (): ProcessWriters => NO_WRITERS,
       // The rig's processes have no start a program could have recorded.
       startAs: (): undefined => undefined,

@@ -12,6 +12,7 @@ import {
   seat,
   TOKEN,
 } from "./_pipe-lanes-world.ts";
+import { takeLine } from "./_pipe-take.ts";
 import { PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "./seat-pipe-input.service.ts";
 import {
   PIPE_REPLACE_WINDOW_MS,
@@ -116,7 +117,12 @@ test("a late written ack cannot settle a new daemon’s line even when both star
 test("an ask whose connection closed is never handed a line, which waits for the launcher's next ask", async () => {
   const world = lanes();
   const lost = new AbortController();
-  const asking = world.inputs.take(seat, { token: TOKEN, written: undefined, connectionLost: lost.signal });
+  const asking = takeLine(world.inputs, {
+    seat,
+    token: TOKEN,
+    written: undefined,
+    connectionLost: lost.signal,
+  });
   lost.abort();
   expect(await asking).toEqual({ ok: true, value: undefined });
   const offered = world.inputs.offer(seat, LINE, SENT);
@@ -130,7 +136,9 @@ test("an unwritten line returns its own reason and never blocks the next handoff
   const asking = ask(world);
   const failed = world.inputs.offer(seat, LINE, SENT);
   const first = await lineOf(asking);
-  expect(await world.inputs.take(seat, { token: TOKEN, written: undefined, unwritten: first.id })).toEqual({
+  expect(
+    await takeLine(world.inputs, { seat, token: TOKEN, written: undefined, unwritten: first.id }),
+  ).toEqual({
     ok: true,
     value: undefined,
   });
@@ -142,7 +150,8 @@ test("an unwritten line returns its own reason and never blocks the next handoff
   expect(handed.id).not.toBe(first.id);
   const why = "a clear typed in the session runs first";
   expect(
-    await world.inputs.take(seat, {
+    await takeLine(world.inputs, {
+      seat,
       token: TOKEN,
       written: undefined,
       unwritten: handed.id,
@@ -163,7 +172,7 @@ test("a line pinned to a program a switch replaced waits for the next one, hande
   for (const isHanded of [true, false]) {
     const world = lanes();
     const { inputs } = world;
-    const asking = inputs.take(seat, { token: TOKEN, written: undefined, ...before, replacement: 0 });
+    const asking = takeLine(inputs, { seat, token: TOKEN, written: undefined, ...before, replacement: 0 });
     if (!isHanded) {
       world.advance(PIPE_HOLD_MS);
       await asking;
@@ -177,7 +186,8 @@ test("a line pinned to a program a switch replaced waits for the next one, hande
       world.advance(PIPE_WRITE_WINDOW_MS);
     }
     inputs.endedReplacing(seat, TOKEN, { replacement: 1 });
-    const next = inputs.take(seat, {
+    const next = takeLine(inputs, {
+      seat,
       token: TOKEN,
       written: undefined,
       unwritten,
@@ -230,7 +240,9 @@ test("a word that a line already settled went unwritten is never handed the next
   const next = world.inputs.offer(seat, LINE, SENT);
   const delivered = await lineOf(waiting);
   expect(delivered.id).not.toBe(handed.id);
-  expect(await world.inputs.take(seat, { token: TOKEN, written: undefined, unwritten: handed.id })).toEqual({
+  expect(
+    await takeLine(world.inputs, { seat, token: TOKEN, written: undefined, unwritten: handed.id }),
+  ).toEqual({
     ok: true,
     value: undefined,
   });

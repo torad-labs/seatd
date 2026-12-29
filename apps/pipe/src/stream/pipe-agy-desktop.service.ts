@@ -116,31 +116,25 @@ async function runAgyDesktop(
     ...(launch.effort !== undefined && { effort: launch.effort }),
     permissionMode: launch.permissionMode,
   });
-  const opened = await openTranslator(translator, {
+  const { session, initial } = await openTranslator(translator, {
     source: sessionId,
     sessionId,
     actor: OWNER,
     generation,
     catalog: adapter.catalog,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const { session } = opened;
   const connection = new DesktopConnection(
     { ...deps, launch: { ...launch, sessionId } },
     { adapter, session },
   );
   try {
     connection.link.report(await adapter.driver.initialize(generation));
-    connection.link.deliver(opened.initial);
+    connection.link.deliver(initial);
     await connection.run(lines, options);
     connection.link.deliver(await session.close());
   } finally {
     await adapter.driver.close();
-    if (!session.isClosed) {
-      await session.close();
-    }
+    await session.close();
   }
 }
 

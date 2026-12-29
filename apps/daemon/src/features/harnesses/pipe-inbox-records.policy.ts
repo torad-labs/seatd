@@ -1,16 +1,12 @@
 import { type Fields, isFields, readFields } from "@seatd/pipe-plan/profile-fields";
-import { isRecordMatch, ruleValues, valueAt } from "#kernel/record-rules.ts";
+import { isRecordMatch, type RecordRule, ruleValues, valueAt } from "#kernel/record-rules.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import type {
-  PipeInboxRecords,
-  PipeRecordFact,
-  PipeRecordMatch,
-  PipeRecordRule,
-} from "./pipe-inbox.types.ts";
+import { readList, readStringMap } from "./configured-profile-fields.policy.ts";
+import type { PipeInboxRecords, PipeRecordFact, PipeRecordMatch } from "./pipe-inbox.types.ts";
 import { PIPE_RECORD_RULE_KEYS, PIPE_RECORDS_KEYS } from "./profile-keys.policy.ts";
 
 /*
- * `pipeInbox.records` (docs/harness-profiles.md section 14): the records of the program's transcript that say what became of
+ * `pipeInbox.records` (docs/harness-profiles.md): the records of the program's transcript that say what became of
  * a message, and which tool uses its running turn still runs, as profile data. A rule matches a record whose fields
  * equal its `match`, and reads the uuid or the words at its `field`; a dotted name reaches into an object. A rule with
  * `each` reads the record's list at that name, item by item, an item counting when its fields equal the rule's
@@ -22,23 +18,12 @@ const OPTIONAL_FACTS = ["toolStarted", "toolEnded", "withdrawn", "uncertain"] as
 const OPTIONAL_MATCHES = ["dequeued", "provisional"] as const;
 const REQUIRED_RECORDS = ["started", "absorbed", "dropped", "queued"] as const;
 
-function readMatch(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
-  if (!isFields(raw) || Object.values(raw).some((value) => typeof value !== "string")) {
-    return err(`${at} must be an object of strings`);
-  }
-  const match: Record<string, string> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    match[key] = String(value);
-  }
-  return ok(match);
-}
-
 function readMatchRule(raw: unknown, at: string): Result<PipeRecordMatch, string> {
   const fields = readFields(raw, { at, keys: PIPE_RECORD_RULE_KEYS });
   if (!fields.ok) {
     return fields;
   }
-  const match = readMatch(fields.value.match, `${at}.match`);
+  const match = readStringMap(fields.value.match, `${at}.match`);
   if (!match.ok) {
     return match;
   }
@@ -46,7 +31,7 @@ function readMatchRule(raw: unknown, at: string): Result<PipeRecordMatch, string
 }
 
 /** A rule's `each` and `where`: both or neither. */
-function readEach(fields: Fields, at: string): Result<Pick<PipeRecordRule, "each" | "where">, string> {
+function readEach(fields: Fields, at: string): Result<Pick<RecordRule, "each" | "where">, string> {
   const { each, where } = fields;
   if (each === undefined && where === undefined) {
     return ok({});
@@ -54,14 +39,14 @@ function readEach(fields: Fields, at: string): Result<Pick<PipeRecordRule, "each
   if (typeof each !== "string" || each === "") {
     return err(`${at}.each must name a list, with where`);
   }
-  const itemMatch = readMatch(where, `${at}.where`);
+  const itemMatch = readStringMap(where, `${at}.where`);
   if (!itemMatch.ok) {
     return itemMatch;
   }
   return ok({ each, where: itemMatch.value });
 }
 
-function readRule(raw: unknown, at: string): Result<PipeRecordRule, string> {
+function readRule(raw: unknown, at: string): Result<RecordRule, string> {
   const matched = readMatchRule(raw, at);
   if (!matched.ok) {
     return matched;
@@ -78,24 +63,6 @@ function readRule(raw: unknown, at: string): Result<PipeRecordRule, string> {
     return err(`${at}.field must name a field`);
   }
   return ok({ ...matched.value, ...each.value, field });
-}
-
-function readList<Rule>(
-  raw: unknown,
-  options: { readonly at: string; read(entry: unknown, at: string): Result<Rule, string> },
-): Result<readonly Rule[], string> {
-  if (!Array.isArray(raw)) {
-    return err(`${options.at} must be a list of rules`);
-  }
-  const rules: Rule[] = [];
-  for (const [index, entry] of raw.entries()) {
-    const rule = options.read(entry, `${options.at}[${index}]`);
-    if (!rule.ok) {
-      return rule;
-    }
-    rules.push(rule.value);
-  }
-  return ok(rules);
 }
 
 function readRules<Rule>(
@@ -159,7 +126,7 @@ function readRecords(raw: unknown): Result<PipeInboxRecords, string> {
 }
 
 /** The string the first rule that matches the record reads at its field, if any. */
-function matchedValue(record: unknown, rules: readonly PipeRecordRule[]): string | undefined {
+function matchedValue(record: unknown, rules: readonly RecordRule[]): string | undefined {
   for (const rule of rules) {
     const [value] = ruleValues(record, rule);
     if (value !== undefined) {
@@ -207,14 +174,10 @@ function isDequeueRecord(record: unknown, records: PipeInboxRecords): boolean {
 }
 
 /**
- * The tool uses the records show started and never ended, in the order they started: what the running turn still
- * runs, as far as the records reach.
- */
-/**
  * Strings that pick the lines a read parses for the rules: an item's values where the rule reads items, else the
  * record's. A line holding one is parsed, and the rule decides.
  */
-function ruleNeedles(rules: readonly (PipeRecordMatch | PipeRecordRule)[]): string[] {
+function ruleNeedles(rules: readonly (PipeRecordMatch | RecordRule)[]): string[] {
   const needles = rules.flatMap((rule) => {
     if ("where" in rule && rule.where !== undefined) {
       return Object.values(rule.where);

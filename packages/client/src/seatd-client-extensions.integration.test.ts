@@ -4,7 +4,7 @@ import { malformed, ok, type ParseResult } from "@seatd/protocol/protocol-result
 import { objectOf } from "@seatd/protocol/result-field-readers";
 import { connectTo, startRecordingDaemon, TOKEN } from "./_fake-daemon.ts";
 
-/** An extension's verbs, through `call` (17-evaluation-layer.md section 6.4), against a daemon that speaks protocol 1 by hand. */
+/** An extension's verbs, through `call`, against a daemon that speaks protocol 1 by hand. */
 
 /** The count an extension's spawn reply carries past the core's fields. */
 const PROBE_COUNT = 7;
@@ -22,7 +22,7 @@ function readNoted(result: JsonValue): ParseResult<string> {
   return malformed("reply has no noted");
 }
 
-describe("an extension's verbs, through call (17-evaluation-layer.md section 6.4)", () => {
+describe("an extension's verbs, through call", () => {
   test("the caller's reader can reject one reply without affecting the next extension call", async () => {
     const { daemon, seen } = startRecordingDaemon([
       { ok: true, result: { text: "hello" } },

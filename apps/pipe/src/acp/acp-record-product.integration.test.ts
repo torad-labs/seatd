@@ -3,7 +3,6 @@ import { agysIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import {
   answer,
-  closeSession,
   control,
   held,
   heldPromptsOf,
@@ -68,7 +67,7 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
       errors: ["[ede_diagnostic] interrupted"],
     });
     expect((await agysIn(session.world.root)).map(({ pid }) => pid)).toEqual([owner]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   }, TRANSLATED);
 });
 
@@ -96,7 +95,7 @@ test("a broken image leaves the text and the next picture intact across process 
     expect(JSON.stringify(session.world.frames)).toContain("Attachment 1 could not be decoded");
     expect((await Bun.file(saved).bytes()).toBase64()).toBe(picture);
     await answer(session, "A picture.");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   }, TRANSLATED);
 });
 
@@ -113,6 +112,6 @@ test("a change agy cannot make is refused in its own words, and one it can make 
     expect(recordField(settings, "response")).toMatchObject({
       response: { applied: { model: "claude-antigravity--gem-4-argon" } },
     });
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   }, TRANSLATED);
 });

@@ -1,15 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  type SessionHarness,
-} from "./_acp-fake.ts";
+import { connectorRowOf, connectorRows } from "./_acp-desktop-side.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -43,17 +38,6 @@ const UNREACHED = [
 ];
 
 type AgyFate = "refuses" | "dies";
-
-async function statusRows(
-  harness: SessionHarness,
-  stdin: ReturnType<typeof createLineStream>,
-  id: string,
-): Promise<readonly JsonRecord[]> {
-  stdin.push(controlLine(id, { subtype: "mcp_status" }));
-  await waitUntil(() => findControlReply(harness.emitted, id) !== undefined);
-  const body = recordField(recordField(findControlReply(harness.emitted, id), "response"), "response");
-  return arrayField(body, "mcpServers").filter(isJsonRecord);
-}
 
 async function lifecycleScene(fate: AgyFate): Promise<{
   readonly live: readonly JsonRecord[];
@@ -96,25 +80,21 @@ async function lifecycleScene(fate: AgyFate): Promise<{
     await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
     stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect", serverName: "qdesk" }));
     await waitUntil(() => findControlReply(harness.emitted, "reconnect-1") !== undefined);
-    live = await statusRows(harness, stdin, "online");
+    live = await connectorRows({ stdin, emitted: harness.emitted }, "online");
     agy.closeIncoming();
     await Bun.sleep(1);
   }
-  const rows = await statusRows(harness, stdin, "offline");
+  const rows = await connectorRows({ stdin, emitted: harness.emitted }, "offline");
   stdin.end();
   await running;
   return { live, rows };
 }
 
-function rowOf(rows: readonly JsonRecord[], name: string): JsonRecord | undefined {
-  return rows.find((row) => stringField(row, "name") === name);
-}
-
-/** The four rows as Desktop's Connectors would show them with no `agy` live, and why the first that failed did. */
+/** Every row as Desktop's Connectors would show it with no `agy` live, then why `qown` failed. */
 function unreachedOf(rows: readonly JsonRecord[]): readonly (string | undefined)[][] {
   return [
     ...rows.map((row) => [stringField(row, "name"), stringField(row, "scope"), stringField(row, "status")]),
-    [stringField(rowOf(rows, "qown"), "error")],
+    [stringField(connectorRowOf(rows, "qown"), "error")],
   ];
 }
 
@@ -127,7 +107,7 @@ test("when agy never opens, every server Desktop and agy's own config name is li
 
 test("reconnecting retains the relay manifest, but child exit marks all active servers failed", async () => {
   const { live, rows } = await lifecycleScene("dies");
-  expect(rowOf(live, "qdesk")).toMatchObject({
+  expect(connectorRowOf(live, "qdesk")).toMatchObject({
     status: "connected",
     serverInfo: { name: "qdesk", version: "2.1.0" },
     tools: [{ name: "show_pane", description: "Shows a pane" }],
@@ -163,10 +143,10 @@ test("mcp_set_servers and mcp_reconnect apply immediately during an open agy tur
   currentOwn = [{ name: "qoff", transport: "http", isDisabled: true }];
   stdin.push(controlLine("rec-mid", { subtype: "mcp_reconnect", serverName: "qmid" }));
   await waitUntil(() => findControlReply(harness.emitted, "rec-mid") !== undefined);
-  const rows = await statusRows(harness, stdin, "status-mid");
+  const rows = await connectorRows({ stdin, emitted: harness.emitted }, "status-mid");
   promptGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();
   await running;
-  expect(rowOf(rows, "qmid")?.status).toBe("pending");
-  expect(rowOf(rows, "qown")).toBeUndefined();
+  expect(connectorRowOf(rows, "qmid")?.status).toBe("pending");
+  expect(connectorRowOf(rows, "qown")).toBeUndefined();
 });

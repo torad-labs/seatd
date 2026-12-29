@@ -22,16 +22,7 @@ import {
   orphaningCommand,
   plainCommand,
 } from "./_acp-stop-jobs.ts";
-import {
-  answer,
-  closeSession,
-  inSession,
-  requestStop,
-  rowEnded,
-  stop,
-  stopReply,
-  turn,
-} from "./_acp-stop-scene.ts";
+import { answer, inSession, requestStop, rowEnded, stop, stopReply, turn } from "./_acp-stop-scene.ts";
 
 /*
  * The product check for Stop on a Gemini session in Claude Desktop: a person stops exactly one background task. The
@@ -80,7 +71,7 @@ test("of two alike commands started in reverse order, Stop pressed twice on one 
     await turn(session, "What is still running?");
     expect(isRunning(second)).toBe(true);
     expect(toldOf(session, secondRow)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, firstRow)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -102,7 +93,7 @@ test("a command that ends late after its signal is not called stopped before it 
     await rowEnded(session, late.row);
 
     await turn(session, "Did it stop?");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, late.row)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -125,7 +116,7 @@ test("a command that runs on through its signal is never called stopped while it
     expect(runningRowFaults(session, deaf)).toEqual([]);
     const again = await stop(session, deaf.row);
     expect(isRunning(deaf.job) && again.kind === "gone").toBe(false);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
     expect(toldOf(session, deaf.row).length).toBeLessThanOrEqual(1);
   });
@@ -147,7 +138,7 @@ test("a command whose shell has left while its child runs on is stopped by its g
     const reply = await stopReply(session, requestId);
     expect(await leaderlessFaults(session, { ...orphaning, requestId, reply })).toEqual([]);
     await turn(session, "Did it stop?");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });
@@ -168,7 +159,7 @@ test("a command that ends by itself as Stop is pressed is told its end once, and
 
     await turn(session, "What happened?");
     expect(toldOf(session, neighbour.row)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     // A Stop that found it already over leaves it its own end; one that was made on it reads stopped.
     expect(toldOf(session, racing.row)).toEqual([endAfter(reply, "completed")]);
     expect(falseEnds(session)).toEqual([]);
@@ -193,7 +184,7 @@ test("a command that had ended by itself before Stop was pressed keeps its own e
 
     await turn(session, "What happened?");
     expect(toldOf(session, neighbour.row)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, failing.row)).toEqual(["failed"]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -216,7 +207,7 @@ test("a command with no binding is signalled nothing and keeps its row, and its 
     await turn(session, "Is the other still there?");
     await beatsAgain(session, unbound);
     expect(runningRowFaults(session, { job: unbound, row: unboundRow })).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, bound.row)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });

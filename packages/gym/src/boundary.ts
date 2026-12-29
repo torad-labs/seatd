@@ -1,3 +1,4 @@
+import { qualifyExpr } from "@seatd/program/fragments";
 import type { CleanupIntent, Controller, ControllerIntent, Expr } from "@seatd/program/program";
 
 interface BoundaryContext {
@@ -12,81 +13,12 @@ function checkExprSealed(expression: Expr | undefined, ctx: BoundaryContext): vo
   if (expression === undefined) {
     return;
   }
-  if (expression.op === "state") {
-    const [root] = expression.path;
-    if (root !== undefined && ctx.sealedFields.has(root)) {
+  qualifyExpr(expression, (root) => {
+    if (ctx.sealedFields.has(root)) {
       throw new Error(`Participant rule ${ctx.ruleId} cannot read sealed field: ${root}`);
     }
-    return;
-  }
-  if (expression.op === "and" || expression.op === "or") {
-    for (const arg of expression.args) {
-      checkExprSealed(arg, ctx);
-    }
-    return;
-  }
-  if (expression.op === "not") {
-    checkExprSealed(expression.arg, ctx);
-    return;
-  }
-  if (expression.op === "if") {
-    checkExprSealed(expression.cond, ctx);
-    checkExprSealed(expression.whenTrue, ctx);
-    checkExprSealed(expression.whenFalse, ctx);
-    return;
-  }
-  checkCompoundExprSealed(expression, ctx);
-}
-
-function checkCompoundExprSealed(expression: Expr, ctx: BoundaryContext): void {
-  switch (expression.op) {
-    case "add":
-    case "sub":
-    case "mul":
-    case "eq":
-    case "neq":
-    case "gt":
-    case "gte":
-    case "lt":
-    case "lte":
-    case "concat":
-      checkExprSealed(expression.left, ctx);
-      checkExprSealed(expression.right, ctx);
-      return;
-    case "get":
-      checkExprSealed(expression.target, ctx);
-      if (typeof expression.key !== "string") {
-        checkExprSealed(expression.key, ctx);
-      }
-      return;
-    case "trim":
-    case "integer":
-    case "len":
-      checkExprSealed(expression.target, ctx);
-      return;
-    case "append":
-    case "includes":
-      checkExprSealed(expression.list, ctx);
-      checkExprSealed(expression.value, ctx);
-      return;
-    case "every":
-    case "some":
-      checkExprSealed(expression.list, ctx);
-      checkExprSealed(expression.predicate, ctx);
-      return;
-    case "object":
-      for (const fieldExpr of Object.values(expression.fields)) {
-        checkExprSealed(fieldExpr, ctx);
-      }
-      return;
-    case "array":
-      for (const element of expression.elements) {
-        checkExprSealed(element, ctx);
-      }
-      return;
-    default:
-      return;
-  }
+    return root;
+  });
 }
 
 function checkReadMap(

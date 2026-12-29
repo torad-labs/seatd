@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import type { AdapterCatalog, Fields } from "@seatd/protocol/pipe-interfaces.types";
-import type { TranslatorStreamEvent } from "@seatd/protocol/pipe-translators.types";
 import {
   AGY_WORKFLOW_CATALOG,
   factEvent,
@@ -13,7 +12,7 @@ import {
 import { declarativeTranslator } from "./declarative-translator.service.ts";
 import { desktopTranslator } from "./desktop-translator.service.ts";
 import { filterTranslator } from "./filter-translator.service.ts";
-import { PASSTHROUGH_REQUIREMENTS, passthroughTranslator } from "./passthrough-translator.service.ts";
+import { passthroughTranslator } from "./passthrough-translator.service.ts";
 import { translatorContract } from "./pipe-translator.contract.ts";
 import { openTranslator } from "./pipe-translator.service.ts";
 import { stackTranslators } from "./stack-translators.service.ts";
@@ -62,7 +61,6 @@ function agyWorkflowAddonSpec(): Fields {
 translatorContract("filterTranslator", {
   create: () =>
     filterTranslator({
-      name: "filter-conv",
       requiredInterfaces: ["conversation@1"],
       interfaces: ["conversation@1"],
       actions: ["input"],
@@ -103,18 +101,15 @@ translatorContract("passthroughTranslator", {
 });
 
 test("filterTranslator keeps only declared interfaces/facts and allowed actions", async () => {
-  const opened = await openTranslator(
+  const { session } = await openTranslator(
     filterTranslator({ interfaces: ["conversation@1"], actions: ["input"] }),
     { source: "pipe:f", sessionId: "s1", actor: "watcher", generation: 1, catalog: AGY_WORKFLOW_CATALOG },
   );
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const kept = await opened.session.onStream(
+  const kept = await session.onStream(
     factEvent(makeFact("f1", "turnOpened", { payload: { turn: "1:t1", opener: null } }), 1),
   );
   expect(kept.frames).toHaveLength(1);
-  const dropped = await opened.session.onStream(
+  const dropped = await session.onStream(
     factEvent(
       makeFact("f2", "usage", {
         payload: {
@@ -130,32 +125,23 @@ test("filterTranslator keeps only declared interfaces/facts and allowed actions"
     ),
   );
   expect(dropped.frames).toEqual([]);
-  const allowedAct = await opened.session.onClient(
-    JSON.stringify({ name: "input", payload: { text: "hi" } }),
-  );
+  const allowedAct = await session.onClient(JSON.stringify({ name: "input", payload: { text: "hi" } }));
   expect(readPipeAction(requireAction(allowedAct.actions).pipeAction).ok).toBe(true);
-  const blockedAct = await opened.session.onClient(
-    JSON.stringify({ name: "interrupt", payload: { turn: "1:t1" } }),
-  );
+  const blockedAct = await session.onClient(JSON.stringify({ name: "interrupt", payload: { turn: "1:t1" } }));
   expect(blockedAct.actions).toEqual([]);
-  await opened.session.close();
+  await session.close();
 });
 
-test("passthroughTranslator forwards raw stdout and stdin untouched while keeping observation live", async () => {
+test("passthroughTranslator forwards raw stdout and stdin untouched", async () => {
   const BinarySeq = 3;
-  const observed: string[] = [];
-  const opened = await openTranslator(
-    passthroughTranslator({
-      onObserve(event: TranslatorStreamEvent): void {
-        observed.push(event.kind);
-      },
-    }),
-    { source: "pipe:p", sessionId: "s1", actor: "desktop", generation: 1, catalog: AGY_WORKFLOW_CATALOG },
-  );
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const rawOut = await opened.session.onStream({
+  const { session } = await openTranslator(passthroughTranslator(), {
+    source: "pipe:p",
+    sessionId: "s1",
+    actor: "desktop",
+    generation: 1,
+    catalog: AGY_WORKFLOW_CATALOG,
+  });
+  const rawOut = await session.onStream({
     kind: "output",
     child: 1,
     seq: 1,
@@ -164,7 +150,7 @@ test("passthroughTranslator forwards raw stdout and stdin untouched while keepin
     text: "exact \r bytes\n",
   });
   expect(rawOut.frames).toEqual(["exact \r bytes\n"]);
-  const stderrOut = await opened.session.onStream({
+  const stderrOut = await session.onStream({
     kind: "output",
     child: 1,
     seq: 2,
@@ -173,9 +159,9 @@ test("passthroughTranslator forwards raw stdout and stdin untouched while keepin
     text: "warn\n",
   });
   expect(stderrOut.frames).toEqual([]);
-  const clientRaw = await opened.session.onClient('{"type":"user","raw":true}\n');
+  const clientRaw = await session.onClient('{"type":"user","raw":true}\n');
   expect(clientRaw.rawInput).toEqual(['{"type":"user","raw":true}\n']);
-  const binary = await opened.session.onStream({
+  const binary = await session.onStream({
     kind: "output",
     descriptor: "stdout",
     child: 1,
@@ -184,9 +170,7 @@ test("passthroughTranslator forwards raw stdout and stdin untouched while keepin
     base64: "/wA=",
   });
   expect(binary.rawBytes).toEqual([Uint8Array.fromBase64("/wA=")]);
-  expect(observed).toEqual(["output", "output", "output"]);
-  expect(PASSTHROUGH_REQUIREMENTS.requiredInterfaces).toEqual([]);
-  await opened.session.close();
+  await session.close();
 });
 
 test("Desktop can open the workflow stack only when the catalog also supports the add-on", async () => {
@@ -195,13 +179,9 @@ test("Desktop can open the workflow stack only when the catalog also supports th
   ]);
   const client = { source: "pipe:agy-stack", sessionId: "sess-agy", actor: "desktop", generation: 1 };
   const missing: AdapterCatalog = { ...AGY_WORKFLOW_CATALOG, interfaces: ["conversation@1"] };
-  const refused = await openTranslator(stacked, { ...client, catalog: missing });
-  expect(refused.ok).toBe(false);
-  const opened = await openTranslator(stacked, { ...client, catalog: AGY_WORKFLOW_CATALOG });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const wfStart = await opened.session.onStream(
+  await expect(openTranslator(stacked, { ...client, catalog: missing })).rejects.toThrow();
+  const { session } = await openTranslator(stacked, { ...client, catalog: AGY_WORKFLOW_CATALOG });
+  const wfStart = await session.onStream(
     factEvent(
       makeFact("w1", "workflowRunStarted", { payload: { runId: "wf-42", workflow: "nightly-verify" } }),
       1,
@@ -217,10 +197,10 @@ test("Desktop can open the workflow stack only when the catalog also supports th
       ["session_id", "sess-agy"],
     ]),
   );
-  await opened.session.onStream(
+  await session.onStream(
     factEvent(makeFact("t0", "turnOpened", { payload: { turn: "1:t1", opener: null } }), 2),
   );
-  const turnEnd = await opened.session.onStream(
+  const turnEnd = await session.onStream(
     factEvent(
       makeFact("t1", "turnEnded", {
         payload: {
@@ -236,5 +216,5 @@ test("Desktop can open the workflow stack only when the catalog also supports th
     ),
   );
   expect(parseFrames(turnEnd.frames).map((frame) => frame.type)).toEqual(["assistant", "result", "system"]);
-  await opened.session.close();
+  await session.close();
 });

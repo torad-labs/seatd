@@ -1,7 +1,7 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-read-match.policy.ts";
+import { cutBodyOfRead } from "./acp-prompt-read-match.policy.ts";
 import { isOwnReadStep } from "./acp-read-table.service.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -29,7 +29,7 @@ import {
 import { observeInputRead } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
-import { discardLateReply } from "./acp-wakeup-copies.service.ts";
+import { releaseLateReply } from "./acp-wakeup-copies.service.ts";
 import {
   drainPostTurnEvents,
   drawUnsolicitedLine,
@@ -90,15 +90,12 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   }
 }
 
-/** What a read holds that names no prompt by its whole text: its text, or the start of it `agy` cut short. */
-function unnamedReadOf(step: WakeupTranscriptStep): {
-  readonly cut?: string | undefined;
-  readonly body?: string | undefined;
-} {
+/** What a read holds that names no prompt by its whole text: the start of its text, where `agy` cut it short. */
+function cutTextOf(step: WakeupTranscriptStep): string | undefined {
   if (step.kind !== "user_input") {
-    return {};
+    return undefined;
   }
-  return { cut: cutBodyOfRead(step), body: bodyOfRead(step) };
+  return cutBodyOfRead(step);
 }
 
 /** A step of a person's turn, or of one being resumed; `isInDesktopTurn` says whether Desktop's turn ran as it came. */
@@ -118,9 +115,9 @@ function handleUserTurnStep(
     observeInputRead(state.session, readPrompt);
   } else if (step.kind === "user_input" || isChatQuestionStep(step)) {
     cancelPendingReply(state);
-    observeInputRead(state.session, undefined, unnamedReadOf(step));
+    observeInputRead(state.session, undefined, cutTextOf(step));
   }
-  if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
+  if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, live, step)) {
     let origin: string | undefined;
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
       origin = backgroundedCallOf(state.session, step);
@@ -230,7 +227,7 @@ function endHeldPromptWork(state: WakeupState): void {
     state.pendingPostTurnEvents.push({ kind: "held_answered" });
     return;
   }
-  discardLateReply(state);
+  releaseLateReply(state);
   if (state.selfTurnSource === "driver") {
     closeSelfTurn(state, "end_turn");
   }
@@ -283,7 +280,6 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     reconcileNow: (): Promise<void> => state.watcher?.pollNow?.() ?? Promise.resolve(),
     onInterrupt: (): void => stopSelfTurn(state),
     drawWithheld: (): void => drawWithheldAtClose(state),
-    close: (): void => detachLiveWakeup(state),
   };
 }
 

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { loseAgy, NEON } from "./_acp-adopt-helpers.ts";
-import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import { plainAgy } from "./_acp-brief-scene.ts";
+import { askSession } from "./_acp-desktop-side.ts";
+import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -21,15 +22,6 @@ const SERVERS = wireObject([
   ["qbroken", { type: "http", headers: { authorization: TOKEN } }],
 ]);
 
-function answeringAgy(): FakeAgy {
-  return createFakeAgy((method) => {
-    if (method === "open" || method === "reopen") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: { stopReason: "end_turn" } };
-  });
-}
-
 interface RefreshWorld {
   /** Everything Desktop was told and everything logged, as text. */
   said(): string;
@@ -45,8 +37,8 @@ async function onRefreshWorld(
   body: (world: RefreshWorld) => Promise<void>,
   args: readonly string[] = [],
 ): Promise<void> {
-  const first = answeringAgy();
-  const connections = [first.connection, answeringAgy().connection];
+  const first = plainAgy();
+  const connections = [first.connection, plainAgy().connection];
   const harness = createSessionHarness({
     argv: [`--model=${NEON}`, ...args],
     agy: first,
@@ -66,11 +58,8 @@ async function onRefreshWorld(
   };
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
-  const ask = async (id: string, request: JsonRecord): Promise<JsonRecord | undefined> => {
-    stdin.push(controlLine(id, request));
-    await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the answer to ${id}`);
-    return recordField(findControlReply(harness.emitted, id), "response");
-  };
+  const ask = (id: string, request: JsonRecord): Promise<JsonRecord | undefined> =>
+    askSession({ stdin, emitted: harness.emitted }, id, request);
   await ask("init-1", { subtype: "initialize", mcpServers });
   await body({
     said: () => JSON.stringify([harness.emitted, logged]),

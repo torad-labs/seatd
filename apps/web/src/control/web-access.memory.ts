@@ -19,14 +19,6 @@ interface AccessOptions {
   credential(): string;
   isEqualCredential(candidate: string, expected: string): boolean;
 }
-interface WebAccessStore {
-  invite(role: string, mode: WebAccessMode): WebSession;
-  exchange(credential: string): WebSession | undefined;
-  authenticate(credential: string): WebGrant | undefined;
-  observe(credential: string, disconnect: () => void): (() => void) | undefined;
-  revokeSession(credential: string): boolean;
-  revoke(): number;
-}
 
 function disconnectGrant(grant: StoredGrant): void {
   for (const disconnect of grant.disconnects) {
@@ -37,7 +29,7 @@ function publicSession(grant: StoredGrant): WebSession {
   return { credential: grant.credential, role: grant.role, mode: grant.mode, expiresAt: grant.expiresAt };
 }
 
-class WebAccessMemory implements WebAccessStore {
+export class WebAccessMemory {
   readonly #options: AccessOptions;
   readonly #invitations: StoredGrant[] = [];
   readonly #sessions: StoredGrant[] = [];
@@ -140,9 +132,3 @@ class WebAccessMemory implements WebAccessStore {
     return count;
   }
 }
-
-function createWebAccessStore(options: AccessOptions): WebAccessStore {
-  return new WebAccessMemory(options);
-}
-
-export { createWebAccessStore, type WebAccessStore };

@@ -1,21 +1,18 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { askSession } from "../adapters/host-files/agy-hook-socket.adapter.ts";
 import {
   announceLaunchSync,
   readLaunchRecordSync,
   removeLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import {
-  announceLegacyLaunchSync,
-  createLaunchWitnessDirSync,
-} from "../adapters/host-files/launch-witness-folder.adapter.ts";
+import { createLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import { ownSurvivingSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import { ASKED_MARK, hooksFileOf } from "../drivers/agy/agy-hooks-file.policy.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
-import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
+import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import { parseJsonRecordLine, recordField, wireObject } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
@@ -37,6 +34,7 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * outlives the connection (`acp-connection-witnesses.adapter.ts`).
  */
 
+/** An older build put at this program's path binds a launch to its invocation only when it is given this. */
 const BOUND_LAUNCH_FLAG = "--bound-launch";
 const DENY_SCHEDULE_FLAG = "--deny-schedule";
 const ASK_SESSION_FLAG = "--ask-session";
@@ -65,45 +63,20 @@ interface LaunchWitnessOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The hook refuses `agy`'s native `schedule`, which the session runs itself. */
   readonly isScheduleDenied: boolean;
-  /** The connection the witness is made for; the process's next when none is given. */
-  readonly generation?: string | undefined;
+  /** The connection the witness is made for. */
+  readonly generation: string;
   /** The folder's owner record, for a folder that may outlive its connection; none removes it whole on close. */
   readonly ownerJson?: string | undefined;
   /** The pid space and the boot the witness is made in; the platform's own unless given. */
   readonly origin?: FolderOrigin | undefined;
-  log(line: string): void;
 }
-
-/** A translator's own random name: no two translators share one, on this boot or another. */
-function newEpoch(): string {
-  return crypto.randomUUID().replaceAll("-", "");
-}
-
-/** The generations of one translator's connections, in the order they were made. */
-interface Generations {
-  readonly epoch: string;
-  next(): string;
-}
-
-function createGenerations(epoch: string = newEpoch()): Generations {
-  let made = 0;
-  return {
-    epoch,
-    next: (): string => {
-      made += 1;
-      return generationOf(epoch, made);
-    },
-  };
-}
-
-/** This process's own generations: every `agy` connection it makes is named by one. */
-const processGenerations: Generations = createGenerations();
 
 /** Do not put a user's directory name into shell input. */
 function scopeOf(dir: string): string {
   return new Bun.CryptoHasher("sha256").update(dir).digest("hex");
 }
 
+/** The folders this user's private folders are made in, in order of preference: absolute paths only. */
 function runtimeRootsOf(env: LaunchWitnessOptions["env"]): readonly string[] {
   return [env.XDG_RUNTIME_DIR, env.TMPDIR, DEFAULT_TEMP_DIR].filter(
     (root): root is string => root?.startsWith("/") === true,
@@ -143,7 +116,7 @@ function newWitnessName(): string {
 /** The witness's folder at `place`, or why it could not be made there. */
 function makeLaunchWitness(
   place: LaunchWitnessPlace,
-  options: LaunchWitnessOptions & { readonly generation: string },
+  options: LaunchWitnessOptions,
 ): { readonly witness: LaunchWitness } | { readonly failure: string } {
   const { env } = options;
   const dir = `${place.root}/${place.name}`;
@@ -173,7 +146,7 @@ function makeLaunchWitness(
       ownerJson: options.ownerJson,
     });
   } catch (error: unknown) {
-    return { failure: describeError(error) };
+    return { failure: messageOf(error) };
   }
   return {
     witness: {
@@ -187,32 +160,13 @@ function makeLaunchWitness(
 }
 
 /** Says, once, that no folder could be made for a connection's witness. */
-function logNoWitness(options: Pick<LaunchWitnessOptions, "log">, failure: string): void {
+function logNoWitness(options: { log(line: string): void }, failure: string): void {
   options.log(`seatd-pipe: cannot identify command processes for Stop Task; no launch witness (${failure})`);
 }
 
-/** The witness's folder in the first runtime folder that takes it; none, said once, when none does. */
-function createLaunchWitness(options: LaunchWitnessOptions): LaunchWitness | undefined {
-  const generation = options.generation ?? processGenerations.next();
-  let failure = "no runtime folder";
-  for (const root of runtimeRootsOf(options.env)) {
-    const made = makeLaunchWitness({ root, name: newWitnessName() }, { ...options, generation });
-    if ("witness" in made) {
-      return made.witness;
-    }
-    ({ failure } = made);
-  }
-  logNoWitness(options, failure);
-  return undefined;
-}
-
 /** The answer that lets a command run, once its launch is announced in the witness's folder. */
-function announcedReplyOf(verdict: LaunchHookVerdict, dir: string, isBound: boolean): JsonRecord {
+function announcedReplyOf(verdict: LaunchHookVerdict, dir: string): JsonRecord {
   if (verdict.kind === "deny" || verdict.announcement === undefined) {
-    return launchHookReplyOf(verdict);
-  }
-  if (!isBound) {
-    announceLegacyLaunchSync(dir, verdict.announcement);
     return launchHookReplyOf(verdict);
   }
   return launchHookReplyOf(verdict, {
@@ -245,7 +199,7 @@ async function callReplyOf(
       throw new Error("the session neither allowed nor denied the call");
     }
   }
-  return announcedReplyOf(verdict, dir, true);
+  return announcedReplyOf(verdict, dir);
 }
 
 /** What the session answers `agy`'s step, as the hook file's shell takes it (`agy-hooks-file.policy.ts`). */
@@ -261,8 +215,7 @@ async function sessionAnswerOf(
 
 /**
  * With `--ask-session` the session answers, and a run that could not ask it fails (`agy-hooks-file.policy.ts`). Hooks
- * registered by an older translator have no such flag and run until its `agy` ends: they announce commands, bound to
- * their invocation with `--bound-launch` or in the format before that.
+ * registered by an older translator have no such flag and run until its `agy` ends: they only announce commands.
  */
 async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
   const [dir, ...flags] = argv;
@@ -278,10 +231,10 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
       answer = await sessionAnswerOf(input, { dir, isScheduleDenied });
     } else {
       const verdict = launchHookVerdictOf(input, { isScheduleDenied });
-      answer = JSON.stringify(announcedReplyOf(verdict, dir, flags.includes(BOUND_LAUNCH_FLAG)));
+      answer = JSON.stringify(announcedReplyOf(verdict, dir));
     }
   } catch (error: unknown) {
-    process.stderr.write(`seatd-pipe: launch hook: ${describeError(error)}\n`);
+    process.stderr.write(`seatd-pipe: launch hook: ${messageOf(error)}\n`);
     if (isAsking) {
       return 1;
     }
@@ -293,14 +246,11 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
   return 0;
 }
 
-export type { Generations, LaunchWitness };
+export type { LaunchWitness };
 export {
-  createGenerations,
-  createLaunchWitness,
   logNoWitness,
   makeLaunchWitness,
   newWitnessName,
-  processGenerations,
   recordedLaunchOf,
   runAcpLaunchHook,
   runtimeRootsOf,

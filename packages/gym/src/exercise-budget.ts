@@ -207,19 +207,16 @@ function boundedLimit(
 
 function budget(
   limits: Limits,
-  config?: Common,
-  rules: readonly (Rule | Reducer)[] = [],
-  allowance: Allowance = { isInteractive: false },
+  config: Common,
+  rules: readonly (Rule | Reducer)[],
+  allowance: Allowance,
 ): Budget {
   const groups = durationPattern.exec(limits.duration)?.groups;
   const timeoutMs = Number(groups?.amount) * (milliseconds.get(groups?.unit ?? "") ?? 0);
   if (!(isPositive(timeoutMs) && isPositive(limits.turns))) {
     throw new Error("Expected positive turn and duration bounds");
   }
-  let demand = { required: limits.turns + 2, retry: 0 };
-  if (config) {
-    demand = requestDemand(config, rules, limits.turns, allowance.isInteractive);
-  }
+  const demand = requestDemand(config, rules, limits.turns, allowance.isInteractive);
   return { timeoutMs, limit: requestLimit(demand, limits.requests, allowance) };
 }
 

@@ -39,7 +39,7 @@ export function cellsSpelling(cells: readonly InputCell[], text: string): number
  */
 export function countDimGlyphs(
   cells: readonly InputCell[],
-  options: { readonly isAtStart: boolean } = { isAtStart: false },
+  options: { readonly isAtStart: boolean },
 ): number | undefined {
   let glyphs = 0;
   let isFirst = options.isAtStart;

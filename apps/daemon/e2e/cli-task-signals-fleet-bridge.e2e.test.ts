@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { readFleetReply } from "@seatd/protocol/fleet";
 import { TASK_KEYS } from "@seatd/protocol/task-signals";
-import { realPathOf } from "#adapters/host-files/_real-path.ts";
+import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
+import { git } from "../../cli/src/commands/_fleet-changes.ts";
 import { LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
 import { cleanups, cli, enable, fleet, SEAT } from "./_task-signals.ts";
@@ -12,24 +13,6 @@ const digestPattern = /^[0-9a-f]{64}$/u;
 const privateId = "private-ledger-task";
 const commitLength = 40;
 const digestLength = 64;
-
-function git(repo: string, ...args: string[]): string {
-  const result = Bun.spawnSync(
-    ["git", "-c", "user.name=fixture", "-c", "user.email=test@example.invalid", ...args],
-    {
-      cwd: repo,
-      env: Object.fromEntries([
-        ["PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"],
-        ["GIT_CONFIG_NOSYSTEM", "1"],
-        ["GIT_CONFIG_GLOBAL", "/dev/null"],
-      ]),
-    },
-  );
-  if (result.exitCode !== 0) {
-    throw new Error(result.stderr.toString());
-  }
-  return result.stdout.toString().trim();
-}
 
 async function repository(
   dir: string,

@@ -1,6 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
-import { failureText } from "./browser-labels.policy.ts";
 import type { BrowserSessionLifecycle } from "./browser-session-lifecycle.service.ts";
 import type { BrowserWire } from "./browser-wire.adapter.ts";
 
@@ -188,7 +188,7 @@ function offerLaunchLookup(seat: string, options: LaunchLookup): void {
       open.onclick = (): void => options.lifecycle.run(() => inspect(row));
       open.hidden = false;
     } catch (error) {
-      note.textContent = failureText(error);
+      note.textContent = messageOf(error);
     } finally {
       check.disabled = false;
     }

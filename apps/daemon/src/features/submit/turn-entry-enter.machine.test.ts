@@ -135,7 +135,7 @@ const goneRows: readonly Row[] = [
   },
 ];
 
-describe("the turn-entry machine's table, Enter, erase and the seat going (06-state-machines.md section 3a)", () => {
+describe("the turn-entry machine's table, Enter, erase and the seat going", () => {
   for (const row of [...enterRows, ...eraseRows, ...goneRows]) {
     test(`${row.name}`, () => {
       const next = transitionTurnEntry(row.from, row.event);

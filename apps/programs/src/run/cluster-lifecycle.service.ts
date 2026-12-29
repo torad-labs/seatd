@@ -1,5 +1,6 @@
 import { type Capability, type EndpointCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
+import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { clusterChecker } from "./cluster-runtime.service.ts";
 import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
@@ -20,9 +21,7 @@ const DEFAULT_CLEANUP_BUDGET_MS = 10_000;
 function cleanupBudgetFor(row: Lifetime): number {
   let maxCleanup = DEFAULT_CLEANUP_BUDGET_MS;
   for (const cap of row.plan.caps ?? []) {
-    if (cap.kind !== "service" && cap.kind !== "daemon-stream") {
-      maxCleanup = Math.max(maxCleanup, cap.endpoint.cleanupMs);
-    } else if (cap.kind === "service" && cap.endpoint !== undefined) {
+    if (cap.kind !== "daemon-stream" && cap.endpoint !== undefined) {
       maxCleanup = Math.max(maxCleanup, cap.endpoint.cleanupMs);
     }
   }
@@ -160,16 +159,11 @@ async function retireOneCapability(
     return;
   }
   if (cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER) {
-    await ctx.subprograms?.closeChildrenOf(row.run, {
-      signal: ctx.signal,
-      closingRuns: new Set([row.run]),
-    });
+    await ctx.subprograms?.closeChildrenOf(row.run, { signal: ctx.signal });
     return;
   }
   if (cap.endpoint.confinement?.provider === "isolate") {
-    const scopeKey = capLaunchKey(row.key, cap.id);
-    revokeIsolateScope(scopeKey, ctx.broker);
-    ctx.broker.revokeGrant(scopeKey);
+    revokeIsolateScope(capLaunchKey(row.key, cap.id), ctx.broker);
     if (cap.mode === "exclusive") {
       const workspace = resolveCapWorkspace(cap, row.run);
       ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, isClean);
@@ -191,9 +185,8 @@ async function retireClusterCapabilities(
   ctx: RetirementContext,
   row: Lifetime,
   options: { readonly isClean: boolean; readonly minCleanupMs?: number },
-): Promise<readonly string[]> {
+): Promise<void> {
   const ordered = teardownOrder(row.plan.caps ?? [], row.plan.clusters);
-  const retiredOrder: string[] = [];
   let firstError: unknown;
 
   async function retireNext(index: number): Promise<void> {
@@ -210,7 +203,6 @@ async function retireClusterCapabilities(
     } catch (error) {
       firstError ??= error;
     }
-    retiredOrder.push(cap.id);
     return await retireNext(index + 1);
   }
 
@@ -218,7 +210,6 @@ async function retireClusterCapabilities(
   if (firstError !== undefined) {
     throw firstError;
   }
-  return retiredOrder;
 }
 
 function advanceIsolateLive(
@@ -245,24 +236,22 @@ function advanceIsolateLive(
 }
 
 /** Immediately revokes superseded K3 broker grants (<= nextEpoch - 1) and advances isolate epochs.
- * Sums replacements across all keyed scopes so superseding any scope always advances the epoch. */
-function fenceSupersededEpoch(
-  broker: Broker,
-  row: Lifetime,
-  cut: Cut,
-): { readonly epoch: number; readonly capLives: Lifetime["capLives"] } {
+ * Sums replacements across all keyed scopes so superseding any scope always advances the epoch.
+ * Saves the row it advances and returns the current one. */
+function fenceSupersededEpoch(rows: Endpoints, row: Lifetime, cut: Cut): Lifetime {
   let replacements = 0;
   for (const scopeState of Object.values(cut.keyedScopes ?? {})) {
     replacements += Math.max(0, scopeState.epoch - 1);
   }
   const nextEpoch = 1 + replacements;
-  const priorEpoch = row.activeEpoch ?? 1;
-  if (nextEpoch <= priorEpoch) {
-    return { epoch: priorEpoch, capLives: row.capLives };
+  if (nextEpoch <= (row.activeEpoch ?? 1)) {
+    return row;
   }
-  const updatedLives: Record<string, CapabilityLive> = { ...(row.capLives ?? {}) };
-  advanceIsolateLive(broker, row, updatedLives, nextEpoch);
-  return { epoch: nextEpoch, capLives: updatedLives };
+  const capLives: Record<string, CapabilityLive> = { ...(row.capLives ?? {}) };
+  advanceIsolateLive(rows.broker, row, capLives, nextEpoch);
+  const fenced = { ...row, activeEpoch: nextEpoch, capLives };
+  rows.save(fenced);
+  return fenced;
 }
 
 export { cleanupBudgetFor, drainClusterFinalizers, fenceSupersededEpoch, retireClusterCapabilities };

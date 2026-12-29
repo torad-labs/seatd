@@ -90,10 +90,7 @@ async function awaitAttachedOutput(
     async (): Promise<true | undefined> => {
       attached.type("hello\n");
       await Bun.sleep(PROBE_WAIT_MS);
-      if (attached.output().includes(needle)) {
-        return true;
-      }
-      return undefined;
+      return attached.output().includes(needle) || undefined;
     },
     { what },
   );

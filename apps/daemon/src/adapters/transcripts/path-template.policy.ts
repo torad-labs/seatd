@@ -1,4 +1,5 @@
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import { pathUnderHome } from "#kernel/home-path.ts";
 import { withoutTrailingSlash } from "./transcript.policy.ts";
 
 /*
@@ -47,19 +48,6 @@ function configuredValue(context: LayoutContext, key: string): string | undefine
   return context.env?.[key];
 }
 
-function absoluteOf(expanded: string, homeDir: string): string {
-  if (expanded === "~") {
-    return homeDir;
-  }
-  if (expanded.startsWith("~/")) {
-    return `${homeDir}/${expanded.slice(2)}`;
-  }
-  if (expanded.startsWith("/")) {
-    return expanded;
-  }
-  return `${homeDir}/${expanded}`;
-}
-
 /**
  * A profile's path template as one seat reads it: `${VAR:-fallback}` from its launch environment, never the daemon's,
  * and `~` or a relative path from its home folder, each in one pass, with repeated slashes as one and no trailing one,
@@ -92,7 +80,7 @@ function templatePathOf(template: string, context: LayoutContext): string | unde
       return fallback ?? "";
     },
   );
-  const path = withoutTrailingSlash(absoluteOf(expanded, homeDir).replace(REPEATED_SLASHES, "/"));
+  const path = withoutTrailingSlash(pathUnderHome(expanded, homeDir).replace(REPEATED_SLASHES, "/"));
   if (isRefused || path.split("/").some((segment) => DOT_SEGMENTS.has(segment))) {
     return undefined;
   }

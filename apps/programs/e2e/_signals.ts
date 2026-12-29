@@ -1,6 +1,5 @@
 import { on, program, reduce } from "@seatd/program/program";
 import { type CheckObjective, compileProgram } from "@seatd/program/reactions";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type {
   SignalRule,
   TapAckRequest,
@@ -8,23 +7,16 @@ import type {
   TapDeltaRequest,
   TapDeltaSource,
 } from "@seatd/signals/types";
-import {
-  bootTransportDaemon,
-  type PlainDaemon,
-  plainPlace,
-  removePlace,
-} from "../../daemon/e2e/_plain-daemon.ts";
+import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { client } from "../src/control/client.adapter.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import type { Menu, Receipt, Selection } from "../src/run/reactions.types.ts";
-import { PEER } from "./_endpoint-peer.ts";
-import { accepted, CYLINDER_SERIAL, LIMIT_MS } from "./_observer.ts";
+import { printerEndpoint } from "./_batch.ts";
+import { accepted, CYLINDER_SERIAL, fixture, LIMIT_MS } from "./_observer.ts";
+import { receiptsOf } from "./_program-session.ts";
 import { type Impression, PRINTER } from "./_signals-printer.ts";
 
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const CLEANUP_MS = 5000;
 const ROLE = "clerk";
 const CHECKPOINT = "layout-v1";
 const FORBIDDEN_LAYER2 = /signal|reward|credit|allocat/iu;
@@ -162,15 +154,7 @@ function ledger(daemon: PlainDaemon): string {
 }
 
 async function setup(resources: AsyncDisposableStack): Promise<PlainDaemon> {
-  const place = await plainPlace("private");
-  resources.defer(() => removePlace(place));
-  const daemon = await bootTransportDaemon(place, {
-    [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-    [SEATD_VARIABLE.allowUncapped.current]: "1",
-    [SEATD_VARIABLE.roles.current]: "analyst,clerk",
-  });
-  resources.defer(() => daemon.close());
-  await client(["init", "--program-root", place.root]);
+  const daemon = await fixture(resources);
   await Bun.write(ledger(daemon), "");
   return daemon;
 }
@@ -189,18 +173,7 @@ function begin(daemon: PlainDaemon, id: string): Promise<unknown> {
         publish: { input: { wide: "boolean" }, outcomes: { printed: {} } },
       },
     },
-    endpoint: {
-      template: {
-        id: "printer",
-        workspace: "shared",
-        cwd: daemon.place.home,
-        argv: [process.execPath, PRINTER, ledger(daemon)],
-        adapter: JSON.stringify({ kind: "executable", argv: [process.execPath, PEER] }),
-      },
-      catalog: { adapter: "printer", revision: "1" },
-      actions: ["publish", "typeset"],
-      cleanupMs: CLEANUP_MS,
-    },
+    endpoint: printerEndpoint(daemon.place.home, [PRINTER, ledger(daemon)], ["publish", "typeset"]),
   };
   const plan = compileProgram(source, objective);
   const start = { action: "run", id, plan, objective, subject: CYLINDER_SERIAL };
@@ -240,20 +213,14 @@ async function publish(daemon: PlainDaemon, id: string): Promise<Publication> {
     throw new Error("Missing printed label");
   }
   const { history } = await accepted<{ history: History }>(daemon, { action: "show", id });
-  const applied = history.entries.flatMap(({ input }) => {
-    if (input.kind === "receipt") {
-      return [input.receipt];
-    }
-    return [];
-  });
-  return { history, print, selection, menu, result, choices, native, applied };
+  return { history, print, selection, menu, result, choices, native, applied: receiptsOf(history) };
 }
 
 // Run, launch, time and native application identities differ between the two real executions.
 function control({ entries }: History): unknown[] {
   return entries.map(({ input, cut }) => {
-    const { phase, event, values, selected, actor, selection, request, disposition } = cut;
-    const { operation, payload, action } = request ?? {};
+    const { phase, event, values, selected, actor, selection, remaining, request, disposition } = cut;
+    const { operation, payload, action, fingerprint } = request ?? {};
     return {
       kind: input.kind,
       phase,
@@ -262,9 +229,11 @@ function control({ entries }: History): unknown[] {
       selected,
       actor,
       option: selection?.option,
+      remaining,
       operation,
       payload,
       action,
+      fingerprint,
       disposition,
     };
   });

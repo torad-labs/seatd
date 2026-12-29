@@ -26,6 +26,8 @@ const STEP_B = 5;
 const STEP_C = 7;
 const STEP_D = 8;
 const STEP_LATER = 9;
+/** A call id the tests have `agy` use more than once. */
+const REUSED = "call-x";
 /** The number the scene's connection has among its process's connections, unless a test gives another. */
 const GENERATION = "00000000000000000000000000000000.1";
 
@@ -142,6 +144,11 @@ function beginCommand(
   );
 }
 
+/** `agy` begins a use of the id `REUSED` whose hook has recorded nothing yet. */
+function begun(scene: Scene, step: number): void {
+  beginCommand(scene, { id: REUSED, step, command: SLEEP, isAnnounced: false });
+}
+
 /** `agy` begins a call of the tool `name`, which is no command. */
 function beginTool(
   scene: Scene,
@@ -187,9 +194,7 @@ function tellTask(
 ): void {
   scene.drawer.registerExternalTask({
     taskId: taskName(task.step),
-    taskType: "local_bash",
     description: task.description ?? SLEEP,
-    isBackgrounded: true,
     ...(task.origin !== undefined && { originToolUseId: task.origin }),
   });
 }
@@ -215,11 +220,23 @@ function rowsOf(scene: Scene, toolUseId: string): readonly string[] {
     .flatMap((frame) => stringField(frame, "task_id") ?? []);
 }
 
+/** The one row Desktop was shown for a tool use. */
+function rowOf(scene: Scene, toolUseId: string): string {
+  return rowsOf(scene, toolUseId)[0] ?? "";
+}
+
 /** The ends Desktop was told for a row, in order. */
 function endsOf(scene: Scene, rowId: string): readonly string[] {
   return scene.frames
     .filter((frame) => isSystem(frame, "task_notification") && frame.task_id === rowId)
     .map((frame) => stringField(frame, "status") ?? "");
+}
+
+/** How often the log says that two launches could be the given use of the id `REUSED`. */
+function conflictsOf(scene: Scene, use: number): number {
+  return scene.logs.filter(
+    (line) => line.includes(`task=${REUSED}#${use} `) && line.includes("outcome=launch_binding_conflict"),
+  ).length;
 }
 
 /** The rows of Desktop's latest background list. */
@@ -255,12 +272,16 @@ export {
   answerCall,
   beginCommand,
   beginTool,
+  begun,
   cardsOf,
+  conflictsOf,
   drawTranscriptResult,
   endsOf,
   leftRunningText,
   listedRows,
+  REUSED,
   resultsOf,
+  rowOf,
   rowsOf,
   SLEEP,
   STEP_A,

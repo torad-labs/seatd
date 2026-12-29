@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "./acp.types.ts";
 import { nonEmpty } from "./acp-card-decision.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import {
   arrayField,
   isJsonRecord,
@@ -83,9 +83,7 @@ function preToolHooksOf(request: JsonRecord, log: (line: string) => void): reado
       try {
         return [hookOf(entry)];
       } catch (error: unknown) {
-        log(
-          `seatd-pipe: a hook of Desktop's was left out, its matcher cannot be read: ${describeError(error)}`,
-        );
+        log(`seatd-pipe: a hook of Desktop's was left out, its matcher cannot be read: ${messageOf(error)}`);
         return [];
       }
     });

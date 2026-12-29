@@ -46,7 +46,7 @@ export function classifySeatExit(
   const isSigkill =
     exit.signal === "SIGKILL" || (exit.signal === undefined && exit.code === SIGKILL_MASKED_EXIT_CODE);
   if (isSigkill) {
-    // Where no memory cap is held (macOS, milestone 10), no containment ends a seat for memory.
+    // Where no memory cap is held (macOS), no containment ends a seat for memory.
     let suspect = "oom-kill suspected under seat memory caps";
     if (context.isMemoryCapHeld === false) {
       suspect = "no seat memory cap is held on this host; the host or another process ended it";

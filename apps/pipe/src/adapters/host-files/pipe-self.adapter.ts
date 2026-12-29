@@ -1,51 +1,11 @@
 import { realpathSync } from "node:fs";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import { COMPILED_MODULE_ROOT, isMulticallBinary } from "@seatd/protocol/compiled-program";
+import { isUnresolvablePathError } from "./real-path.adapter.ts";
 
-declare const SEATD_MULTICALL: boolean | undefined;
-
-/** Where a compiled program's own modules sit inside its executable, as the daemon's own-build tells it too. */
-const COMPILED_MODULE_ROOT = "/$bunfs/";
 const SOURCE_MAIN_FROM_HERE = "../../main.ts";
 /** What Linux appends to `/proc/<pid>/exe` once the running executable has been unlinked or replaced on disk. */
 const DELETED_SUFFIX = " (deleted)";
-
-function isMulticallBinary(): boolean {
-  return typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL;
-}
-
-const UNRESOLVABLE_PATH_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ENOTDIR",
-  "ELOOP",
-  "EACCES",
-  "EPERM",
-  "ENAMETOOLONG",
-]);
-
-function isUnresolvablePathError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    UNRESOLVABLE_PATH_CODES.has(error.code)
-  );
-}
-
-/**
- * The file `path` names, with its links followed, so a linked launcher runs itself by the file it is. A path
- * that has gone, as a deleted binary's, answers as it stands: the launch then fails at the start itself, never
- * here, where the command is only being named.
- */
-function resolvedPathOf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch (error: unknown) {
-    if (isUnresolvablePathError(error)) {
-      return path;
-    }
-    throw error;
-  }
-}
 
 /**
  * The file `path` names, with its links followed, so a linked launcher runs itself by the file it is. When `path`
@@ -61,7 +21,7 @@ function installedPathOf(path: string): string {
       throw error;
     }
     if (path.endsWith(DELETED_SUFFIX)) {
-      return resolvedPathOf(path.slice(0, -DELETED_SUFFIX.length));
+      return installedPathOf(path.slice(0, -DELETED_SUFFIX.length));
     }
     return path;
   }
@@ -127,11 +87,7 @@ function ownSelfCommand(linuxLauncherPid: number | undefined): SelfCommand {
  * suffix so an atomic rename-over replacement at the install path is reached), never `/proc/<pid>/exe`.
  */
 function ownSurvivingSelfCommand(): SelfCommand {
-  return selfCommandOf({
-    execPath: process.execPath,
-    sourceMain: ownSourceMain(),
-    isMulticall: isMulticallBinary(),
-  });
+  return ownSelfCommand(undefined);
 }
 
 export { ownSelfCommand, ownSurvivingSelfCommand, selfCommandOf };

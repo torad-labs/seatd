@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
-import { adapterFor, layoutOf, seatNamed, withHome } from "./_transcript-locator-fixtures.ts";
+import { adapterFor, layoutOf, withHome } from "./_transcript-locator-fixtures.ts";
 import { AN_HOUR_MS, BEGUN_SOON_AFTER_START_MS, PROCESS_START_MS, SECOND_MS } from "./_transcript-moments.ts";
 import { codexRoot, writeRollout } from "./_transcript-rollouts.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
@@ -114,88 +115,84 @@ describe("a codex seat finds a rollout begun inside the window its process start
   });
 });
 
-describe("a codex seat with no turn yet takes no neighbour's rollout", () => {
-  test("a seat with no turn yet does not take a neighbour's started later, and finds its own once written", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      const root = codexRoot(homeDir);
-      const later = { pid: 5102, startedAtMs: PROCESS_START_MS + LATER_NEIGHBOUR_STARTS_AFTER_MS };
-      const seats = {
-        "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
-        "builder-b": { provider: "codex", workDir, process: later },
-      } as const;
-      const adapter = adapterFor(homeDir, seats);
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      // The neighbour takes its first turn while builder-a has had none.
-      const neighbours = writeRollout({
-        root,
-        sessionId: "seat-b",
-        cwd: workDir,
-        startedAtMs: later.startedAtMs + BEGUN_SOON_AFTER_START_MS,
-        userText: "[from lead] task for b",
-      });
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.locate(seatNamed("builder-b"))?.path).toBe(neighbours);
-      // The same neighbour seen alone, with no live list to compare against, is still out of reach.
-      const alone = createTranscriptAdapter({
-        processObserver: hostObserver(),
-        homeDir,
-        layoutOf,
-        getDeclaration: () => ({ provider: "codex", workDir }),
-        getProcess: () => seats["builder-a"].process,
-      });
-      expect(alone.locate(seatNamed("builder-a"))).toBeUndefined();
-      // Codex writes the rollout with the session's first turn, stamped with when the session was created.
-      const own = writeRollout({
-        root,
-        sessionId: "seat-a",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS + OWN_ROLLOUT_ONCE_WRITTEN_MS,
-      });
-      expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(own);
-      expect(adapter.locate(seatNamed("builder-b"))?.path).toBe(neighbours);
+test("a seat with no turn yet does not take a neighbour's started later, and finds its own once written", () => {
+  withHome((homeDir) => {
+    const workDir = "/home/m/shared-checkout";
+    const root = codexRoot(homeDir);
+    const later = { pid: 5102, startedAtMs: PROCESS_START_MS + LATER_NEIGHBOUR_STARTS_AFTER_MS };
+    const seats = {
+      "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
+      "builder-b": { provider: "codex", workDir, process: later },
+    } as const;
+    const adapter = adapterFor(homeDir, seats);
+    expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
+    // The neighbour takes its first turn while builder-a has had none.
+    const neighbours = writeRollout({
+      root,
+      sessionId: "seat-b",
+      cwd: workDir,
+      startedAtMs: later.startedAtMs + BEGUN_SOON_AFTER_START_MS,
+      userText: "[from lead] task for b",
     });
+    expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
+    expect(adapter.locate(seatNamed("builder-b"))?.path).toBe(neighbours);
+    // The same neighbour seen alone, with no live list to compare against, is still out of reach.
+    const alone = createTranscriptAdapter({
+      processObserver: hostObserver(),
+      homeDir,
+      layoutOf,
+      getDeclaration: () => ({ provider: "codex", workDir }),
+      getProcess: () => seats["builder-a"].process,
+    });
+    expect(alone.locate(seatNamed("builder-a"))).toBeUndefined();
+    // Codex writes the rollout with the session's first turn, stamped with when the session was created.
+    const own = writeRollout({
+      root,
+      sessionId: "seat-a",
+      cwd: workDir,
+      startedAtMs: PROCESS_START_MS + OWN_ROLLOUT_ONCE_WRITTEN_MS,
+    });
+    expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(own);
+    expect(adapter.locate(seatNamed("builder-b"))?.path).toBe(neighbours);
   });
 });
 
-describe("codex seats started a second apart in one workDir", () => {
-  test("two seats started a second apart in one workDir find no rollout rather than guess whose is whose", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      const root = codexRoot(homeDir);
-      const seats = {
-        "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
-        "builder-b": {
-          provider: "codex",
-          workDir,
-          process: { pid: 5102, startedAtMs: PROCESS_START_MS + SECOND_MS },
-        },
-      } as const;
-      const recorded: string[] = [];
-      const adapter = adapterFor(homeDir, seats, { recordsInto: recorded });
-      writeRollout({
-        root,
-        sessionId: "first-written",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS + FIRST_WRITTEN_BEGUN_MS,
-        userText: "[from lead] task for a",
-      });
-      expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.runningSession(seatNamed("builder-b"))).toBeUndefined();
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
-      expect(recorded).toEqual([]);
-      writeRollout({
-        root,
-        sessionId: "second-written",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS + SECOND_WRITTEN_BEGUN_MS,
-        userText: "[from lead] task for b",
-      });
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
-      expect(adapter.keepsTranscript(seatNamed("builder-a"))).toBe(true);
-      expect(recorded).toEqual([]);
+test("two seats started a second apart in one workDir find no rollout rather than guess whose is whose", () => {
+  withHome((homeDir) => {
+    const workDir = "/home/m/shared-checkout";
+    const root = codexRoot(homeDir);
+    const seats = {
+      "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
+      "builder-b": {
+        provider: "codex",
+        workDir,
+        process: { pid: 5102, startedAtMs: PROCESS_START_MS + SECOND_MS },
+      },
+    } as const;
+    const recorded: string[] = [];
+    const adapter = adapterFor(homeDir, seats, { recordsInto: recorded });
+    writeRollout({
+      root,
+      sessionId: "first-written",
+      cwd: workDir,
+      startedAtMs: PROCESS_START_MS + FIRST_WRITTEN_BEGUN_MS,
+      userText: "[from lead] task for a",
     });
+    expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
+    expect(adapter.runningSession(seatNamed("builder-b"))).toBeUndefined();
+    expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
+    expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
+    expect(recorded).toEqual([]);
+    writeRollout({
+      root,
+      sessionId: "second-written",
+      cwd: workDir,
+      startedAtMs: PROCESS_START_MS + SECOND_WRITTEN_BEGUN_MS,
+      userText: "[from lead] task for b",
+    });
+    expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
+    expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
+    expect(adapter.keepsTranscript(seatNamed("builder-a"))).toBe(true);
+    expect(recorded).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import type { Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
-import type { InputLine, ScreenHash, SeatGone } from "./submit.types.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
+import type { InputLine, ScreenHash } from "./submit.types.ts";
 
 /**
  * How long a wait lasts. The submit service owns time: it aborts the signal from a `Clock` timer at
@@ -16,7 +16,7 @@ export type WaitFailure = SeatGone | { readonly kind: "cancelled" };
 /**
  * What submit needs from screen: read the seat's input line and hash, and wake when its frame changes.
  * The legacy polled the frame every 5 ms (`submit/ClosedLoop.kt:60-74`); here a change wakes the wait
- * and the poll survives as the fallback tick (06-state-machines.md section 3).
+ * and the poll survives as the fallback tick.
  */
 export interface ScreenObserver {
   /** The frame's input region, through `readInputLine` in `input-line.policy.ts`. */

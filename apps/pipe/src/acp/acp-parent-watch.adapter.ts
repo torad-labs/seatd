@@ -33,14 +33,11 @@ interface ParentWatchOptions {
   ppid?(): number;
   /** The launcher as it said it is; none when it said nothing, which is then known by the parent's pid. */
   readonly launcher?: LauncherIdentity | undefined;
-  /** One read of the host for a pid; none where the host has no reads, which answers for no launcher. */
-  identity?(pid: number): Read<ProcessIdentity>;
+  /** One read of the host for a pid. */
+  identity(pid: number): Read<ProcessIdentity>;
   /** Where a host that stops answering for the launcher is said, once each time it stops. */
   log?(line: string): void;
 }
-
-/** What a host with no reads answers for any pid. */
-const NO_READS: Read<ProcessIdentity> = { kind: "unreadable", reason: "no process reads on this host" };
 
 interface ParentWatch {
   /** Calls `seen` once, in the very turn the launcher is read gone: at once when it already is. */
@@ -48,7 +45,7 @@ interface ParentWatch {
   stop(): void;
 }
 
-function watchParent(options: ParentWatchOptions = {}): ParentWatch {
+function watchParent(options: ParentWatchOptions): ParentWatch {
   const read = options.ppid ?? ((): number => process.ppid);
   const atStart = read();
   const { launcher, identity } = options;
@@ -57,7 +54,7 @@ function watchParent(options: ParentWatchOptions = {}): ParentWatch {
     if (launcher === undefined) {
       return read() !== atStart;
     }
-    const answer = identity?.(launcher.pid) ?? NO_READS;
+    const answer = identity(launcher.pid);
     const life = launcherLifeOf(launcher, answer);
     if (life === "unread" && !isUnread && answer.kind === "unreadable") {
       options.log?.(
@@ -106,7 +103,7 @@ interface LauncherWatchOptions {
   log(line: string): void;
   readonly parent?: ParentWatch;
   readonly launcher?: LauncherIdentity | undefined;
-  identity?(pid: number): Read<ProcessIdentity>;
+  identity(pid: number): Read<ProcessIdentity>;
 }
 
 /**

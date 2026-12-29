@@ -2,14 +2,13 @@ import { argumentsOf, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf } from "./result-field-readers.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /**
- * `bypassOnFirstLaunch` (docs/architecture.md section 3): a session's one-shot fact, set through seatd's own
- * interface, that its first launch matching the session is to run in bypass. The daemon holds it in memory
- * for ten minutes, hands it to the next `pipeSpawn` whose launch matches, and forgets it there. What
- * matching is, and why the flag goes on the program's argv at the first launch only, is in
- * `docs/architecture.md`.
+ * `bypassOnFirstLaunch`: a session's one-shot fact, set through seatd's own interface, that its first launch matching
+ * the session is to run in bypass. The daemon holds it in memory for ten minutes, hands it to the next `pipeSpawn`
+ * whose launch matches, and forgets it there. What matching is, and why the flag goes on the program's argv at the
+ * first launch only, is in `docs/architecture.md`.
  */
 
 declare module "./verb-set.types.ts" {
@@ -56,19 +55,11 @@ export function readBypassFirstLaunchResult(result: JsonValue): ParseResult<Bypa
 
 /** The host, a role or a seat may record the fact; it names no seat, so it takes no target. */
 export const BYPASS_FIRST_LAUNCH_VERB: VerbSpec<BypassFirstLaunchArguments, BypassFirstLaunchResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "admin",
-    targetRelations: ["host"],
-  },
+  access: CORE_VERB_ACCESS.adminHost,
   waits: false,
   targetArgument: undefined,
   capability: FIRST_LAUNCH_BYPASS_CAPABILITY,
-  addedCapabilities: [
-    { capability: FIRST_LAUNCH_BYPASS_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-  ],
+  addedCapabilities: [{ capability: FIRST_LAUNCH_BYPASS_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseBypassFirstLaunch,
   readResult: readBypassFirstLaunchResult,
 };

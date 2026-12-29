@@ -1,12 +1,13 @@
 import { Database } from "bun:sqlite";
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { runEpisodeRepositoryContract } from "#features/seats/episode.repository.contract.ts";
 import type { EpisodeRepository, NewEpisode } from "#features/seats/episode.repository.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { memoryDatabases } from "./_memory-database.ts";
+import { migrate } from "./_older-schema.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "./episode.sqlite.ts";
-import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { mintEpisodeId } from "./row-values.policy.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
@@ -20,19 +21,10 @@ const SCHEMA_BEFORE_LABELS_COLUMN = 5;
 /** The first episode an older file holds is its row 1. */
 const OLDEST_EPISODE = mintEpisodeId(1);
 
-// The contract opens a database for each of its tests, and they all stay open until the file's tests are done.
-const openDatabases = new DisposableStack();
-
-afterAll(() => {
-  openDatabases.dispose();
-});
-
-function openMemoryDatabase(): Database {
-  return openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database;
-}
+const memoryDatabase = memoryDatabases();
 
 function sqliteEpisodes(): EpisodeRepository {
-  const database = openMemoryDatabase();
+  const database = memoryDatabase();
   const runs = createDaemonRunRepositorySqlite({ database });
   const daemonRun = runs.start(RUN_STARTED_AT, DAEMON_PID);
   return createEpisodeRepositorySqlite({ database, daemonRun: () => daemonRun });
@@ -43,12 +35,8 @@ runEpisodeRepositoryContract("the SQLite episode repository", sqliteEpisodes);
 /** File-backed: the upgrade tests write an older schema's file, then open it as this seatd does. */
 
 function labeledEpisode(seat: string, label: string): NewEpisode {
-  const parsed = parseSeatName(seat);
-  if (!parsed.ok) {
-    throw new Error(`seat name in test setup is not canonical: ${seat}`);
-  }
   return {
-    seat: parsed.value,
+    seat: seatNamed(seat),
     label,
     provider: "/usr/bin/claude",
     pid: 4242,
@@ -77,10 +65,7 @@ function writeOlderDatabase(
 ): void {
   const older = new Database(path, { create: true, strict: true });
   older.run("PRAGMA foreign_keys = ON");
-  for (const migration of SEATD_MIGRATIONS.slice(0, version)) {
-    older.run(migration);
-  }
-  older.run(`PRAGMA user_version = ${version}`);
+  migrate(older, { to: version });
   older.run("INSERT INTO daemon_runs (pid, started_at) VALUES (4242, 1000)");
   for (const episode of episodes) {
     older.run(
@@ -114,7 +99,7 @@ describe("the SQLite episode label in a database an older seatd wrote", () => {
       expect(() => episodes.open(labeledEpisode("lab-1", "ep-ended"))).not.toThrow();
       expect(episodes.hasLabel("ep-open")).toBe(true);
       expect(() => episodes.open(labeledEpisode("lab-3", "ep-open"))).toThrow();
-      expect(episodes.listOpen().map((open) => `${open.seat}: ${open.label}`)).toEqual([
+      expect(episodes.listOpenEpisodes().map((open) => `${open.seat}: ${open.label}`)).toEqual([
         "lab-2: ep-open",
         "lab-1: ep-ended",
       ]);

@@ -3,7 +3,6 @@ import {
   answerDrain,
   BRIEF,
   GEMINI,
-  INITIALIZE,
   initOf,
   inputOf,
   launchArgsOn,
@@ -14,13 +13,14 @@ import {
 } from "./_pipe-clear-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 /*
  * A clear typed on a translated session while a turn runs waits for that turn's `result`, as Claude Code's queue holds
- * it, and what comes after it waits behind it and runs in the new conversation, in order (32-pipe-seats.md section
- * 2.1), a message too long to be read in one piece, such as a pasted image, among them. With no clear waiting, such a
- * message goes on to the program as it comes, never held whole. A subagent's line that comes after its turn's
- * `result` is part of no turn of the session's, so it keeps no clear waiting.
+ * it, and what comes after it waits behind it and runs in the new conversation, in order, a message too long to be
+ * read in one piece, such as a pasted image, among them. With no clear waiting, such a message goes on to the program
+ * as it comes, never held whole. A subagent's line that comes after its turn's `result` is part of no turn of the
+ * session's, so it keeps no clear waiting.
  */
 
 const SECOND = 2;

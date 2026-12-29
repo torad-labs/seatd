@@ -1,41 +1,31 @@
-import { createMemoryLogger } from "@seatd/host/logger.memory";
-import { openStorage } from "#composition/daemon-storage.ts";
 import { createTestRoot, type TestRoot } from "#composition/test-root.ts";
 import type { RecoveryScope } from "#features/daemon/seat-recovery.repository.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import { readSeatTag } from "#features/seats/seat-tag.policy.ts";
 import type { MemoryTerminal, TerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
-import type { HolderConnection, HolderEvents, TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
+import type { HolderConnection } from "#features/seats/terminal-holder.port.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { awaitValue } from "./_awaits.ts";
 import { type DaemonHome, drive, unwrap } from "./_harness.ts";
-import { absolute, interruptedSeat, type MemoryHolderRig, SEAT } from "./_memory-holder-rig.ts";
+import {
+  interceptSpawns,
+  interruptedSeat,
+  type MemoryHolderRig,
+  SEAT,
+  withStorage,
+} from "./_memory-holder-rig.ts";
 
 /** Models a crash after the holder accepted a spawn, before the daemon received its successful reply. */
 export function loseAcceptedSpawnReply(holder: TerminalHolderMemory): () => boolean {
-  const { connect } = holder;
   let isAccepted = false;
-  holder.connect = async (events: HolderEvents): ReturnType<TerminalHolderMemory["connect"]> => {
-    const connected = await connect(events);
-    if (!connected.ok) {
-      return connected;
+  interceptSpawns(holder, async (spawn, request) => {
+    const started = await spawn(request);
+    if (!started.ok || isAccepted) {
+      return started;
     }
-    const connection = connected.value;
-    return {
-      ...connected,
-      value: {
-        ...connection,
-        spawn: async (spawn: TerminalSpawn): ReturnType<HolderConnection["spawn"]> => {
-          const result = await connection.spawn(spawn);
-          if (!result.ok || isAccepted) {
-            return result;
-          }
-          isAccepted = true;
-          return Promise.withResolvers<Awaited<ReturnType<HolderConnection["spawn"]>>>().promise;
-        },
-      },
-    };
-  };
+    isAccepted = true;
+    return Promise.withResolvers<Awaited<ReturnType<HolderConnection["spawn"]>>>().promise;
+  });
   return (): boolean => isAccepted;
 }
 
@@ -48,37 +38,20 @@ export function recoveryAttemptOf(terminal: MemoryTerminal): string {
 }
 
 /** Models intent left behind when a daemon crashes after opening the episode and before acknowledgement. */
-export async function rememberRecoveryAttempt(
+export function rememberRecoveryAttempt(
   home: DaemonHome,
   seat: string,
   options: { readonly attempt: string },
 ): Promise<void> {
-  await using stack = new AsyncDisposableStack();
-  const { recovery } = openStorage(
-    {
-      kind: "sqlite",
-      databasePath: absolute(`${home.rootDir}/seatd.db`),
-      logger: createMemoryLogger(),
-      now: () => Date.now(),
-    },
-    stack,
-  );
-  const name = unwrap(parseSeatName(seat));
-  recovery.enqueue([name]);
-  recovery.beginAttempt(name, options.attempt);
+  return withStorage(home.rootDir, ({ recovery }) => {
+    const name = unwrap(parseSeatName(seat));
+    recovery.enqueue([name]);
+    recovery.beginAttempt(name, options.attempt);
+  });
 }
 
-export async function cancelledRecoveryScopes(home: DaemonHome): Promise<readonly RecoveryScope[]> {
-  await using stack = new AsyncDisposableStack();
-  return openStorage(
-    {
-      kind: "sqlite",
-      databasePath: absolute(`${home.rootDir}/seatd.db`),
-      logger: createMemoryLogger(),
-      now: () => Date.now(),
-    },
-    stack,
-  ).recovery.listCancelledScopes();
+export function cancelledRecoveryScopes(home: DaemonHome): Promise<readonly RecoveryScope[]> {
+  return withStorage(home.rootDir, ({ recovery }) => recovery.listCancelledScopes());
 }
 
 export function recoveryRoot(

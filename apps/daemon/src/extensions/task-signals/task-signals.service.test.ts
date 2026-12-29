@@ -16,9 +16,8 @@ const waits: ExtensionWaits = {
   seat: (seat: SeatName) =>
     Promise.resolve({
       kind: "met",
-      view: { seat, state: "running", pid: 1, episodeLabel: undefined, exit: undefined },
+      view: { seat, state: "running" },
     }),
-  screen: () => Promise.reject(new Error("no screen view")),
 };
 
 interface Scene {

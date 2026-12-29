@@ -2,17 +2,19 @@ import { expect, test } from "bun:test";
 import { parsedRecord } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import {
+  agyAt,
+  answerOf,
   END_TURN,
-  promptsOf,
-  promptTextOf,
   type ReadScene,
-  type SeenAgy,
+  resultCount,
   startReadScene,
+  stopsOf,
 } from "./_acp-steer-read-scene.ts";
-import { isEchoOf, queueRecordsOf } from "./_acp-steer-read-shown.ts";
+import { queueRecordsOf } from "./_acp-steer-read-shown.ts";
+import { isReplayOf, promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * What a person sees of a message they type while `agy` works, which stays as it is however Desktop is told the
@@ -32,38 +34,18 @@ const INBOX_NOW: JsonRecord = {
   message: { role: "user", content: "Ship it" },
 };
 
-function answerOf(reply: JsonRecord | undefined): JsonRecord | undefined {
-  return recordField(recordField(reply, "response"), "response");
-}
-
-function agyOf(scene: ReadScene): SeenAgy {
-  const [seen] = scene.agys;
-  if (seen === undefined) {
-    throw new Error("the scene has no agy");
-  }
-  return seen;
-}
-
-function stopsOf(seen: SeenAgy): number {
-  return seen.agy.calls.filter((call) => call.method === "stop").length;
-}
-
-function resultCount(scene: ReadScene): number {
-  return scene.harness.emitted.filter((line) => line.type === "result").length;
-}
-
 async function steeredScene(): Promise<ReadScene> {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Run the suite" });
   scene.send("u-2", "Also check linux");
-  await waitUntil(() => promptsOf(agyOf(scene).agy).length === 2, "u-2 given");
+  await waitUntil(() => promptCalls(agyAt(scene, 0).agy).length === 2, "u-2 given");
   return scene;
 }
 
 test("a message typed while agy works is given to agy as it arrives, recorded as queued at once, and stops nothing", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Run the suite" });
-  const seen = agyOf(scene);
+  const seen = agyAt(scene, 0);
   scene.send("u-2", "Also check linux");
-  await waitUntil(() => promptsOf(seen.agy).length === 2, "the typed message given to agy");
+  await waitUntil(() => promptCalls(seen.agy).length === 2, "the typed message given to agy");
   const recordsAtHandover = queueRecordsOf(scene);
   scene.read(0, 2);
   seen.finish(2, END_TURN);
@@ -81,7 +63,7 @@ test("after the hook, a late Send now or withdrawal before the echo leaves the m
     ["cancel_async_message", [], { cancelled: false }],
   ] as const) {
     const scene = await steeredScene();
-    const seen = agyOf(scene);
+    const seen = agyAt(scene, 0);
     const callsBefore = seen.agy.calls.length;
     const request = wireObject([["subtype", subtype], ["message_uuid", "u-2"], ...fields]);
     const reply = await scene.control("late-1", request);
@@ -94,14 +76,14 @@ test("after the hook, a late Send now or withdrawal before the echo leaves the m
 
     expect(answerOf(reply), subtype).toEqual(answer);
     expect(callsAfter, subtype).toBe(callsBefore);
-    expect(scene.harness.emitted.filter(isEchoOf("u-2")), subtype).toHaveLength(1);
+    expect(scene.harness.emitted.filter(isReplayOf("u-2")), subtype).toHaveLength(1);
     expect(stopsOf(seen), subtype).toBe(0);
   }
 });
 
 test("a message steered while a command runs is shown after that command's result and agy's read, never between the call and its result", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Run the suite" });
-  const seen = agyOf(scene);
+  const seen = agyAt(scene, 0);
   seen.agy.emit(
     updateOf({
       sessionUpdate: "tool_call",
@@ -112,8 +94,8 @@ test("a message steered while a command runs is shown after that command's resul
   );
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("cmd-1"), "the command drawn");
   scene.send("u-2", "Also check linux");
-  await waitUntil(() => promptsOf(seen.agy).length === 2, "the message given to agy");
-  const shownWhileRunning = scene.harness.emitted.filter(isEchoOf("u-2"));
+  await waitUntil(() => promptCalls(seen.agy).length === 2, "the message given to agy");
+  const shownWhileRunning = scene.harness.emitted.filter(isReplayOf("u-2"));
   seen.agy.emit(
     updateOf({
       sessionUpdate: "tool_call_update",
@@ -126,9 +108,9 @@ test("a message steered while a command runs is shown after that command's resul
     () => JSON.stringify(scene.harness.emitted).includes('"tool_use_id":"cmd-1"'),
     "the command's result drawn",
   );
-  const shownBeforeTheRead = scene.harness.emitted.filter(isEchoOf("u-2"));
+  const shownBeforeTheRead = scene.harness.emitted.filter(isReplayOf("u-2"));
   scene.read(0, 2);
-  await waitUntil(() => scene.harness.emitted.some(isEchoOf("u-2")), "the message shown");
+  await waitUntil(() => scene.harness.emitted.some(isReplayOf("u-2")), "the message shown");
   seen.finish(2, END_TURN);
   await waitUntil(() => resultCount(scene) === 1, "the turn's result");
   await scene.end();
@@ -144,13 +126,13 @@ test("a message steered while a command runs is shown after that command's resul
   expect(callAt).toBeGreaterThanOrEqual(0);
   expect(resultAt).toBe(callAt + 1);
   expect(messageAt).toBeGreaterThan(resultAt);
-  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+  expect(scene.harness.emitted.filter(isReplayOf("u-2"))).toHaveLength(1);
   expect(stopsOf(seen)).toBe(0);
 });
 
 test("with a command in the background, the turn ends at agy's reply only once agy has read the typed message", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Run the suite" });
-  const seen = agyOf(scene);
+  const seen = agyAt(scene, 0);
   scene.step({
     kind: "tool_result",
     status: "RUNNING",
@@ -159,7 +141,7 @@ test("with a command in the background, the turn ends at agy's reply only once a
     backgroundDescription: "mac suite",
   });
   scene.send("u-2", "Also check linux");
-  await waitUntil(() => promptsOf(seen.agy).length === 2, "the message given to agy");
+  await waitUntil(() => promptCalls(seen.agy).length === 2, "the message given to agy");
   scene.step({
     kind: "planner",
     thinking: "",
@@ -176,20 +158,20 @@ test("with a command in the background, the turn ends at agy's reply only once a
   await scene.end();
 
   expect(resultsBeforeTheRead).toBe(0);
-  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+  expect(scene.harness.emitted.filter(isReplayOf("u-2"))).toHaveLength(1);
 });
 
 test("a message agy was stopped before it read, waiting behind an inbox message's turn, is given again after that turn and shown at agy's read", async () => {
   const scene = await steeredScene();
-  const seen = agyOf(scene);
+  const seen = agyAt(scene, 0);
   // An inbox message sent now stops the turn with `u-2` unread; it runs first, in a prompt of its own.
   scene.sendLine(INBOX_NOW);
-  await waitUntil(() => promptsOf(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
+  await waitUntil(() => promptCalls(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
   scene.read(0, THIRD_PROMPT);
   seen.finish(THIRD_PROMPT, END_TURN);
-  await waitUntil(() => promptsOf(seen.agy).length === FOURTH_PROMPT, "the unread message given again");
+  await waitUntil(() => promptCalls(seen.agy).length === FOURTH_PROMPT, "the unread message given again");
   await scene.quiet();
-  const echoesBeforeItsRead = scene.harness.emitted.filter(isEchoOf("u-2")).length;
+  const echoesBeforeItsRead = scene.harness.emitted.filter(isReplayOf("u-2")).length;
   scene.read(0, FOURTH_PROMPT);
   seen.finish(FOURTH_PROMPT, END_TURN);
   await waitUntil(() => resultCount(scene) === THIRD_PROMPT, "the message's own turn's result");
@@ -197,18 +179,18 @@ test("a message agy was stopped before it read, waiting behind an inbox message'
 
   expect(promptTextOf(seen.agy, THIRD_PROMPT)).not.toContain("Also check linux");
   expect(promptTextOf(seen.agy, FOURTH_PROMPT)).toBe("Also check linux");
-  expect(promptsOf(seen.agy)).toHaveLength(FOURTH_PROMPT);
+  expect(promptCalls(seen.agy)).toHaveLength(FOURTH_PROMPT);
   expect(echoesBeforeItsRead).toBe(0);
-  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+  expect(scene.harness.emitted.filter(isReplayOf("u-2"))).toHaveLength(1);
 });
 
 test("Send now on a message agy was stopped before it read, waiting behind an inbox message's turn, stops that turn and the message runs next", async () => {
   const scene = await steeredScene();
-  const seen = agyOf(scene);
+  const seen = agyAt(scene, 0);
   // The inbox message stops the turn with `u-2` unread, so `u-2` waits in the queue while that message's turn runs;
   // the person then presses Send now on `u-2`.
   scene.sendLine(INBOX_NOW);
-  await waitUntil(() => promptsOf(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
+  await waitUntil(() => promptCalls(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
   const stopsBefore = stopsOf(seen);
   const reply = await scene.control(
     "now-1",
@@ -221,7 +203,7 @@ test("Send now on a message agy was stopped before it read, waiting behind an in
   await scene.quiet();
   const stopsAfter = stopsOf(seen);
   seen.finish(THIRD_PROMPT, END_TURN);
-  await waitUntil(() => promptsOf(seen.agy).length === FOURTH_PROMPT, "the message sent now given to agy");
+  await waitUntil(() => promptCalls(seen.agy).length === FOURTH_PROMPT, "the message sent now given to agy");
   scene.read(0, FOURTH_PROMPT);
   seen.finish(FOURTH_PROMPT, END_TURN);
   await scene.quiet();
@@ -230,8 +212,8 @@ test("Send now on a message agy was stopped before it read, waiting behind an in
   expect(answerOf(reply)).toEqual({ outcome: "applied" });
   expect(stopsAfter).toBe(stopsBefore + 1);
   expect(promptTextOf(seen.agy, FOURTH_PROMPT)).toBe("Also check linux");
-  expect(promptsOf(seen.agy)).toHaveLength(FOURTH_PROMPT);
-  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+  expect(promptCalls(seen.agy)).toHaveLength(FOURTH_PROMPT);
+  expect(scene.harness.emitted.filter(isReplayOf("u-2"))).toHaveLength(1);
 });
 
 test("Send now on a message agy exited before it read, taken for the agy opening in its place, is applied and stops nothing", async () => {
@@ -241,7 +223,7 @@ test("Send now on a message agy exited before it read, taken for the agy opening
     throw new Error("the scene has two agys");
   }
   scene.send("u-2", "Also check linux");
-  await waitUntil(() => promptsOf(first.agy).length === 2, "u-2 given");
+  await waitUntil(() => promptCalls(first.agy).length === 2, "u-2 given");
   // `agy` exits with `u-2` unread; the runner takes it for the `agy` opening in its place, which opens slowly.
   const hold = scene.holdNextStart();
   first.exit();
@@ -256,10 +238,10 @@ test("Send now on a message agy exited before it read, taken for the agy opening
   );
   await scene.quiet();
   hold.release();
-  await waitUntil(() => promptsOf(second.agy).length > 0, "a prompt given to the agy opened in its place");
+  await waitUntil(() => promptCalls(second.agy).length > 0, "a prompt given to the agy opened in its place");
   scene.read(1, 1);
   await scene.quiet();
-  const given = promptsOf(second.agy).length;
+  const given = promptCalls(second.agy).length;
   for (let nth = 1; nth <= given; nth += 1) {
     second.finish(nth, END_TURN);
   }

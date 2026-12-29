@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import { asDesktop } from "./_pipe-desktop.ts";
+import { asDesktop, blockedAt } from "./_pipe-desktop.ts";
 import { argvFor, inScene, PLAN, SCOPE, SEAT, until } from "./_pipe-scene.ts";
 import { wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
@@ -22,8 +21,7 @@ const SHUTDOWN_SETTLE_MS = 20;
 test("still reports exit code 2 when the child exits during a reconnect delay while stdout drains", async () => {
   await inScene({}, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const bridge = pipeBindings.process.desktop;
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     const inReconnectSleep = Promise.withResolvers<void>();
     const releaseReconnectSleep = Promise.withResolvers<void>();
     const reconnectSleepDone = Promise.withResolvers<void>();
@@ -39,15 +37,7 @@ test("still reports exit code 2 when the child exits during a reconnect delay wh
         }
         await desktop.deps.sleep(ms);
       },
-      desktop: {
-        ...bridge,
-        write: async (bytes: Uint8Array): Promise<void> => {
-          await desktop.deps.desktop?.write(bytes);
-          if (desktop.seen().at(-1) === BLOCKED_LINE) {
-            return releaseWrite.promise;
-          }
-        },
-      },
+      desktop: blockedAt(desktop, BLOCKED_LINE, releaseWrite.promise),
     });
     await until(() => daemon.reports().length === 1, "start report sent");
     const [child] = host.started;
@@ -75,20 +65,11 @@ test("still reports exit code 2 when the child exits during a reconnect delay wh
 test("stops polling pipeInput before blocked stdout draining finishes, while reporting exit after drain", async () => {
   await inScene({ pipeInput: [] }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const bridge = pipeBindings.process.desktop;
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     const releaseWrite = Promise.withResolvers<void>();
     const running = runPipe(argvFor(daemon.root), {
       ...desktop.deps,
-      desktop: {
-        ...bridge,
-        write: async (bytes: Uint8Array): Promise<void> => {
-          await desktop.deps.desktop?.write(bytes);
-          if (desktop.seen().at(-1) === BLOCKED_LINE) {
-            return releaseWrite.promise;
-          }
-        },
-      },
+      desktop: blockedAt(desktop, BLOCKED_LINE, releaseWrite.promise),
     });
     await until(() => daemon.sent("pipeInput").length === 1 && daemon.hasHeldAsk(), "pipeInput poll open");
     const [child] = host.started;

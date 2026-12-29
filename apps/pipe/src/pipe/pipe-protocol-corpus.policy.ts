@@ -1,21 +1,20 @@
 import type { ProtocolDirection, RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
+import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 
 /*
- * Pure corpus parser, protocol contract schema parser, CLI version comparator, and structural frame
- * stream differ for Desktop Code <-> CLI protocol conformance tests (docs/architecture.md section 7).
+ * Pure corpus parser, protocol contract schema parser, and structural frame stream differ for Desktop Code <-> CLI
+ * protocol conformance tests.
  */
 
 interface ProtocolContract {
-  readonly desktopVersion: string;
   readonly cliVersion: string;
   readonly initializeRequestFields: readonly string[];
   readonly initializeResponseFields: readonly string[];
   readonly appToCliControlRequests: readonly string[];
   readonly cliToAppFrames: readonly string[];
   readonly cliToAppControlRequests: readonly string[];
-  readonly mcpServers: Readonly<Record<string, readonly string[]>>;
-  readonly launchValueFlags?: readonly string[];
-  readonly launchBooleanFlags?: readonly string[];
+  readonly launchValueFlags: readonly string[];
+  readonly launchBooleanFlags: readonly string[];
 }
 
 interface FrameDiff {
@@ -34,24 +33,9 @@ const DEFAULT_VOLATILE_KEYS: ReadonlySet<string> = new Set([
   "parent_tool_use_id",
 ]);
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function stringField(record: Readonly<Record<string, unknown>> | undefined, key: string): string | undefined {
   const value = record?.[key];
   if (typeof value === "string" && value.length > 0) {
-    return value;
-  }
-  return undefined;
-}
-
-function recordField(
-  record: Readonly<Record<string, unknown>> | undefined,
-  key: string,
-): Readonly<Record<string, unknown>> | undefined {
-  const value = record?.[key];
-  if (isRecord(value)) {
     return value;
   }
   return undefined;
@@ -74,37 +58,23 @@ function stringListField(record: Readonly<Record<string, unknown>>, key: string)
 
 /** Validates and parses `fixtures/desktop-cli-protocol/protocol-contract.json`. */
 function parseProtocolContract(raw: unknown): ProtocolContract {
-  if (!isRecord(raw)) {
+  if (!isJsonRecord(raw)) {
     throw new Error("Protocol contract must be a JSON object");
   }
-  const desktopVersion = stringField(raw, "desktop_version");
   const cliVersion = stringField(raw, "cli_version");
-  const rawServers = recordField(raw, "mcp_servers");
-  if (desktopVersion === undefined || cliVersion === undefined || rawServers === undefined) {
-    throw new Error("Protocol contract missing desktop_version, cli_version, or mcp_servers");
-  }
-  const mcpServers: Record<string, readonly string[]> = {};
-  for (const key of Object.keys(rawServers)) {
-    mcpServers[key] = stringListField(rawServers, key);
-  }
-  const rawLaunchFlags = recordField(raw, "launch_flags");
-  let launchValueFlags: readonly string[] = [];
-  let launchBooleanFlags: readonly string[] = [];
-  if (rawLaunchFlags !== undefined) {
-    launchValueFlags = stringListField(rawLaunchFlags, "required_value");
-    launchBooleanFlags = stringListField(rawLaunchFlags, "required_flag");
+  const launchFlags = recordField(raw, "launch_flags");
+  if (cliVersion === undefined || launchFlags === undefined) {
+    throw new Error("Protocol contract missing cli_version or launch_flags");
   }
   return {
-    desktopVersion,
     cliVersion,
     initializeRequestFields: stringListField(raw, "initialize_request_fields"),
     initializeResponseFields: stringListField(raw, "initialize_response_fields"),
     appToCliControlRequests: stringListField(raw, "app_to_cli_requests"),
     cliToAppFrames: stringListField(raw, "cli_to_app_frames"),
     cliToAppControlRequests: stringListField(raw, "cli_to_app_control_requests"),
-    mcpServers,
-    launchValueFlags,
-    launchBooleanFlags,
+    launchValueFlags: stringListField(launchFlags, "required_value"),
+    launchBooleanFlags: stringListField(launchFlags, "required_flag"),
   };
 }
 
@@ -122,7 +92,7 @@ function parseRecordedCorpus(jsonl: string): readonly RecordedProtocolLine[] {
     const trimmed = rawLine.trim();
     if (trimmed.length > 0) {
       const parsed: unknown = JSON.parse(trimmed);
-      if (!isRecord(parsed)) {
+      if (!isJsonRecord(parsed)) {
         throw new Error("Recorded corpus line must be a JSON object");
       }
       const ts = stringField(parsed, "ts");
@@ -150,7 +120,7 @@ function parseRecordedCorpus(jsonl: string): readonly RecordedProtocolLine[] {
 
 /** Returns the contract key for a CLI->app frame (`system/<subtype>` for system frames, else `<type>`). */
 function cliFrameKeyOf(frame: unknown): string | undefined {
-  if (!isRecord(frame)) {
+  if (!isJsonRecord(frame)) {
     return undefined;
   }
   const type = stringField(frame, "type");
@@ -163,32 +133,11 @@ function cliFrameKeyOf(frame: unknown): string | undefined {
   return type;
 }
 
-/** Compares dotted numeric versions (`a > b` -> 1, `a < b` -> -1, equal -> 0). */
-function compareVersions(left: string, right: string): -1 | 0 | 1 {
-  const leftParts = left.split(".").map((part) => Number.parseInt(part, 10));
-  const rightParts = right.split(".").map((part) => Number.parseInt(part, 10));
-  const length = Math.max(leftParts.length, rightParts.length);
-  for (let index = 0; index < length; index += 1) {
-    const a = leftParts[index] ?? 0;
-    const b = rightParts[index] ?? 0;
-    if (Number.isNaN(a) || Number.isNaN(b)) {
-      return 0;
-    }
-    if (a > b) {
-      return 1;
-    }
-    if (a < b) {
-      return -1;
-    }
-  }
-  return 0;
-}
-
 function normalizeValue(value: unknown, volatileKeys: ReadonlySet<string>): unknown {
   if (Array.isArray(value)) {
     return value.map((element) => normalizeValue(element, volatileKeys));
   }
-  if (!isRecord(value)) {
+  if (!isJsonRecord(value)) {
     return value;
   }
   const sorted: Record<string, unknown> = {};
@@ -222,12 +171,9 @@ function diffFrameStreams(
 export type { FrameDiff, ProtocolContract };
 export {
   cliFrameKeyOf,
-  compareVersions,
   DEFAULT_VOLATILE_KEYS,
   diffFrameStreams,
-  isRecord,
   parseProtocolContract,
   parseRecordedCorpus,
-  recordField,
   stringField,
 };

@@ -1,26 +1,9 @@
 import { chmodSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { findingOfLookFailure, type ProofFinding } from "@seatd/protocol/root-folder";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import { isExpectedPathError } from "./path-errors.ts";
 
 const OWNER_ONLY_DIRECTORY_MODE = 0o700;
-
-/** The system's code on a failed look, when it gave one. */
-function codeOf(lookError: unknown): string | undefined {
-  if (typeof lookError !== "object" || lookError === null || !("code" in lookError)) {
-    return undefined;
-  }
-  if (typeof lookError.code === "string") {
-    return lookError.code;
-  }
-  return undefined;
-}
-
-function reasonOf(lookError: unknown): string {
-  if (lookError instanceof Error) {
-    return lookError.message;
-  }
-  return String(lookError);
-}
 
 /**
  * Creates the daemon's root folder, 0700 from the start, when it is not there, and throws unless it is a directory
@@ -40,9 +23,8 @@ export function ensureRootFolder(rootDir: AbsolutePath): void {
 /**
  * Creates the daemon's root folder and sets it to 0700, before the socket binds and before the
  * database opens: both live in it, and the host token beside them. The legacy tightens the root
- * only after binding (13-decisions-and-open-questions.md records that order as a defect). Throws
- * when the folder cannot be made owner-only, so the daemon never starts on a root another user
- * can read.
+ * only after binding, which is a defect. Throws when the folder cannot be made owner-only, so the
+ * daemon never starts on a root another user can read.
  */
 export function prepareRootFolder(rootDir: AbsolutePath): void {
   ensureRootFolder(rootDir);
@@ -61,7 +43,7 @@ export function findLegacyProof(path: string): ProofFinding {
     }
     return { kind: "none" };
   } catch (lookError) {
-    return findingOfLookFailure(codeOf(lookError), reasonOf(lookError));
+    return findingOfLookFailure(lookError);
   }
 }
 
@@ -70,15 +52,7 @@ export function realPathOf(path: string): string {
   try {
     return realpathSync(path);
   } catch (error) {
-    const code = codeOf(error);
-    if (
-      code === "ENOENT" ||
-      code === "ENOTDIR" ||
-      code === "EACCES" ||
-      code === "EPERM" ||
-      code === "ELOOP" ||
-      code === "ENAMETOOLONG"
-    ) {
+    if (isExpectedPathError(error)) {
       return path;
     }
     throw error;

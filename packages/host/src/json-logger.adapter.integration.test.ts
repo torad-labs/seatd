@@ -1,41 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { linesOf, parseObject, withLogFile } from "./_log-file.ts";
 import { createJsonLogger } from "./json-logger.adapter.ts";
 
 /** Three calls, one per level. */
 const CALLS = 3;
 const ONE_MINUTE_MS = 60_000;
-
-/** Tests in this file run concurrently, so each owns its file and removes it itself. */
-async function withLogFile(run: (file: Bun.BunFile) => Promise<void>): Promise<void> {
-  const file = Bun.file(`/tmp/seatd-json-logger-${crypto.randomUUID()}.log`);
-  try {
-    await run(file);
-  } finally {
-    if (await file.exists()) {
-      await file.delete();
-    }
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseObject(text: string): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed)) {
-    throw new Error(`not a JSON object: ${text}`);
-  }
-  return parsed;
-}
-
-async function linesOf(file: Bun.BunFile): Promise<readonly Record<string, unknown>[]> {
-  const text = await file.text();
-  return text
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map(parseObject);
-}
 
 describe("json logger, the lines it writes", () => {
   test("writes one JSON object per line with time, level, message and the fields", async () => {

@@ -1,21 +1,24 @@
 import { expect, test } from "bun:test";
 import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
+import { LOGIN_HOOK, LOGIN_SETTINGS, OPENED, promptTexts, spliceLoginHook } from "./_acp-login-hook-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { jsonObjectOf } from "./acp-hook-settings.policy.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 
 /*
- * UserPromptSubmit on an `agy` session, ported from Splice's DesktopAcpHooksTest and DoorLogin: Splice's `/login`
+ * UserPromptSubmit on an `agy` session: Splice's `/login`
  * hook (laid in `<state>/desktop-hooks.json`) answers `/login` with its block reason and the prompt never reaches
  * `agy`; a `/login` sent while a turn runs never mixes into that turn's answer; a hook's added context goes to `agy`
  * beside the prompt, never as the person's words; prompts reach `agy` in the order Desktop sent them; a peer message
  * never runs the hook.
  */
-
-const LOGIN_HOOK = "/state/splice-login-hook.sh";
-const OPENED = "Opened splice's accounts page in your browser, signed in. Nothing was sent to the model.";
-const LOGIN_SETTINGS: JsonRecord = settingsOf([["UserPromptSubmit", [commandHook(LOGIN_HOOK)]]]);
 
 function assistantTexts(emitted: readonly JsonRecord[]): readonly string[] {
   return emitted
@@ -23,12 +26,6 @@ function assistantTexts(emitted: readonly JsonRecord[]): readonly string[] {
     .flatMap((line) => arrayField(recordField(line, "message"), "content"))
     .filter(isJsonRecord)
     .map((block) => stringField(block, "text") ?? "");
-}
-
-function promptTexts(
-  calls: readonly { readonly method: string; readonly params: JsonRecord }[],
-): readonly string[] {
-  return calls.filter((call) => call.method === "prompt").map((call) => JSON.stringify(call.params.prompt));
 }
 
 /** What `agy` was told beside each prompt, which the person did not say. */
@@ -40,21 +37,11 @@ function contextTexts(
     .map((call) => arrayField(call.params, "context").join("\n"));
 }
 
-/** Splice's login hook: it blocks `/login` with its answer and lets every other prompt through. */
-function spliceLoginHook(payload: JsonRecord): { readonly stdout: string } {
-  if (stringField(payload, "prompt")?.startsWith("/login") !== true) {
-    return { stdout: "" };
-  }
-  return { stdout: JSON.stringify({ decision: "block", reason: OPENED }) };
-}
-
-const BLOCK_LOGIN: typeof spliceLoginHook = spliceLoginHook;
-
 test("the login hook intercepts local requests before and during a peer /login, never mixing the replies", async () => {
   const turn = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    answers: { [LOGIN_HOOK]: BLOCK_LOGIN },
+    answers: { [LOGIN_HOOK]: spliceLoginHook },
     turnUpdates: [[{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working" } }]],
     prompt: async (index: number) => {
       if (index === 0) {
@@ -183,7 +170,7 @@ test("a prompt typed into a running turn stays queued until the turn ends and it
 
 test("an async UserPromptSubmit hook neither holds the prompt nor blocks it, and nothing it says reaches agy", async () => {
   const held = Promise.withResolvers<void>();
-  const settings = jsonObjectOf(`{"hooks": {"UserPromptSubmit": [{"hooks": [
+  const settings = parseJsonRecordLine(`{"hooks": {"UserPromptSubmit": [{"hooks": [
     {"type": "command", "command": "log-prompt", "async": true}
   ]}]}}`);
   const scene = startHooksScene({

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { verifyInterfaceConformance } from "@seatd/protocol/pipe-conformance";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
-import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
+import { AT_ONCE } from "../pipe/_manual-pipe-timer.ts";
 import { TableDaemon, WAITING } from "./_table-daemon.ts";
 import { terminalAdapter } from "./terminal-adapter.service.ts";
 import { TerminalBridge } from "./terminal-bridge.service.ts";
@@ -11,15 +11,6 @@ import type { TerminalEvent } from "./terminal-bridge.types.ts";
 const OWNER = "workflow";
 const SENT = /accepted|dispatched/u;
 const RUNNING: TerminalTurnReading = { ...WAITING, state: "running", isOpener: true };
-
-const AT_ONCE: PipeTimer = {
-  now: () => 0,
-  monotonicNow: () => 0,
-  after: (_milliseconds: number, fire: () => void): (() => void) => {
-    queueMicrotask(fire);
-    return (): void => undefined;
-  },
-};
 
 /** The bridge and the adapter that reads it, as the launcher joins them. */
 class Session {

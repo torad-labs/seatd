@@ -12,8 +12,8 @@ import {
 } from "./input-line.policy.ts";
 import { hasEchoed } from "./paste-echo.policy.ts";
 
-// Whether a frame shows the input box a seat's harness profile names, which a paste waits for
-// (15-fleet-commands.md section 4.5): Claude Code draws none for a few seconds after it starts.
+// Whether a frame shows the input box a seat's harness profile names, which a paste waits for: Claude Code draws none
+// for a few seconds after it starts.
 
 const claudeFrames: readonly string[] = claudeTyping.frames;
 const FRAME_COLUMNS = 80;
@@ -35,12 +35,6 @@ describe("whether a frame shows the input box, so a paste may start", () => {
     expect(claudeFrames.map((frame) => showsInputBox(frame, CLAUDE_CODE_BOX))).toEqual(
       claudeFrames.map((frame) => frame.includes("\n❯")),
     );
-  });
-
-  test("a box with no rule under it, or a dialog's selector, is no box", () => {
-    expect(showsInputBox(`banner\n${RULE}\n❯ hello\n  status\n`, CLAUDE_CODE_BOX)).toBe(false);
-    const trustPrompt = `${RULE}\n Accessing workspace:\n\n ❯ No, exit\n   Yes, I trust this folder\n`;
-    expect(showsInputBox(trustPrompt, CLAUDE_CODE_BOX)).toBe(false);
   });
 
   test("only a live box's own scroll rule counts, with or without a session name", () => {

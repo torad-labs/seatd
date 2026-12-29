@@ -100,6 +100,7 @@ export {
   framesOf,
   launch,
   launchProgram,
+  PEER,
   parent,
   registered,
   send,

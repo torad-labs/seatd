@@ -9,11 +9,11 @@ import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter
 import { createSdNotifyService } from "@seatd/host/linux/sd-notify.adapter";
 import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { err, ok, type Result } from "@seatd/host/result";
 import type { SocketLease } from "@seatd/host/socket-lease.port";
 import type { InspectPeer } from "@seatd/host/socket-peer.port";
 import { createProcfsTerminalEvidence } from "#adapters/procfs-terminal/terminal-evidence.adapter.ts";
 import type { TerminalEvidence } from "#features/terminals/terminal-evidence.port.ts";
-import { err, ok, type Result } from "#kernel/result.ts";
 
 /** The holder's lease name, before the digest of its socket's path: its own, apart from the daemon's two. */
 const HOLDER_LEASE_PREFIX = "seatd-holder-lease-";
@@ -57,17 +57,17 @@ export interface HolderHost {
 export function holderHost(
   platform: HostPlatform,
   start: { readonly env: Readonly<Record<string, string | undefined>>; readonly pid: number },
-): Result<HolderHost, string> {
+): HolderHost {
   if (platform === "linux") {
-    return ok({
+    return {
       service: createSdNotifyService({ env: start.env, pid: start.pid }),
       lease: createAbstractSocketLease({ prefixes: [HOLDER_LEASE_PREFIX] }),
-    });
+    };
   }
-  return ok({
+  return {
     service: createLaunchdService({ env: start.env, label: HOLDER_LAUNCHD_LABEL }),
     lease: createFlockLease(),
-  });
+  };
 }
 
 export function holderInspector(platform: HostPlatform): {

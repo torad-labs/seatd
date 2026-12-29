@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { setUpGit, withTree } from "./_temp-tree.ts";
+import { commitOnMain, RUNNING_BUN_ENV, setUp, setUpGit, withTree } from "./_temp-tree.ts";
 import {
   changedFiles,
   digestsOf,
@@ -9,11 +9,11 @@ import {
   testsHere,
   testsOf,
 } from "./check-changed.ts";
-import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
+const CHECK = Bun.fileURLToPath(new URL("check-changed.ts", import.meta.url));
 const shape = "packages/a/src/shape.ts";
 const caller = "apps/b/src/make.ts";
 const tree = {
@@ -58,6 +58,30 @@ test("committed, new and deleted files all count, and a settings change never wi
     expect(biome).toContain("tsconfig.json");
     expect(biome).not.toContain(caller);
     expect(biome).not.toContain(".");
+  });
+});
+
+test("the tree's own repository is read, with the caller's Git config but not a hook's repository or index", async () => {
+  await withTree(tree, async (root) => {
+    await commitOnMain(root);
+    await Bun.write(`${root}/apps/b/src/fresh.ts`, "export const fresh = 1;");
+    // Only the supplied Git config excludes scratch.ts.
+    await Bun.write(`${root}/scratch.ts`, "export const scratch = 1;");
+    await Bun.write(`${root}/.git/excluded`, "scratch.ts\n");
+    const hook = Object.fromEntries([
+      ["GIT_DIR", "/nonexistent"],
+      ["GIT_WORK_TREE", "/nonexistent"],
+      ["GIT_INDEX_FILE", "/nonexistent"],
+      ["GIT_CONFIG_COUNT", "1"],
+      ["GIT_CONFIG_KEY_0", "core.excludesFile"],
+      ["GIT_CONFIG_VALUE_0", `${root}/.git/excluded`],
+    ]);
+    const script = `import { changedFiles } from ${JSON.stringify(CHECK)}; console.log(JSON.stringify(changedFiles(${JSON.stringify(root)})));`;
+    const printed = await setUp([process.execPath, "-e", script], {
+      cwd: root,
+      env: { ...RUNNING_BUN_ENV, ...hook },
+    });
+    expect(JSON.parse(printed)).toEqual(["apps/b/src/fresh.ts"]);
   });
 });
 

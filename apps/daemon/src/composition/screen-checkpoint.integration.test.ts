@@ -1,13 +1,13 @@
 // Integration test: a screen rebuilt from a checkpoint, then fed what follows it, is the screen that kept parsing.
 // It loads the real libseatd_screen.so through bun:ffi, so build it first with `bun scripts/build-native.ts`.
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "@seatd/host/logger.memory";
-import { createManualClock } from "@seatd/host/manual-clock.memory";
-import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
-import { createScreenService, type ScreenService } from "#features/screen/screen.service.ts";
+import { DEFAULT_CAPTURE_LINES } from "@seatd/protocol/verb-capture";
+import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { SnapshotRow } from "#features/screen/screen.types.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { createScreens } from "./_rio-screens.ts";
 
 /*
  * Every case parses a script twice: straight through, and cut at a byte, where the screen is checkpointed, rebuilt
@@ -26,26 +26,8 @@ const LONGER_THAN_KEPT = 5000;
 const CHUNKS_AFTER_ESCAPE = 64;
 const CHUNK_BYTES = 1024;
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
 const live = seatNamed("live");
 const rebuilt = seatNamed("rebuilt");
-
-function createScreens(): ScreenService {
-  return createScreenService({
-    engines: createRioScreenEngineFactory({ libraryPath: undefined, scrollback: undefined }),
-    events: { output: (): void => undefined, hashChanged: (): void => undefined },
-    replies: { send: (): void => undefined },
-    clock: createManualClock(),
-    logger: createMemoryLogger(),
-  });
-}
 
 /** What a reader of the screen can tell apart, and what the next bytes act on. */
 interface Shown {
@@ -84,7 +66,7 @@ function checkpointText(screens: ScreenService, seat: SeatName): string | undefi
 function shown(screens: ScreenService, seat: SeatName): Shown {
   const frame = screens.readFrame(seat);
   const cells = screens.readCells(seat);
-  const captured = screens.capture(seat);
+  const captured = screens.capture(seat, DEFAULT_CAPTURE_LINES);
   if (!(frame.ok && cells.ok && captured.ok)) {
     throw new Error("the screen is gone");
   }

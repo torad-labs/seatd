@@ -1,22 +1,18 @@
-import { given, readStep, stepEnded, stepStarted } from "./_check-agy-records.ts";
+import { CHECK, FIRST, given, LATER, readStep, sent, stepEnded, stepStarted } from "./_check-agy-records.ts";
 import {
   answered,
   asked,
   BEFORE,
-  CHECK,
   cardAnswered,
   carded,
   delegated,
   echoed,
-  FIRST,
-  LATER,
   looked,
   offered,
   PICKED,
   PICKED_SHOWN,
   readAndAnswered,
   STEP,
-  sent,
   shown,
   taskEnded,
   taskFrame,

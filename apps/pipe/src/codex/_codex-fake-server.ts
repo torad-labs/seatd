@@ -101,6 +101,41 @@ function createFakeCodex(respond: Responder, options?: FakeCodexOptions): FakeCo
   return codex;
 }
 
+/** A Codex whose one turn, `turn-1` of `thread-1`, runs until the test ends it; `onThread` runs as it opens the thread. */
+function oneTurnCodex(onThread?: (codex: FakeCodex) => void): FakeCodex {
+  return createFakeCodex((method, _params, self): CodexAnswer => {
+    if (method === "thread/start") {
+      onThread?.(self);
+      return { kind: "result", result: { thread: { id: "thread-1" } } };
+    }
+    if (method === "turn/start") {
+      return { kind: "result", result: { turn: { id: "turn-1", status: "inProgress" } } };
+    }
+    return { kind: "result", result: {} };
+  });
+}
+
+/** A Codex that answers each turn as `onTurn` does with what the turn was given. */
+function codexServer(
+  onTurn: (input: string, self: FakeRpc) => CodexAnswer | Promise<CodexAnswer>,
+): FakeCodex {
+  return createFakeCodex((method, params, self) => {
+    if (method === "thread/start" || method === "thread/resume") {
+      return { kind: "result", result: { thread: { id: "thread-1" } } };
+    }
+    if (method === "turn/start") {
+      return onTurn(JSON.stringify(params.input), self);
+    }
+    return { kind: "result", result: {} };
+  });
+}
+
+/** Turn `id` is over as soon as it is given. */
+function completeTurn(self: FakeRpc, id: string, status = "completed"): CodexAnswer {
+  self.emit({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { id, status } } });
+  return { kind: "result", result: { turn: { id } } };
+}
+
 /** A Codex that answers its one turn with `text`, after a word of what it is about to do. */
 function answeringCodex(text: string): FakeCodex {
   return createFakeCodex((method, _params, self): CodexAnswer => {
@@ -127,4 +162,4 @@ function answeringCodex(text: string): FakeCodex {
 }
 
 export type { FakeCodex };
-export { answeringCodex, createFakeCodex, NO_ACTIVE_TURN };
+export { answeringCodex, codexServer, completeTurn, createFakeCodex, NO_ACTIVE_TURN, oneTurnCodex };

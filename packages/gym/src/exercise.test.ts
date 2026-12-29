@@ -1,33 +1,13 @@
 import { expect, test } from "bun:test";
-import { expr } from "@seatd/program/expr";
-import { cap, program } from "@seatd/program/program";
+import { cap } from "@seatd/program/program";
 import { compileProgram, verifyReactions } from "@seatd/program/reactions";
-import { authored, config, inspect, production, review, verified } from "./_exercise.ts";
-import { gymConsumer } from "./_gym-consumer.ts";
-import type { Rule } from "./binding.ts";
+import { authored, config, hosted, inspect, production, review, verified } from "./_exercise.ts";
 import { episode, exercise } from "./gym.ts";
 
 const trial = exercise("sample", config);
 
 test("ordinary participant binds to a disposable world and a separate verifier with no production grant", () => {
-  const host: Rule[] = [
-    {
-      id: "start",
-      when: "program.started",
-      emits: [trial.open.name],
-      ports: { [trial.open.name]: trial.open.schema },
-      intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
-    },
-    { id: "good", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
-    { id: "bad", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
-  ];
-  const source = program({
-    name: "campaign",
-    caps: trial.caps,
-    specs: trial.specs,
-    rules: [...host, ...trial.rules],
-  });
-  const plan = compileProgram(source);
+  const plan = compileProgram(hosted(trial));
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
   expect(JSON.stringify(plan)).not.toContain("real-command");
   expect(JSON.stringify(plan)).not.toContain("production.inspect");
@@ -90,7 +70,7 @@ test("a bounded episode accepts the unchanged production participant and isolate
   const limits = { turns: 3, duration: "15s" };
   const before = structuredClone(review);
   const wrapped = episode("session", { ...config, limits });
-  expect(gymConsumer({ limits })).toEqual(JSON.parse(JSON.stringify(wrapped)));
+  expect(authored("episode", "session", { ...config, limits })).toEqual(JSON.parse(JSON.stringify(wrapped)));
   const durationMs = 15_000;
   const actionLimit = 5;
   expect(exercise("session", { ...config, limits })).toEqual(wrapped);

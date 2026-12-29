@@ -1,6 +1,7 @@
 import { dlopen, FFIType } from "bun:ffi";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 
-/** The exact-path fixed-libc exception is documented in architecture11. No caller-controlled native calls. */
+/** This file's libc exception is named in `bun-ffi-only-in-native-adapters`. No caller-controlled native calls. */
 const SYMBOLS = {
   ioctl: { args: [FFIType.i32, FFIType.u32, FFIType.i32], returns: FFIType.i32 },
   close: { args: [FFIType.i32], returns: FFIType.i32 },
@@ -19,13 +20,6 @@ const EXPECTED_PEER_STAT_CODES: ReadonlySet<string> = new Set([
   "EPERM",
   "ESRCH",
 ]);
-
-function isExpectedPeerStatError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return EXPECTED_PEER_STAT_CODES.has(error.code);
-  }
-  return false;
-}
 
 interface Peer {
   readonly dev: number;
@@ -78,7 +72,7 @@ export async function terminalPeer(masterFd: number): Promise<Peer | undefined> 
     }
     return { dev: stat.dev, ino: stat.ino, rdev: stat.rdev };
   } catch (error: unknown) {
-    if (isExpectedPeerStatError(error)) {
+    if (hasErrorCode(error, EXPECTED_PEER_STAT_CODES)) {
       return undefined;
     }
     throw error;

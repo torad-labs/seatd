@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { DoctorCheck } from "../cli/doctor.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { doctorBlock, versionBlock } from "./setup-view.policy.ts";
 
-const WIDE: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
-const ASCII: Look = { ...WIDE, isAscii: true };
+const ASCII: Look = { ...PLAIN_LOOK, isAscii: true };
 const PROTOCOL = 1;
 const BUILT: BuildIdentity = {
   kind: "built",
@@ -33,7 +33,7 @@ const failing: DoctorCheck[] = [
 
 describe("doctor", () => {
   test("only failed checks count against the verdict, with a remedy beside failures and warnings", () => {
-    expect(doctorBlock(failing, WIDE).map(plainText)).toEqual([
+    expect(doctorBlock(failing, PLAIN_LOOK).map(plainText)).toEqual([
       "✗ socket        no socket at /r/seatd.sock",
       "    → start the daemon, or pass --root the folder it runs in",
       "✓ token         /r/host.token",
@@ -55,7 +55,7 @@ describe("doctor", () => {
         remediation: "start seatd-holder",
       },
     ];
-    expect(doctorBlock(warned, WIDE).map(plainText)).toEqual([
+    expect(doctorBlock(warned, PLAIN_LOOK).map(plainText)).toEqual([
       "✓ socket  /r/seatd.sock",
       "! holder  no holder at /r/holder.sock",
       "    → start seatd-holder",
@@ -72,13 +72,15 @@ describe("version", () => {
       capabilities: ["a", "b", "c"],
       builds: { kind: "named", daemon: BUILT, holder: BUILT },
     } as const;
-    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
-      "seatd 0.2.0",
-      `  build         ${BUILT_WORDS}`,
-      "  daemon        reachable · protocol 1 · 3 capabilities",
-      `  daemon build  ${BUILT_WORDS}`,
-      `  holder build  ${BUILT_WORDS}`,
-    ]);
+    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: PLAIN_LOOK }).map(plainText)).toEqual(
+      [
+        "seatd 0.2.0",
+        `  build         ${BUILT_WORDS}`,
+        "  daemon        reachable · protocol 1 · 3 capabilities",
+        `  daemon build  ${BUILT_WORDS}`,
+        `  holder build  ${BUILT_WORDS}`,
+      ],
+    );
     const mixed = {
       reachable: true,
       protocolVersion: PROTOCOL,
@@ -90,7 +92,7 @@ describe("version", () => {
       },
     } as const;
     expect(
-      versionBlock({ version: "0.2.0", build: BUILT, daemon: mixed, look: WIDE }).map(plainText),
+      versionBlock({ version: "0.2.0", build: BUILT, daemon: mixed, look: PLAIN_LOOK }).map(plainText),
     ).toEqual([
       "seatd 0.2.0",
       `  build         ${BUILT_WORDS}`,
@@ -109,12 +111,14 @@ describe("version, against an older daemon or none", () => {
       capabilities: [],
       builds: { kind: "older" },
     } as const;
-    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
-      "seatd 0.2.0",
-      `  build         ${BUILT_WORDS}`,
-      "  daemon        reachable · protocol 1 · 0 capabilities",
-      "  daemon build  an older build, which names none · another build than this seatd",
-    ]);
+    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: PLAIN_LOOK }).map(plainText)).toEqual(
+      [
+        "seatd 0.2.0",
+        `  build         ${BUILT_WORDS}`,
+        "  daemon        reachable · protocol 1 · 0 capabilities",
+        "  daemon build  an older build, which names none · another build than this seatd",
+      ],
+    );
     const disconnected = {
       reachable: true,
       protocolVersion: PROTOCOL,
@@ -122,7 +126,7 @@ describe("version, against an older daemon or none", () => {
       builds: { kind: "unasked", reason: "the connection closed" },
     } as const;
     expect(
-      versionBlock({ version: "0.2.0", build: BUILT, daemon: disconnected, look: WIDE }).map(plainText),
+      versionBlock({ version: "0.2.0", build: BUILT, daemon: disconnected, look: PLAIN_LOOK }).map(plainText),
     ).toEqual([
       "seatd 0.2.0",
       `  build         ${BUILT_WORDS}`,
@@ -131,7 +135,7 @@ describe("version, against an older daemon or none", () => {
     ]);
     const absent = { reachable: false, reason: "no socket" } as const;
     expect(
-      versionBlock({ version: "0.1.0", build: SOURCE, daemon: absent, look: WIDE }).map(plainText),
+      versionBlock({ version: "0.1.0", build: SOURCE, daemon: absent, look: PLAIN_LOOK }).map(plainText),
     ).toEqual(["seatd 0.1.0", "  build   from source (Bun 1.4.5)", "  daemon  unreachable: no socket"]);
   });
 });

@@ -1,20 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import type { PidOnly, Presence } from "@seatd/host/process-signals.port";
 import { createPidControlMemory, type PidControlMemory } from "#features/seats/pid-control.memory.ts";
-import type { PidIdentity, PidOnly, PidPresence } from "#features/seats/seat-pipe.port.ts";
+import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
+import type { PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import { PIPE_GONE_AFTER_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { CALLER_PID, lookOnce, looks, type Planned, SEAT, started } from "./_pipe-seat-world.ts";
-import { createSeatWorld, exitsHeard, type SeatWorld, seatNamed, until } from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, until } from "./_seat-world.ts";
 
 /*
- * What following a pipe seat's leader costs the host while the seat's launcher is there to report its program's
- * exit (32-pipe-seats.md section 3), over the real seat service and the host's processes in memory. A launcher holds an
- * ask open as seatd-pipe does, asking again as each one is answered; it reports its program's exit and then closes
- * its connection, which ends its ask.
+ * What following a pipe seat's leader costs the host while the seat's launcher is there to report its program's exit,
+ * over the real seat service and the host's processes in memory. A launcher holds an ask open as seatd-pipe does,
+ * asking again as each one is answered; it reports its program's exit and then closes its connection, which ends its
+ * ask.
  */
 
-/** Looks enough to have asked the host a read on each of them, as the daemon did before the launcher vouched. */
+/** Looks enough to have asked the host a read on each of them. */
 const IDLE_LOOKS = 10;
-const UNREPORTED = { code: undefined, signal: undefined };
 
 /** A launcher holding an ask open for the seat, as seatd-pipe does, until it stops asking or loses its connection. */
 interface AskingLauncher {
@@ -72,7 +73,7 @@ function countedPids(): CountedPids {
   return {
     pids: {
       ...pids,
-      presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> => {
+      presenceOf: (target: PidIdentity | PidOnly): Promise<Presence> => {
         asked += 1;
         return pids.presenceOf(target);
       },
@@ -86,7 +87,7 @@ describe("a pipe seat whose launcher holds an ask open", () => {
     const { pids, asked } = countedPids();
     const world = createSeatWorld({ isCapping: true, pids });
     const seat = await started(world);
-    const watched = world.watch(seatNamed(SEAT));
+    const watched = world.watch(SEAT);
     const launcher = askingLauncher(world, seat);
     await lookOnce(world);
     const askedByFirstLook = asked();
@@ -99,13 +100,13 @@ describe("a pipe seat whose launcher holds an ask open", () => {
     launcher.loseConnection();
     await lookOnce(world);
     await until(() => exitsHeard(watched).length === 1);
-    expect(exitsHeard(watched)).toEqual([UNREPORTED]);
+    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
   });
 
   test("ends once its launcher stops asking, when its leader ended with no exit reported", async () => {
     const world = createSeatWorld({ isCapping: true });
     const seat = await started(world);
-    const watched = world.watch(seatNamed(SEAT));
+    const watched = world.watch(SEAT);
     const launcher = askingLauncher(world, seat);
     await lookOnce(world);
     world.pids.end(CALLER_PID);
@@ -113,17 +114,17 @@ describe("a pipe seat whose launcher holds an ask open", () => {
     world.clock.advance(PIPE_GONE_AFTER_MS);
     await lookOnce(world);
     await until(() => exitsHeard(watched).length === 1);
-    expect(exitsHeard(watched)).toEqual([UNREPORTED]);
+    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
   });
 
   test("ends at the first look when no look ever found its leader running, though its launcher still asks", async () => {
     const world = createSeatWorld({ isCapping: true });
     const seat = await started(world);
-    const watched = world.watch(seatNamed(SEAT));
+    const watched = world.watch(SEAT);
     askingLauncher(world, seat);
     world.pids.end(CALLER_PID);
     await lookOnce(world);
     await until(() => exitsHeard(watched).length === 1);
-    expect(exitsHeard(watched)).toEqual([UNREPORTED]);
+    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
   });
 });

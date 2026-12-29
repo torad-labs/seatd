@@ -8,7 +8,7 @@ import {
 } from "./first-launch-bypass.service.ts";
 
 /*
- * The one-shot bypass a session's first launch runs with (32-pipe-seats.md section 3): what
+ * The one-shot bypass a session's first launch runs with: what
  * `bypassOnFirstLaunch` records is held against the session's id, matched once by the Desktop session that
  * started a launch or by a `--resume` of the id in the launch's own arguments, and forgotten at the match.
  * Ten minutes pass and it lapses; a daemon that restarts holds none.
@@ -27,11 +27,15 @@ describe("a recorded bypass", () => {
   test("reaches no launch that names another session", () => {
     const { bypass } = serviceOf();
     bypass.record(CODE_SESSION);
-    expect(bypass.takeFor({ hostSession: DESKTOP_SESSION, args: [] })).toBe(false);
-    expect(bypass.takeFor({ hostSession: undefined, args: [`--resume=${DESKTOP_SESSION}`] })).toBe(false);
+    expect(bypass.takePlanFor({ hostSession: DESKTOP_SESSION, args: [] }).isBypassed).toBe(false);
+    expect(
+      bypass.takePlanFor({ hostSession: undefined, args: [`--resume=${DESKTOP_SESSION}`] }).isBypassed,
+    ).toBe(false);
     // Still held: the launch that does match consumes it, even across different spellings.
-    expect(bypass.takeFor({ hostSession: undefined, args: ["--resume", CODE_SESSION] })).toBe(true);
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
+    expect(bypass.takePlanFor({ hostSession: undefined, args: ["--resume", CODE_SESSION] }).isBypassed).toBe(
+      true,
+    );
+    expect(bypass.takePlanFor({ hostSession: CODE_SESSION, args: [] }).isBypassed).toBe(false);
   });
 
   test("reaches a launch whose own arguments name the session, whatever the caller's hostSession says", () => {
@@ -39,10 +43,10 @@ describe("a recorded bypass", () => {
     bypass.record(DESKTOP_SESSION);
     // A launcher that inherited another session's id sends it; the resume of the recorded session is the match.
     expect(
-      bypass.takeFor({
+      bypass.takePlanFor({
         hostSession: "local_00000000-0000-4000-8000-00000000ffff",
         args: [`--resume=${DESKTOP_SESSION}`],
-      }),
+      }).isBypassed,
     ).toBe(true);
   });
 });
@@ -53,13 +57,13 @@ describe("a recorded bypass's lapse", () => {
     bypass.record(DESKTOP_SESSION);
     bypass.record(CODE_SESSION);
     // Another daemon sees neither pending grant, even while both are live in this one.
-    expect(serviceOf().bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
+    expect(serviceOf().bypass.takePlanFor({ hostSession: CODE_SESSION, args: [] }).isBypassed).toBe(false);
     clock.advance(PENDING_BYPASS_TTL_MS - 1);
     bypass.record(CODE_SESSION);
     clock.advance(1);
-    expect(bypass.takeFor({ hostSession: DESKTOP_SESSION, args: [] })).toBe(false);
+    expect(bypass.takePlanFor({ hostSession: DESKTOP_SESSION, args: [] }).isBypassed).toBe(false);
     clock.advance(PENDING_BYPASS_TTL_MS - 2);
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(true);
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
+    expect(bypass.takePlanFor({ hostSession: CODE_SESSION, args: [] }).isBypassed).toBe(true);
+    expect(bypass.takePlanFor({ hostSession: CODE_SESSION, args: [] }).isBypassed).toBe(false);
   });
 });

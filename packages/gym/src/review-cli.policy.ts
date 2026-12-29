@@ -1,5 +1,7 @@
+import { isPathWithin } from "@seatd/host/confinement.port";
 import type { ReviewAuditInput } from "./review.types.ts";
-import { isPathEqualOrWithin, type ResolvedSealedPath } from "./review-sandbox.policy.ts";
+import { isRecord } from "./review-envelope.policy.ts";
+import { absoluteInputPaths, type ResolvedSealedPath } from "./review-sandbox.policy.ts";
 
 const DEFAULT_MAX_TURNS = 24;
 const DEFAULT_TIMEOUT_MS = 600_000;
@@ -29,31 +31,50 @@ interface ParsedReviewCli {
   readonly singleInput: ReviewAuditInput;
 }
 
-interface MutableCliState {
-  isJsonl: boolean;
-  cwd: string;
-  sealedPaths: string[];
-  readOnlyFrom: string[];
-  extraInstructions: string | undefined;
-  verdictOptions: string[];
-  skillPath: string | undefined;
-  model: string | undefined;
-  effort: string | undefined;
-  maxTurns: number;
-  timeoutMs: number;
-  allowedHosts: string[];
-  completedEvent: string;
-  skippedEvent: string;
-  triggerEvent: string;
-  triesPath: string;
-  logsPath: string;
-  dataPath: string;
-  mlflowUri: string;
-  historyPath: string;
-  contextSummary: string;
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+type TextKey =
+  | "cwd"
+  | "extraInstructions"
+  | "skillPath"
+  | "model"
+  | "effort"
+  | "completedEvent"
+  | "skippedEvent";
+type ListKey = "sealedPaths" | "readOnlyFrom" | "verdictOptions" | "allowedHosts";
+type CliOption =
+  | { readonly kind: "text"; readonly key: TextKey }
+  | { readonly kind: "list"; readonly key: ListKey }
+  | { readonly kind: "limit"; readonly key: "maxTurns" | "timeoutMs" }
+  | { readonly kind: "input"; readonly key: keyof ReviewAuditInput };
+
+interface CliDraft {
+  readonly config: Mutable<ReviewWorkerConfig> & Record<ListKey, string[]>;
+  readonly singleInput: Mutable<ReviewAuditInput>;
 }
 
-type ValueOptionHandler = (state: MutableCliState, optionValue: string) => void;
+const CLI_OPTIONS: ReadonlyMap<string, CliOption> = new Map<string, CliOption>([
+  ["--cwd", { kind: "text", key: "cwd" }],
+  ["--sealed", { kind: "list", key: "sealedPaths" }],
+  ["--read-only-from", { kind: "list", key: "readOnlyFrom" }],
+  ["--instructions", { kind: "text", key: "extraInstructions" }],
+  ["--verdict-option", { kind: "list", key: "verdictOptions" }],
+  ["--skill", { kind: "text", key: "skillPath" }],
+  ["--model", { kind: "text", key: "model" }],
+  ["--effort", { kind: "text", key: "effort" }],
+  ["--max-turns", { kind: "limit", key: "maxTurns" }],
+  ["--timeout-ms", { kind: "limit", key: "timeoutMs" }],
+  ["--allow-host", { kind: "list", key: "allowedHosts" }],
+  ["--completed-event", { kind: "text", key: "completedEvent" }],
+  ["--skipped-event", { kind: "text", key: "skippedEvent" }],
+  ["--trigger", { kind: "input", key: "triggerEvent" }],
+  ["--tries", { kind: "input", key: "triesPath" }],
+  ["--logs", { kind: "input", key: "logsPath" }],
+  ["--data", { kind: "input", key: "dataPath" }],
+  ["--mlflow", { kind: "input", key: "mlflowUri" }],
+  ["--history", { kind: "input", key: "historyPath" }],
+  ["--summary", { kind: "input", key: "contextSummary" }],
+]);
 
 function aboveZero(option: string, optionValue: string): number {
   const amount = Number(optionValue);
@@ -63,149 +84,63 @@ function aboveZero(option: string, optionValue: string): number {
   return amount;
 }
 
-const VALUE_OPTION_HANDLERS: Readonly<Record<string, ValueOptionHandler>> = {
-  "--cwd": (state: MutableCliState, optionValue: string): void => {
-    state.cwd = optionValue;
-  },
-  "--sealed": (state: MutableCliState, optionValue: string): void => {
-    state.sealedPaths.push(optionValue);
-  },
-  "--read-only-from": (state: MutableCliState, optionValue: string): void => {
-    state.readOnlyFrom.push(optionValue);
-  },
-  "--instructions": (state: MutableCliState, optionValue: string): void => {
-    state.extraInstructions = optionValue;
-  },
-  "--verdict-option": (state: MutableCliState, optionValue: string): void => {
-    state.verdictOptions.push(optionValue);
-  },
-  "--skill": (state: MutableCliState, optionValue: string): void => {
-    state.skillPath = optionValue;
-  },
-  "--model": (state: MutableCliState, optionValue: string): void => {
-    state.model = optionValue;
-  },
-  "--effort": (state: MutableCliState, optionValue: string): void => {
-    state.effort = optionValue;
-  },
-  "--max-turns": (state: MutableCliState, optionValue: string): void => {
-    state.maxTurns = aboveZero("--max-turns", optionValue);
-  },
-  "--timeout-ms": (state: MutableCliState, optionValue: string): void => {
-    state.timeoutMs = aboveZero("--timeout-ms", optionValue);
-  },
-  "--allow-host": (state: MutableCliState, optionValue: string): void => {
-    state.allowedHosts.push(optionValue);
-  },
-  "--completed-event": (state: MutableCliState, optionValue: string): void => {
-    state.completedEvent = optionValue;
-  },
-  "--skipped-event": (state: MutableCliState, optionValue: string): void => {
-    state.skippedEvent = optionValue;
-  },
-  "--trigger": (state: MutableCliState, optionValue: string): void => {
-    state.triggerEvent = optionValue;
-  },
-  "--tries": (state: MutableCliState, optionValue: string): void => {
-    state.triesPath = optionValue;
-  },
-  "--logs": (state: MutableCliState, optionValue: string): void => {
-    state.logsPath = optionValue;
-  },
-  "--data": (state: MutableCliState, optionValue: string): void => {
-    state.dataPath = optionValue;
-  },
-  "--mlflow": (state: MutableCliState, optionValue: string): void => {
-    state.mlflowUri = optionValue;
-  },
-  "--history": (state: MutableCliState, optionValue: string): void => {
-    state.historyPath = optionValue;
-  },
-  "--summary": (state: MutableCliState, optionValue: string): void => {
-    state.contextSummary = optionValue;
-  },
-};
-
-function createDefaultCliState(): MutableCliState {
+function emptyDraft(): CliDraft {
   return {
-    isJsonl: false,
-    cwd: "",
-    sealedPaths: [],
-    readOnlyFrom: [],
-    extraInstructions: undefined,
-    verdictOptions: [],
-    skillPath: undefined,
-    model: undefined,
-    effort: undefined,
-    maxTurns: DEFAULT_MAX_TURNS,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
-    allowedHosts: [],
-    completedEvent: "ReviewCompleted",
-    skippedEvent: "ReviewSkipped",
-    triggerEvent: "manual.review",
-    triesPath: "",
-    logsPath: "",
-    dataPath: "",
-    mlflowUri: "",
-    historyPath: "",
-    contextSummary: "",
-  };
-}
-
-function buildWorkerConfigFromState(state: MutableCliState): ReviewWorkerConfig {
-  return {
-    cwd: state.cwd,
-    sealedPaths: state.sealedPaths,
-    ...(state.readOnlyFrom.length > 0 && { readOnlyFrom: state.readOnlyFrom }),
-    ...(state.extraInstructions !== undefined && { extraInstructions: state.extraInstructions }),
-    ...(state.verdictOptions.length > 0 && { verdictOptions: state.verdictOptions }),
-    ...(state.skillPath !== undefined && { skillPath: state.skillPath }),
-    ...(state.model !== undefined && { model: state.model }),
-    ...(state.effort !== undefined && { effort: state.effort }),
-    maxTurns: state.maxTurns,
-    timeoutMs: state.timeoutMs,
-    allowedHosts: state.allowedHosts,
-    completedEvent: state.completedEvent,
-    skippedEvent: state.skippedEvent,
-  };
-}
-
-function parseReviewCliArgs(argv: readonly string[]): ParsedReviewCli {
-  const state = createDefaultCliState();
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index] ?? "";
-    if (token === "--jsonl") {
-      state.isJsonl = true;
-    } else {
-      const setter = VALUE_OPTION_HANDLERS[token];
-      if (setter === undefined) {
-        throw new Error(`Unrecognized review option: ${token}`);
-      }
-      index += 1;
-      const optionValue = argv[index];
-      if (optionValue === undefined) {
-        throw new Error(`Expected a value after ${token}`);
-      }
-      setter(state, optionValue);
-    }
-  }
-  return {
-    isJsonl: state.isJsonl,
-    config: buildWorkerConfigFromState(state),
+    config: {
+      cwd: "",
+      sealedPaths: [],
+      readOnlyFrom: [],
+      verdictOptions: [],
+      maxTurns: DEFAULT_MAX_TURNS,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      allowedHosts: [],
+      completedEvent: "ReviewCompleted",
+      skippedEvent: "ReviewSkipped",
+    },
     singleInput: {
-      triggerEvent: state.triggerEvent,
-      triesPath: state.triesPath,
-      logsPath: state.logsPath,
-      dataPath: state.dataPath,
-      mlflowUri: state.mlflowUri,
-      historyPath: state.historyPath,
-      contextSummary: state.contextSummary,
+      triggerEvent: "manual.review",
+      triesPath: "",
+      logsPath: "",
+      dataPath: "",
+      mlflowUri: "",
+      historyPath: "",
+      contextSummary: "",
     },
   };
 }
 
-function isObjectMap(candidate: unknown): candidate is Record<string, unknown> {
-  return typeof candidate === "object" && candidate !== null && !Array.isArray(candidate);
+function setOption({ config, singleInput }: CliDraft, token: string, optionValue: string | undefined): void {
+  const option = CLI_OPTIONS.get(token);
+  if (option === undefined) {
+    throw new Error(`Unrecognized review option: ${token}`);
+  }
+  if (optionValue === undefined) {
+    throw new Error(`Expected a value after ${token}`);
+  }
+  if (option.kind === "text") {
+    config[option.key] = optionValue;
+  } else if (option.kind === "list") {
+    config[option.key].push(optionValue);
+  } else if (option.kind === "limit") {
+    config[option.key] = aboveZero(token, optionValue);
+  } else {
+    singleInput[option.key] = optionValue;
+  }
+}
+
+function parseReviewCliArgs(argv: readonly string[]): ParsedReviewCli {
+  const draft = emptyDraft();
+  let isJsonl = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index] ?? "";
+    if (token === "--jsonl") {
+      isJsonl = true;
+    } else {
+      index += 1;
+      setOption(draft, token, argv[index]);
+    }
+  }
+  return { isJsonl, ...draft };
 }
 
 function stringField(record: Record<string, unknown>, key: keyof ReviewAuditInput, fallback = ""): string {
@@ -221,21 +156,15 @@ function parseJsonlFrame(rawText: string): {
   readonly input: ReviewAuditInput;
 } {
   const parsed: unknown = JSON.parse(rawText);
-  if (!isObjectMap(parsed)) {
+  if (!isRecord(parsed)) {
     throw new Error("Expected JSON object frame");
   }
-  let requestId = String(parsed.id ?? "");
-  if (typeof parsed.id === "string") {
-    requestId = parsed.id;
-  }
   let rawArgs: Record<string, unknown> = {};
-  if (isObjectMap(parsed.arguments)) {
+  if (isRecord(parsed.arguments)) {
     rawArgs = parsed.arguments;
-  } else if (isObjectMap(parsed.input)) {
-    rawArgs = parsed.input;
   }
   return {
-    requestId,
+    requestId: String(parsed.id ?? ""),
     input: {
       triggerEvent: stringField(rawArgs, "triggerEvent", "program.event"),
       triesPath: stringField(rawArgs, "triesPath"),
@@ -255,21 +184,15 @@ function checkInputsOutsideSealed(
 ): string | undefined {
   for (const sealed of sealedTargets) {
     if (
-      isPathEqualOrWithin(cwdTarget.realPath, sealed.realPath) ||
-      isPathEqualOrWithin(cwdTarget.requestedPath, sealed.requestedPath)
+      isPathWithin(cwdTarget.realPath, sealed.realPath) ||
+      isPathWithin(cwdTarget.requestedPath, sealed.requestedPath)
     ) {
       return `cwd '${cwdTarget.requestedPath}' cannot lie inside sealed path '${sealed.requestedPath}'`;
     }
   }
-  const candidates = [input.triesPath, input.logsPath, input.dataPath, input.historyPath]
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.startsWith("/"));
-  for (const candidate of candidates) {
+  for (const candidate of absoluteInputPaths(input)) {
     for (const sealed of sealedTargets) {
-      if (
-        isPathEqualOrWithin(candidate, sealed.requestedPath) ||
-        isPathEqualOrWithin(candidate, sealed.realPath)
-      ) {
+      if (isPathWithin(candidate, sealed.requestedPath) || isPathWithin(candidate, sealed.realPath)) {
         return `input path '${candidate}' lies inside sealed path '${sealed.requestedPath}'`;
       }
     }
@@ -292,4 +215,11 @@ function validateConfigPaths(config: ReviewWorkerConfig): string | undefined {
 }
 
 export type { ParsedReviewCli, ReviewWorkerConfig };
-export { checkInputsOutsideSealed, parseJsonlFrame, parseReviewCliArgs, validateConfigPaths };
+export {
+  checkInputsOutsideSealed,
+  DEFAULT_MAX_TURNS,
+  DEFAULT_TIMEOUT_MS,
+  parseJsonlFrame,
+  parseReviewCliArgs,
+  validateConfigPaths,
+};

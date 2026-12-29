@@ -5,11 +5,11 @@ import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { printOut, type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
 import { runChecks } from "../commands/diagnostics-checks.service.ts";
 import { doctorBlock } from "../views/setup-view.policy.ts";
-import { doneBlock, doneWire, type UnitResult, type UpgradeDone } from "../views/upgrade-view.policy.ts";
+import { doneBlock, doneWire, type UpgradeDone } from "../views/upgrade-view.policy.ts";
 import type { DatabaseNow } from "./database-guard.policy.ts";
 import { rollbackAdvice } from "./database-refusal.service.ts";
 import { upgradeRefusal } from "./release-install.service.ts";
-import { restartDaemonUnits, type UnitResult as UnitOutcome } from "./unit-restarts.service.ts";
+import { restartDaemonUnits } from "./unit-restarts.service.ts";
 
 /*
  * What follows a replaced build: the daemon's units that run it are restarted (unit-restarts.service.ts), doctor's
@@ -28,19 +28,6 @@ interface FinishContext {
   readonly opens: number | undefined;
   /** The database as it is read now, after the restarts, to say whether a rollback would be let through. */
   database(): Promise<DatabaseNow>;
-}
-
-function resultOf(outcome: UnitOutcome): UnitResult {
-  switch (outcome.outcome) {
-    case "failed":
-    case "unreachable":
-    case "notAsked":
-      return { unit: outcome.unit, outcome: outcome.outcome, reason: outcome.reason };
-    case "elsewhere":
-      return { unit: outcome.unit, outcome: outcome.outcome, program: outcome.program };
-    default:
-      return { unit: outcome.unit, outcome: outcome.outcome };
-  }
 }
 
 /** The refusal a finished change ends with, or undefined when every running daemon unit runs the new build. */
@@ -82,7 +69,7 @@ async function finishChange(done: Omit<UpgradeDone, "units">, context: FinishCon
     systemctlFolders: context.systemctlFolders,
     systemdBooted: context.systemdBooted,
   });
-  const result: UpgradeDone = { ...done, units: units?.map(resultOf) };
+  const result: UpgradeDone = { ...done, units };
   const checks = await runChecks({ env: context.env, rootFlag: context.rootFlag, isReplaced: true });
   const wire: JsonObject = { ...doneWire(result), doctor: doctorWire(checks) };
   const out = [...doneBlock(result, report.looks.out), ...doctorBlock(checks, report.looks.out)];

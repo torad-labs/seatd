@@ -1,16 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ManualClock } from "@seatd/host/manual-clock.memory";
-import {
-  cooperative,
-  ENTER,
-  PASTE_END,
-  PASTE_START,
-  rig,
-  seat,
-  seatName,
-  settle,
-  type Tui,
-} from "./_submit-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { cooperative, ENTER, PASTE_END, PASTE_START, rig, seat, settle, type Tui } from "./_submit-world.ts";
 import type { ScreenObserverMemory } from "./screen-observer.memory.ts";
 
 const ECHO_DELAY_MS = 300;
@@ -48,7 +39,7 @@ test("a held writer and two ordinary submits each finish in order without interl
 
 describe("one writer at a time per seat: another seat", () => {
   test("a submit to another seat does not wait for a turn held on this one", async () => {
-    const otherSeat = seatName("builder-b");
+    const otherSeat = seatNamed("builder-b");
     const { clock, keyboard, seatInput, service } = rig({ tui: cooperative, otherSeats: [otherSeat] });
     let release: () => void = (): void => undefined;
     const holding = seatInput.exclusive(

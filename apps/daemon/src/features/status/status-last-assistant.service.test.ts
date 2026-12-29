@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createHarness, LIVE_PROCESS, seatNamed, statusValue } from "./_status-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createHarness, LIVE_PROCESS, statusValue } from "./_status-world.ts";
 
 const builder = seatNamed("builder-a");
 test("trimmed transcript text wins until it disappears, then status follows the screen through clear", async () => {

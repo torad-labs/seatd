@@ -29,18 +29,14 @@ class StackedTranslator implements PipeTranslator {
   readonly requirements: TranslatorRequirements;
   readonly layers: readonly PipeTranslator[];
 
-  constructor(layers: readonly PipeTranslator[], name?: string) {
-    const [first, ...rest] = layers;
-    if (first === undefined) {
-      throw new Error("stackTranslators requires a base translator");
-    }
-    let merged = first.requirements;
-    for (const addon of rest) {
+  constructor(base: PipeTranslator, addons: readonly PipeTranslator[]) {
+    let merged = base.requirements;
+    for (const addon of addons) {
       merged = mergeTranslatorRequirements(merged, addon.requirements);
     }
-    this.name = name ?? merged.translator;
-    this.requirements = { ...merged, translator: this.name };
-    this.layers = layers;
+    this.name = merged.translator;
+    this.requirements = merged;
+    this.layers = [base, ...addons];
   }
 
   get hasEnded(): boolean {
@@ -93,12 +89,8 @@ class StackedTranslator implements PipeTranslator {
   }
 }
 
-function stackTranslators(
-  base: PipeTranslator,
-  addons: readonly PipeTranslator[],
-  options?: { readonly name?: string },
-): PipeTranslator {
-  return new StackedTranslator([base, ...addons], options?.name);
+function stackTranslators(base: PipeTranslator, addons: readonly PipeTranslator[]): PipeTranslator {
+  return new StackedTranslator(base, addons);
 }
 
 export { stackTranslators };

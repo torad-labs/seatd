@@ -39,14 +39,12 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
   const { id, bundle, seat, session, launchKey } = identities(spec);
   const template = launchTemplate(root, launchKey, spec.endpoint);
   const limit = { deadline: spec.deadline, signal };
-  checkTime(limit);
   const { realmPolicy } = template;
   checkEndpointEnv(spec.endpoint);
   const reservation = await command(root, { op: "reserve", bundle, ids: [id] }, limit);
   if (reservation.released) {
     throw new Error("Endpoint capacity already released");
   }
-  checkTime(limit);
   const launch = await command(
     root,
     {
@@ -73,7 +71,6 @@ async function openEndpoint(root: string, spec: Spec, signal: AbortSignal): Prom
   });
   const current = ready(spec, row);
   await catalog(spec.endpoint, row);
-  checkTime(limit);
   const { task } = await command(
     root,
     {
@@ -130,7 +127,6 @@ async function send(
     throw new Error("Missing endpoint work fence");
   }
   await verifyAssignment(root, launch, assignment, limit);
-  checkTime(limit);
   const envelope = payloadOf(evidence.request);
   let actionPayload: JsonObject = envelope;
   if (evidence.isAgentTurn) {
@@ -165,7 +161,6 @@ async function send(
 
 async function endpointChecker(root: string, spec: Spec, live: Live, signal: AbortSignal): Promise<Checker> {
   const limit = { deadline: spec.deadline, signal };
-  checkTime(limit);
   const row = await inspect(root, spec, live, limit);
   const first = await catalog(spec.endpoint, row);
   if (row.status === "ready") {
@@ -231,7 +226,6 @@ async function retireEndpoint(
 ): Promise<void> {
   const { bundle, launchKey } = identities(spec);
   const limit = { signal, deadline: Date.now() + cleanupMs };
-  checkTime(limit);
   try {
     await command(root, { op: "release", bundle }, limit);
   } catch (error) {
@@ -274,5 +268,4 @@ async function retireEndpoint(
 }
 
 export type { Spec } from "./endpoint-identity.policy.ts";
-export type { Live } from "./lifetime.types.ts";
 export { endpointChecker, inspect as inspectEndpoint, openEndpoint, retireEndpoint };

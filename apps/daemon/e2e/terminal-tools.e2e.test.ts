@@ -6,14 +6,8 @@ import { readStyledScreenResult, type StyledScreenResult } from "@seatd/protocol
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { createCleanups } from "./_cleanups.ts";
-import {
-  type BootedDaemon,
-  createRecording,
-  recordingLauncher,
-  refusalOf,
-  scriptOf,
-  unwrap,
-} from "./_harness.ts";
+import { type BootedDaemon, recordingLauncher, refusalOf, scriptOf, unwrap } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 const SGR_PARAMETERS = /^\[[0-9;]*m/u;
 const cleanups = createCleanups();

@@ -38,7 +38,6 @@ export class TerminalBoundary {
 
   reset(): void {
     this.state = "text";
-    this.family = "";
   }
 
   accept(text: string): void {
@@ -126,7 +125,6 @@ export class TerminalBoundary {
   private closeCsi(final: string): void {
     const { parameters } = this;
     this.state = "text";
-    this.parameters = "";
     if (final === "s" && parameters.length === 0) {
       this.isCursorSaved = true;
     } else if (final === "h" && parameters.startsWith("?")) {

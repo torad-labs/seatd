@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
-import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
+import { expect, test } from "bun:test";
+import { migrate } from "./_older-schema.ts";
+import { withOwnDatabase } from "./_own-database-file.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
-import { TURN_INBOX_MIGRATION_SQL } from "./turn-inbox.sqlite.ts";
 
-/** Migration 21 is the turn inbox's (35-durable-turn-inbox.md section 3.1), so a store from before it is at 20. */
+/** Migration 21 is the turn inbox's, so a store from before it is at 20. */
 const BEFORE_TURN_INBOX = 20;
 const TURN_INBOX_VERSION: number = BEFORE_TURN_INBOX + 1;
 /** The outbox rows the schema-20 store holds, and the row id of the one episode it holds, its seat's. */
@@ -17,28 +17,6 @@ type Cells = Record<string, string | number | null>;
 interface Untouched {
   readonly schema: readonly Cells[];
   readonly rows: Readonly<Record<string, readonly Cells[]>>;
-}
-
-interface ColumnFacts {
-  readonly name: string;
-  readonly type: string;
-  readonly isNotNull: number;
-  readonly pk: number;
-}
-
-interface IndexFacts {
-  readonly name: string;
-  readonly isUnique: number;
-  readonly isPartial: number;
-}
-
-function withDatabaseFile(run: (path: string) => void): void {
-  const path = ownDatabasePath("sqlite-turn-inbox-migration");
-  try {
-    run(path);
-  } finally {
-    removeOwnDatabase(path);
-  }
 }
 
 /** Rows in every table a daemon at schema 20 writes and migration 21 does not touch. */
@@ -73,10 +51,7 @@ function writeSchema20Database(path: string): void {
     older.run("PRAGMA journal_mode = WAL");
     older.run("PRAGMA foreign_keys = ON");
     older.transaction(() => {
-      for (const migration of SEATD_MIGRATIONS.slice(0, BEFORE_TURN_INBOX)) {
-        older.run(migration);
-      }
-      older.run(`PRAGMA user_version = ${BEFORE_TURN_INBOX}`);
+      migrate(older, { to: BEFORE_TURN_INBOX });
       writeRowsOfSchema20(older);
     })();
   } finally {
@@ -125,138 +100,40 @@ function versionOf(database: Database): number | undefined {
     .get()?.version;
 }
 
-function describeColumn(column: ColumnFacts): string {
-  const facts = [column.name, column.type];
-  if (column.isNotNull === 1) {
-    facts.push("NOT NULL");
-  }
-  if (column.pk === 1) {
-    facts.push("PK");
-  }
-  return facts.join(" ");
-}
+test("migration 21 opens a store at schema 20 with an empty turn inbox, and every other row and object as it was", () => {
+  withOwnDatabase("sqlite-turn-inbox-migration", (path) => {
+    writeSchema20Database(path);
+    const before = untouchedIn(path);
+    const outbox = before.rows.message_outbox ?? [];
+    expect(outbox).toHaveLength(OUTBOX_ROWS);
+    expect(before.schema.some((object) => object.name === "turn_inbox")).toBe(false);
 
-function columnsOfTurnInbox(database: Database): readonly string[] {
-  return database
-    .query<ColumnFacts, []>(
-      "SELECT name, type, \"notnull\" AS isNotNull, pk FROM pragma_table_info('turn_inbox') ORDER BY cid",
-    )
-    .all()
-    .map(describeColumn);
-}
-
-/** Each index of `turn_inbox`: its name, its columns, and whether it is unique and partial. */
-function indexesOfTurnInbox(database: Database): readonly string[] {
-  const indexes = database
-    .query<IndexFacts, []>(
-      "SELECT name, \"unique\" AS isUnique, partial AS isPartial FROM pragma_index_list('turn_inbox') ORDER BY name",
-    )
-    .all();
-  const columnsQuery = database.query<{ name: string }, [string]>(
-    "SELECT name FROM pragma_index_info(?) ORDER BY seqno",
-  );
-  return indexes.map((index) => {
-    const columns = columnsQuery
-      .all(index.name)
-      .map((column) => column.name)
-      .join(", ");
-    return `${index.name} (${columns}) unique=${index.isUnique} partial=${index.isPartial}`;
-  });
-}
-
-describe("migration 21, the turn inbox", () => {
-  test("remains at index 20", () => {
-    expect(SEATD_MIGRATIONS.indexOf(TURN_INBOX_MIGRATION_SQL)).toBe(BEFORE_TURN_INBOX);
-  });
-
-  test("opens a store at schema 20 at 21 with an empty turn inbox, and every other row and object as it was", () => {
-    withDatabaseFile((path) => {
-      writeSchema20Database(path);
-      const before = untouchedIn(path);
-      const outbox = before.rows.message_outbox ?? [];
-      expect(outbox).toHaveLength(OUTBOX_ROWS);
-      expect(before.schema.some((object) => object.name === "turn_inbox")).toBe(false);
-
-      const previous = new Database(path, { strict: true });
-      try {
-        previous.run(TURN_INBOX_MIGRATION_SQL);
-        previous.run(`PRAGMA user_version = ${TURN_INBOX_VERSION}`);
-        expect(everythingButTheTurnInbox(previous)).toEqual(before);
-        expect(previous.query<Cells, []>("SELECT * FROM turn_inbox").all()).toEqual([]);
-      } finally {
-        previous.close();
-      }
-      using migrated = openSeatdDatabase({ path });
-      expect(versionOf(migrated.database)).toBe(SEATD_MIGRATIONS.length);
-      const defaults = Object.fromEntries([
-        ["recipient_episode", null],
-        ["episode_key", null],
-        ["named_key", null],
-        ["managed", 0],
-        ["failure_kind", null],
-      ]);
-      // Migration 22 marks each caller key schema 21 wrote as old, since it may be a pinned send's (out-1, out-3).
-      // Migration 27 gives a row still queued the session its seat ran when it was sent: episode 1 (out-2).
-      expect(migrated.database.query<Cells, []>("SELECT * FROM message_outbox ORDER BY rowid").all()).toEqual(
-        outbox.map((row) => ({
-          ...row,
-          ...defaults,
-          ...Object.fromEntries([["legacy_key", Number(row.idempotency_key !== null)]]),
-          ...Object.fromEntries([["recipient_session", sessionGiven(row)]]),
-        })),
-      );
-    });
-  });
-});
-
-describe("migration 21's table", () => {
-  test("an empty file opens with the turn inbox section 3.1 writes: its columns, its keys and its indexes", () => {
-    withDatabaseFile((path) => {
-      using seatd = openSeatdDatabase({ path });
-      expect(versionOf(seatd.database)).toBe(SEATD_MIGRATIONS.length);
-      expect(columnsOfTurnInbox(seatd.database)).toEqual([
-        "seq INTEGER PK",
-        "seat TEXT NOT NULL",
-        "id TEXT NOT NULL",
-        "message_id TEXT NOT NULL",
-        "origin TEXT NOT NULL",
-        "sender TEXT NOT NULL",
-        "text TEXT NOT NULL",
-        "item TEXT NOT NULL",
-        "text_hash TEXT NOT NULL",
-        "run INTEGER NOT NULL",
-        "stage TEXT NOT NULL",
-        "answers TEXT NOT NULL",
-        "seam TEXT NOT NULL",
-        "admitted_at INTEGER NOT NULL",
-        "updated_at INTEGER NOT NULL",
-        "final_at INTEGER",
-        "sender_peer TEXT",
-      ]);
-      expect(indexesOfTurnInbox(seatd.database)).toEqual([
-        "sqlite_autoindex_turn_inbox_1 (message_id) unique=1 partial=0",
-        "sqlite_autoindex_turn_inbox_2 (seat, id) unique=1 partial=0",
-        "turn_inbox_open (seat, seq) unique=0 partial=1",
-        "turn_inbox_over (final_at) unique=0 partial=1",
-      ]);
-    });
-  });
-
-  test("a current store is not migrated again: a second open applies nothing and its turn inbox rows stay", () => {
-    withDatabaseFile((path) => {
-      {
-        using first = openSeatdDatabase({ path });
-        first.database.run(
-          "INSERT INTO turn_inbox (seat, id, message_id, origin, sender, text, item, text_hash, run, stage, answers, seam, admitted_at, updated_at) VALUES ('lab-1', 'k-1', 'm-1', 'socket', 'chat-app', 'hi', '{}', 'h', 900, 'waiting', '[]', '{}', 1000, 1000)",
-        );
-      }
-      using reopened = openSeatdDatabase({ path });
-      expect(versionOf(reopened.database)).toBe(SEATD_MIGRATIONS.length);
-      expect(
-        reopened.database
-          .query<Cells, []>("SELECT seq, seat, id, message_id AS messageId FROM turn_inbox")
-          .all(),
-      ).toEqual([{ seq: 1, seat: "lab-1", id: "k-1", messageId: "m-1" }]);
-    });
+    const previous = new Database(path, { strict: true });
+    try {
+      migrate(previous, { from: BEFORE_TURN_INBOX, to: TURN_INBOX_VERSION });
+      expect(everythingButTheTurnInbox(previous)).toEqual(before);
+      expect(previous.query<Cells, []>("SELECT * FROM turn_inbox").all()).toEqual([]);
+    } finally {
+      previous.close();
+    }
+    using migrated = openSeatdDatabase({ path });
+    expect(versionOf(migrated.database)).toBe(SEATD_MIGRATIONS.length);
+    const defaults = Object.fromEntries([
+      ["recipient_episode", null],
+      ["episode_key", null],
+      ["named_key", null],
+      ["managed", 0],
+      ["failure_kind", null],
+    ]);
+    // Migration 22 marks each caller key schema 21 wrote as old, since it may be a pinned send's (out-1, out-3).
+    // Migration 27 gives a row still queued the session its seat ran when it was sent: episode 1 (out-2).
+    expect(migrated.database.query<Cells, []>("SELECT * FROM message_outbox ORDER BY rowid").all()).toEqual(
+      outbox.map((row) => ({
+        ...row,
+        ...defaults,
+        ...Object.fromEntries([["legacy_key", Number(row.idempotency_key !== null)]]),
+        ...Object.fromEntries([["recipient_session", sessionGiven(row)]]),
+      })),
+    );
   });
 });

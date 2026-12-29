@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   isUnsignalledSync,
   readStopMarkSync,
@@ -12,7 +13,6 @@ import {
   writeLedgerSync,
 } from "../adapters/host-files/launch-stop-ledger-files.adapter.ts";
 import { wasAnnouncedUnsignalled } from "../adapters/host-files/launch-token.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 
 /*
  * The mark a command stop leaves on a launch (`acp-command-stop.adapter.ts`), in the launch witness's own folder. Stop
@@ -39,11 +39,12 @@ import { describeError } from "./acp-error.policy.ts";
  *
  * Everything in the folder is restored with it, though: a folder put back whole from before a stop holds the record
  * that no stop was begun and no mark, and so says, of a launch that was signalled, that nothing was done to it. So a
- * stop that begins also says so beside the folder (`writeLedgerSync`, `launch-carry-files.adapter.ts`), where nothing
- * that restores the folder reaches, before any signal. A launch the folder says no stop was begun on, by its record or
- * by having had none to lose, while what is beside the folder says one was, has lost what was done to it: a stop of it
- * is `uncertain` and sends nothing, and its row says that its state is not known (`isHistoryLost`). That holds for a
- * launch an older build's hook announced as well, which has nothing in its folder that could show such a loss.
+ * stop that begins also says so beside the folder (`writeLedgerSync`, `launch-stop-ledger-files.adapter.ts`), where
+ * nothing that restores the folder reaches, before any signal. A launch the folder says no stop was begun on, by its
+ * record or by having had none to lose, while what is beside the folder says one was, has lost what was done to it: a
+ * stop of it is `uncertain` and sends nothing, and its row says that its state is not known (`isHistoryLost`). That
+ * holds for a launch an older build's hook announced as well, which has nothing in its folder that could show such a
+ * loss.
  */
 
 const INTENT = "intent\n";
@@ -54,7 +55,7 @@ type StopMark = "none" | "sent" | "uncertain";
 
 /** Where a stop's marks are kept, and where it says what it could not read or write. */
 interface MarkPlace {
-  readonly witnessDir: string | undefined;
+  readonly witnessDir: string;
   log?(line: string): void;
 }
 
@@ -67,10 +68,7 @@ interface MarkPlace {
  * beside that record is `uncertain`.
  */
 function markOf(place: MarkPlace, token: string): StopMark {
-  if (place.witnessDir === undefined) {
-    return "uncertain";
-  }
-  const said = folderMarkOf({ ...place, witnessDir: place.witnessDir }, token);
+  const said = folderMarkOf(place, token);
   if (said !== "none") {
     return said;
   }
@@ -83,7 +81,7 @@ function markOf(place: MarkPlace, token: string): StopMark {
     }
     return "none";
   } catch (error: unknown) {
-    place.log?.(`seatd-pipe: what a stop did to a launch could not be read (${describeError(error)})`);
+    place.log?.(`seatd-pipe: what a stop did to a launch could not be read (${messageOf(error)})`);
     return "uncertain";
   }
 }
@@ -101,7 +99,7 @@ function isHistoryLost(witnessDir: string, token: string | undefined): boolean {
 }
 
 /** What the launch's own folder says a stop did to it (`markOf`), with nothing beside it asked. */
-function folderMarkOf(place: MarkPlace & { readonly witnessDir: string }, token: string): StopMark {
+function folderMarkOf(place: MarkPlace, token: string): StopMark {
   try {
     const mark = readStopMarkSync(place.witnessDir, token);
     if (mark === SENT) {
@@ -124,7 +122,7 @@ function folderMarkOf(place: MarkPlace & { readonly witnessDir: string }, token:
     );
     return "uncertain";
   } catch (error: unknown) {
-    place.log?.(`seatd-pipe: a stop's mark could not be read (${describeError(error)})`);
+    place.log?.(`seatd-pipe: a stop's mark could not be read (${messageOf(error)})`);
     return "uncertain";
   }
 }
@@ -134,29 +132,23 @@ function folderMarkOf(place: MarkPlace & { readonly witnessDir: string }, token:
  * stop was begun: the mark is in place first, so the launch is never without both. False when either could not be done.
  */
 function noteIntent(place: MarkPlace, token: string): boolean {
-  if (place.witnessDir === undefined) {
-    return false;
-  }
   try {
     writeStopMarkSync(place.witnessDir, token, INTENT);
     writeLedgerSync(place.witnessDir, "signalled", token);
     removeUnsignalledSync(place.witnessDir, token);
     return true;
   } catch (error: unknown) {
-    place.log?.(`seatd-pipe: a stop's mark could not be written (${describeError(error)})`);
+    place.log?.(`seatd-pipe: a stop's mark could not be written (${messageOf(error)})`);
     return false;
   }
 }
 
 /** Records that the signal was delivered. A mark left as an intent says the same to every later stop. */
 function noteSent(place: MarkPlace, token: string): void {
-  if (place.witnessDir === undefined) {
-    return;
-  }
   try {
     writeStopMarkSync(place.witnessDir, token, SENT);
   } catch (error: unknown) {
-    place.log?.(`seatd-pipe: a stop's mark could not be completed (${describeError(error)})`);
+    place.log?.(`seatd-pipe: a stop's mark could not be completed (${messageOf(error)})`);
   }
 }
 
@@ -165,15 +157,12 @@ function noteSent(place: MarkPlace, token: string): void {
  * first, then what was kept beside the folder, and only then is the mark removed. An intent that cannot be taken back so stays an intent.
  */
 function forgetIntent(place: MarkPlace, token: string): void {
-  if (place.witnessDir === undefined) {
-    return;
-  }
   try {
     writeUnsignalledSync(place.witnessDir, token);
     removeFromLedgerSync(place.witnessDir, "signalled", token);
     removeStopMarkSync(place.witnessDir, token);
   } catch (error: unknown) {
-    place.log?.(`seatd-pipe: a stop's mark could not be removed (${describeError(error)})`);
+    place.log?.(`seatd-pipe: a stop's mark could not be removed (${messageOf(error)})`);
   }
 }
 

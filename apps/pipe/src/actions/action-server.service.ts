@@ -18,7 +18,7 @@ import {
 import { selectAction } from "./action-queue.machine.ts";
 import { admittedIn, live, markOf, recorded } from "./action-record.service.ts";
 import type { ActionPorts, ActionReply, DaemonBridge } from "./action-server.port.ts";
-import { configKey, configuration } from "./config-tickets.machine.ts";
+import { configKey } from "./config-tickets.machine.ts";
 import { inspectDrain } from "./drain-barriers.service.ts";
 import { currentPipe, type LaunchReceipt } from "./managed-launch.service.ts";
 import {
@@ -137,12 +137,6 @@ class ActionServer {
   retire(detail?: string): void {
     this.#retirement = detail;
     this.#commit(retire(this.#ledger, detail));
-  }
-  configuration(key: Parameters<typeof configuration>[1]): ReturnType<typeof configuration> {
-    return configuration(
-      this.#ledger.rows.filter((row) => row.receipt.generation === this.#ledger.generation),
-      key,
-    );
   }
   evidence(result: Evidence): void {
     if (this.#lifetime.signal.aborted) {

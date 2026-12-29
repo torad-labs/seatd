@@ -5,7 +5,6 @@ import { isSuccess, unmadeIn } from "./_acp-stop-frames.ts";
 import { notingCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
-  closeSession,
   controlReply,
   inSession,
   requestControl,
@@ -130,7 +129,7 @@ test("the card for a change that waits is told to the question hooks as it opens
 
       expect(unmadeIn(await stop(session, left.row))).toBe("");
       await gone(session, left.job);
-      expect(await closeSession(session)).toBe(0);
+      expect(await session.world.close()).toBe(0);
     },
     { home: { ".claude/settings.json": SETTINGS, "board.sh": BOARD } },
   );

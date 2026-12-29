@@ -2,7 +2,8 @@
  * A launch's session association, read using the option and subcommand grammar in its profile.
  * Unknown arguments never prevent the program from launching.
  */
-import { END_OF_OPTIONS, isKnownOption, lastArgOf, type OptionGrammar } from "./codex-grammar.policy.ts";
+import { END_OF_OPTIONS } from "#kernel/option-args.ts";
+import { isKnownOption, lastArgOf, type OptionGrammar } from "./codex-grammar.policy.ts";
 
 interface CommandGrammar {
   readonly levels: Readonly<Record<SessionLevel, OptionGrammar>>;
@@ -18,30 +19,14 @@ interface CommandGrammar {
 /** Hex digits in either case, as uuid's parser decodes them. */
 const UUID_HYPHENATED = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/u;
 const UUID_SIMPLE = /^[0-9a-fA-F]{32}$/u;
+/** The five groups a UUID's 32 hex digits are hyphenated between. */
+const UUID_GROUPS = /^(?<timeLow>.{8})(?<timeMid>.{4})(?<timeHigh>.{4})(?<clock>.{4})(?<node>.{12})$/u;
 /** The URN prefix, which uuid's parser matches byte for byte, so only in lower case. */
 const UUID_URN_PREFIX = "urn:uuid:";
 
-/** The hex digits in the five hyphen-separated groups of a UUID: time_low, three of four, and the node. */
-const UUID_TIME_LOW_DIGITS = 8;
-const UUID_SHORT_GROUP_DIGITS = 4;
-const UUID_NODE_DIGITS = 12;
-const UUID_GROUP_LENGTHS: readonly number[] = [
-  UUID_TIME_LOW_DIGITS,
-  UUID_SHORT_GROUP_DIGITS,
-  UUID_SHORT_GROUP_DIGITS,
-  UUID_SHORT_GROUP_DIGITS,
-  UUID_NODE_DIGITS,
-];
-
-/** The 32 hex digits in lower case, with the hyphens a rollout's file name spells them with. */
+/** The 32 hex digits with the hyphens a rollout's file name spells them with. */
 function hyphenate(hex: string): string {
-  const groups: string[] = [];
-  let start = 0;
-  for (const length of UUID_GROUP_LENGTHS) {
-    groups.push(hex.slice(start, start + length));
-    start += length;
-  }
-  return groups.join("-");
+  return hex.replace(UUID_GROUPS, "$<timeLow>-$<timeMid>-$<timeHigh>-$<clock>-$<node>");
 }
 
 /** The word without the braces or the `urn:uuid:` prefix that `Uuid::parse_str` takes around a hyphenated UUID. */

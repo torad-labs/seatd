@@ -7,7 +7,7 @@ export interface HostTokenWriteFailure {
 
 /**
  * Mints this run's host token and writes it where the attach app reads it (`Main.kt:1360`), and
- * then each configured role's beside it (docs/architecture.md section 2.3). The name is the
+ * then each configured role's beside it. The name is the
  * legacy's, kept because the daemon machine's table names the effect.
  */
 export interface HostTokenWriter {

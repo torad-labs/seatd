@@ -1,4 +1,5 @@
 import type { LeaseRefused } from "../socket-lease.port.ts";
+import { codeOf, hasErrorCode, messageOf } from "../thrown-error.ts";
 
 /*
  * What a lease learns from its socket path once it holds the lease, written once for every platform that binds a
@@ -9,23 +10,6 @@ import type { LeaseRefused } from "../socket-lease.port.ts";
 
 /** How long the liveness probe waits before a silent path counts as live (`server/SocketServer.kt:611`). */
 const PROBE_TIMEOUT_MS = 2000;
-
-function readErrorCode(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const code: unknown = error.code;
-    if (typeof code === "string") {
-      return code;
-    }
-  }
-  return undefined;
-}
-
-function readMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 /** Connect errors that prove no listener answered at the path, rather than a local failure such as EMFILE. */
 const PROBE_REFUSED_CODES: ReadonlySet<string> = new Set([
@@ -41,23 +25,6 @@ const PROBE_REFUSED_CODES: ReadonlySet<string> = new Set([
   "ELOOP",
   "ENAMETOOLONG",
 ]);
-
-function isProbeRefused(error: unknown): boolean {
-  const code = readErrorCode(error);
-  return code !== undefined && PROBE_REFUSED_CODES.has(code);
-}
-
-/**
- * This process's effective uid, or undefined where the runtime has none. An unknown self cannot
- * prove ownership, so the path fails closed as foreign (`server/SocketServer.kt:749-753`).
- */
-function readSelfUid(): number | undefined {
-  const uid = process.geteuid?.();
-  if (typeof uid === "number") {
-    return uid;
-  }
-  return undefined;
-}
 
 /**
  * Asks whether anyone answers at the path. Resolves true on a connect and on silence past the
@@ -82,7 +49,7 @@ function probeSocketLiveness(socketPath: string): Promise<boolean> {
       if (isSettled) {
         return;
       }
-      if (isProbeRefused(error)) {
+      if (hasErrorCode(error, PROBE_REFUSED_CODES)) {
         settle(false);
         return;
       }
@@ -131,7 +98,7 @@ async function classifySocketPath(options: {
   try {
     stats = await Bun.file(options.socketPath).stat();
   } catch (error) {
-    if (readErrorCode(error) === "ENOENT") {
+    if (codeOf(error) === "ENOENT") {
       return "absent";
     }
     return "unreadable";
@@ -139,7 +106,8 @@ async function classifySocketPath(options: {
   if (stats.isSocket() !== true) {
     return "notASocket";
   }
-  const self = readSelfUid();
+  // An unknown self cannot prove ownership, so the path fails closed as foreign (`server/SocketServer.kt:749-753`).
+  const self = process.geteuid?.();
   if (self === undefined || stats.uid !== self) {
     return "foreignOwner";
   }
@@ -150,9 +118,6 @@ async function classifySocketPath(options: {
 }
 
 type RefusedDisposition = Exclude<PathDisposition, "absent" | "staleOwned">;
-
-/** What sits at a path that no lease could have put there: a program that is not seatd, another user's, or no socket. */
-const NEVER_SEATDS: ReadonlySet<PathDisposition> = new Set(["livePeer", "foreignOwner", "notASocket"]);
 
 /** What the lease says when the path holds something that is never removed. */
 function refusalDetail(disposition: RefusedDisposition, socketPath: string): string {
@@ -196,12 +161,12 @@ async function clearPath(
   try {
     await Bun.file(socketPath).delete();
   } catch (error) {
-    if (readErrorCode(error) !== "ENOENT") {
+    if (codeOf(error) !== "ENOENT") {
       // A directory this user cannot write holds the file: the refusal is the same as for
       // any path that cannot be handled, and the caller stops on it with its reason logged.
       return {
         reason: "unreadable",
-        detail: `the stale socket at ${socketPath} cannot be removed: ${readMessage(error)}; nothing was removed`,
+        detail: `the stale socket at ${socketPath} cannot be removed: ${messageOf(error)}; nothing was removed`,
       };
     }
   }
@@ -232,7 +197,7 @@ export function socketPathRefusal(socketPath: string, limitBytes: number): Lease
 export async function foreignPathRefusal(socketPath: string): Promise<LeaseRefused | undefined> {
   const isLive = await probeSocketLiveness(socketPath);
   const disposition = await classifySocketPath({ socketPath, isLive });
-  if (disposition === "absent" || disposition === "staleOwned" || !NEVER_SEATDS.has(disposition)) {
+  if (disposition === "absent" || disposition === "staleOwned" || disposition === "unreadable") {
     return undefined;
   }
   return { reason: disposition, detail: refusalDetail(disposition, socketPath) };

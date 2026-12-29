@@ -1,5 +1,5 @@
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { EXIT, type ModelOp, USER } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
@@ -8,10 +8,8 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * holds every invariant.
  */
 
-const USER: ModelOp = { kind: "user" };
 const READ: ModelOp = { kind: "read", isCut: false };
 const CUT_READ: ModelOp = { kind: "read", isCut: true };
-const EXIT: ModelOp = { kind: "exit" };
 
 const ECHO_REGRESSIONS: readonly Regression[] = [
   {

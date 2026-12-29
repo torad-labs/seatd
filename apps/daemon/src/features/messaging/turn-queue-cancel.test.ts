@@ -1,23 +1,16 @@
 import { expect, test } from "bun:test";
+import type { InboxAnswer } from "@seatd/protocol/inbox";
 import { message, queueWorld } from "./_turn-queue-world.ts";
 
 /*
- * What a cancel left behind, as a structured field on every `cancelled` answer (34-seat-inbox.md section 3), so a
+ * What a cancel left behind, as a structured field on every `cancelled` answer, so a
  * client never reads it from the detail's words: `none` when the words never reached the session, `box` when they
  * sit in its input box, `dropped` when the session took them into its queue and let them go unrun (a pipe seat's).
  */
 
-/** The `cancelled` answer a listener heard for one message. */
-function cancelledOf(heard: readonly unknown[], id: string): unknown {
-  return heard.find(
-    (answer) =>
-      typeof answer === "object" &&
-      answer !== null &&
-      "id" in answer &&
-      answer.id === id &&
-      "receipt" in answer &&
-      answer.receipt === "cancelled",
-  );
+/** The `cancelled` answer a listener heard. */
+function cancelledOf(heard: readonly InboxAnswer[]): InboxAnswer | undefined {
+  return heard.find((answer) => "id" in answer && answer.receipt === "cancelled");
 }
 
 test("a message a dialog interrupted mid-entry, its typed part erased, left none", async () => {
@@ -31,7 +24,7 @@ test("a message a dialog interrupted mid-entry, its typed part erased, left none
 
   await world.send({ kind: "cancel", id: "m1" }, caller);
 
-  expect(cancelledOf(caller.heard, "m1")).toEqual({ id: "m1", receipt: "cancelled", left: "none" });
+  expect(cancelledOf(caller.heard)).toEqual({ id: "m1", receipt: "cancelled", left: "none" });
   expect(world.entry.box()).toBe("");
 });
 
@@ -46,5 +39,5 @@ test("a message a dialog interrupted mid-entry whose typed part could not be era
 
   await world.send({ kind: "cancel", id: "m1" }, caller);
 
-  expect(cancelledOf(caller.heard, "m1")).toMatchObject({ receipt: "cancelled", left: "box" });
+  expect(cancelledOf(caller.heard)).toMatchObject({ receipt: "cancelled", left: "box" });
 });

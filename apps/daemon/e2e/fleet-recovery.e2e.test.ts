@@ -1,6 +1,6 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { expect, test } from "@seatd/host/_seated-tests";
-import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
+import { readFleetReply } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import { EXIT_NOT_CONFIRMED, jsonOf, seatdAt } from "./_cli.ts";
@@ -13,6 +13,7 @@ import {
   seat,
   turnsThrough,
 } from "./_fleet-recovery.ts";
+import { fleetTask } from "./_fleet-verb.ts";
 import { type HolderActivityRig, holderActivityRig, until, unwrap } from "./_holder-activity-rig.ts";
 import { isRunning } from "./_real-holder.ts";
 
@@ -36,16 +37,6 @@ const settings: Readonly<Record<string, string>> = Object.fromEntries([
   ["SEATD_PASTE_CONFIRM_WINDOW_MS", "100"],
 ]);
 
-async function fleet(client: SeatdClient, args: JsonObject): Promise<FleetTask> {
-  const reply: { readonly task: FleetTask } | { readonly tasks: readonly FleetTask[] } = unwrap(
-    await client.call("fleet", { args, read: readFleetReply }),
-  );
-  if (!("task" in reply)) {
-    throw new Error("Expected one task");
-  }
-  return reply.task;
-}
-
 async function settled(client: SeatdClient, messageId: string): Promise<DeliveryStatusResult> {
   return await until(async () => {
     const row = unwrap(await client.deliveryStatus(messageId));
@@ -56,7 +47,7 @@ async function settled(client: SeatdClient, messageId: string): Promise<Delivery
 }
 
 async function dispatch(rig: HolderActivityRig): Promise<string> {
-  expect((await fleet(rig.host, assign)).recovery).toBeUndefined();
+  expect((await fleetTask(rig.host, assign)).recovery).toBeUndefined();
   const messageId = await sendBrief(rig.host, { ...first, text: body });
   await releaseDraft(rig);
   expect(await settled(rig.host, messageId)).toMatchObject({
@@ -70,7 +61,7 @@ async function dispatch(rig: HolderActivityRig): Promise<string> {
 }
 
 async function recoverLink(rig: HolderActivityRig, messageId: string): Promise<void> {
-  const recovered = await fleet(rig.host, { action: "show", ...first });
+  const recovered = await fleetTask(rig.host, { action: "show", ...first });
   expect(recovered).toMatchObject({ ...first, state: "assigned", recovery: "survived" });
   expect(recovered.messageId).toBe(messageId);
   expect(
@@ -89,13 +80,13 @@ async function recoverLink(rig: HolderActivityRig, messageId: string): Promise<v
     error: "DELIVERY_UNVERIFIABLE",
     result: { ...first, seatId: recovered.seatId, messageId, state: "unverifiable", isLinkConfirmed: true },
   });
-  const linked = await fleet(rig.host, { action: "show", ...first });
+  const linked = await fleetTask(rig.host, { action: "show", ...first });
   expect(linked).toMatchObject({ ...first, messageId, state: "assigned", deliveryState: "unverifiable" });
   expect(linked.updatedAt).toBe(recovered.updatedAt);
 }
 
 async function sendBrief(client: SeatdClient, args: JsonObject): Promise<string> {
-  const { messageId } = await fleet(client, { ...args, action: "dispatch" });
+  const { messageId } = await fleetTask(client, { ...args, action: "dispatch" });
   if (messageId === undefined) {
     throw new Error("missing dispatch receipt");
   }
@@ -103,14 +94,14 @@ async function sendBrief(client: SeatdClient, args: JsonObject): Promise<string>
 }
 
 async function reviewAfterRestart(rig: HolderActivityRig, messageId: string): Promise<void> {
-  const next = await fleet(rig.host, { ...assign, id: "review", goal: "review" });
+  const next = await fleetTask(rig.host, { ...assign, id: "review", goal: "review" });
   const target = { id: next.id, attempt: next.attempt } as const;
   const text = "Review the package";
   const sent = await sendBrief(rig.host, { ...target, text });
   expect(sent).not.toBe(messageId);
-  const reported = await fleet(rig.host, { ...report, ...target, artifact: "review-result" });
+  const reported = await fleetTask(rig.host, { ...report, ...target, artifact: "review-result" });
   expect(reported.messageId).toBe(sent);
-  expect((await fleet(rig.host, { action: "show", ...target })).messageId).toBe(sent);
+  expect((await fleetTask(rig.host, { action: "show", ...target })).messageId).toBe(sent);
   expect(await settled(rig.host, sent)).toMatchObject({ state: "unverifiable" });
   const turn = `host: [fleet review#1] ${text}`;
   expect(await turnsThrough(rig, turn)).toEqual([`host: ${brief.text}`, turn]);
@@ -129,11 +120,11 @@ test(
 
       expect((await inbox(rig)).run).toBe(before.run);
       await recoverLink(rig, messageId);
-      expect((await fleet(rig.host, report)).recovery).toBeUndefined();
+      expect((await fleetTask(rig.host, report)).recovery).toBeUndefined();
 
       expect(await rig.stopDaemon("SIGTERM")).toBe(0);
       await rig.restart();
-      expect(await fleet(rig.host, { action: "show", ...first })).toMatchObject({
+      expect(await fleetTask(rig.host, { action: "show", ...first })).toMatchObject({
         ...first,
         state: "reported",
         artifact: report.artifact,
@@ -161,10 +152,13 @@ test(
       const messageId = await dispatch(rig);
       const renamed = "packager";
       unwrap(await rig.host.seatRename(seat, renamed));
-      expect(await fleet(rig.host, { action: "show", ...first })).toMatchObject({ seat: renamed, messageId });
+      expect(await fleetTask(rig.host, { action: "show", ...first })).toMatchObject({
+        seat: renamed,
+        messageId,
+      });
       process.kill(worker.pid, "SIGKILL");
       const exited = await until(async () => {
-        const task = await fleet(rig.host, { action: "show", ...first });
+        const task = await fleetTask(rig.host, { action: "show", ...first });
         if (task.recovery === "exited") {
           return task;
         }
@@ -184,7 +178,7 @@ async function expectReplacement(
 ): Promise<void> {
   const { seatId, messageId } = original;
   const lost = { ...first, recovery: "replaced", seatId, messageId, deliveryState: "unverifiable" };
-  expect(await fleet(rig.host, { action: "show", ...first })).toMatchObject(lost);
+  expect(await fleetTask(rig.host, { action: "show", ...first })).toMatchObject(lost);
   expect(
     unwrap(await rig.host.call("fleet", { args: { action: "snapshot" }, read: readFleetReply })),
   ).toMatchObject({ tasks: [lost] });
@@ -206,12 +200,12 @@ async function retryOnReplacement(
     ok: false,
     error: { kind: "refused", error: "PRINCIPAL_DENIED" },
   });
-  const retry = await fleet(rig.host, { action: "retry", ...first, seat });
+  const retry = await fleetTask(rig.host, { action: "retry", ...first, seat });
   expect(retry).toMatchObject({ attempt: 2, state: "assigned" });
   expect(retry.seatId).not.toBe(original.seatId);
   expect(retry.messageId).toBeUndefined();
   expect(retry.recovery).toBeUndefined();
-  expect(await fleet(rig.host, { action: "show", ...first })).toMatchObject({
+  expect(await fleetTask(rig.host, { action: "show", ...first })).toMatchObject({
     ...first,
     state: "cancelled",
     messageId: original.messageId,
@@ -229,7 +223,7 @@ async function retryOnReplacement(
   });
   expect(await settled(rig.host, sent)).toMatchObject({ state: "unverifiable", route: "terminal" });
   expect(await turnsThrough(rig, `host: ${correction.text}`)).toEqual([`host: ${correction.text}`]);
-  expect(await fleet(worker, { ...report, attempt: 2, artifact: "package-2" })).toMatchObject({
+  expect(await fleetTask(worker, { ...report, attempt: 2, artifact: "package-2" })).toMatchObject({
     state: "reported",
     attempt: 2,
     messageId: sent,
@@ -244,7 +238,7 @@ test(
       const old = await launch(rig);
       const before = await inbox(rig);
       const messageId = await dispatch(rig);
-      const original = await fleet(rig.host, { action: "show", ...first });
+      const original = await fleetTask(rig.host, { action: "show", ...first });
       expect(original.messageId).toBe(messageId);
       await holdNote(rig, before.inbox);
       // Same name and key as the retry. This ordinary delivery must not follow the replacement.

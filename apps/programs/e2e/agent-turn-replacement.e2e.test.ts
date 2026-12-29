@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ProgramKeyedRequest } from "@seatd/client/program-types";
-import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { type Entry, type History, replay } from "../src/run/reactions.policy.ts";
 import { digest } from "../src/run/values.policy.ts";
+import { waitForRelease } from "./_batch-peer.ts";
 import { agentCatalog } from "./_cluster-capabilities.ts";
 import { PEER } from "./_interruptible-agent.ts";
 import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
@@ -51,17 +51,6 @@ function edit(draft: string): ProgramKeyedRequest {
   return { id, eventId: draft, scope: "changes", event: "edit", key: draft, payload: { draft } };
 }
 
-async function active(home: string, ledger: string): Promise<void> {
-  await changed(
-    home,
-    { deadline: Date.now() + timeoutMs, signal: new AbortController().signal },
-    async () => {
-      if (await Bun.file(ledger).exists()) {
-        return true;
-      }
-    },
-  );
-}
 function altered(history: History, change: (input: Entry["input"]) => Entry["input"]): History {
   return { ...history, entries: history.entries.map((entry) => ({ ...entry, input: change(entry.input) })) };
 }
@@ -134,7 +123,7 @@ for (const kind of ["pipe-tool", "pipe-agent"] as const) {
       const started = await cli(daemon.place, "run", path, id, "--id", id);
       expect(started).toMatchObject({ cut: { phase: "waiting" } });
       const pending = Promise.allSettled([programs.keyed(edit("old"), { timeoutMs: LIMIT_MS })]);
-      await active(home, ledger);
+      await waitForRelease(home, "turns", timeoutMs);
       const before = await snapshot(daemon, id);
       const writer = before.history.admission.plan.caps?.find((cap) => cap.id === "writer");
       expect(writer?.kind).toBe(kind);

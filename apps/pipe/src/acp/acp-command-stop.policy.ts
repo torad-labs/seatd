@@ -7,8 +7,7 @@ import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
  *
  * The witness names a launch by its shell's pid and the start of that pid's life. Everything is concluded from one
  * read of that pid, which carries its start and its group together: two reads could each see another life of the
- * pid. Only a start in the form this host writes its own in names one life (`acp-launch-identity.policy.ts`); a
- * start to the second never says a process is the launch's, so it never authorizes a signal.
+ * pid. Only a start in the form this host writes its own in names one life (`acp-launch-identity.policy.ts`).
  *
  * A pid and a start name a process only in the pid space and on the boot they were recorded in. So before anything
  * is read of the pid, the record must be one this host can answer for: recorded in this pid space on this boot, both

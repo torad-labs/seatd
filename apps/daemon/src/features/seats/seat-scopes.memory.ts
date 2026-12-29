@@ -25,17 +25,13 @@ const COUNTER_DIGITS = 8;
 /** What Linux's containment can do, which memory scopes state unless a test gives them other capabilities. */
 const EVERY_CAP_HELD: ContainmentCapabilities = {
   enforcedCaps: [...CAP_NAMES, "memorySwapMax"],
-  hasGroupCaps: true,
   canLeave: false,
-  usage: "accounted",
 };
 
-/** A host that holds no cap, whose processes can leave their seat's containment, as milestone 10's will be. */
+/** A host that holds no cap, whose processes can leave their seat's containment, as macOS's can. */
 const NO_CAP_HELD: ContainmentCapabilities = {
   enforcedCaps: [],
-  hasGroupCaps: false,
   canLeave: true,
-  usage: "summed",
 };
 
 function slugOf(seat: SeatName): string {
@@ -61,8 +57,6 @@ interface SeatScopesMemory extends SeatScopes {
   readonly running: readonly ScopeName[];
   /** Every stop asked for, in order. */
   readonly stops: readonly ScopeName[];
-  /** The leader each stop named, in the same order; undefined where it named none. */
-  readonly stopLeaders: readonly (number | undefined)[];
   /** The limits each scope was prepared under, in order. */
   readonly limitsPrepared: readonly ScopeLimits[];
   /**
@@ -188,7 +182,7 @@ function controlsOf(
   failures: Failures,
 ): Omit<
   SeatScopesMemory,
-  keyof SeatScopes | "running" | "stops" | "stopLeaders" | "limitsPrepared" | "membership" | "asked"
+  keyof SeatScopes | "running" | "stops" | "limitsPrepared" | "membership" | "asked"
 > {
   return {
     failNextPrepare: (message: string): void => {
@@ -253,7 +247,6 @@ function createSeatScopesMemory(options: {
     asked: { scans: 0, memberships: 0 },
   };
   const stops: ScopeName[] = [];
-  const stopLeaders: (number | undefined)[] = [];
   const limitsPrepared: ScopeLimits[] = [];
   const failures: Failures = { stops: 0, scans: 0, prepare: undefined, heldScan: undefined };
   let prepared = 0;
@@ -265,7 +258,6 @@ function createSeatScopesMemory(options: {
       return [...table.running.values()].map((held) => held.scope);
     },
     stops,
-    stopLeaders,
     limitsPrepared,
     asked: table.asked,
     membership: membershipOf(table, capabilities.canLeave),
@@ -287,7 +279,6 @@ function createSeatScopesMemory(options: {
     },
     stop: (scope: ScopeName, leader?: number): Promise<ScopeStopOutcome> => {
       stops.push(scope);
-      stopLeaders.push(leader);
       if (failures.stops > 0) {
         failures.stops -= 1;
         return Promise.resolve<ScopeStopOutcome>("failed");

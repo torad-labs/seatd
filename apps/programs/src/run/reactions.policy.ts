@@ -1,13 +1,14 @@
 import { routeAction } from "@seatd/program/authority";
 import type { Controller } from "@seatd/program/reactions";
+import { positive } from "@seatd/program/schema";
 import { validateFindings } from "./assessment.policy.ts";
 import { expireChoice, resolveChoice } from "./choice.policy.ts";
 import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
-import { beginCleanup, cancelAllAwakeables, drainFinalizers, finishCleanup } from "./finalizer.policy.ts";
+import { beginCleanup, drainFinalizers, finishCleanup, released } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
-import { initial as initialCut, positive, replayStart } from "./initial.policy.ts";
+import { initial as initialCut, replayStart } from "./initial.policy.ts";
 import { handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
 import { verifyLateReceipt } from "./late-receipt.policy.ts";
 import { localStep } from "./local-step.policy.ts";
@@ -110,13 +111,10 @@ function invalidate(admission: Admission, before: Cut, input: Extract<Input, { k
     throw new Error("Invalidation outside the active cut");
   }
   const { choice: _menu, pendingDisposition: _pending, ...cut } = before;
-  const finalizers = drainFinalizers(cut.finalizers);
-  const awakeables = cancelAllAwakeables(cut.awakeables);
   return {
     ...cut,
     ...(fact && { frontier: revisedFrontier(before.frontier, fact, input.reason) }),
-    ...(finalizers !== undefined && { finalizers }),
-    ...(awakeables !== undefined && { awakeables }),
+    ...released(cut),
     phase: "closed",
     invalidated: input.reason,
     disposition: "invalidated",

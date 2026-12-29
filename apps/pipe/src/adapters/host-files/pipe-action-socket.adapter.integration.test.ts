@@ -1,24 +1,13 @@
 import { expect, test } from "bun:test";
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { ofThisPlatform } from "@seatd/host/_platform-tests";
-import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
-import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
-import type { PathLease } from "@seatd/host/path-lease.port";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { answer, message, permission, registration, request } from "../../actions/_actions.ts";
 import type { ActionDriver } from "../../actions/action-server.port.ts";
 import { connectManagedActions } from "../../actions/managed-actions.service.ts";
-import { type LaunchRequest, managedLaunch, type Supervisor } from "../../actions/managed-launch.service.ts";
+import { platformLease } from "./_platform-lease.ts";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
-
-function folderLease(): PathLease {
-  return ofThisPlatform({
-    darwin: createFlockPathLease,
-    linux: (): PathLease => createAbstractPathLease({ prefix: "action-test-" }),
-  })();
-}
 
 async function exchange(path: string, requestBody: JsonValue): Promise<JsonValue> {
   const encoded = encodeFrame(requestBody);
@@ -121,7 +110,7 @@ function connect(
   const done = Promise.withResolvers<void>();
   const frames: ActionReceipt[] = [];
   const session = connectManagedActions(directory, {
-    lease: folderLease(),
+    lease: platformLease(),
     driver: driverFor(child, opened),
 
     publish(receipt: ActionReceipt): void {
@@ -134,38 +123,21 @@ function connect(
   });
   return { session, frames, opened: opened.promise, done: done.promise };
 }
-async function run(directory: string): Promise<{ child: ReturnType<typeof spawn>; status: string }> {
-  let child: ReturnType<typeof spawn> | undefined;
-  const journal = launchJournal(directory);
-  const argv = [process.execPath, "-e", PROGRAM];
-  const launch = await managedLaunch(
-    { ...request, cwd: directory, argv },
-    {
-      journal,
-      supervisor: {
-        start(plan: LaunchRequest): ReturnType<Supervisor["start"]> {
-          child = spawn(plan.argv);
-          return Promise.resolve({ kind: "registered", registration });
-        },
-        recover: () => Promise.resolve(undefined),
-      },
-    },
-  );
-  if (child === undefined) {
-    throw new Error("missing child");
-  }
-  return { child, status: launch.status };
+/** Starts the program and records its launch, as the launcher registers a child it owns. */
+function run(directory: string): ReturnType<typeof spawn> {
+  const child = spawn([process.execPath, "-e", PROGRAM]);
+  launchJournal(directory).commit(0, { request, registration, status: "registered" });
+  return child;
 }
 test("managed silent child receives first input without launcher stdin and answers while ordinary work waits", async () => {
   const directory = realpathSync(mkdtempSync("/tmp/actions-"));
   try {
-    const { child, status } = await run(directory);
+    const child = run(directory);
     try {
       const { session, frames, opened, done } = connect(directory, child);
       using socket = session;
       const { server } = socket;
       const token = server.ownerToken;
-      expect(status).toBe("registered");
       expect(lstatSync(socket.path).mode % MODE_RANGE).toBe(PRIVATE);
       expect(await exchange(socket.path, { token: "observer", action: message })).toEqual({
         error: "forbidden",
@@ -202,7 +174,7 @@ test("managed silent child receives first input without launcher stdin and answe
 
 function reopen(directory: string): ReturnType<typeof connectManagedActions> {
   return connectManagedActions(directory, {
-    lease: folderLease(),
+    lease: platformLease(),
     driver: {
       entity: () => undefined,
       activity: () => ({ generation: 2, active: [] }),

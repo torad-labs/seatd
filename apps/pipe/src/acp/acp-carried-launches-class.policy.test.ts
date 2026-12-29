@@ -58,7 +58,6 @@ test("a reboot can settle only a positively identified, machine-specific launch"
     [{ kind: "unidentified" }, "unidentified"],
     [{ kind: "ambiguous" }, "ambiguous"],
     [{ kind: "unversioned" }, "olderBuild"],
-    [{ kind: "one", pid: PID, start: "Tue Dec 15 00:00:00 2026", form: "ctime" }, "unverified"],
     [{ kind: "one", pid: PID, start: START, form: "micros" }, "unverified"],
   ] as const) {
     const evidence = { launch, group: undefined, isGroupEmpty: undefined };

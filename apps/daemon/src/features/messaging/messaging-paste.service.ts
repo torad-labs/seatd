@@ -7,8 +7,8 @@ import type { SubmitFailure, SubmitPort } from "./submit.port.ts";
 type SubmitAnswer = Awaited<ReturnType<SubmitPort["submit"]>>;
 
 /**
- * How a closed loop ends when the input held text for its whole first look, or was not drawn
- * (06-state-machines.md §3). Either way it sent the seat no key.
+ * How a closed loop ends when the input held text for its whole first look, or was not drawn. Either way it
+ * sent the seat no key.
  */
 const INPUT_NOT_EMPTY = "inputNotEmpty";
 const INPUT_UNAVAILABLE = "inputUnavailable";
@@ -37,11 +37,11 @@ function writeSubmitFailure(state: MessagingState, ready: StoredDelivery, failur
   }
   if (failure.kind === "actuationUncertain") {
     advance(state, ready, {
-      to: transitionDelivery({ kind: "actuating" }, { kind: failure.kind }).state,
+      to: transitionDelivery({ kind: "actuating" }, { kind: failure.kind }),
       changes: { attempts: failure.attempts, screenHash: undefined, actuatedAt: state.clock.now() },
     });
   } else if (failure.kind === "seatGone") {
-    advance(state, ready, { to: transitionDelivery({ kind: "actuating" }, { kind: "seatGone" }).state });
+    advance(state, ready, { to: transitionDelivery({ kind: "actuating" }, { kind: "seatGone" }) });
   } else if (failure.kind === "inputNotTaken") {
     refuse(state, ready, { reason: failure.reason });
   } else {
@@ -50,7 +50,7 @@ function writeSubmitFailure(state: MessagingState, ready: StoredDelivery, failur
   return "passed";
 }
 
-/** The write of what the closed loop answered (docs/cli-reference.md §4.2). */
+/** The write of what the closed loop answered (docs/cli-reference.md). */
 function writeAnswer(state: MessagingState, ready: StoredDelivery, receipt: SubmitAnswer): Pasted {
   if (!receipt.ok) {
     return writeSubmitFailure(state, ready, receipt.error);

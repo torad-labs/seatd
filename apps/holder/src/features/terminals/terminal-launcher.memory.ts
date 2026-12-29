@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "#kernel/result.ts";
+import { err, ok, type Result } from "@seatd/host/result";
 import type {
   GridSize,
   TerminalExit,
@@ -38,14 +38,8 @@ function _stopExactly(
   mode: MemoryExactStop,
 ): Promise<Result<void, TerminalRefusal>> {
   terminal.exactStops += 1;
-  if (mode === "throws") {
-    throw new Error("the memory terminal's kill threw");
-  }
   if (mode === "refuses") {
     return Promise.resolve(err({ reason: "the system refused the kill" }));
-  }
-  if (mode === "rejects") {
-    return Promise.reject(new Error("the memory terminal's kill rejected"));
   }
   if (terminal.isEnded) {
     return Promise.resolve(err({ reason: "the process has already ended" }));
@@ -107,6 +101,7 @@ function _createProcess(
         terminal.exit({ code: undefined, signal });
       }
     },
+    stopExact: (): Promise<Result<void, TerminalRefusal>> => _stopExactly(terminal, options.exactStop),
     close: (): void => {
       terminal.isClosed = true;
       output.outputEnded();
@@ -116,10 +111,6 @@ function _createProcess(
     },
     exited,
   };
-  if (options.exactStop !== "unsupported") {
-    launched.stopExact = (): Promise<Result<void, TerminalRefusal>> =>
-      _stopExactly(terminal, options.exactStop);
-  }
   return { terminal, launched };
 }
 
@@ -150,12 +141,8 @@ export interface MemoryTerminalLauncher extends TerminalLauncher {
   refuseNext(reason: string): void;
 }
 
-/**
- * How a memory terminal answers an exact stop: it kills its process (`kills`, the default), the launcher cannot kill by
- * handle (`unsupported`, so the terminal offers no `stopExact`), the system refuses the kill (`refuses`), or the kill
- * throws (`throws`) or rejects (`rejects`).
- */
-export type MemoryExactStop = "kills" | "unsupported" | "refuses" | "throws" | "rejects";
+/** How a memory terminal answers an exact stop: it kills its process (the default), or the system refuses the kill. */
+export type MemoryExactStop = "kills" | "refuses";
 
 export interface MemoryLauncherOptions {
   readonly exactStop?: MemoryExactStop;

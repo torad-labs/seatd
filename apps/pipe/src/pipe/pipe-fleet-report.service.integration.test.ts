@@ -78,7 +78,7 @@ test("Desktop sends only open prompt counts, unique turn totals and the measured
 });
 
 test("withdrawals and an answer through seatd close only their own prompts", async () => {
-  const script = { fleetMeter: ACCEPTED, hasPipeControl: true, pipeInput: [] };
+  const script = { fleetMeter: ACCEPTED, pipeInput: [] };
   await inScene(script, async (scene) => {
     const { daemon, host } = scene;
     host.send(`${INITIALIZE}\n`);
@@ -111,7 +111,7 @@ test("an unanswered meter does not impede either stream and coalesces to the lat
     host.send(`${INITIALIZE}\n`);
     await until(() => seen().includes(NEXT), "output delivered");
     await until(() => child?.read?.join("").includes(INITIALIZE) === true, "input delivered");
-    daemon.offer(ACCEPTED);
+    daemon.offer(ACCEPTED, "fleetMeter");
     await until(() => snapshots().at(-1)?.tokens === BOTH_TOKENS, "coalesced while held");
     expect(snapshots().at(-1)?.results).toBe(2);
     expect(snapshots().map(({ questions, tokens }) => [questions, tokens])).toEqual([

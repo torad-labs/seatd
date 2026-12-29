@@ -193,12 +193,12 @@ const APPROVAL_REFUSAL =
   "The app did not get the user's approval for this place (its approval step did not run for this call). Nothing started.";
 
 /** Answers a forwarded MCP call as Desktop does when nothing approved it. */
-function refuseMcp(world: ApprovalWorld, request: JsonRecord | undefined, text = APPROVAL_REFUSAL): void {
+function refuseMcp(world: ApprovalWorld, request: JsonRecord | undefined): void {
   const message = recordField(recordField(request, "request"), "message");
   const answer = {
     jsonrpc: "2.0",
     id: message?.id ?? 1,
-    result: { isError: true, content: [{ type: "text", text }] },
+    result: { isError: true, content: [{ type: "text", text: APPROVAL_REFUSAL }] },
   };
   world.stdin.push(reply(request, wireObject([["mcp_response", answer]])));
 }

@@ -8,13 +8,13 @@ import {
   openingAgy,
   type Replaced,
   repliesTo,
-  resultsOf,
   sessionOver,
   stopLine,
 } from "./_acp-stop-connection-scene.ts";
+import { listedRowsOf, resultsIn } from "./_acp-stop-frames.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
+import type { AgentAnswer } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
 import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
@@ -78,7 +78,7 @@ test("a subagent stop waiting for its conversation when the connection is replac
 
   old.closeIncoming();
   oldTurn.resolve({ kind: "ended" });
-  await waitUntil(() => resultsOf(emitted) === 1, "the dead turn's end");
+  await waitUntil(() => resultsIn(emitted) === 1, "the dead turn's end");
   session.say("Review it again");
   await waitUntil(
     () => emitted.filter((line) => line.subtype === "task_started").length === 2,
@@ -87,7 +87,7 @@ test("a subagent stop waiting for its conversation when the connection is replac
   // The conversation is named after the connection it was asked on is gone, for a call of the same id in the new one.
   watch.discover(SUBAGENT_CALL, SUBAGENT_CONVERSATION);
   nextTurn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await waitUntil(() => resultsOf(emitted) === 2, "the second turn's end");
+  await waitUntil(() => resultsIn(emitted) === 2, "the second turn's end");
   await session.finish();
 
   expect(repliesTo(emitted, "stop-sub")).toHaveLength(1);
@@ -137,14 +137,6 @@ test("a deferred Stop of a subagent agy no longer runs closes its row", async ()
   }
 });
 
-/** The rows Desktop was last told are running. */
-function rowsListed(emitted: readonly JsonRecord[]): readonly unknown[] {
-  const last = emitted.findLast((line) => line.subtype === "background_tasks_changed");
-  return arrayField(last, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
-
 test("after reconnect only the new row can stop a subagent whose call id was reused", async () => {
   const firstTurn = Promise.withResolvers<AgentAnswer>();
   const secondTurn = Promise.withResolvers<AgentAnswer>();
@@ -158,7 +150,7 @@ test("after reconnect only the new row can stop a subagent whose call id was reu
     const stale = taskRowId(emitted, SUBAGENT_CALL);
     old.closeIncoming();
     firstTurn.resolve({ kind: "ended" });
-    await waitUntil(() => resultsOf(emitted) === 1);
+    await waitUntil(() => resultsIn(emitted) === 1);
 
     session.say("Review again");
     await waitUntil(
@@ -166,7 +158,7 @@ test("after reconnect only the new row can stop a subagent whose call id was reu
       "the new subagent",
     );
     const fresh = taskRowId(emitted, SUBAGENT_CALL);
-    expect(rowsListed(emitted)).toEqual([fresh]);
+    expect(listedRowsOf(emitted)).toEqual([fresh]);
 
     session.ask(stopLine("stale", stale));
     await waitUntil(() => findControlReply(emitted, "stale") !== undefined);

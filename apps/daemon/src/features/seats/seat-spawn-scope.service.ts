@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { CAP_NAMES, type CapAmounts, capAboveCeiling } from "#kernel/seat-caps.ts";
@@ -13,14 +14,12 @@ import type {
   SeatScopes,
 } from "./seat-scopes.port.ts";
 import type { SeatLimits, SpawnFailure } from "./seat-service-deps.port.ts";
-import { errorReasonOf } from "./seat-spawn-cleanup.service.ts";
 import type { ContainmentEnv } from "./spawn-env.policy.ts";
 
 /*
  * The scope a spawn's process starts in: prepared for it, or for a pipe seat registered again, the one it has. What
- * this host's containment cannot hold is read from its capabilities here and nowhere else (.dev/plans/macos-support,
- * milestone 04): a spawn that asks a cap the host cannot hold is refused, and the daemon's own caps are left out where
- * they cannot be held, said once at start.
+ * this host's containment cannot hold is read from its capabilities here and nowhere else: a spawn that asks a cap the
+ * host cannot hold is refused, and the daemon's own caps are left out where they cannot be held, said once at start.
  */
 
 /** Every cap a scope's limits may carry, in the order a refusal and the start's notice name them. */
@@ -132,7 +131,7 @@ export function prepareScope(
     const limits = heldLimitsOf(asked, core.deps.scopes.capabilities);
     return ok(core.deps.scopes.prepare(seat, limits, { group: request.group }));
   } catch (preparationError) {
-    const reason = errorReasonOf(preparationError);
+    const reason = messageOf(preparationError);
     dispatch(generation, { kind: "spawnFailed", reason });
     return err({ kind: "launchFailed", reason });
   }

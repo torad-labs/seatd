@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import {
   type DrawerScene,
   drawerScene,
   endByDriver,
   endsOf,
-  listed,
   nameByDriver,
   spawn,
 } from "./_acp-subagent-drawer-scene.ts";
@@ -36,26 +36,12 @@ function report(scene: DrawerScene, status: "completed" | "failed"): boolean {
   return scene.drawer.completeExternalTask(CONVERSATION, { status, summary: "A report" });
 }
 
-test("an end agy confirms after it was told is a stop: no report ends the row before it, and it ends once, as stopped", async () => {
-  const { scene, row } = running();
-  const made = scene.drawer.cancelSubagent(CALL, { tell: takesIt, withinMs: UNTIL_SETTLED_MS });
-  // The report may be a request for guidance: only agy's own word is the end.
-  expect(report(scene, "completed")).toBe(false);
-  expect(report(scene, "failed")).toBe(false);
-  expect(endsOf(scene, CALL)).toEqual([]);
-  expect(listed(scene)).toEqual([row]);
-
-  endByDriver(scene, CALL, "cancelled");
-  expect(await made).toEqual({ outcome: "stopped" });
-  expect(endsOf(scene, CALL)).toEqual(["stopped"]);
-});
-
 test("a stop agy did not confirm in time is pending: the row stays, no report ends it, and it ends once when agy says so", async () => {
   const { scene, row } = running();
   const made = await scene.drawer.cancelSubagent(CALL, { tell: takesIt, withinMs: SOON_MS });
   expect(made.outcome).toBe("pending");
   expect(endsOf(scene, CALL)).toEqual([]);
-  expect(listed(scene)).toEqual([row]);
+  expect(listedRowsOf(scene.frames)).toEqual([row]);
 
   expect(report(scene, "completed")).toBe(false);
   expect(report(scene, "failed")).toBe(false);

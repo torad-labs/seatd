@@ -1,6 +1,6 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { VerbName } from "@seatd/protocol/verb-set.types";
-import { isJsonRecord } from "#kernel/json-shape.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 
@@ -10,12 +10,8 @@ interface TargetSpelling {
   readonly spelled: SeatName;
 }
 
-function isObject(value: JsonValue): value is { readonly [key: string]: JsonValue } {
-  return isJsonRecord(value);
-}
-
 function resultSpelled(result: JsonValue, spelling: TargetSpelling): JsonValue {
-  if (isObject(result) && result.seat === spelling.seat) {
+  if (isJsonObjectValue(result) && result.seat === spelling.seat) {
     return { ...result, seat: spelling.spelled };
   }
   return result;

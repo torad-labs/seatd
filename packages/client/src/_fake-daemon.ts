@@ -1,3 +1,4 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { describeFailure } from "./client-failure.ts";
@@ -19,10 +20,6 @@ const SUFFIX_RADIX = 36;
 /** The bytes of the length prefix a frame starts with. */
 const LENGTH_PREFIX_BYTES = 4;
 
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 type Send = (payload: JsonValue) => void;
 
 /** The recording of one fleet daemon: the verb frames it saw, and the replies it has left. */
@@ -31,26 +28,18 @@ interface RecordingDaemon {
   readonly seen: JsonObject[];
 }
 
-// An older daemon's hello: one from before 10e that ran claims, so a capability this build's core list
-// does not name, claim-window-close, sits in the middle of the list.
-const FLEET_HELLO: JsonValue = {
-  ok: true,
-  result: {
-    authenticated: true,
-    protocolVersion: 1,
-    capabilities: [
-      "attach-event-diverged",
-      "attach-stream",
-      "viewport-attach",
-      "write-enc",
-      "claim-window-close",
-      "fleet-lifecycle",
-      "fleet-messaging",
-      "fleet-status",
-    ],
-    writeEnc: ["latin1", "base64"],
-  },
-};
+// An older daemon's hello: one that ran claims, so a capability this build's core list does not name,
+// claim-window-close, sits in the middle of the list.
+const FLEET_HELLO: JsonValue = helloWith(
+  "attach-event-diverged",
+  "attach-stream",
+  "viewport-attach",
+  "write-enc",
+  "claim-window-close",
+  "seat-lifecycle",
+  "seat-messaging",
+  "seat-status",
+);
 
 interface FakeStream {
   readonly decoder: FrameDecoder;
@@ -75,15 +64,20 @@ function streamFor(socket: Bun.Socket<undefined>): FakeStream {
 
 export const TOKEN: string = "a".repeat(TOKEN_HEX_LENGTH);
 
-export const HELLO: JsonValue = {
-  ok: true,
-  result: {
-    authenticated: true,
-    protocolVersion: 1,
-    capabilities: ["attach-event-diverged", "attach-stream", "viewport-attach", "write-enc"],
-    writeEnc: ["latin1", "base64"],
-  },
-};
+/** The hello of a daemon that lists `capabilities`. */
+export function helloWith(...capabilities: readonly string[]): JsonValue {
+  return {
+    ok: true,
+    result: { authenticated: true, protocolVersion: 1, capabilities, writeEnc: ["latin1", "base64"] },
+  };
+}
+
+export const HELLO: JsonValue = helloWith(
+  "attach-event-diverged",
+  "attach-stream",
+  "viewport-attach",
+  "write-enc",
+);
 
 export type DaemonScript = (frame: JsonObject, send: Send) => void;
 
@@ -138,7 +132,7 @@ export function startFakeDaemon(script: DaemonScript, hooks?: FakeDaemonHooks): 
           throw new Error("a frame arrived on a closed connection");
         }
         for (const frame of stream.decoder.push(chunk).frames) {
-          if (frame.kind === "payload" && isJsonObject(frame.payload)) {
+          if (frame.kind === "payload" && isJsonObjectValue(frame.payload)) {
             script(frame.payload, stream.reply);
           }
         }
@@ -201,8 +195,11 @@ export function startFleetDaemon(replies: readonly JsonValue[]): RecordingDaemon
   return startRecordingDaemon(replies, FLEET_HELLO);
 }
 
-export async function connectTo(daemon: FakeDaemon): Promise<SeatdClient> {
-  const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
+export async function connectTo(
+  daemon: FakeDaemon,
+  options: { readonly replyTimeoutMs?: number } = {},
+): Promise<SeatdClient> {
+  const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN, ...options });
   if (!opened.ok) {
     throw new Error(`the client did not connect: ${describeFailure(opened.error)}`);
   }

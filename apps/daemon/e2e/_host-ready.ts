@@ -1,5 +1,4 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
-import type { DaemonConfig } from "#composition/daemon-config.ts";
 import type { TestRoot } from "#composition/test-root.ts";
 
 /** What a boot needs of the test root: where the daemon listens and the manual clock it runs on. */
@@ -10,7 +9,10 @@ const MAX_BOOT_ATTEMPTS = 2000;
 const BOOT_TICK_MS = 5;
 
 /** Where a daemon listens, and where it publishes its host token. */
-type DaemonPlace = Pick<DaemonConfig, "hostTokenPath" | "socketPath">;
+interface DaemonPlace {
+  readonly hostTokenPath: string;
+  readonly socketPath: string;
+}
 
 /** One try: the published token, when there is one, offered to the daemon's handshake. */
 export async function tryHandshake(place: DaemonPlace): Promise<HostLink | undefined> {

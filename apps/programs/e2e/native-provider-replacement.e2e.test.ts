@@ -1,17 +1,18 @@
 import { expect, test } from "bun:test";
 import { managed } from "@seatd/client/seatd-client";
+import type { PlainDaemon, PlainPlace } from "../../daemon/e2e/_plain-daemon.ts";
 import { becomes } from "../../daemon/e2e/_real-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+import { cli, finished, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
 const conflict = /different|policy/iu;
 const PEER = Bun.fileURLToPath(new URL("./_native-short-provider.ts", import.meta.url));
 
-function program(home: string, revision: string, wait = false): string {
+function program(home: string, revision: string, shouldWait = false): string {
   let feed = "";
   let admission = "caps:[client]";
-  if (wait) {
+  if (shouldWait) {
     feed = 'const feed=cap.stream("jobs",{source:"daemon-events",events:["spawned"]});';
     admission =
       'caps:[client,feed],requires:[{id:"ready",event:"spawned",producer:"jobs",generation:1,after:[]}]';
@@ -30,6 +31,25 @@ export default program({name:"build",${admission},rules:[
   on({when:"Built",stops:["success"]},()=>stop("success")),
   on({when:"Failed",stops:["failure"]},()=>stop("failure"))
 ]});`;
+}
+
+async function run(
+  place: PlainPlace,
+  id: string,
+  { revision, shouldWait = false }: { readonly revision: string; readonly shouldWait?: boolean },
+): Promise<unknown> {
+  const path = `${place.home}/${id}.ts`;
+  await Bun.write(path, program(place.home, revision, shouldWait));
+  return cli(place, "run", path, "build", "--id", id);
+}
+
+async function providerExit(daemon: PlainDaemon, launchKey: string): Promise<void> {
+  await becomes("independent proof of provider exit", async () => {
+    const found = await managed(daemon.host, { op: "inspect", launchKey });
+    if (found.ok && ["exited", "settled"].includes(found.value.status)) {
+      return found.value;
+    }
+  });
 }
 
 function listenForProvider(
@@ -61,29 +81,23 @@ test(
     listenForProvider(resources, log, (socket) => ready.resolve(socket));
     using db = new WorkflowStore(`${root}/workflows.sqlite`);
     const rows = new Endpoints(db);
-    const execute = async (id: string, revision: string): Promise<unknown> => {
-      const path = `${home}/${id}.ts`;
-      await Bun.write(path, program(home, revision));
-      return cli(place, "run", path, "build", "--id", id);
-    };
-    expect(await execute("original", "first")).toMatchObject({ cut: { disposition: "success" } });
+    expect(await run(place, "original", { revision: "first" })).toMatchObject({
+      cut: { disposition: "success" },
+    });
     const first = rows.readServiceEndpoint("pool");
     if (!first) {
       throw new Error("No original provider");
     }
-    await expect(execute("conflict", "second")).rejects.toThrow(conflict);
+    await expect(run(place, "conflict", { revision: "second" })).rejects.toThrow(conflict);
     expect(rows.read("conflict")?.fault).toMatch(conflict);
     expect(rows.readServiceEndpoint("pool")?.key).toBe(first.key);
     const original = await ready.promise;
     ready = Promise.withResolvers<Bun.Socket<undefined>>();
     original.write("end");
-    await becomes("independent proof of provider exit", async () => {
-      const found = await managed(daemon.host, { op: "inspect", launchKey: first.key });
-      if (found.ok && ["exited", "settled"].includes(found.value.status)) {
-        return found.value;
-      }
+    await providerExit(daemon, first.key);
+    expect(await run(place, "replacement", { revision: "second" })).toMatchObject({
+      cut: { disposition: "success" },
     });
-    expect(await execute("replacement", "second")).toMatchObject({ cut: { disposition: "success" } });
     const replacement = rows.readServiceEndpoint("pool");
     if (!replacement) {
       throw new Error("Missing new provider");
@@ -116,9 +130,9 @@ test(
     listenForProvider(resources, log, (socket) => ready.resolve(socket));
     using db = new WorkflowStore(`${root}/workflows.sqlite`);
     const rows = new Endpoints(db);
-    const run = runner(place);
-    expect(await run("warm")).toMatchObject({ cut: { disposition: "success" } });
-    await run("idle", true);
+    const revision = "same";
+    expect(await run(place, "warm", { revision })).toMatchObject({ cut: { disposition: "success" } });
+    await run(place, "idle", { revision, shouldWait: true });
     const prior = rows.readServiceEndpoint("pool");
     const [ticket] = rows.listServiceTickets("pool");
     if (!(prior && ticket)) {
@@ -126,22 +140,9 @@ test(
     }
     expect((await snapshot(daemon, "idle")).cut.phase).toBe("waiting");
     (await ready.promise).write("end");
-    await becomes("original provider exit", async () => {
-      const found = await managed(daemon.host, { op: "inspect", launchKey: prior.key });
-      if (found.ok && ["exited", "settled"].includes(found.value.status)) {
-        return found.value;
-      }
-    });
+    await providerExit(daemon, prior.key);
     expect((await daemon.host.spawn({ seat: "release", provider: "cat", workDir: home })).ok).toBe(true);
-    const done = await becomes("idle client's new request", async () => {
-      const current = await snapshot(daemon, "idle");
-      if (
-        current.endpoint.fault !== undefined ||
-        (current.cut.phase === "closed" && current.cut.cleanup !== "pending")
-      ) {
-        return current;
-      }
-    });
+    const done = await finished(daemon, "idle");
     expect(done.endpoint.fault).toBeUndefined();
     expect(done.cut.disposition).toBe("success");
     expect(done.history.entries.filter((entry) => entry.input.kind === "receipt")).toMatchObject([
@@ -149,7 +150,7 @@ test(
     ]);
     const replacement = rows.readServiceEndpoint("pool");
     expect(replacement?.key).not.toBe(prior.key);
-    expect(await run("fresh")).toMatchObject({ cut: { disposition: "success" } });
+    expect(await run(place, "fresh", { revision })).toMatchObject({ cut: { disposition: "success" } });
     expect(rows.readServiceEndpoint("pool")?.key).toBe(replacement?.key);
     const calls = (await Bun.file(log).text())
       .trim()
@@ -164,13 +165,3 @@ test(
   },
   LIMIT_MS,
 );
-
-function runner(place: Parameters<typeof cli>[0]): (id: string, wait?: boolean) => Promise<unknown> {
-  const { home } = place;
-  const run = async (id: string, wait = false): Promise<unknown> => {
-    const path = `${home}/${id}.ts`;
-    await Bun.write(path, program(home, "same", wait));
-    return cli(place, "run", path, "build", "--id", id);
-  };
-  return run;
-}

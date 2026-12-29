@@ -58,8 +58,8 @@ export function requireBoolean(result: JsonObject, key: string): ParseResult<boo
 }
 
 /**
- * What a reader makes of a string that is not in the closed set it reads: a value a newer peer may have
- * added, which this build cannot name (docs/agent-integration.md section 3.3).
+ * What a reader makes of a string that is not in the closed set it reads: a value a newer peer may have added, which
+ * this build cannot name.
  */
 export const UNKNOWN_MEMBER = "unknown";
 
@@ -96,9 +96,9 @@ export function memberOrUnknown<Member extends string>(
 }
 
 /*
- * The fleet readers hold every field the daemon always sends to that promise (docs/cli-reference.md
- * §3.2, §4.1, §5): left out, or of the wrong type, it is a reply this build cannot read. A field the daemon
- * sends as null when it has nothing for it must still be there. The legacy readers keep their defaults.
+ * The fleet readers hold every field the daemon always sends to that promise: left out, or of the wrong type, it is a
+ * reply this build cannot read. A field the daemon sends as null when it has nothing for it must still be there. The
+ * legacy readers keep their defaults.
  */
 
 /** A field the daemon always sends, as null when it has nothing for it. */
@@ -139,4 +139,25 @@ export function requireStringArray(result: JsonObject, key: string): ParseResult
     strings.push(element);
   }
   return ok(strings);
+}
+
+/** Every element of an array the daemon always sends, each read by `options.read`. */
+export function eachOf<Element>(
+  result: JsonObject,
+  key: string,
+  options: { read(value: JsonValue): ParseResult<Element> },
+): ParseResult<Element[]> {
+  const value = result[key];
+  if (!Array.isArray(value)) {
+    return malformed(`reply has no ${key}`);
+  }
+  const elements: Element[] = [];
+  for (const entry of value) {
+    const element = options.read(entry);
+    if (!element.ok) {
+      return element;
+    }
+    elements.push(element.value);
+  }
+  return ok(elements);
 }

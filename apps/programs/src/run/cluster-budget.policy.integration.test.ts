@@ -3,7 +3,7 @@ import { cap } from "@seatd/program/capabilities";
 import { on, program } from "@seatd/program/program";
 import { type ClusterSpec, compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { replayProgram } from "./_replay-program.ts";
 import { siblingPlan } from "./_sibling-plan.ts";
@@ -75,7 +75,7 @@ function planFor(inner: number, outer: number): ProgramPlan {
 }
 
 function step(store: WorkflowStore, input: Input, at = started): Cut {
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const { revision } = journal.read(run);
   const next = journal.commit(run, revision, { input, at });
   if (!next) {
@@ -94,7 +94,7 @@ for (const [inner, outer] of [
     const admission = launch({ plan: planFor(inner, outer), run, input: "sample" }, "reader");
     {
       using db = new WorkflowStore(file);
-      reactions(db).admit(admission, started);
+      new ReactionStore(db).admit(admission, started);
       expect(step(db, { kind: "reduce" })).toMatchObject({
         deadline: started + innerMs,
         clusterActions: { lab: 1, meter: 1 },
@@ -115,14 +115,14 @@ for (const [inner, outer] of [
       deadline: started + timeoutMs,
     });
     expect(closed.request).toBeUndefined();
-    expect(await replayProgram(reactions(db).history(run))).toEqual(closed);
+    expect(await replayProgram(new ReactionStore(db).history(run))).toEqual(closed);
   });
 }
 
 test("an old committed outbox keeps its debit and start time when the journal is upgraded", async () => {
   using db = new WorkflowStore(":memory:");
   const admission = launch({ plan: planFor(1, 2), run, input: "sample" }, "reader");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   journal.admit(admission, started);
   const first = step(db, { kind: "reduce" });
   const { clusterActions: _charges, clusterStartedAt: _at, runDeadline: _root, ...original } = first;
@@ -152,7 +152,7 @@ test("an old committed outbox keeps its debit and start time when the journal is
 test("nested deadlines use admission time and a late proof cannot win", async () => {
   using db = new WorkflowStore(":memory:");
   const admission = launch({ plan: planFor(2, 2), run, input: "sample" }, "reader");
-  reactions(db).admit(admission, started);
+  new ReactionStore(db).admit(admission, started);
   const edge = started + innerMs;
   step(db, { kind: "reduce" }, edge - 1);
   const dispatch = { kind: "dispatch", binding: admission.binding } as const;
@@ -164,7 +164,7 @@ test("nested deadlines use admission time and a late proof cannot win", async ()
   const receipt = { request, application: "one", outcome: "Measured", fields: {} };
   expect(step(db, { kind: "receipt", receipt }, edge).event).toBe("check.unknown");
   expect(step(db, { kind: "reduce" }, edge).disposition).toBe("uncertain");
-  const replayed = await replayProgram(reactions(db).history(run));
+  const replayed = await replayProgram(new ReactionStore(db).history(run));
   expect(replayed.disposition).toBe("uncertain");
   expect(replayed.receipt).toEqual(receipt);
 });
@@ -201,7 +201,7 @@ test("contracted refusal follows its declared branch without dispatch or applica
     },
   );
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(launch({ plan, run, input: "sample" }, "reader"), started);
   const refused = step(store, { kind: "reduce" });
   expect(refused).toMatchObject({
@@ -239,7 +239,7 @@ test("shared siblings debit only the issuing rule; the reserved duty survives bo
   const dispatch = { kind: "dispatch", binding: admission.binding } as const;
   {
     using db = new WorkflowStore(path);
-    reactions(db).admit(admission, started);
+    new ReactionStore(db).admit(admission, started);
     expect(step(db, { kind: "reduce" }).clusterActions).toEqual({ left: 1 });
     const { request } = step(db, dispatch);
     if (!request) {
@@ -282,7 +282,7 @@ test("shared siblings debit only the issuing rule; the reserved duty survives bo
     dutyAt,
   );
   expect(step(db, { kind: "reduce" }, dutyAt).disposition).toBe("success");
-  expect(await replayProgram(reactions(db).history(run))).toMatchObject({
+  expect(await replayProgram(new ReactionStore(db).history(run))).toMatchObject({
     disposition: "success",
     clusterActions: { left: 1, right: 1 },
   });

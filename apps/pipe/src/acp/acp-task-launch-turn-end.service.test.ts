@@ -3,11 +3,12 @@ import { endOwned } from "./_acp-owned-processes.ts";
 import {
   answerCall,
   beginCommand,
+  begun,
   endsOf,
   leftRunningText,
   listedRows,
-  rowsOf,
-  type Scene,
+  REUSED,
+  rowOf,
   SLEEP,
   STEP_A,
   STEP_B,
@@ -29,22 +30,11 @@ import { announce, launchToken } from "./_acp-task-lifecycle-witness.ts";
 
 afterAll(endOwned);
 
-const REUSED = "call-x";
-
 /** How the turn ends over the open call, and where that leaves the call's invocation: no end of it was seen. */
 const TURN_ENDS = [
   { ended: "was interrupted", end: TURN_CANCELLED, phase: "unconfirmed" },
   { ended: "ended by itself", end: TURN_END, phase: "unconfirmed" },
 ] as const;
-
-/** The row Desktop was shown for a tool use. */
-function rowOf(scene: Scene, toolUseId: string): string {
-  return rowsOf(scene, toolUseId)[0] ?? "";
-}
-
-function begun(scene: Scene, step: number): void {
-  beginCommand(scene, { id: REUSED, step, command: SLEEP, isAnnounced: false });
-}
 
 test("only a launch known at turn end can authorize Stop; a later announcement cannot retarget the row", () => {
   for (const { ended, end, phase } of TURN_ENDS) {

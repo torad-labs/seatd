@@ -1,29 +1,22 @@
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  mkdtempSync,
-  openSync,
-  readSync,
-  rmSync,
-  unlinkSync,
-} from "node:fs";
+import { closeSync, constants, fstatSync, mkdtempSync, openSync, rmSync, unlinkSync } from "node:fs";
 import {
   type PrivateFileFailure,
   replacePrivateFile,
   writePrivateFile,
 } from "@seatd/host/files/private-file";
-import type { HandoffClaim, HandoffRead } from "../../pipe/pipe-escape-handoff.policy.ts";
+import { codeOf, hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
+import type { HandoffClaim } from "../../pipe/pipe-escape-handoff.policy.ts";
+import { readBounded } from "./private-record.adapter.ts";
 import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
- * Confined `node:fs` for the no-new-privileges escape's hand-off folder (CONTRIBUTING.md section
- * 6.2): the folder holds the launch's whole forwarded environment, the desktop key in it, in a place the
- * launcher does not choose alone (the runtime folder, or a temp folder the environment names, which another
- * user could share). So the folder is made fresh and owner-only under an unpredictable name, its files are
- * created owner-only and only when absent, and a file is only ever read when it is the file this launch could
- * have written: no link is followed, and what is opened must be a regular file of the reader's own uid at mode
- * 0600. Bun's file API can say none of that. `CONTRIBUTING.md` lists the exception.
+ * Confined `node:fs` for the no-new-privileges escape's hand-off folder: the folder holds the launch's whole
+ * forwarded environment, the desktop key in it, in a place the launcher does not choose alone (the runtime folder, or
+ * a temp folder the environment names, which another user could share). So the folder is made fresh and owner-only
+ * under an unpredictable name, its files are created owner-only and only when absent, and a file is only ever read
+ * when it is the file this launch could have written: no link is followed, and what is opened must be a regular file
+ * of the reader's own uid at mode 0600. Bun's file API can say none of that. `.dependency-cruiser.mjs` holds the
+ * exception.
  *
  * The environment file is also the launch's claim ticket: unlinking it is atomic, so exactly one side can win
  * it. The run inside unlinks it only after a checked read and a published ready file, and launches only if
@@ -35,8 +28,6 @@ import { noteWritten } from "./replace-file.adapter.ts";
 const OWNER_ONLY = 0o600;
 const PERMISSION_BITS = 0o777;
 const MAX_HANDOFF_BYTES = 1_048_576;
-const READ_CHUNK_BYTES = 16_384;
-const decoder = new TextDecoder();
 /** Read a file without following a link and without blocking on a FIFO put in its place. */
 const READ_ONLY_NO_FOLLOW: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 
@@ -69,17 +60,6 @@ const HANDOFF_READ_REFUSED_CODES: ReadonlySet<string> = new Set([
   "EINVAL",
 ]);
 
-function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
-  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /**
  * Makes a fresh folder on `prefix`, owner-only with an unpredictable name, answering its path, or nothing when
  * it cannot be made.
@@ -88,7 +68,7 @@ function createHandoffDirSync(prefix: string): string | undefined {
   try {
     return mkdtempSync(prefix);
   } catch (error: unknown) {
-    if (hasErrnoCode(error, HANDOFF_WRITE_FAILURE_CODES)) {
+    if (hasErrorCode(error, HANDOFF_WRITE_FAILURE_CODES)) {
       return undefined;
     }
     throw error;
@@ -103,7 +83,7 @@ function stands(failure: PrivateFileFailure): boolean {
   if (failure.leftover !== undefined) {
     process.stderr.write(`seatd-pipe: failed to remove ${failure.leftover}\n`);
   }
-  if (hasErrnoCode(failure.cause, HANDOFF_WRITE_FAILURE_CODES)) {
+  if (hasErrorCode(failure.cause, HANDOFF_WRITE_FAILURE_CODES)) {
     return false;
   }
   throw failure.cause;
@@ -166,64 +146,33 @@ function claimHandoffSync(path: string): HandoffClaim {
     unlinkSync(path);
     return "claimed";
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+    if (codeOf(error) === "ENOENT") {
       return "absent";
     }
     return "failed";
   }
 }
 
-/** What a checked read found at a hand-off path, before the caller decides what the answer means. */
-type CheckedRead =
-  | { readonly kind: "read"; readonly text: string }
-  | { readonly kind: "refused" }
-  | { readonly kind: "absent" };
-
-function isAbsent(error: unknown): boolean {
-  if (error instanceof Error && "code" in error) {
-    return error.code === "ENOENT" || error.code === "ENOTDIR";
-  }
-  return false;
-}
-
-function readBoundedUtf8(descriptor: number, maxBytes: number): string | undefined {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const buffer = new Uint8Array(Math.min(READ_CHUNK_BYTES, maxBytes - total + 1));
-    const read = readSync(descriptor, buffer, 0, buffer.byteLength, null);
-    if (read === 0) {
-      break;
-    }
-    total += read;
-    if (total > maxBytes) {
-      return undefined;
-    }
-    chunks.push(buffer.subarray(0, read));
-  }
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return decoder.decode(combined);
-}
-
 /**
- * Reads `path` only if it is a file this launch could have written: opened without following a link or blocking on a
- * FIFO, a regular file owned by `uid` at mode 0600 within the byte cap. Nothing there is `absent`; anything else found
- * there is `refused`, unread.
+ * The text of the hand-off or ready file at `path`, for a reader of uid `uid`, read only if it is a file this launch
+ * could have written: opened without following a link or blocking on a FIFO, a regular file owned by `uid` at mode
+ * 0600 within the byte cap. Nothing, unread, for anything else there or when no file is.
+ *
+ * Whatever is there is left standing: reading claims nothing, so the run inside can publish its ready file before its
+ * unlink makes the launch its own, and a claim the launcher loses then always has that pid waiting. An untrusted file
+ * is left for the launcher's own claim and the folder's removal to settle: unlinking it here would read to the
+ * launcher as a claim this run never made.
  */
-function readCheckedSync(path: string, uid: number): CheckedRead {
+function readHandoffSync(path: string, uid: number): string | undefined {
   let descriptor: number;
   try {
     descriptor = openSync(path, READ_ONLY_NO_FOLLOW);
-  } catch (error) {
-    if (isAbsent(error)) {
-      return { kind: "absent" };
+  } catch (error: unknown) {
+    // Whatever the file system's reason, there is no file here that can be trusted.
+    if (codeOf(error) === undefined) {
+      throw error;
     }
-    return { kind: "refused" };
+    return undefined;
   }
   try {
     const stats = fstatSync(descriptor);
@@ -233,16 +182,12 @@ function readCheckedSync(path: string, uid: number): CheckedRead {
       stats.uid === uid &&
       stats.mode % (PERMISSION_BITS + 1) === OWNER_ONLY;
     if (!isTrusted) {
-      return { kind: "refused" };
+      return undefined;
     }
-    const text = readBoundedUtf8(descriptor, MAX_HANDOFF_BYTES);
-    if (text === undefined) {
-      return { kind: "refused" };
-    }
-    return { kind: "read", text };
+    return readBounded(descriptor, MAX_HANDOFF_BYTES);
   } catch (error: unknown) {
-    if (hasErrnoCode(error, HANDOFF_READ_REFUSED_CODES)) {
-      return { kind: "refused" };
+    if (hasErrorCode(error, HANDOFF_READ_REFUSED_CODES)) {
+      return undefined;
     }
     throw error;
   } finally {
@@ -250,35 +195,12 @@ function readCheckedSync(path: string, uid: number): CheckedRead {
   }
 }
 
-/**
- * Reads the hand-off file at `path` for a reader of uid `uid`, under the same checks, and leaves it standing:
- * reading claims nothing, so the run inside can publish its ready file before its unlink makes the launch its
- * own — a claim the launcher loses then always has that pid waiting. A file that is there but untrusted is
- * refused unread, again left where it stands, for the launcher's own claim and the folder's removal to settle:
- * unlinking it here would read to the launcher as a claim this run never made. No file at all is `absent`.
- */
-function readHandoffSync(path: string, uid: number): HandoffRead {
-  return readCheckedSync(path, uid);
-}
-
-/** A ready file's text under the same checks, left where it is: the folder's removal takes it. */
-function readReadySync(path: string, uid: number): string | undefined {
-  const read = readCheckedSync(path, uid);
-  if (read.kind !== "read") {
-    return undefined;
-  }
-  return read.text;
-}
-
 /** Removes the hand-off folder and everything in it, saying nothing when it is already gone. */
 function removeHandoffDirSync(dir: string): void {
   try {
     rmSync(dir, { force: true, recursive: true });
   } catch (error: unknown) {
-    if (isAbsent(error)) {
-      return;
-    }
-    process.stderr.write(`seatd-pipe: failed to remove hand-off dir ${dir}: ${describeError(error)}\n`);
+    process.stderr.write(`seatd-pipe: failed to remove hand-off dir ${dir}: ${messageOf(error)}\n`);
   }
 }
 
@@ -286,7 +208,6 @@ export {
   claimHandoffSync,
   createHandoffDirSync,
   readHandoffSync,
-  readReadySync,
   removeHandoffDirSync,
   writeHandoffSync,
   writeReadyStartSync,

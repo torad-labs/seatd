@@ -1,5 +1,4 @@
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
-import { parsedObject } from "./pipe-start-model.policy.ts";
+import { isJsonRecord, parseJsonRecordLine } from "../acp/acp-json.policy.ts";
 
 /*
  * Desktop replaces its entire task list with each background_tasks_changed. The program knows only
@@ -20,7 +19,7 @@ function topLevelTaskFrame(line: string): Readonly<Record<string, unknown>> | un
   if (!(line.includes('"background_tasks_changed"') || line.includes('"task_notification"'))) {
     return;
   }
-  const frame = parsedObject(line);
+  const frame = parseJsonRecordLine(line);
   if (
     frame?.type === "system" &&
     frame.isSidechain !== true &&
@@ -75,7 +74,7 @@ function createTaskRoster(): TaskRoster {
         update(
           session,
           source,
-          previous.filter((row) => !isPlainRecord(row) || row.task_id !== frame.task_id),
+          previous.filter((row) => !isJsonRecord(row) || row.task_id !== frame.task_id),
         );
       } else if (frame.subtype === "background_tasks_changed" && Array.isArray(frame.tasks)) {
         return combined(update(session, source, frame.tasks), source, frame);

@@ -31,6 +31,7 @@ export function createChannelPacer(startedAt: number): {
 } {
   const previous = new Map<string, Reservation>();
   return {
+    // After restart the previous daemon may have sent this same body just before it stopped.
     isColdStarting: (now: number, limits: PaceLimits): boolean => now - startedAt < limits.duplicateWindowMs,
     cancel(target: string, reservedAt: number): void {
       if (previous.get(target)?.at === reservedAt) {
@@ -38,18 +39,13 @@ export function createChannelPacer(startedAt: number): {
       }
     },
     reserve(target: string, text: string, options: PaceOptions): boolean {
-      const { now, limits } = options;
-      // After restart the previous daemon may have sent this same body just before it stopped.
-      if (now - startedAt < limits.duplicateWindowMs) {
-        return false;
-      }
       // Receipt follows admission: connection/setup delay cannot compress the receiver's window.
       if (
         !(quietElapsed(options.receipt, text, options) && quietElapsed(previous.get(target), text, options))
       ) {
         return false;
       }
-      previous.set(target, { at: now, text });
+      previous.set(target, { at: options.now, text });
       return true;
     },
   };

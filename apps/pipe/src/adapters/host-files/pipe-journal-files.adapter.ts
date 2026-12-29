@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { journalSegmentsOf } from "@seatd/protocol/pipe-journal-segments";
 import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { writeAllBytesSync } from "./append-file.adapter.ts";
 import type { LiveJournalStore } from "./pipe-journal-facade.adapter.ts";
 
@@ -26,13 +27,6 @@ const UNSYNCED: ReadonlySet<PipeStreamV2Body["kind"]> = new Set(["output", "proc
  * a program is may change with every line, and is read from output that is not synced either.
  */
 const UNSYNCED_FACTS: ReadonlySet<string> = new Set(["said", "progress"]);
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 function truncateTailSync(fd: number, validBytes: number): void {
   if (!fstatSync(fd).isFile()) {
@@ -57,11 +51,6 @@ function rollbackFailedTail(store: LiveJournalStore): string | undefined {
   }
 }
 
-interface WriteFailure {
-  readonly reason: string;
-  readonly isPersistent: boolean;
-}
-
 /** Whether the disk has to have a frame before anybody reads it: a power cut then takes nothing somebody acted on. */
 function isSyncedFirst({ options }: LiveJournalStore, frame: PipeStreamV2Body): boolean {
   if (options.isRequired === false || UNSYNCED.has(frame.kind)) {
@@ -75,9 +64,9 @@ function writeFrameBytes(
   store: LiveJournalStore,
   bytes: Uint8Array,
   frame: PipeStreamV2Body,
-): WriteFailure | undefined {
+): string | undefined {
   if (store.isFdClosed) {
-    return { reason: "the journal file is closed", isPersistent: true };
+    return "the journal file is closed";
   }
   try {
     writeAllBytesSync(bytes, {
@@ -92,9 +81,9 @@ function writeFrameBytes(
     const reason = messageOf(error);
     const rollbackFailure = rollbackFailedTail(store);
     if (rollbackFailure !== undefined) {
-      return { reason: `${reason}; rollback failed: ${rollbackFailure}`, isPersistent: true };
+      return `${reason}; rollback failed: ${rollbackFailure}`;
     }
-    return { reason, isPersistent: true };
+    return reason;
   }
 }
 
@@ -140,5 +129,4 @@ function recordingFilesOf(path: string): string[] {
   return journalSegmentsOf(readdirSync(path)).map((segment) => `${path}/${segment.name}`);
 }
 
-export type { WriteFailure };
 export { APPEND_FLAGS, recordingFilesOf, rollWhenFull, trimToBudget, truncateTailSync, writeFrameBytes };

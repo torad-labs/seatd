@@ -24,7 +24,6 @@ import {
 } from "./_seat-lifecycle-states.ts";
 import { UNOBSERVED_EXIT } from "./seat.types.ts";
 
-// One row per row of 06-state-machines.md section 1, in its order, then the guards' other sides.
 export const tableRows: readonly Row[] = [
   {
     name: "isolated admission holds the name without minting a credential",
@@ -59,7 +58,7 @@ export const tableRows: readonly Row[] = [
     from: spawning,
     event: { kind: "spawnSucceeded", at: SPAWNED_AT, pid: 4242, scope: SCOPE },
     to: liveScoped,
-    effects: [{ kind: "openEpisode" }, { kind: "openScreen" }, { kind: "extendEpisode" }],
+    effects: [{ kind: "openEpisode" }, { kind: "openScreen" }],
   },
   {
     name: "live, processExited, has scope: exitedAwaitingScope, revoke, stop scope attempt 1, defer the stamp",
@@ -103,28 +102,6 @@ export const tableRows: readonly Row[] = [
       { kind: "revokeToken" },
       { kind: "stampEpisode", reason: "faultTruncated", cause: VANISHED_CAUSE },
       { kind: "stopScope", scope: SCOPE, attempt: 1 },
-    ],
-  },
-  {
-    name: "live, backlogHardCap, has scope: killing, stop the scope, stamp faultTruncated, revoke",
-    from: liveScoped,
-    event: { kind: "backlogHardCap", cause: "screen_backlog_exceeded" },
-    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: false, isStamped: true }),
-    effects: [
-      { kind: "stopScope", scope: SCOPE, attempt: 1 },
-      { kind: "stampEpisode", reason: "faultTruncated", cause: "screen_backlog_exceeded" },
-      { kind: "revokeToken" },
-    ],
-  },
-  {
-    name: "live, backlogHardCap, no scope: killing, stop its leader alone, stamp faultTruncated, revoke",
-    from: liveBare,
-    event: { kind: "backlogHardCap", cause: "screen_write_failed" },
-    to: killing({ scope: undefined, attempts: 1, isConfirmed: false, isStamped: true }),
-    effects: [
-      { kind: "stopScope", scope: undefined, attempt: 1 },
-      { kind: "stampEpisode", reason: "faultTruncated", cause: "screen_write_failed" },
-      { kind: "revokeToken" },
     ],
   },
   {

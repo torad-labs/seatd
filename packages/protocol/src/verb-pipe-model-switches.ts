@@ -2,7 +2,7 @@ import { argumentsOf, isJsonObjectValue, requireStringField } from "./field-read
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type PipeModelSwitch, readModelSwitches } from "./verb-pipe-seat-results.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 interface PipeModelSwitchArguments {
   readonly provider: string;
@@ -31,19 +31,11 @@ function readPipeModelSwitches(result: JsonValue): ParseResult<readonly PipeMode
 
 /** The routing part of pipeSpawn alone: no seat allocation, adoption or launch side effects. */
 const PIPE_MODEL_SWITCHES_VERB: VerbSpec<PipeModelSwitchArguments, readonly PipeModelSwitch[]> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["granted", "host"],
-  },
+  access: CORE_VERB_ACCESS.observeGranted,
   waits: false,
   targetArgument: undefined,
   capability: PIPE_MODEL_SWITCHES_CAPABILITY,
-  addedCapabilities: [
-    { capability: PIPE_MODEL_SWITCHES_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-  ],
+  addedCapabilities: [{ capability: PIPE_MODEL_SWITCHES_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments(args: JsonObject | undefined): ParseResult<PipeModelSwitchArguments> {
     const provider = requireStringField(argumentsOf(args), "provider");
     if (!(provider.ok && provider.value.startsWith("/"))) {

@@ -46,10 +46,7 @@ function gain(arm: JsonObject, learners: Set<string>): number | undefined {
   return (after - before) / expected;
 }
 
-function pairedGain(pair: JsonValue, panel: JsonObject, learners: Set<string>): number | undefined {
-  if (!isJsonObjectValue(pair)) {
-    return undefined;
-  }
+function pairedGain(pair: JsonObject, panel: JsonObject, learners: Set<string>): number | undefined {
   const { authored, control } = pair;
   if (
     !(isJsonObjectValue(authored) && isJsonObjectValue(control)) ||

@@ -9,18 +9,17 @@ import type {
 } from "../../run/stream-observer.adapter.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { SCHEMA } from "./endpoint-schema.sqlite.ts";
-import type { reactions } from "./reactions.sqlite.ts";
+import type { ReactionStore } from "./reactions.sqlite.ts";
 import { commitStreamBatch, pendingChannelReads, type StreamBatch } from "./stream-capture.sqlite.ts";
 import { readCursor, writeCursor } from "./stream-cursor.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 import {
   acquireWorkspaceLockRow,
-  ensureWorkspaceLocksSchema,
   releaseWorkspaceLockRow,
   resetWorkspaceLockRow,
 } from "./workspace-locks.sqlite.ts";
 
-type Journal = ReturnType<typeof reactions>;
+type Journal = ReactionStore;
 
 /** Durable before reserve. A restart can reconcile even an unanswered launch. */
 class Endpoints implements StreamCursorStore, ServiceTicketStore {
@@ -30,7 +29,6 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     this.db = store.db;
     this.broker = new Broker(store.db);
     this.db.run(SCHEMA);
-    ensureWorkspaceLocksSchema(this.db);
     if (!this.db.query("SELECT 1 FROM pragma_table_info('service_tickets') WHERE name='capacity'").get()) {
       this.db.run("ALTER TABLE service_tickets ADD COLUMN capacity INTEGER");
     }
@@ -182,15 +180,7 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
   }
 
   saveStreamCursor(record: StreamCursorRecord): void {
-    if (!record.channelReadIds?.length) {
-      writeCursor(this.db, record);
-      return;
-    }
-    this.db
-      .transaction(() => {
-        writeCursor(this.db, record);
-      })
-      .immediate();
+    this.db.transaction(() => writeCursor(this.db, record)).immediate();
   }
 
   listServiceTickets(serviceId: string): ServiceTicketRecord[] {

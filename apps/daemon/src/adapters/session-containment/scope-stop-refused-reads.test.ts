@@ -5,7 +5,7 @@ import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
 import type { StopDeps } from "./scope-stop.ts";
 import { createSessionScopes } from "./seat-scopes.adapter.ts";
 import { createTreeStop } from "./tree-stop.adapter.ts";
@@ -28,13 +28,7 @@ const ROOTS_CHILD = 5001;
 const ENDING_MS = 200;
 
 /** The scope the seat's processes carry. */
-function seatScope(): ScopeName {
-  const scope = parseScopeName(`seatd-spawn-worker-00aa11bb_${ROOT_TAG}.scope`);
-  if (!scope.ok) {
-    throw new Error("not a scope's name");
-  }
-  return scope.value;
-}
+const SEAT_SCOPE = scopeNamed(`seatd-spawn-worker-00aa11bb_${ROOT_TAG}.scope`);
 
 /** The start the table shows of `pid`; undefined once it has no such process. */
 function startOf(table: SessionTable, pid: number): string | undefined {
@@ -129,7 +123,7 @@ describe("on a host that gives only the identity of a setuid program or another 
   });
 
   test("the stop of a scope ends the seat's program and its hidden helper, and leaves out both of root's", async () => {
-    const scope = seatScope();
+    const scope = SEAT_SCOPE;
     const table = createSessionTable();
     table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
     table.put({ pid: HELPER, parent: PROGRAM, isHidden: true });
@@ -171,7 +165,7 @@ function signalsUntilRoots(table: SessionTable, turnsAt: SeatSignal): StopDeps["
 
 test("the stop of a scope goes on when one of its processes becomes root's, and ends a helper only it can find", async () => {
   for (const turnsAt of ["SIGHUP", "SIGSTOP", "SIGKILL"] as const) {
-    const scope = seatScope();
+    const scope = SEAT_SCOPE;
     const table = createSessionTable();
     table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
     // With its environment hidden, it is found only through the program that started it, which ends first.
@@ -187,7 +181,7 @@ test("the stop of a scope goes on when one of its processes becomes root's, and 
 });
 
 test("the stop of a scope says it failed as soon as only root's process is left, which it cannot end", async () => {
-  const scope = seatScope();
+  const scope = SEAT_SCOPE;
   const table = createSessionTable();
   table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
   table.put({ pid: ROOTS, parent: PROGRAM, scope });
@@ -199,7 +193,7 @@ test("the stop of a scope says it failed as soon as only root's process is left,
 });
 
 test("the stop of a scope waits for a process that takes its kill, though it refused the hangup", async () => {
-  const scope = seatScope();
+  const scope = SEAT_SCOPE;
   const table = createSessionTable();
   table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
   const { deps } = stopOver(table, "SIGHUP");

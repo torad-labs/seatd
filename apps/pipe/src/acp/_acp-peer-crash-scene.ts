@@ -287,5 +287,4 @@ async function peerUuidOf(transcript: string): Promise<string> {
   throw new Error("the peer message's enqueue record is not in the transcript");
 }
 
-export type { CrashedSession };
 export { CRASH_TEST_MS, crashedSession, INSTRUCTION, occurrences, PEER_TEXT, promptsAfterCrash };

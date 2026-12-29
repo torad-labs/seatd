@@ -3,7 +3,6 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { foldersAppliedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
@@ -42,7 +41,7 @@ async function givenToClaude(writes: readonly Write[]): Promise<string> {
   let given = "";
   await inScene({ pipeSpawn: switchPlan(TRANSLATOR, ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const bound = { ...desktop.deps, realPlaceOf: (path: string): string => path };
     const running = runPipe(cliArgv(daemon.root, TRANSLATOR, ARGS), bound);

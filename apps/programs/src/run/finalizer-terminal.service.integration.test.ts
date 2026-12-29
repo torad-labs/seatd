@@ -7,7 +7,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "./_daemon-stand-in.ts";
 import { deterministicUuidV4 } from "./cluster-order.policy.ts";
@@ -31,7 +31,7 @@ const binding: Binding = {
 };
 
 function commit(store: WorkflowStore, input: Input): void {
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const { revision } = journal.read(run);
   if (!journal.commit(run, revision, { input, at: revision + 1 })) {
     throw new Error("Lost journal ownership");
@@ -80,7 +80,7 @@ function terminalPlan(cwd: string, action: string): ProgramPlan {
 
 function claimed(store: WorkflowStore, cwd: string, action: string): Lifetime {
   const plan = terminalPlan(cwd, action);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(
     {
       run,
@@ -178,7 +178,7 @@ for (const verb of ["close", "stop", "kill"]) {
     }
     const exit = { answer: "seat_2", reason: "killed" };
     using _edge = terminalDaemon(root.path, lease, exit);
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     const { cut } = journal.read(run);
     expect(cut.disposition).toBe("settling");
     const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };

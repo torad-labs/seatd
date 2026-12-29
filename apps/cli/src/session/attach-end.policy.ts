@@ -47,14 +47,6 @@ export function connectionClosed(failure: ClientFailure | undefined): AttachEnd 
 /** A lost attach's detail when the daemon ended the stream without the seat exiting. */
 export const STREAM_ENDED_BY_DAEMON = "the daemon ended this attach stream; the seat did not exit";
 
-/** An error's message, for a lost attach's detail. */
-export function detailOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /**
  * The one line printed once the terminal is back, in tmux's voice (`attach/Cli.kt:829-837`). A detach
  * and an exited seat are normal endings. Only a lost attach carries a reason, because it alone is a
