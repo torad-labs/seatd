@@ -155,6 +155,7 @@ function sendMessage(
   if (enqueued.baselinePath !== undefined) {
     state.baselinePaths.set(enqueued.delivery.messageId, enqueued.baselinePath);
   }
+  state.wake?.(enqueued.delivery.recipient);
   return ok({ messageId: enqueued.delivery.messageId, state: "queued" });
 }
 
@@ -166,14 +167,18 @@ function deliveryStatus(state: MessagingState, messageId: string): StoredDeliver
   return currentView(state, stored);
 }
 
-async function runCycle(state: MessagingState, running: RunningLanes): Promise<void> {
-  const failures = [...(await pumpActuation(state, running)), ...pumpConfirmation(state)];
+async function runCycle(state: MessagingState, running: RunningLanes, recipient?: SeatName): Promise<void> {
+  const failures = [
+    ...(await pumpActuation(state, { running, recipient })),
+    ...pumpConfirmation(state, recipient),
+  ];
   if (failures.length > 0) {
     throw new AggregateError(failures, `${failures.length} deliveries could not advance`);
   }
 }
 
 export interface MessagingServiceDeps {
+  readonly watchInput?: MessagingState["watchInput"];
   readonly pasteConfirmWindowMs?: number | undefined;
   readonly modalHoldWindowMs?: number | undefined;
   readonly inputWaitWindowMs?: number | undefined;
@@ -219,7 +224,8 @@ export interface MessagingService {
    */
   sendMessage(request: SendMessageRequest): Result<SendReceipt, SendFailure>;
   /** Drives one pump cycle: queued -> actuating -> actuated/confirmed/unverifiable/failed, then actuated -> confirmed/unverifiable. */
-  pump(): Promise<void>;
+  pump(recipient?: SeatName): Promise<void>;
+  onWork(wake: (seat: SeatName) => void): () => void;
   /**
    * One delivery as the outbox keeps it. An actuated row whose 180 s window has ended gets its last transcript
    * look first, and the answer is what the outbox then keeps: confirmed, unverifiable, or still actuated with
@@ -239,6 +245,9 @@ export interface MessagingService {
 export function createMessagingService(deps: MessagingServiceDeps): MessagingService {
   const { repository, ids, clock, submit, transcripts, seatInput, maxClaimKeys } = deps;
   const state: MessagingState = {
+    wake: undefined,
+    blocked: new Map(),
+    watchInput: deps.watchInput,
     pasteConfirmWindowMs: deps.pasteConfirmWindowMs ?? PASTE_CONFIRM_WINDOW_MS,
     modalHoldWindowMs: deps.modalHoldWindowMs ?? MODAL_HOLD_WINDOW_MS,
     inputWaitWindowMs: deps.inputWaitWindowMs ?? INPUT_WAIT_WINDOW_MS,
@@ -260,7 +269,17 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
   return {
     sendMessage: (request: SendMessageRequest): Result<SendReceipt, SendFailure> =>
       sendMessage(state, ids, request),
-    pump: (): Promise<void> => runCycle(state, running),
+    pump: (recipient?: SeatName): Promise<void> => runCycle(state, running, recipient),
+    onWork: (wake: (seat: SeatName) => void): (() => void) => {
+      state.wake = wake;
+      return (): void => {
+        state.wake = undefined;
+        for (const unsubscribe of state.blocked.values()) {
+          unsubscribe();
+        }
+        state.blocked.clear();
+      };
+    },
     waitDelivery: (args: DeliveryStatusArguments, signal: AbortSignal): Promise<StoredDelivery | undefined> =>
       waitDelivery(state, args, { connectionLost: signal }),
     deliveryStatus: (messageId: string): StoredDelivery | undefined => deliveryStatus(state, messageId),

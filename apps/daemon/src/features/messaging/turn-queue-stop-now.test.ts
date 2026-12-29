@@ -79,12 +79,13 @@ describe("now", () => {
   });
 });
 
-describe("now refused", () => {
-  test("now reports each current hold without arming an interrupt after the box clears", async () => {
+describe("now while held or over", () => {
+  test("priority survives a question and a draft without arming a later interrupt", async () => {
     const world = queueWorld();
     const caller = world.listener();
     world.entry.setActivity("working");
     world.entry.showQuestion(true);
+    await world.send(message("m0", "normal"), caller);
     await world.send(message("m1", "urgent"), caller);
 
     await world.send({ kind: "now", id: "m1" }, caller);
@@ -92,16 +93,19 @@ describe("now refused", () => {
     world.entry.setBox("a draft");
     await world.tick();
 
-    expect(caller.actionAnswer("now")).toEqual({ now: "m1", receipt: "refused", reason: "question-open" });
+    expect(caller.actionAnswer("now")).toEqual({ now: "m1", receipt: "done" });
     expect(world.entry.interrupts()).toBe(0);
     const second = world.listener();
     await world.send({ kind: "now", id: "m1" }, second);
+    expect(world.entry.entered()).toEqual([]);
     world.entry.setBox("");
-    await world.tick();
+    world.queue.ready();
+    world.clock.advance(0);
+    await world.settle();
 
-    expect(second.actionAnswer("now")).toEqual({ now: "m1", receipt: "refused", reason: "draft-in-box" });
+    expect(second.actionAnswer("now")).toEqual({ now: "m1", receipt: "done" });
     expect(world.entry.interrupts()).toBe(0);
-    expect(world.entry.entered().map(({ text }) => text)).toEqual(["urgent"]);
+    expect(world.entry.entered().map(({ text }) => text)).toEqual(["urgent", "normal"]);
   });
 
   test("on an entered message or an unknown one", async () => {

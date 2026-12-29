@@ -34,19 +34,27 @@ test("a slow paste holds back its own seat alone, and shutdown waits for every p
   const releaseB = world.terminal("builder-b").holdEcho();
   const first = accepted(world.messaging, { recipient: "builder-a", text: "hi" });
   pump.arm();
-  clock.advance(INTERVAL_MS);
   await settle();
+  expect(() =>
+    world.outbox.transaction(() => {
+      accepted(world.messaging, { recipient: "builder-b", text: "rollback" });
+      throw new Error("outer transaction failed");
+    }),
+  ).toThrow("outer transaction failed");
+  const removed = accepted(world.messaging, { recipient: "builder-b", text: "withdraw" });
+  expect(world.messaging.withdraw(removed.messageId, "host")).toBe(true);
   const behind = accepted(world.messaging, { recipient: "builder-a", text: "later" });
   const other = accepted(world.messaging, { recipient: "builder-b", text: "ok" });
-  clock.advance(INTERVAL_MS - 1);
-  await settle();
   expect(pastes(world)).toEqual(["builder-a: host: hi"]);
-  clock.advance(1);
+  clock.advance(0);
   await settle();
   expect(pastes(world)).toEqual(["builder-a: host: hi", "builder-b: host: ok"]);
   expect(world.outbox.get(behind.messageId)?.state).toBe("queued");
 
+  const late = accepted(world.messaging, { recipient: "builder-b", text: "later" });
   pump.stop();
+  clock.advance(INTERVAL_MS);
+  expect(world.outbox.get(late.messageId)?.state).toBe("queued");
   let stopped = false;
   const shutdown = pump.settled().then(() => {
     stopped = true;
@@ -80,8 +88,9 @@ test("a locked outbox backs off to ten seconds, but a single failed row restores
   const { messageId } = accepted(world.messaging, { recipient: "builder-a", text: "hi" });
   disk.isLocked = true;
   pump.arm();
-  clock.advance(INTERVAL_MS);
   await pump.settled();
+  const delayed = accepted(world.messaging, { recipient: "builder-a", text: "withdrawn" });
+  expect(world.messaging.withdraw(delayed.messageId, "host")).toBe(true);
   for (const delay of BACKOFF_MS) {
     expect(logger.lines().at(-1)?.fields?.retryInMs).toBe(delay);
     const start = clock.now();

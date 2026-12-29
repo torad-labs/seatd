@@ -16,15 +16,21 @@ describe("a message whose entry a dialog interrupted", () => {
     release({ kind: "held", reason: "question-open", typedPieces: 2 });
     await world.settle();
 
-    await world.tick();
-
-    expect(world.entry.resumes()).toEqual([0, 2]);
+    world.setReady(false);
+    await world.send(message("m2", "the next one"), caller);
+    await world.send({ kind: "now", id: "m2" }, caller);
+    expect(caller.actionAnswer("now")).toMatchObject({ receipt: "done" });
+    world.setReady(true);
+    world.entry.setActivity("working");
+    world.queue.ready();
+    world.clock.advance(0);
+    await world.settle();
+    expect(world.entry.interrupts()).toBe(0);
+    expect(world.entry.entered().map(({ text }) => text)).toEqual(["a long message", "the next one"]);
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "held", "entered"]);
 
-    await world.send(message("m2", "the next one"), caller);
-
     expect(world.entry.resumes()).toEqual([0, 2, 0]);
-    expect(caller.receiptsOf("m2")).toEqual(["accepted", "entering", "entered"]);
+    expect(caller.receiptsOf("m2")).toEqual(["accepted", "held", "entering", "entered"]);
   });
 
   test("starts from nothing again once a later hold says nothing of it is in the box", async () => {

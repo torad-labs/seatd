@@ -255,3 +255,20 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
   });
   return { events, screens, seats, seatInput, ...submits, seatChanges, harnessOf, cleanupRecoveryScopes };
 }
+
+export function inputWatcher({
+  seatChanges,
+  screens,
+  seats,
+}: Pick<SeatsGraph, "seatChanges" | "screens" | "seats">): (seat: SeatName, ready: () => void) => () => void {
+  return (seat: SeatName, ready: () => void): (() => void) => {
+    const record = seatChanges.watch(seat, ready);
+    const frame = screens.watchRevision(seat, ready);
+    const ask = seats.pipes.inputs.watchAsk(seat, ready);
+    return (): void => {
+      record();
+      frame();
+      ask();
+    };
+  };
+}

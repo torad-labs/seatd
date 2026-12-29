@@ -858,7 +858,7 @@ program that takes over. When the launcher hands a message back because a clear 
 waiting behind it go to the new conversation, in order.
 
 Control replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
-or an earlier final receipt, not on the agent's reply. A `now` promotion can be refused while the item stays queued.
+or an earlier final receipt, not on the agent's reply. A held terminal message can be promoted with `now`; it waits for the box to clear without interrupting a later turn.
 In `pending`, `count` counts non-final items while `messages` holds receipt records and can contain more entries.
 Cancelling a returned PTY item leaves its words in the input box. Disconnecting does not cancel a queued item. A daemon restart does not end a pipe item whose line was already handed to the program: the next daemon reads the program's transcript from where it stood before the line went and answers `entered`, `cancelled`, or `uncertain` if the transcript never shows the line, and it never sends the line again. Over
 the main socket, `inboxStatus(seat, id)` (capability `durable-inbox`) replays stored answers even after the seat has

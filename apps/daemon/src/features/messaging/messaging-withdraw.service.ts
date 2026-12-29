@@ -20,6 +20,7 @@ function withdraw(state: MessagingState, messageId: string, reason: string): boo
   }
   if (isUnsent(row)) {
     refuse(state, row, { reason });
+    state.wake?.(row.recipient);
     return true;
   }
   return row.failureKind === undefined && failureKindOf(row.failureReason) === "withdrawn";

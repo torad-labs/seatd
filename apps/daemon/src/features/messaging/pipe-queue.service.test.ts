@@ -123,7 +123,10 @@ test("lines a launcher does not take wait in order, say why once, and go in once
 
     world.session.setLauncher("written");
     world.session.startTurn();
-    await world.tick();
+    world.queue.ready();
+    world.queue.ready();
+    await world.settle();
+    expect(world.session.written(), mode).toHaveLength(2);
     world.session.endTurn();
     world.session.endTurn();
     await world.tick(2);

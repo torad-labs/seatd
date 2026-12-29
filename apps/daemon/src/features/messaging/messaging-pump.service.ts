@@ -1,5 +1,6 @@
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { LogFields, Logger } from "#kernel/logger.port.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { MessagingService } from "./messaging.service.ts";
 
 /** How often the messaging pump looks at the outbox (docs/cli-reference.md). */
@@ -16,7 +17,7 @@ const MESSAGING_PUMP_MAX_BACKOFF_MS = 10_000;
 const MAX_LOGGED_PUMP_CAUSES = 5;
 
 interface MessagingPumpDeps {
-  readonly messaging: Pick<MessagingService, "pump">;
+  readonly messaging: Pick<MessagingService, "pump" | "onWork">;
   readonly clock: Clock;
   readonly logger: Logger;
   /** Whether the daemon serves, which is the only time the pump looks at the outbox. */
@@ -25,6 +26,9 @@ interface MessagingPumpDeps {
 
 interface PumpState {
   timer: TimerId | undefined;
+  dispatch: TimerId | undefined;
+  readonly pending: Set<SeatName>;
+  unsubscribe: (() => void) | undefined;
   readonly cycles: Set<Promise<void>>;
   isStopped: boolean;
   failures: number;
@@ -73,6 +77,9 @@ function countFailures(deps: MessagingPumpDeps, state: PumpState, failures: numb
     state.timer = undefined;
   }
   armPump(deps, state);
+  if (failures === 0 && state.pending.size > 0 && !state.isStopped) {
+    scheduleDispatch(deps, state);
+  }
 }
 
 function notePumpFailure(deps: MessagingPumpDeps, state: PumpState, pumpError: unknown): void {
@@ -88,9 +95,9 @@ function notePumpFailure(deps: MessagingPumpDeps, state: PumpState, pumpError: u
   });
 }
 
-function runPumpCycle(deps: MessagingPumpDeps, state: PumpState): void {
+function runPumpCycle(deps: MessagingPumpDeps, state: PumpState, recipient?: SeatName): void {
   const cycle = deps.messaging
-    .pump()
+    .pump(recipient)
     .then(
       (): void => countFailures(deps, state, 0),
       (pumpError: unknown): void => notePumpFailure(deps, state, pumpError),
@@ -113,7 +120,34 @@ function armPump(deps: MessagingPumpDeps, state: PumpState): void {
     state.timer = undefined;
     armPump(deps, state);
     if (deps.isReady()) {
+      state.pending.clear();
       runPumpCycle(deps, state);
+    }
+  });
+}
+
+/** A hint can come inside a surrounding Done transaction. Never read or type until it has unwound.
+ * Detach the batch before starting any lane: a new hint always owns another turn. */
+function wake(deps: MessagingPumpDeps, state: PumpState, seat: SeatName): void {
+  state.pending.add(seat);
+  scheduleDispatch(deps, state);
+}
+
+function scheduleDispatch(deps: MessagingPumpDeps, state: PumpState): void {
+  if (state.dispatch !== undefined || state.failures > 0) {
+    return;
+  }
+  state.dispatch = deps.clock.setTimer(0, (): void => {
+    state.dispatch = undefined;
+    if (state.failures > 0) {
+      return;
+    }
+    const batch = [...state.pending];
+    state.pending.clear();
+    if (deps.isReady() && !state.isStopped) {
+      for (const recipient of batch) {
+        runPumpCycle(deps, state, recipient);
+      }
     }
   });
 }
@@ -121,15 +155,32 @@ function armPump(deps: MessagingPumpDeps, state: PumpState): void {
 function createMessagingPump(deps: MessagingPumpDeps): MessagingPump {
   const state: PumpState = {
     timer: undefined,
+    dispatch: undefined,
+    pending: new Set(),
+    unsubscribe: undefined,
     cycles: new Set<Promise<void>>(),
     isStopped: false,
     failures: 0,
   };
   return {
     settled: (): Promise<void> => Promise.all(state.cycles).then((): void => undefined),
-    arm: (): void => armPump(deps, state),
+    arm: (): void => {
+      if (state.isStopped || state.unsubscribe) {
+        return;
+      }
+      state.unsubscribe = deps.messaging.onWork((seat) => wake(deps, state, seat));
+      armPump(deps, state);
+      if (deps.isReady()) {
+        runPumpCycle(deps, state);
+      }
+    },
     stop: (): void => {
       state.isStopped = true;
+      state.unsubscribe?.();
+      state.pending.clear();
+      if (state.dispatch !== undefined) {
+        deps.clock.clearTimer(state.dispatch);
+      }
       if (state.timer !== undefined) {
         deps.clock.clearTimer(state.timer);
         state.timer = undefined;

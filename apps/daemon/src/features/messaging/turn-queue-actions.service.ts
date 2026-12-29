@@ -1,6 +1,6 @@
 import { INBOX_ACTION_REFUSAL, type InboxActionAnswer, type InboxMessageAnswer } from "@seatd/protocol/inbox";
 import { statusFromStore, unheldReason } from "./turn-queue-admission.service.ts";
-import { deliver, emit, replay } from "./turn-queue-answers.service.ts";
+import { deliver, emit, hold, replay } from "./turn-queue-answers.service.ts";
 import { waitingOrder } from "./turn-queue-entry.service.ts";
 import { isQueueActive } from "./turn-queue-marks.service.ts";
 import type {
@@ -97,8 +97,8 @@ async function cancel(state: QueueState, id: string): Promise<InboxActionAnswer>
 }
 
 /**
- * `now`: a waiting message goes to the head of the queue, and the running turn is stopped for it when it goes. A held
- * message is refused with its hold's reason: the screen would not take it, and an Escape would be for nothing.
+ * `now`: promote even a held message. Priority never entitles it to replace text already in the box
+ * or to interrupt a different turn when a hold clears.
  */
 async function sendNow(state: QueueState, id: string): Promise<InboxActionAnswer> {
   await afterPass(state);
@@ -112,17 +112,25 @@ async function sendNow(state: QueueState, id: string): Promise<InboxActionAnswer
   if (message.status !== "waiting") {
     return { now: id, receipt: "refused", reason: tooLate(message) };
   }
-  if (message.hold !== undefined) {
-    // Decided here, after the pass in flight, so a hold that began after the caller last read the message refuses it
-    // and nothing is armed to stop a later turn once the hold ends.
-    return { now: id, receipt: "refused", reason: message.hold.reason };
+  if (message.nowOrder > 0 && message.nowOrder === state.nowCount) {
+    return { now: id, receipt: "done" };
   }
+  // A promotion behind a partial entry must not interrupt that entry's eventual turn.
+  const partial = state.messages.find((other) => other.status === "waiting" && other.typedPieces > 0);
+  if (
+    partial &&
+    !message.hold &&
+    !hold(state, message, { reason: partial.hold?.reason ?? "question-open" })
+  ) {
+    return { now: id, receipt: "refused", reason: STORE_FAILED };
+  }
+  const previous = message.nowOrder;
   // Its place ahead is stored before the answer says it has one; a store that refuses it leaves it where it was.
   message.nowOrder = state.nowCount + 1;
   try {
     keep(state, message);
   } catch (error) {
-    message.nowOrder = 0;
+    message.nowOrder = previous;
     state.logger.error("the turn inbox could not store a send-now", { seat: state.seat, id, error });
     return { now: id, receipt: "refused", reason: STORE_FAILED };
   }

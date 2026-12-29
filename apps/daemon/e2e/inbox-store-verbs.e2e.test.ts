@@ -85,6 +85,9 @@ test("only the held seat resolves to its listed inbox; its receipts outlive that
   socket.send({ id: "m1", text: "ship it", from: "phone" });
   await untilReceipt(daemon, socket, { id: "m1", receipt: "entered" });
 
+  // The redraw which completed entry is not evidence the program finished that turn.
+  expect(socket.receiptsOf("m1")).toEqual(["accepted", "entering", "entered"]);
+  expect(program.turns()).toEqual(["ship it"]);
   unwrap(await daemon.host.kill(SEAT));
   await untilReceipt(daemon, socket, { id: "m1", receipt: "unconfirmed" });
 

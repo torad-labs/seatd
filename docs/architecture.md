@@ -917,3 +917,18 @@ the dependent membership once. A reader's lag or revocation never triggers a new
 An authoring module exists only in the builder's exact import map. The compiler lowers
 fragment instances to the existing bank, with scoped identities. Plan checking, simulation
 and replay use the same verifier and do not load optional libraries.
+
+### Delivery scheduling
+
+At daemon readiness the outbox subscribes before scanning for recovered work. A new message or
+withdrawal schedules its recipient for the next event turn, outside even a surrounding work-ID
+transaction. Hints coalesce and carry no text. Each look reads committed rows; a busy seat/route
+lane owns its intent until it releases and repeats its pass if woken. Other lanes need not wait.
+A draft, modal or absent launcher parks the head; screen revisions, seat changes and fresh pipe
+requests wake it. A durable hold is safe to resume; an interrupted submission without proof is
+not safe to repeat. No acknowledgement from a terminal can be inferred merely from a wake.
+
+Turn inboxes start work on admission, serialize actions with entry and recheck waiting heads
+on input changes. A wake during a pass buys another pass. Checking for another wake and releasing
+the owner happen together. A periodic look still reconciles sockets and profile changes, retries
+faults, observes transcript files and peer availability, and enforces time-based waits and pruning.

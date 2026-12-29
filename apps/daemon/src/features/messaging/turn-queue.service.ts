@@ -1,4 +1,5 @@
 import { INBOX_ACTION_REFUSAL, type InboxRequest } from "@seatd/protocol/inbox";
+import type { TimerId } from "#kernel/clock.port.ts";
 import { squeezed } from "#kernel/input-box.ts";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
 import type { StoredTurnMessage, TerminalFacts } from "./turn-inbox.types.ts";
@@ -126,7 +127,12 @@ function receive(queue: TurnQueueParts, request: QueueRequest, follower: InboxFo
       pending(state, follower);
       return;
     case "cancel":
-      actions.answerLater({ follower, asked: { cancel: request.id }, answer: cancel(state, request.id) });
+      actions.answerLater({
+        follower,
+        asked: { cancel: request.id },
+        answer: cancel(state, request.id),
+        afterwards: (): void => kick(state),
+      });
       return;
     case "now":
       // The pass starts once the message is at the head, never before.
@@ -177,6 +183,37 @@ function seedWaiting(state: QueueState, rows: readonly StoredTurnMessage[]): voi
   }
 }
 
+/** Coalesce a redraw burst outside the renderer. Socket actions already arriving in this turn
+ * can take back a partial paste before its newly clear box causes entry to resume. */
+function inputReady(state: QueueState): () => void {
+  const needsInput = (): boolean =>
+    state.messages.some(
+      (m) => m.status === "waiting" || m.status === "entering" || m.status === "afterEnter",
+    );
+  let timer: TimerId | undefined;
+  state.lifetime.signal.addEventListener(
+    "abort",
+    () => {
+      if (timer !== undefined) {
+        state.clock.clearTimer(timer);
+      }
+    },
+    { once: true },
+  );
+  return (): void => {
+    if (state.isEnded || timer !== undefined || !needsInput()) {
+      return;
+    }
+    timer = state.clock.setTimer(0, (): void => {
+      timer = undefined;
+      // A redraw from our own paste is not a later observation of an idle, cleared turn.
+      if (state.isReady() && needsInput()) {
+        kick(state);
+      }
+    });
+  };
+}
+
 /** One seat's in-memory queue of messages, entered one at a time through the TurnEntry port. */
 function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
   const { waiting, ...live } = deps;
@@ -201,6 +238,7 @@ function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
         receive(queue, request, follower);
       }
     },
+    ready: inputReady(state),
     seatEnded: (reason: string): void => {
       state.isEnded = true;
       // Before any message is answered from the close, so no entry can type once it has been.

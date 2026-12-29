@@ -19,7 +19,7 @@ import { isScopedPeer, senderPeer } from "#server/launch-lineage.service.ts";
 import type { Transport } from "#server/socket-listener.port.ts";
 import { type DaemonSlot, isDaemonReady, type RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
-import type { SeatsGraph } from "./daemon-seats.ts";
+import { inputWatcher, type SeatsGraph } from "./daemon-seats.ts";
 import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
 import { createTurnEntryBridge } from "./turn-entry-bridge.ts";
 
@@ -161,6 +161,13 @@ function buildInbox(deps: InboxWiringDeps): InboxRuntime {
   const { config, base, seatsGraph, daemon, transcripts } = deps;
   return createInboxRuntime({
     seats: inboxSeatsOf(deps),
+    watchInput: inputWatcher(seatsGraph),
+    changes: (changed: () => void) =>
+      seatsGraph.seatChanges.subscribe((fact) => {
+        if (fact.kind === "entered" || fact.kind === "removed") {
+          changed();
+        }
+      }),
     listener: deps.inboxListener ?? defaultInboxListener(base),
     folder: deps.inboxFolder ?? createInboxFolder({ root: config.rootDir }),
     entry: createTurnEntryBridge({

@@ -84,7 +84,13 @@ describe("a draft in the box", () => {
       { reason: "question-open", since: "2026-11-19T22:14:06.000Z" },
     ]);
     world.entry.showQuestion(false);
-    await world.tick();
+    world.queue.ready();
+    world.queue.ready();
+    world.clock.advance(0);
+    await world.settle();
+    world.queue.ready();
+    world.clock.advance(0);
+    await world.settle();
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "held", "held", "entering", "entered"]);
     expect(world.entry.entered().map(({ text }) => text)).toEqual(["from the phone"]);
   });

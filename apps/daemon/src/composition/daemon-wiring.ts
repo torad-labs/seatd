@@ -226,6 +226,7 @@ export interface DaemonWiringDeps {
   readonly parts: ServerParts;
   /** Settles when the background blocks' work in flight has: the quiesce and the shutdown's close wait on it. */
   blocksSettled(): Promise<void>;
+  onReady(): void;
   stopInbox(): Promise<void>;
   readonly signals: ShutdownSignals;
   /** Resumes the seats the previous run's stop ended, once the daemon serves. */
@@ -273,6 +274,7 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
 export function buildDaemon(deps: DaemonWiringDeps): DaemonService {
   const { config, base, seatsGraph, parts, signals } = deps;
   return createDaemonService({
+    onReady: deps.onReady,
     lease: parts.lease,
     server: serverAwaitingBlocks(parts.server, {
       settled: (): Promise<void> => deps.blocksSettled(),

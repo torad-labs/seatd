@@ -47,7 +47,7 @@ export interface DeliveryRepository {
   /** Replaces the row with the same message_id. Throws when missing. */
   update(delivery: StoredDelivery): void;
   /** Every delivery in this state, oldest enqueued first. */
-  listByState(state: DeliveryStateKind): readonly StoredDelivery[];
+  listByState(state: DeliveryStateKind, recipient?: SeatName): readonly StoredDelivery[];
   /** Every delivery for this recipient, oldest first. */
   listForRecipient(recipient: SeatName): readonly StoredDelivery[];
   /** Native lane budget and the newest receiver receipt, without walking this recipient's history. */

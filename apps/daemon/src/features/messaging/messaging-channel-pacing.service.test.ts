@@ -52,6 +52,9 @@ function channelState(
     claims: createClaimStore(repository, 10),
     baselinePaths: new Map(),
     waits: new Map(),
+    wake: undefined,
+    blocked: new Map(),
+    watchInput: undefined,
   };
 }
 

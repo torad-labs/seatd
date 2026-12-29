@@ -212,6 +212,15 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
         receive(queue, request, follower);
       }
     },
+    ready: (): void => {
+      if (
+        !state.isEnded &&
+        state.isReady() &&
+        state.messages.some((m) => m.phase === "waiting" || m.phase === "sending")
+      ) {
+        kick(state);
+      }
+    },
     seatEnded: (reason: string): void => seatEnded(queue, reason),
     detach: (): void => {
       state.isDetached = true;

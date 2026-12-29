@@ -49,7 +49,10 @@ function startPass<State extends PassingState>(state: State, pass: QueuePass<Sta
     state.isDirty = true;
     return;
   }
-  state.busy = runUntilQuiet(state, pass);
+  // Publish ownership before a pass can synchronously trigger a new input notification.
+  const done = Promise.withResolvers<void>();
+  state.busy = done.promise;
+  void runUntilQuiet(state, pass).then(done.resolve, done.reject);
 }
 
 /** What both queues do alike for the connections and the daemon that hold them; `kick` starts the queue's own pass. */

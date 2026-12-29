@@ -270,8 +270,11 @@ export function createDeliveryRepositoryMemory(): DeliveryRepository {
       updateDelivery(outbox, delivery);
       publish(delivery);
     },
-    listByState: (state: DeliveryStateKind): readonly StoredDelivery[] =>
-      listWhere(outbox, (row) => row.state === state),
+    listByState: (state: DeliveryStateKind, recipient?: SeatName): readonly StoredDelivery[] =>
+      listWhere(
+        outbox,
+        (row) => row.state === state && (recipient === undefined || row.recipient === recipient),
+      ),
     listForRecipient: (recipient: SeatName): readonly StoredDelivery[] =>
       listWhere(outbox, (row) => row.recipient === recipient),
     channelPacingOf: (recipient: SeatName): ChannelPacing => channelPacingOf(outbox, recipient),

@@ -20,6 +20,8 @@ const INBOX_LOOK_INTERVAL_MS = 1000;
 const PRUNE_INTERVAL_MS = 3_600_000;
 
 interface InboxRuntimeDeps {
+  readonly watchInput?: ((seat: SeatName, ready: () => void) => () => void) | undefined;
+  changes?(changed: () => void): () => void;
   readonly seats: InboxSeats;
   readonly listener: InboxListener;
   readonly folder: InboxFolder;
@@ -47,6 +49,7 @@ interface LookLoop {
   looking: Promise<void> | undefined;
   isStopped: boolean;
   nextPruneAt: number;
+  hasChanged: boolean;
 }
 
 async function runLook(parts: LookParts): Promise<void> {
@@ -74,24 +77,29 @@ interface LookParts {
   readonly loop: LookLoop;
 }
 
-function scheduleNextLook(parts: LookParts): void {
+function scheduleNextLook(parts: LookParts, delay = INBOX_LOOK_INTERVAL_MS): void {
   const { deps, loop } = parts;
   if (loop.isStopped) {
     return;
   }
-  loop.timer = deps.clock.setTimer(INBOX_LOOK_INTERVAL_MS, (): void => {
+  loop.timer = deps.clock.setTimer(delay, (): void => {
     loop.timer = undefined;
     if (!deps.isReady()) {
       scheduleNextLook(parts);
       return;
     }
+    loop.hasChanged = false;
     loop.looking = runLook(parts)
       .catch((error: unknown): void => {
         deps.logger.error("the inbox could not look at the seats; looking again", { error });
       })
       .finally((): void => {
         loop.looking = undefined;
-        scheduleNextLook(parts);
+        if (loop.hasChanged) {
+          scheduleNextLook(parts, 0);
+        } else {
+          scheduleNextLook(parts);
+        }
       });
   });
 }
@@ -102,10 +110,12 @@ function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
     timer: undefined,
     looking: undefined,
     isStopped: false,
+    hasChanged: false,
     nextPruneAt: 0,
   };
   const sockets = createInboxSockets({
     seats: deps.seats,
+    watchInput: deps.watchInput,
     listener: deps.listener,
     folder: deps.folder,
     entry: deps.entry,
@@ -117,9 +127,26 @@ function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
     logger: deps.logger,
     isReady: (): boolean => !loop.isStopped && deps.isReady(),
   });
+  const parts = { deps, sockets, loop };
+  let unsubscribe: (() => void) | undefined;
+  function changed(): void {
+    if (loop.hasChanged || loop.isStopped) {
+      return;
+    }
+    loop.hasChanged = true;
+    if (!loop.looking) {
+      if (loop.timer !== undefined) {
+        deps.clock.clearTimer(loop.timer);
+      }
+      scheduleNextLook(parts, 0);
+    }
+  }
   return {
     pathOf: (name: SeatName): string | undefined => sockets.pathOf(name),
-    arm: (): void => scheduleNextLook({ deps, sockets, loop }),
+    arm: (): void => {
+      unsubscribe = deps.changes?.(changed);
+      scheduleNextLook(parts, 0);
+    },
     settled: async (): Promise<void> => {
       await loop.looking;
       await sockets.settled();
@@ -129,6 +156,7 @@ function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
         return stopping;
       }
       loop.isStopped = true;
+      unsubscribe?.();
       if (loop.timer !== undefined) {
         deps.clock.clearTimer(loop.timer);
         loop.timer = undefined;
