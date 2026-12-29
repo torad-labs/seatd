@@ -103,6 +103,7 @@ export function createDeclarationsService(deps: DeclarationsServiceDeps): Declar
     sessionRegistry: deps.sessionRegistry ?? NO_LIVE_SESSION_REGISTRY,
     launchedRows: new Map(),
     declaredAnew: new Set(),
+    recordedSessions: new Set(),
     runStartedAt: deps.clock.now(),
   };
 

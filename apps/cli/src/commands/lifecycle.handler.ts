@@ -1,6 +1,7 @@
-import type { ClientFailure } from "@seatd/client/client-failure";
+import { type ClientFailure, refusedFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
-import type { Result } from "@seatd/protocol/protocol-result";
+import { ERROR_CODE } from "@seatd/protocol/error-codes";
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type {
   DeclareResult,
   RecoverResult,
@@ -37,7 +38,8 @@ import {
   undeclaredBlock,
 } from "../views/lifecycle-view.policy.ts";
 import { recoveredBlock } from "../views/recover-view.policy.ts";
-import { stopAcrossRestart } from "./stop-across-restart.service.ts";
+import { cancelProgram, programIdsOf } from "./program-calls.service.ts";
+import { type StopAnswer, stopAcrossRestart } from "./stop-across-restart.service.ts";
 
 /** How a seat spawned from its declaration is shown: the wire's object, and its line and facts. */
 function startedView(verb: LifecycleVerb, context: CommandContext): (result: StartResult) => View {
@@ -69,6 +71,45 @@ function reportStoppedUnanswered(seat: string, run: StopRun): number {
         out: stoppedBlock({ seat, result, look: report.looks.out }),
       }),
   });
+}
+
+/**
+ * The stop on one connection: the seat's, or the cancel of the program run that has the name when no seat does. A
+ * failure to read the runs came before anything was stopped.
+ */
+async function sendStop(client: SeatdClient, command: CommandOf<"stop">): Promise<StopAnswer> {
+  if (command.episodeLabel !== undefined) {
+    return { outcome: await client.kill(command.seat, command.episodeLabel), isSent: true };
+  }
+  const seat = await client.stop(command.seat);
+  const isUnknown = !seat.ok && seat.error.kind === "refused" && seat.error.error === ERROR_CODE.unknownSeat;
+  if (!(isUnknown && client.hasCapability("program-control-v1"))) {
+    return { outcome: seat, isSent: true };
+  }
+  const identity = await client.whoami();
+  if (!identity.ok) {
+    if (identity.error.kind === "refused") {
+      return { outcome: seat, isSent: true };
+    }
+    return { outcome: identity, isSent: false };
+  }
+  const programs = await programIdsOf(client);
+  if (!programs.ok) {
+    const { kind, reason } = programs.error;
+    if (kind !== "refused") {
+      return { outcome: programs, isSent: false };
+    }
+    const unread = `no seat is named ${command.seat}, and the program runs could not be read: ${reason}`;
+    return { outcome: err(refusedFailure(ERROR_CODE.backendDenied, unread)), isSent: false };
+  }
+  if (!programs.value.includes(command.seat)) {
+    return { outcome: seat, isSent: true };
+  }
+  const cancelled = await cancelProgram(client, command.seat);
+  if (!cancelled.ok) {
+    return { outcome: cancelled, isSent: true };
+  }
+  return { outcome: ok({ isKilled: true }), isSent: true };
 }
 
 /** `declare`: stores the seat's declaration. A live seat keeps running. */
@@ -124,28 +165,7 @@ export async function stopCommand(command: CommandOf<"stop">, run: StopRun): Pro
   const ended = await stopAcrossRestart({
     seat: command.seat,
     connect: () => connectToDaemon({ env: environment.env, rootFlag }),
-    send: async (client: SeatdClient) => {
-      if (command.episodeLabel !== undefined) {
-        return client.kill(command.seat, command.episodeLabel);
-      }
-      const seat = await client.stop(command.seat);
-      if (
-        !seat.ok &&
-        seat.error.kind === "refused" &&
-        seat.error.error === "UNKNOWN_SEAT" &&
-        client.hasCapability("program-control-v1")
-      ) {
-        const identity = await client.whoami();
-        if (identity.ok) {
-          const ids = await client.listPrograms();
-          if (Array.isArray(ids) && ids.includes(command.seat)) {
-            await client.stopProgram({ id: command.seat });
-            return { ok: true as const, value: { isKilled: true } };
-          }
-        }
-      }
-      return seat;
-    },
+    send: (client: SeatdClient) => sendStop(client, command),
     onWait: (failure: CliFailure): void => {
       if (!report.isJson) {
         printErr(

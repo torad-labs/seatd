@@ -178,8 +178,8 @@ function upstreamModelOf(
 function javaHashCode(text: string): number {
   let hash = 0;
   for (let index = 0; index < text.length; index += 1) {
-    hash = Math.imul(hash, HASH_MULTIPLIER) + text.charCodeAt(index);
-    hash = Math.trunc(hash);
+    // Multiplying by one wraps the sum to 32 bits.
+    hash = Math.imul(Math.imul(hash, HASH_MULTIPLIER) + text.charCodeAt(index), 1);
   }
   return hash;
 }

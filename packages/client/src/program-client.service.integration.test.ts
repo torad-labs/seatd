@@ -1,15 +1,10 @@
 import { expect, test } from "bun:test";
-import { PROGRAM_PREFACE } from "@seatd/protocol/limits";
+import { startFakeWorkflowServer } from "./_fake-program-server.ts";
 import { connectPrograms } from "./program-client.service.ts";
 import type { ProgramJsonObject } from "./program-client.types.ts";
 import { ProgramClientError } from "./program-exchange.adapter.ts";
-import {
-  encodeProgramMessage,
-  MAX_PROGRAM_FRAME_BYTES,
-  ProgramMessageReader,
-} from "./program-frames.policy.ts";
+import { MAX_PROGRAM_FRAME_BYTES } from "./program-frames.policy.ts";
 
-const ID_SLICE = 12;
 const EXTRA_PLAN_BYTES = 10_000;
 const SHORT_TIMEOUT_MS = 40;
 const LONG_TIMEOUT_MS = 5000;
@@ -18,93 +13,6 @@ const EXPECTED_CALL_COUNT = 17;
 const EXPECTED_BATCH_CALLS = 16;
 const DELTA_PAGE_LIMIT = 2;
 const FINAL_DELTA_THROUGH = 3;
-
-interface FakeWorkflowServer {
-  readonly socketPath: string;
-  readonly requests: ProgramJsonObject[];
-  stop(): Promise<void>;
-}
-
-type ServerResponder = (request: ProgramJsonObject) => ProgramJsonObject | "disconnect" | "hang";
-
-function isRecord(value: unknown): value is ProgramJsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function writeAll(socket: Bun.Socket, bytes: Uint8Array): void {
-  let pending = bytes;
-  while (pending.byteLength > 0) {
-    const written = socket.write(pending);
-    if (written <= 0) {
-      socket.terminate();
-      return;
-    }
-    pending = pending.subarray(written);
-  }
-}
-
-function startFakeWorkflowServer(responder: ServerResponder): FakeWorkflowServer {
-  const socketPath = `/tmp/seatd-wf-client-${crypto.randomUUID().slice(0, ID_SLICE)}.sock`;
-  const requests: ProgramJsonObject[] = [];
-  const selected = new WeakSet<Bun.Socket>();
-  const readers = new Map<Bun.Socket, ProgramMessageReader>();
-  const server = Bun.listen({
-    unix: socketPath,
-    socket: {
-      open(socket: Bun.Socket): void {
-        readers.set(socket, new ProgramMessageReader());
-      },
-      data(socket: Bun.Socket, bytes: Uint8Array): void {
-        const reader = readers.get(socket);
-        let chunk = bytes;
-        if (!selected.has(socket)) {
-          if (bytes[0] !== PROGRAM_PREFACE) {
-            socket.terminate();
-            return;
-          }
-          selected.add(socket);
-          chunk = bytes.subarray(1);
-        }
-        const message = reader?.read(chunk);
-        if (!isRecord(message)) {
-          return;
-        }
-        requests.push(message);
-        const result = responder(message);
-        if (result === "disconnect") {
-          socket.terminate();
-          return;
-        }
-        if (result === "hang") {
-          return;
-        }
-        writeAll(socket, encodeProgramMessage(result));
-        socket.end();
-      },
-      close(socket: Bun.Socket): void {
-        readers.delete(socket);
-      },
-      error(socket: Bun.Socket): void {
-        readers.delete(socket);
-        socket.terminate();
-      },
-    },
-  });
-  return {
-    socketPath,
-    requests,
-    async stop(): Promise<void> {
-      server.stop(true);
-      try {
-        await Bun.file(socketPath).unlink();
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-          throw error;
-        }
-      }
-    },
-  };
-}
 
 test("frames, authenticates, covers all workflow operations, and handles large chunked plans", async () => {
   const server = startFakeWorkflowServer((request) => {
@@ -168,22 +76,22 @@ test("frames, authenticates, covers all workflow operations, and handles large c
 });
 
 test("streams cursor-paged deltas and acknowledges each page when shouldAck is enabled", async () => {
-  const pages: Record<number, { deltas: ProgramJsonObject[]; through: number; hasMore: boolean }> = {
+  const pages: Record<number, { deltas: ProgramJsonObject[]; through: number; head: number }> = {
     0: {
       deltas: [
         { seq: 1, sign: 1, key: "a" },
         { seq: 2, sign: 1, key: "b" },
       ],
       through: 2,
-      hasMore: true,
+      head: FINAL_DELTA_THROUGH,
     },
-    2: { deltas: [{ seq: 3, sign: -1, key: "a" }], through: 3, hasMore: false },
+    2: { deltas: [{ seq: 3, sign: -1, key: "a" }], through: 3, head: FINAL_DELTA_THROUGH },
   };
   const acked: number[] = [];
   const server = startFakeWorkflowServer((request) => {
     if (request.action === "deltas") {
       const after = Number(request.after ?? 0);
-      return { ok: true, reply: pages[after] ?? { deltas: [], through: after, hasMore: false } };
+      return { ok: true, reply: pages[after] ?? { deltas: [], through: after, head: after } };
     }
     if (request.action === "ack") {
       acked.push(Number(request.through));
@@ -258,7 +166,7 @@ test("a retention gap is visible and prevents automatic acknowledgment past miss
     if (request.action === "ack") {
       acknowledged = Number(request.through);
     }
-    return { ok: true, reply: { gap: { from: 1, through: 2 }, through: 3, deltas: [{ seq: 3 }] } };
+    return { ok: true, reply: { gap: { from: 1, through: 2 }, through: 3, head: 3, deltas: [{ seq: 3 }] } };
   });
   try {
     const client = connectPrograms(server.socketPath, { token: "tok" });
@@ -267,6 +175,39 @@ test("a retention gap is visible and prevents automatic acknowledgment past miss
     );
     expect(pages).toMatchObject([{ gaps: [{ from: 1, through: 2 }], through: 3 }]);
     expect(acknowledged).toBe(0);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("a page whose changes the reader may not see is passed, and paging goes on to the head", async () => {
+  const visible = 2;
+  const head = 5;
+  const acked: number[] = [];
+  const server = startFakeWorkflowServer((request) => {
+    if (request.action === "ack") {
+      acked.push(Number(request.through));
+      return { ok: true, reply: { acknowledged: request.through } };
+    }
+    const after = Number(request.after);
+    const through = Math.min(head, after + Number(request.limit));
+    const deltas: ProgramJsonObject[] = [];
+    if (after < head && through === head) {
+      deltas.push({ seq: visible, sign: 1 });
+    }
+    return { ok: true, reply: { deltas, through, head } };
+  });
+  try {
+    const client = connectPrograms(server.socketPath, { token: "tok" });
+    const pages = await Array.fromAsync(
+      client.streamDeltas(
+        { id: "scope", subscriber: "audit", revision: 1 },
+        { limit: DELTA_PAGE_LIMIT, shouldAck: true },
+      ),
+    );
+    expect(pages.map((page) => page.deltas.length)).toEqual([0, 0, 1]);
+    expect(acked).toEqual(pages.map((page) => page.through));
+    expect(acked.at(-1)).toBe(head);
   } finally {
     await server.stop();
   }

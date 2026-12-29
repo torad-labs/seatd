@@ -21,7 +21,9 @@ const ROOT_TAG = "r0a1b2c3d";
 const TERMINAL = 34_816;
 const PROGRAM = 4000;
 const HELPER = 4001;
+/** Root's processes: one on the seat's terminal, and one that the seat's program started. */
 const ROOTS = 5000;
+const ROOTS_CHILD = 5001;
 /** How long a killed process takes to be gone: longer than every round of a stop that waits for none. */
 const ENDING_MS = 200;
 
@@ -126,14 +128,19 @@ describe("on a host that gives only the identity of a setuid program or another 
     expect(sent).toEqual([[PROGRAM, "SIGHUP"]]);
   });
 
-  test("the stop of a scope ends the seat's program and leaves out root's process on the seat's terminal", async () => {
+  test("the stop of a scope ends the seat's program and its hidden helper, and leaves out both of root's", async () => {
     const scope = seatScope();
     const table = createSessionTable();
     table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
+    table.put({ pid: HELPER, parent: PROGRAM, isHidden: true });
     table.put({ pid: ROOTS, terminal: TERMINAL, isForeign: true });
+    table.put({ pid: ROOTS_CHILD, parent: PROGRAM, isForeign: true });
     const { deps, sent } = stopOver(table, "SIGHUP");
     expect(await scopesOver(deps).stop(scope, PROGRAM)).toBe("stopped");
-    expect(sent).toEqual([[PROGRAM, "SIGHUP"]]);
+    expect(sent).toEqual([
+      [PROGRAM, "SIGHUP"],
+      [HELPER, "SIGHUP"],
+    ]);
   });
 });
 

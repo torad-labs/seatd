@@ -9,6 +9,12 @@ const CANONICAL_NAMES: ReadonlyMap<string, string> = new Map(
   ]),
 );
 
+/** Short names a person types for a command. Help and suggestions keep to the full spellings. */
+const SHORT_NAMES: ReadonlyMap<string, string> = new Map([
+  ["ps", "list"],
+  ["send", "sendMessage"],
+]);
+
 function acceptedNames(): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const [legacy, canonical] of CANONICAL_NAMES) {
@@ -21,9 +27,9 @@ function acceptedNames(): ReadonlyMap<string, string> {
 const ACCEPTED_NAMES: ReadonlyMap<string, string> = acceptedNames();
 const ALL_NAMES: readonly string[] = Object.freeze([...ACCEPTED_NAMES.keys()]);
 
-/** The unchanged internal command name for either accepted spelling. */
+/** The unchanged internal command name for either accepted spelling, or for a short name. */
 function resolveCommandName(word: string): string | undefined {
-  return ACCEPTED_NAMES.get(word);
+  return ACCEPTED_NAMES.get(word) ?? SHORT_NAMES.get(word);
 }
 
 /** The spelling shown in help and suggestions. */

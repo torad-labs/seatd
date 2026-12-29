@@ -8,6 +8,7 @@ import {
   reconcileWorkspaceSelection,
   workspaceMinimum,
   workspacePanes,
+  workspacePaneViews,
   workspaceWindow,
 } from "./browser-workspace.policy.ts";
 import type { BrowserWorkspaceTarget } from "./browser-workspace.types.ts";
@@ -284,7 +285,6 @@ export class BrowserWorkspaceCanvas {
     if (window === undefined) {
       return new Map();
     }
-    const ids = new Set(workspacePanes(window.root).map((pane) => pane.id));
-    return new Map([...this.#panes].filter(([id]) => ids.has(id)));
+    return workspacePaneViews(window.root, this.#panes);
   }
 }

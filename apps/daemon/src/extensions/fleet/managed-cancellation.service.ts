@@ -70,7 +70,7 @@ async function cancelInput(
   } catch (error) {
     deps.io.logger.warn("managed cancellation unconfirmed; retiring", {
       seat: record.seat,
-      kind: typeof error,
+      error,
     });
   }
   const current = store.launch(record.request.launchKey);

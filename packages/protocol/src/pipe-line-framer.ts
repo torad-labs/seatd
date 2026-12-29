@@ -17,12 +17,14 @@ const UTF8_CONTINUATION_MIN = 0x80;
 const UTF8_CONTINUATION_MAX = 0xbf;
 const MAX_UTF8_CHAR_BYTES = 4;
 
-const BOM_BYTE_0 = 0xef;
-const BOM_BYTE_1 = 0xbb;
-const BOM_BYTE_2 = 0xbf;
-const BOM_LENGTH = 3;
-
-const utf8StrictDecoder = new TextDecoder("utf-8", { fatal: true });
+/** `ignoreBOM` keeps a leading byte order mark in the text, as every byte written must be. */
+const utf8StrictDecoder = new TextDecoder(
+  "utf-8",
+  Object.fromEntries([
+    ["fatal", true],
+    ["ignoreBOM", true],
+  ]),
+);
 const utf8Encoder = new TextEncoder();
 
 interface PipeLineFramerOptions {
@@ -59,18 +61,6 @@ function splitPointFor(bytes: Uint8Array, limit: number): number {
   return limit;
 }
 
-function decodeUtf8Lossless(bytes: Uint8Array): string {
-  if (
-    bytes.byteLength >= BOM_LENGTH &&
-    bytes[0] === BOM_BYTE_0 &&
-    bytes[1] === BOM_BYTE_1 &&
-    bytes[2] === BOM_BYTE_2
-  ) {
-    return `\uFEFF${utf8StrictDecoder.decode(bytes.subarray(BOM_LENGTH))}`;
-  }
-  return utf8StrictDecoder.decode(bytes);
-}
-
 function encodeOutputBody(
   descriptor: PipeStreamV2Descriptor,
   bytes: Uint8Array,
@@ -81,7 +71,7 @@ function encodeOutputBody(
     partialField = { partial: true };
   }
   try {
-    const text = decodeUtf8Lossless(bytes);
+    const text = utf8StrictDecoder.decode(bytes);
     if (utf8Encoder.encode(JSON.stringify(text)).byteLength <= MAX_JSON_TEXT_BYTES) {
       return { kind: "output", descriptor, text, ...partialField };
     }

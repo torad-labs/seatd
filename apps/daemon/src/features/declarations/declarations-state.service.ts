@@ -76,6 +76,7 @@ function recordSession(state: DeclarationsState, seat: SeatName, sessionId: stri
     return;
   }
   state.repository.put({ ...read.value, harnessSessionId: sessionId, updatedAt: state.clock.now() });
+  state.recordedSessions.add(seat);
 }
 
 /** Records a session the seat's newest process runs, onto the row that process was launched from alone. */
@@ -120,6 +121,8 @@ export interface DeclarationsState {
    * launched from the row clears it.
    */
   readonly declaredAnew: Set<SeatName>;
+  /** The seats whose row names a session this service recorded, one their process ran, rather than one declared. */
+  readonly recordedSessions: Set<SeatName>;
   /** When this service began, with the daemon run: a seat's live process begun earlier is one the daemon took over. */
   readonly runStartedAt: number;
   /** The longest name a new seat may have under the daemon's root, as its inbox socket allows; absent, 64 bytes. */
@@ -173,6 +176,30 @@ export function isSameDeclaration(read: StoredDeclaration, built: StoredDeclarat
   );
 }
 
+/** Stores a row somebody declared. A session it changes is theirs, no longer one this service recorded. */
+export function putDeclared(state: DeclarationsState, declaration: StoredDeclaration): void {
+  const before = state.repository.get(declaration.seat);
+  state.repository.put(declaration);
+  if (before?.ok !== true || before.value.harnessSessionId !== declaration.harnessSessionId) {
+    state.recordedSessions.delete(declaration.seat);
+  }
+}
+
+/**
+ * Whether nobody re-declared a seat between two reads of its row: it declares the same template, the session aside
+ * when this service recorded the one it names now, as it does while a stopped seat's process ends.
+ */
+export function isDeclaredAsBefore(
+  state: DeclarationsState,
+  reads: { readonly before: StoredDeclaration; readonly now: StoredDeclaration },
+): boolean {
+  const { before, now } = reads;
+  if (state.recordedSessions.has(now.seat)) {
+    return isSameDeclaration({ ...now, harnessSessionId: before.harnessSessionId }, before);
+  }
+  return isSameDeclaration(now, before);
+}
+
 /**
  * Records the harness session a seat now runs, once its spawn succeeded, so its transcript is found
  * by it and a later resume continues it, in place of one the seat no longer runs. Only onto the
@@ -192,7 +219,7 @@ export function recordLaunchedSession(
   if (read === undefined || !read.ok) {
     return;
   }
-  if (isSameDeclaration(read.value, declaration)) {
+  if (isDeclaredAsBefore(state, { before: declaration, now: read.value })) {
     state.declaredAnew.delete(declaration.seat);
     recordSession(state, declaration.seat, launch.sessionId);
   }

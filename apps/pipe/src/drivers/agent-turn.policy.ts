@@ -1,11 +1,5 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type {
-  AdapterCatalog,
-  Fields,
-  PayloadSchema,
-  TokenParts,
-} from "@seatd/protocol/pipe-interfaces.types";
-import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import type { AdapterCatalog, Fields, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type {
   AgentTurnActionClassification,
@@ -267,22 +261,6 @@ function parseStructuredResult(reply: string | null, expectedSchema?: JsonObject
   return { reply: boundText(reply) };
 }
 
-function tokenPartsOf(value: unknown): TokenParts | undefined {
-  if (!isObject(value)) {
-    return undefined;
-  }
-  const { input, output, cacheRead, cacheWritten } = value;
-  if (
-    typeof input === "number" &&
-    typeof output === "number" &&
-    typeof cacheRead === "number" &&
-    typeof cacheWritten === "number"
-  ) {
-    return { input, output, cacheRead, cacheWritten };
-  }
-  return undefined;
-}
-
 export {
   AGENT_TURN_ACTION_SCHEMAS,
   AGENT_TURN_FACT_SCHEMAS,
@@ -299,5 +277,4 @@ export {
   parsePromptPayload,
   parseSteerPayload,
   parseStructuredResult,
-  tokenPartsOf,
 };

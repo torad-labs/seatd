@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { on, program, spec } from "@seatd/program";
 import { compileProgram } from "@seatd/program/reactions";
+import { makeEnvRecord, makeScratchFolder, removeScratchFolder } from "./_review-scratch.ts";
 import {
   capture,
   environment,
@@ -37,32 +38,6 @@ const LESSON_TIMEOUT_MS = 10_000;
 const LESSON_BUDGET = 8;
 const LESSON_STEPS = 2;
 const RETENTION_SIZE = 64;
-
-function makeScratchFolder(prefix: string): string {
-  const mk = Bun.spawnSync(["mktemp", "-d", `/tmp/${prefix}-XXXXXX`], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (mk.exitCode !== 0) {
-    throw new Error(`mktemp failed: ${mk.stderr.toString()}`);
-  }
-  return mk.stdout.toString().trim();
-}
-
-function removeScratchFolder(folder: string): void {
-  Bun.spawnSync(["rm", "-rf", "--", folder], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-}
-
-function makeEnvRecord(entries: readonly (readonly [string, string | undefined])[]): Record<string, string> {
-  const pairs: [string, string][] = [];
-  for (const [envName, envVal] of entries) {
-    if (envVal !== undefined) {
-      pairs.push([envName, envVal]);
-    }
-  }
-  return Object.fromEntries(pairs);
-}
 
 function buildCompiledReviewProgram(folder: string): ReturnType<typeof compileProgram> {
   const reviewer = trainingReview("reviewer", {
@@ -275,6 +250,29 @@ test("review-worker CLI refuses rental hosts with ReviewSkipped", async () => {
       outcome: "ReviewSkipped",
       fields: { reason: "rental-host-refused" },
     });
+  } finally {
+    removeScratchFolder(folder);
+  }
+});
+
+test("review-worker CLI names a turn or time limit that is not a number above zero", () => {
+  const folder = makeScratchFolder("seatd-review-limits");
+  try {
+    for (const [option, limit] of [
+      ["--timeout-ms", "10m"],
+      ["--timeout-ms", ""],
+      ["--max-turns", "0"],
+      ["--max-turns", "-5"],
+    ] as const) {
+      const child = Bun.spawnSync(
+        [process.execPath, WORKER_SCRIPT, "--cwd", folder, "--read-only-from", folder, option, limit],
+        { env: makeEnvRecord([["PATH", Bun.env.PATH]]), stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+      );
+      expect(child.exitCode).not.toBe(0);
+      expect(child.stderr.toString()).toContain(
+        `Expected a number above zero after ${option}, not '${limit}'`,
+      );
+    }
   } finally {
     removeScratchFolder(folder);
   }

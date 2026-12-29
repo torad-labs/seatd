@@ -29,6 +29,8 @@ import {
   SIMPLE_DIRECTORY_KEYS,
   STATUS_KEYS,
   TERMINAL_TURN_KEYS,
+  TURN_END_KEYS,
+  TURN_RECORD_KEYS,
   VISIBLE_ROWS_KEYS,
 } from "./profile-keys.policy.ts";
 import { NAMING_KEYS } from "./session-naming.policy.ts";
@@ -141,6 +143,24 @@ function visitPipeInbox(raw: unknown, warnings: string[]): void {
   }
 }
 
+function visitTerminalTurn(raw: unknown, warnings: string[]): void {
+  visit(raw, warnings, { at: "terminalTurn", keys: TERMINAL_TURN_KEYS });
+  if (!isFields(raw)) {
+    return;
+  }
+  for (const [list, keys] of [
+    ["ended", TURN_END_KEYS],
+    ["opened", TURN_RECORD_KEYS],
+  ] as const) {
+    const records = raw[list];
+    if (Array.isArray(records)) {
+      for (const record of records) {
+        visit(record, warnings, { at: `terminalTurn.${list}[]`, keys });
+      }
+    }
+  }
+}
+
 function visitActivityRecords(section: unknown, warnings: string[], at: string): void {
   visit(section, warnings, { at, keys: ACTIVITY_RECORD_KEYS });
   if (isFields(section) && Array.isArray(section.rules)) {
@@ -239,7 +259,7 @@ export function profileWarnings(raw: unknown): readonly string[] {
     }
   }
   visitScreenState(raw, warnings);
-  visit(raw.terminalTurn, warnings, { at: "terminalTurn", keys: TERMINAL_TURN_KEYS });
+  visitTerminalTurn(raw.terminalTurn, warnings);
   visitPipeInbox(raw.pipeInbox, warnings);
   visit(raw.pipeModelSwitch, warnings, { at: "pipeModelSwitch", keys: PIPE_MODEL_SWITCH_KEYS });
   if (Array.isArray(raw.pipeModelSwitches)) {

@@ -10,6 +10,7 @@ import {
 } from "./acp-args.policy.ts";
 
 const LONG_REPEAT = 30;
+const WRAPPING_REPEAT = 26;
 const MAX_SLUG_CHARS = 200;
 const HASH_SEPARATOR_END = 201;
 
@@ -66,6 +67,9 @@ describe("claudeProjectFolderOf", () => {
     expect(slug.startsWith("-segment-")).toBe(true);
     expect(slug.length).toBeGreaterThan(MAX_SLUG_CHARS);
     expect(slug.slice(MAX_SLUG_CHARS, HASH_SEPARATOR_END)).toBe("-");
+    // The last character takes the sum past 32 bits, where the hash wraps.
+    const wrapping = claudeProjectFolderOf(`/home/u/${"segment-".repeat(WRAPPING_REPEAT)}ewvd42z`);
+    expect(wrapping.slice(HASH_SEPARATOR_END)).toBe("zik0wz");
   });
 });
 

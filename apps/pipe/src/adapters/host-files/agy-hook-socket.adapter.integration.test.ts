@@ -7,6 +7,8 @@ import type { AgyHookRun } from "../../drivers/agy/agy-pipe.types.ts";
 import { askSession, listenForHooks } from "./agy-hook-socket.adapter.ts";
 
 const LARGE_CHARS = 2_000_000;
+/** The first of the two bytes of `é`. */
+const LEAD_BYTE = 0xc3;
 /** A name that leaves no room for a socket inside its folder. */
 const DEEP_CHARS = 90;
 const PIPE_ENTRY: string = new URL("../../main.ts", import.meta.url).pathname;
@@ -39,6 +41,29 @@ test("a hook waits for its session's answer, however large either is", async () 
     expect(payload).toEqual({ large });
     answer({ decision: "allow", large });
     expect(await asked).toEqual({ decision: "allow", large });
+    listener.close();
+  });
+});
+
+test("a hook's text is its own, though another hook writes while one of its characters is half sent", async () => {
+  await inFolder(async (dir) => {
+    const taken: JsonRecord[] = [];
+    const listener = listenForHooks(dir, ({ payload, answer }) => {
+      taken.push(payload);
+      answer({});
+    });
+    const line = new TextEncoder().encode('{"text":"é"}\n');
+    const middle = line.indexOf(LEAD_BYTE) + 1;
+    const ended = Promise.withResolvers<void>();
+    const slow = await Bun.connect({
+      unix: `${dir}/hook.sock`,
+      socket: { data: (): void => undefined, close: (): void => ended.resolve() },
+    });
+    slow.write(line.subarray(0, middle));
+    expect(await askSession(dir, { text: "ü" })).toEqual({});
+    slow.write(line.subarray(middle));
+    await ended.promise;
+    expect(taken).toEqual([{ text: "ü" }, { text: "é" }]);
     listener.close();
   });
 });

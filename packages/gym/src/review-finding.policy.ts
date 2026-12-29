@@ -2,7 +2,7 @@ import type { ReviewFindingValidation, ValidateReviewFindingOptions } from "./re
 import { isRecord, unwrapEnvelope } from "./review-envelope.policy.ts";
 
 const MAX_FIELD_CHARS = 16_384;
-const PLACEHOLDERS = new Set(["tbd", "todo", "n/a", "na", "none", "null", "undefined", "unknown", "..."]);
+const PLACEHOLDERS = new Set(["tbd", "todo", "n/a", "na", "none", "null", "undefined", "unknown"]);
 const NO_CHANGE_PATTERNS = new Set([
   "no_change",
   "no change",
@@ -18,6 +18,8 @@ const TRAILING_PUNCTUATION = /[.!]+$/u;
 const WHITESPACE_RUN = /\s+/gu;
 const BULLET_LINE = /^[-*]\s+\S/u;
 const TRAILING_SLASHES = /\/+$/u;
+/** What follows a path when its last name goes on, so the text names a sibling: `test-dev` beside `test`. */
+const NAME_CONTINUES = /^[-.]*[\p{L}\p{N}_]/u;
 
 const BASE_FINDING_PROPERTIES: Readonly<Record<string, unknown>> = {
   evidence: {
@@ -95,7 +97,8 @@ function readCheckedField(
     return { isValid: false, detail: `invalid or out-of-bounds field '${fieldName}'` };
   }
   const normalized = normalizeChangeToken(trimmed);
-  if (PLACEHOLDERS.has(normalized) && !(options.shouldAllowNoChange && isNoChangeProposal(trimmed))) {
+  const isPlaceholder = normalized.length === 0 || PLACEHOLDERS.has(normalized);
+  if (isPlaceholder && !(options.shouldAllowNoChange && isNoChangeProposal(trimmed))) {
     return { isValid: false, detail: `field '${fieldName}' contains placeholder '${trimmed}'` };
   }
   return { isValid: true, text: trimmed };
@@ -116,13 +119,20 @@ function hasMultipleProposedChanges(proposedChange: string): boolean {
   );
 }
 
+function namesPath(text: string, path: string): boolean {
+  return text
+    .split(path)
+    .slice(1)
+    .some((rest) => !NAME_CONTINUES.test(rest));
+}
+
 function containsSealedReference(
   fields: readonly string[],
   sealedPaths: readonly string[],
 ): string | undefined {
   for (const rawSealed of sealedPaths) {
     const trimmed = rawSealed.trim().replace(TRAILING_SLASHES, "");
-    if (trimmed.length > 1 && fields.some((fieldText) => fieldText.includes(trimmed))) {
+    if (trimmed.length > 1 && fields.some((fieldText) => namesPath(fieldText, trimmed))) {
       return trimmed;
     }
   }

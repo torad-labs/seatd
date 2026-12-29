@@ -32,12 +32,13 @@ function refundConsumedInbound(ctx: ConnectionContext): void {
   }
 }
 
-function noteBuffered(ctx: ConnectionContext): void {
-  if (ctx.decoder.bufferedByteLength === 0) {
+/** Each unfinished frame has its own deadline: a frame that finished ends its own, and what follows it starts anew. */
+function noteBuffered(ctx: ConnectionContext, finished: readonly DecodedFrame[]): void {
+  const isHoldingPart = ctx.decoder.bufferedByteLength > 0;
+  if (finished.length > 0 || !isHoldingPart) {
     clearTimerNamed(ctx, "incomplete");
-    return;
   }
-  if (ctx.timers.incomplete === undefined && !ctx.isEnded) {
+  if (isHoldingPart && ctx.timers.incomplete === undefined && !ctx.isEnded) {
     ctx.timers.incomplete = ctx.clock.setTimer(INCOMPLETE_FRAME_DEADLINE_MS, (): void => {
       ctx.timers.incomplete = undefined;
       destroyForLimit(ctx, "incompleteFrame");
@@ -173,6 +174,6 @@ export function receiveChunk(ctx: ConnectionContext, chunk: Uint8Array): void {
     destroyForLimit(ctx, "framesPerChunk");
     return;
   }
-  noteBuffered(ctx);
+  noteBuffered(ctx, outcome.frames);
   handleFrames(ctx, outcome.frames);
 }

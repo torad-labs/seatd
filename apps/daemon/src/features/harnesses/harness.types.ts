@@ -153,7 +153,7 @@ export interface HarnessSessions {
    * the declared args name, or none known. `newSessionId` is asked only when a pin is made.
    */
   freshStart(extraArgs: readonly string[], newSessionId: () => string): FreshStart;
-  /** The declared args a resume or restart keeps in front of its own argv. */
+  /** The declared args a resume or restart keeps; its own argv goes after their options. */
   argsKeptOnResume(extraArgs: readonly string[]): readonly string[];
   /** The session the declared args name; undefined when they name none. */
   declaredSession(extraArgs: readonly string[]): string | undefined;
@@ -165,7 +165,7 @@ export interface HarnessSessions {
    * declaration never stands in for it.
    */
   sessionOfLaunch(args: readonly string[]): string | undefined;
-  /** The argv a resume appends, or the reason it is refused; undefined when the harness never resumes. */
+  /** The argv a resume adds to the options, or the reason it is refused; undefined when the harness never resumes. */
   readonly resume: ((sessionId: string | undefined) => Result<readonly string[], string>) | undefined;
   /** Whether a restart of a live seat asks which session it runs before it stops it. */
   readonly isRunningSessionAsked: boolean;

@@ -61,6 +61,15 @@ test("all daemon files follow the chosen root, but unnamed seat scopes always fo
       harnessProfilesPath: absolute(`${root}/harness-profiles.json`),
     });
   }
+  // The isolation file alone may be named elsewhere, and a blank name is none.
+  for (const [value, path] of [
+    [undefined, undefined],
+    ["", undefined],
+    ["  ", undefined],
+    [" /etc/seatd/isolation.json", "/etc/seatd/isolation.json"],
+  ] as const) {
+    expect(load(home, ["SEATD_ISOLATION_CONFIG", value]).isolationConfigPath, value).toBe(path);
+  }
 });
 
 describe("what stops the daemon from placing its root", () => {

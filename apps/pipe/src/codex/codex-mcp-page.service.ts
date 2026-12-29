@@ -3,6 +3,7 @@ import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { arrayField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { codexServerNameOf } from "./codex-mcp-servers.policy.ts";
 
 /*
  * Desktop's `mcp_read_resource`: the page a connector's tool draws (an MCP app). Codex reads it from the server
@@ -28,7 +29,7 @@ async function pageAnswerOf(state: CodexState, { requestId, request }: CodexAske
   }
   const read = await live.connection.request("mcpServer/resource/read", {
     threadId: live.threadId,
-    server,
+    server: codexServerNameOf(state, server),
     uri,
   });
   if (read.kind === "result") {

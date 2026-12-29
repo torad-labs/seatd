@@ -23,6 +23,9 @@ const NESTED_LEADER = 22;
 const NESTED_CHILD = 23;
 /** What was started on the terminal in place of a starter that died, as a daemon run again in its shell. */
 const STARTERS_SUCCESSOR = 24;
+/** A program the seat runs as root, and what that started. */
+const ROOTS_CHILD = 25;
+const BELOW_ROOTS = 26;
 const NOT_PLACED = 31;
 const CARRIER = 40;
 const CARRIER_CHILD = 41;
@@ -120,13 +123,25 @@ describe("session containment's leader", () => {
 });
 
 describe("a sweep of the user's processes", () => {
-  test("finds what carries the id in a session of its own, and what each one it found started", () => {
+  test("finds what carries the id in a session of its own, and what it can reach of what each one started", () => {
     const table = seatTable();
+    table.put({ pid: TREE_CHILD, parent: LEADER, isHidden: true });
+    table.put({ pid: BELOW, parent: TREE_CHILD, isHidden: true });
+    table.put({ pid: ROOTS_CHILD, parent: LEADER, isForeign: true });
+    table.put({ pid: BELOW_ROOTS, parent: ROOTS_CHILD, isHidden: true });
     table.put({ pid: CARRIER, scope: SCOPE });
     table.put({ pid: CARRIER_CHILD, parent: CARRIER, isHidden: true });
     table.put({ pid: OTHER_CARRIER, scope: OTHER_SCOPE });
-    const swept = sweep({ facts: table.facts }, { id: SCOPE, budget: ROOMY });
-    expect(swept).toEqual({ kind: "known", value: [LEADER, CARRIER, CARRIER_CHILD] });
+    table.put({ pid: ELSEWHERE, isHidden: true });
+    const sweepOf = (request: { readonly leader?: number; readonly budget: typeof ROOMY }): unknown =>
+      sweep({ facts: table.facts }, { id: SCOPE, ...request });
+    const found = [LEADER, BELOW, TREE_CHILD, ROOTS_CHILD, CARRIER, CARRIER_CHILD];
+    expect(sweepOf({ budget: ROOMY })).toEqual({ kind: "known", value: found });
+    expect(sweepOf({ leader: LEADER, budget: ROOMY })).toEqual({ kind: "known", value: found });
+    // A tree past the budget is taken as far as the budget goes.
+    const cut = { kind: "known", value: [LEADER, TREE_CHILD, CARRIER, CARRIER_CHILD] } as const;
+    expect(sweepOf({ leader: LEADER, budget: { processes: 2 } })).toEqual(cut);
+    expect(createSessionMembership({ facts: table.facts }).members(KEY, ROOMY).kind).toBe("unreadable");
   });
 
   test("naming a hidden leader recovers its tree only until the pid is reused", () => {

@@ -5,7 +5,7 @@ import { type AttemptLeasesCommand, buildAttemptLeases } from "./attempt-leases-
 import { buildCapture, type CaptureCommand } from "./capture-command.policy.ts";
 import { resolveCommandName } from "./command-alias.policy.ts";
 import { buildDeclare, groupCapsOf } from "./command-requests.policy.ts";
-import { COMMAND_SPECS, type CommandName, type CommandSpec, isCommandName } from "./command-spec.policy.ts";
+import { COMMAND_SPECS, type CommandName, isCommandName } from "./command-spec.policy.ts";
 import { type CommandTokens, operandAt, splitAtTerminator, tokenize } from "./command-tokens.policy.ts";
 import { buildDoneCommand, type DoneCommand, type ResultCommand } from "./done-command.policy.ts";
 import { buildFleet, type FleetCommand } from "./fleet-command.policy.ts";
@@ -42,13 +42,6 @@ type BareName = (typeof BARE_COMMANDS)[number];
 function isBareCommand(name: CommandName): name is BareName {
   const names: readonly string[] = BARE_COMMANDS;
   return names.includes(name);
-}
-function messageSpecOf(word: string): CommandSpec | undefined {
-  const name = resolveCommandName(word);
-  if (isCommandName(name) && COMMAND_SPECS[name].isVariadic) {
-    return COMMAND_SPECS[name];
-  }
-  return undefined;
 }
 function buildToolOrWait(
   name: "spawn" | "logOutput" | "waitFor" | "signalChannel" | "wait",
@@ -261,7 +254,7 @@ type CommandLine =
     };
 function parseCommandLine(input: { readonly argv: readonly string[]; readonly cwd: string }): CommandLine {
   const { head, tail } = splitAtTerminator(input.argv);
-  const taken = takeGlobalOptions(head, messageSpecOf, { isAtArgvEnd: tail === undefined });
+  const taken = takeGlobalOptions(head, { isAtArgvEnd: tail === undefined });
   const options: GlobalOptions = { isJson: taken.isJson, root: taken.root, color: taken.color };
   if (taken.failure !== undefined) {
     return usageOf(options, undefined, taken.failure);

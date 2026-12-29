@@ -258,13 +258,9 @@ async function run(profile: Profile): Promise<readonly WindowReport[]> {
   let program: readonly string[] | undefined;
   if (profile.profileDir !== undefined) {
     await runCommand(["mkdir", "-p", profile.profileDir]);
-    program = [
-      process.execPath,
-      "--no-env-file",
-      "--cpu-prof",
-      `--cpu-prof-dir=${profile.profileDir}`,
-      DAEMON,
-    ];
+    // The daemon runs in a folder of its own, so it is given the whole path.
+    const profileDir = (await runCommand(["realpath", "--", profile.profileDir])).trim();
+    program = [process.execPath, "--no-env-file", "--cpu-prof", `--cpu-prof-dir=${profileDir}`, DAEMON];
   }
   const { report } = await withDaemon(
     controller.signal,

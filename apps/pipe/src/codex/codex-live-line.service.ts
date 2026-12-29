@@ -2,6 +2,7 @@ import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
+import { withDesktopServerNames } from "./codex-mcp-servers.policy.ts";
 import { loggedNoticeLineOf, noticeDecisionOf } from "./codex-notifications.policy.ts";
 import { JSON_RPC_INTERNAL_ERROR } from "./codex-protocol.policy.ts";
 
@@ -24,6 +25,7 @@ interface RequestLine {
   /** The Codex that sent the line, which was the session's when the line was taken; none while it is being started. */
   readonly live: LiveCodex | undefined;
   readonly method: string;
+  /** What the line says, with each of the session's MCP servers under Desktop's name. */
   readonly params: JsonRecord;
   /** The request's id, for a request; a notice has none. */
   readonly id: JsonValue | undefined;
@@ -92,7 +94,7 @@ function liveLineOf(state: CodexState, from: LineSource, message: JsonRecord): L
   if (method === undefined) {
     return dropNotLiveLine(from.connection, message, UNNAMED);
   }
-  const params = recordField(message, "params") ?? {};
+  const params = withDesktopServerNames(state, recordField(message, "params") ?? {});
   if (live === undefined && !from.hasBeenLive) {
     logNotLiveNotice(state, message, method);
     const { connection } = from;

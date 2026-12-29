@@ -54,7 +54,7 @@ interface ClusterRuntimeContext {
 
 function serviceEndpointSpecFor(
   cap: ServiceCapability,
-  options: { readonly run: string; readonly key: string; readonly deadline: number },
+  options: Pick<Spec, "run" | "key" | "deadline" | "capId">,
 ): Spec {
   if (cap.endpoint === undefined) {
     throw new Error(`Shared service ${cap.id} has no bound endpoint`);
@@ -146,7 +146,7 @@ async function serviceCheckerFor(
   }
   const inner = await endpointChecker(
     ctx.root,
-    serviceEndpointSpecFor(cap, { run: row.run, key: saved.key, deadline }),
+    serviceEndpointSpecFor(cap, { run: row.run, key: saved.key, deadline, capId: client.id }),
     endpointLive,
     ctx.signal,
   );

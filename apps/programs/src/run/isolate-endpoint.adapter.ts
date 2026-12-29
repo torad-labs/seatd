@@ -7,7 +7,7 @@ import { canonicalWorkspacePath, hostHomeDir } from "../adapters/host-files/conf
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { startConfinedOs } from "./confined-os.adapter.ts";
 import { declaredReceipt } from "./endpoint-driver.policy.ts";
-import { bareActionName } from "./endpoint-evidence.policy.ts";
+import { endpointAction, type Spec } from "./endpoint-identity.policy.ts";
 import type { IsolateLive } from "./lifetime.types.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { Binding, Receipt, Request } from "./reactions.types.ts";
@@ -66,6 +66,7 @@ interface IsolateCheckerOptions {
   readonly root: string;
   readonly broker: Broker;
   readonly endpoint: Endpoint;
+  readonly capId?: string;
   readonly live: IsolateLive;
   readonly deadline: number;
   readonly signal: AbortSignal;
@@ -147,13 +148,14 @@ function resolveLaunchWorkspace(
 }
 
 function invocation(
-  endpoint: Endpoint,
+  spec: Pick<Spec, "endpoint" | "capId">,
   request: Request,
 ): {
   readonly argv: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly stdin?: string;
 } {
+  const { endpoint } = spec;
   const { argv, io } = endpoint.template;
   if (io !== "stdio") {
     return { argv };
@@ -166,7 +168,7 @@ function invocation(
   if (!isJsonObjectValue(body)) {
     throw new Error("Expected structured action input");
   }
-  const mapping = endpoint.stdio?.[bareActionName(request.action)];
+  const mapping = endpoint.stdio?.[endpointAction(spec, request.action)];
   const input = programInput(mapping ?? {}, body.arguments ?? {}, deny.value);
   return { ...input, argv: [...argv, ...input.argv] };
 }
@@ -184,14 +186,14 @@ async function runIsolatedRequest(
   const opId = digest([request.run, request.operation]);
   const existing = broker.boundArtifact(request.run, opId);
   if (existing !== undefined) {
-    const receipt = declaredReceipt(options.endpoint, buildArtifactReceipt(request, existing));
+    const receipt = declaredReceipt(options, buildArtifactReceipt(request, existing));
     receipts.set(request.operation, receipt);
     return receipt;
   }
   if (signal.aborted || isEpochRevoked(live.launchKey, live.epoch)) {
     return undefined;
   }
-  const command = invocation(endpoint, request);
+  const command = invocation(options, request);
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
   trackGrantKey(live.launchKey, live.epoch, grantKey);
   const hostHome = hostHomeDir();
@@ -226,7 +228,7 @@ async function runIsolatedRequest(
     if (result.artifact === undefined) {
       return undefined;
     }
-    const receipt = declaredReceipt(endpoint, buildArtifactReceipt(request, result.artifact));
+    const receipt = declaredReceipt(options, buildArtifactReceipt(request, result.artifact));
     receipts.set(request.operation, receipt);
     return receipt;
   } finally {
@@ -263,7 +265,7 @@ function isolateChecker(options: IsolateCheckerOptions): Checker {
       const opId = digest([request.run, request.operation]);
       const existing = broker.boundArtifact(request.run, opId);
       if (existing !== undefined) {
-        const receipt = declaredReceipt(options.endpoint, buildArtifactReceipt(request, existing));
+        const receipt = declaredReceipt(options, buildArtifactReceipt(request, existing));
         receipts.set(request.operation, receipt);
         return Promise.resolve(receipt);
       }

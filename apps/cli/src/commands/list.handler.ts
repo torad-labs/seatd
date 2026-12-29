@@ -1,17 +1,19 @@
+import type { ClientFailure } from "@seatd/client/client-failure";
 import { GIT_FILES } from "@seatd/client/git-files";
 import { type WorkingFolder, workingFoldersOf } from "@seatd/client/working-folder";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import { ok, type ParseResult } from "@seatd/protocol/protocol-result";
+import { ok, type ParseResult, type Result } from "@seatd/protocol/protocol-result";
 import { DEFAULT_SEAT_KIND } from "@seatd/protocol/seat-classification";
 import { type ListResult, readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
-import { reportOutcome, viewOf } from "../cli/report.service.ts";
+import { reportOutcome, type View, viewOf } from "../cli/report.service.ts";
 import { readRecentActivity } from "../roster/recent-activity.service.ts";
 import { placedSeatsOf } from "../roster/roster-groups.policy.ts";
 import { RECENT_MINUTES, type StripRecord } from "../views/activity-strip.policy.ts";
 import { rosterBlock } from "../views/roster-view.policy.ts";
+import { programIdsOf } from "./program-calls.service.ts";
 
 /** The daemon's list reply as it came, which `--json` prints, and the rows this build reads of it. */
 interface ListReply {
@@ -77,27 +79,46 @@ function filterListReply(listed: ListReply, command: CommandOf<"list">): ListRep
   return { reply, list: { seats } };
 }
 
-async function programsOf(context: CommandContext): Promise<string[]> {
+async function programsOf(context: CommandContext): Promise<Result<readonly string[], ClientFailure>> {
   const { client } = context;
   if (!client.hasCapability("program-control-v1")) {
-    return [];
+    return ok([]);
   }
   const identity = await client.whoami();
   if (!identity.ok) {
-    return [];
+    return ok([]);
   }
-  const programs = await client.listPrograms();
-  if (!(Array.isArray(programs) && programs.every((id: unknown) => typeof id === "string"))) {
-    throw new Error("Invalid program roster");
+  return await programIdsOf(client);
+}
+
+/** The seats' view with the program runs after them, or with why the daemon would not list those. */
+function withPrograms(seats: View, programs: Result<readonly string[], ClientFailure>): View {
+  if (!isJsonObjectValue(seats.wire)) {
+    return seats;
   }
-  return programs;
+  if (!programs.ok) {
+    const { reason } = programs.error;
+    return {
+      wire: { ...seats.wire, programsUnavailable: reason },
+      out: seats.out,
+      err: [`programs are not listed: ${reason}`],
+    };
+  }
+  const ids = programs.value;
+  if (ids.length === 0) {
+    return seats;
+  }
+  return viewOf({
+    wire: { ...seats.wire, programs: [...ids] },
+    out: [...seats.out, ["Programs"], ...ids.map((id) => ["  ", id])],
+  });
 }
 
 /**
  * `list`: the live seats. `--json` prints the daemon's reply as it came (filtered when `--kind` or
  * `--exclude-ephemeral` is given). A person reads them grouped as `--by` asks, each seat's repository and work read
  * from its folder's git files on this host, where the command runs and so where its seats run, `--remote` included,
- * and each seat's last half hour of activity.
+ * and each seat's last half hour of activity. The daemon's program runs follow the seats.
  */
 export async function listCommand(command: CommandOf<"list">, context: CommandContext): Promise<number> {
   const [outcome, records] = await Promise.all([
@@ -113,7 +134,7 @@ export async function listCommand(command: CommandOf<"list">, context: CommandCo
     const folders = filtered.value.list.seats.flatMap((row) => row.workDir ?? []);
     places = await workingFoldersOf({ files: GIT_FILES, folders });
   }
-  let programs: string[] = [];
+  let programs: Result<readonly string[], ClientFailure> = ok([]);
   if (filtered.ok) {
     programs = await programsOf(context);
   }
@@ -123,13 +144,7 @@ export async function listCommand(command: CommandOf<"list">, context: CommandCo
       const seats = placedSeatsOf({ rows: listed.list.seats, places, home: context.environment.env.HOME });
       const recent = records && { records, now: Date.now(), minutes: RECENT_MINUTES };
       const out = rosterBlock({ seats, levels: command.levels, look: context.report.looks.out, recent });
-      if (programs.length > 0 && isJsonObjectValue(listed.reply)) {
-        return viewOf({
-          wire: { ...listed.reply, programs },
-          out: [...out, ["Programs"], ...programs.map((id) => ["  ", id])],
-        });
-      }
-      return viewOf({ wire: listed.reply, out });
+      return withPrograms(viewOf({ wire: listed.reply, out }), programs);
     },
   });
 }

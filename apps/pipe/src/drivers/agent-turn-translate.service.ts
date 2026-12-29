@@ -5,7 +5,6 @@ import {
   mapTurnOutcome,
   parseStructuredResult,
   nonEmptyString as stringValue,
-  tokenPartsOf,
 } from "./agent-turn.policy.ts";
 import type {
   AgentTurnApplicationPayload,
@@ -17,6 +16,7 @@ import type {
   AgentTurnToolPayload,
   AgentTurnUsage,
 } from "./agent-turn.types.ts";
+import { addTurnUsage, turnUsageOf } from "./agent-turn-usage.policy.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
 
 interface PendingPrompt {
@@ -28,6 +28,8 @@ interface ActiveTurn {
   readonly actionId: string;
   readonly turnId: string;
   readonly expectedSchema?: JsonObject;
+  /** The facts that opened and ended it, one of which each usage of it names as a parent. */
+  readonly bounds: Set<string>;
   readonly tools: Map<string, string>;
   lastSteer?: { readonly action: string; readonly actor: string };
   cancelActionId: string | undefined;
@@ -66,10 +68,10 @@ class AgentTurnTranslator {
         break;
       }
       if (fact.name === "usage") {
-        this.recordUsage(fact.payload);
+        this.recordUsage(fact);
       } else {
-        if (fact.name === "turnEnded") {
-          this.collectBatchUsage(innerFacts, index + 1);
+        if (fact.name === "turnEnded" && fact.payload.turn === this.activeTurn?.turnId) {
+          this.collectEndUsage(fact.id, innerFacts.slice(index + 1));
         }
         out.push(...this.translateOne(fact));
       }
@@ -77,11 +79,12 @@ class AgentTurnTranslator {
     return out;
   }
 
-  private collectBatchUsage(innerFacts: readonly AdapterFact[], startIndex: number): void {
-    for (let index = startIndex; index < innerFacts.length; index += 1) {
-      const candidate = innerFacts[index];
-      if (candidate?.name === "usage") {
-        this.recordUsage(candidate.payload);
+  /** What a turn used may be told after its end, which its receipt is made at. */
+  private collectEndUsage(end: string, later: readonly AdapterFact[]): void {
+    this.activeTurn?.bounds.add(end);
+    for (const fact of later) {
+      if (fact.name === "usage" && fact.parents.includes(end)) {
+        this.recordUsage(fact);
       }
     }
   }
@@ -107,7 +110,7 @@ class AgentTurnTranslator {
 
   private translateTurnFact(evidence: Evidence, fact: AdapterFact): AdapterFact[] {
     if (fact.name === "turnOpened") {
-      return this.onTurnOpened(evidence, fact.payload);
+      return this.onTurnOpened(evidence, fact);
     }
     if (fact.name === "toolStarted") {
       return this.onToolStarted(evidence, fact.payload);
@@ -135,34 +138,28 @@ class AgentTurnTranslator {
     };
   }
 
-  private recordUsage(payload: Fields): void {
+  private recordUsage({ parents, payload }: AdapterFact): void {
     const model = stringValue(payload.model);
     if (model !== undefined) {
       this.provenance = { ...this.provenance, model };
     }
     const { activeTurn } = this;
+    const used = turnUsageOf(payload);
     if (
       activeTurn === undefined ||
-      typeof payload.quantity !== "number" ||
-      typeof payload.unit !== "string" ||
-      typeof payload.measurement !== "string"
+      used === undefined ||
+      !parents.some((parent) => activeTurn.bounds.has(parent))
     ) {
       return;
     }
-    if (activeTurn.usage?.measurement === "tokens" && payload.measurement !== "tokens") {
-      return;
+    if (activeTurn.usage === undefined) {
+      activeTurn.usage = used;
+    } else {
+      activeTurn.usage = addTurnUsage(activeTurn.usage, used);
     }
-    const parts = tokenPartsOf(payload.parts);
-    activeTurn.usage = {
-      quantity: payload.quantity,
-      unit: payload.unit,
-      measurement: payload.measurement,
-      ...(model !== undefined && { model }),
-      ...(parts !== undefined && { parts }),
-    };
   }
 
-  private onTurnOpened(evidence: Evidence, payload: Fields): AdapterFact[] {
+  private onTurnOpened(evidence: Evidence, { id, payload }: AdapterFact): AdapterFact[] {
     const turnId = stringValue(payload.turn);
     const pending = this.pendingPrompt;
     if (turnId === undefined || pending === undefined || stringValue(payload.opener) !== pending.actionId) {
@@ -173,6 +170,7 @@ class AgentTurnTranslator {
       actionId: pending.actionId,
       turnId,
       ...(pending.expectedSchema !== undefined && { expectedSchema: pending.expectedSchema }),
+      bounds: new Set([id]),
       tools: new Map(),
       cancelActionId: undefined,
       cancelReason: undefined,

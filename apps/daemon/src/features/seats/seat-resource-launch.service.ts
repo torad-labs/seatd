@@ -91,14 +91,17 @@ function plan(state: ResourceState, input: { seat: SeatName; args: IsolatedLaunc
   });
   return { identity, cwd: cwd.value, env };
 }
-function reserve(state: ResourceState, input: { seat: SeatName; identity: IsolationIdentity }): void {
-  const { seat, identity } = input;
+function reserve(
+  state: ResourceState,
+  input: { seat: SeatName; identity: IsolationIdentity; outputLog: AbsolutePath | undefined },
+): void {
+  const { seat, identity, outputLog } = input;
   const record = state.plans.get(identity);
   if (record === undefined || record.launchSeat !== seat || state.starting.has(seat) || !state.canLaunch()) {
     throw new Error("stale reservation");
   }
   state.plans.delete(identity);
-  state.deps.ledger.reserve(record);
+  state.deps.ledger.reserve({ ...record, outputLog });
   state.controllers.set(identity.resourceId, new AbortController());
   state.starting.set(seat, identity.resourceId);
 }

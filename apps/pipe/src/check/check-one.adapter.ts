@@ -1,3 +1,4 @@
+import { absolutePathOf } from "../acp/acp-skill-roots.policy.ts";
 import {
   makeFolderSync,
   makePrivateFolderSync,
@@ -58,7 +59,9 @@ async function folderFor(run: OneRun, runId: string): Promise<string> {
     await sweepGoneRuns(parent);
     return makePrivateFolderSync(parent, "seatd-check-");
   }
-  const folder = `${run.keep}/${run.check.harness}-${new Date().toISOString().replaceAll(":", "-")}-${runId}`;
+  // The run's processes start in another folder, where a relative one would name another place.
+  const kept = absolutePathOf(run.keep, process.cwd());
+  const folder = `${kept}/${run.check.harness}-${new Date().toISOString().replaceAll(":", "-")}-${runId}`;
   makeFolderSync(folder);
   return folder;
 }

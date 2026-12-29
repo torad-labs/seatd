@@ -284,7 +284,8 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     isOpen: (): boolean => !state.isClosed,
     insertDaemon: (...[line, admission]: Parameters<Relay["insertDaemon"]>) =>
       enqueueWaiting(state, line, admission),
-    hasPendingInput: (): boolean => hasPendingInput(state) || state.pending.length > 0,
+    hasPendingInput: (): boolean =>
+      hasPendingInput(state) || state.pending.length > 0 || state.sniff !== undefined,
     hasFirstLine: (): boolean => state.hasFirstLine,
     waitForFirstLine: (waitOptions?: { readonly signal?: AbortSignal | undefined }): Promise<boolean> =>
       awaitFirstLine(state, waitOptions?.signal),

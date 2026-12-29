@@ -9,43 +9,29 @@ import type {
   RealmPolicy,
   Source,
 } from "./program.types.ts";
-import { possibleFromIntent } from "./program-checks.policy.ts";
+import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
 
-function collectCaller(exit: Exit, callers: Set<string>): void {
-  if (exit.kind === "request") {
-    if (exit.caller === true) {
-      callers.add(exit.action);
-    }
-    if (exit.reply) {
-      collectCaller(exit.reply.wake, callers);
-    }
-  } else if (exit.kind === "awakeable") {
-    collectCaller(exit.onExpire, callers);
+function cleanupsOf(exit: Exit): readonly string[] {
+  if ("onExit" in exit) {
+    return (exit.onExit ?? []).map(({ action }) => action);
   }
+  return [];
 }
 
 /** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
 function operationalEffects(source: Source): Contract["effects"] {
-  const callers = new Set<string>();
-  const cleanups = new Set<string>();
-  const actions = new Set<string>();
-  for (const rule of source.rules) {
+  const exits = source.rules.flatMap((rule) => {
     const reducer = source.reducers.find((patch) => patch.when === rule.when);
-    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
-      collectCaller(exit, callers);
-      if (exit.kind === "request") {
-        actions.add(exit.action);
-      }
-      if ("onExit" in exit) {
-        for (const cleanup of exit.onExit ?? []) {
-          cleanups.add(cleanup.action);
-        }
-      }
-    }
-  }
-  return filterEffects(source, { callers, cleanups, actions });
+    return possibleFromIntent(rule.intent, reducer, rule.id);
+  });
+  const requests = exits.flatMap(withExpiryRoutes).filter((exit) => exit.kind === "request");
+  return filterEffects(source, {
+    callers: new Set(requests.filter(({ caller }) => caller === true).map(({ action }) => action)),
+    cleanups: new Set(exits.flatMap(cleanupsOf)),
+    actions: new Set(requests.map(({ action }) => action)),
+  });
 }
 
 function filterEffects(
@@ -175,7 +161,7 @@ function checkAttachmentPorts(source: Source, objective: CheckObjective): void {
   const used = new Set<string>();
   for (const rule of source.rules) {
     const reducer = source.reducers.find((patch) => patch.when === rule.when);
-    const exits = possibleFromIntent(rule.intent, reducer, rule.id);
+    const exits = possibleFromIntent(rule.intent, reducer, rule.id).flatMap(withExpiryRoutes);
     for (const exit of exits.filter((candidate) => candidate.kind === "attach")) {
       if (!(ports.has(exit.port) && rule.attaches?.includes(exit.port))) {
         throw new Error(`${rule.id}: undeclared attachment port ${exit.port}`);

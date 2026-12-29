@@ -1,6 +1,9 @@
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
-import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { warningFrame } from "../acp/acp-notifications.policy.ts";
+import { savingOrWarning } from "../acp/acp-prompt-blocks.policy.ts";
+import type { AttachedFile } from "../acp/agy-connection.types.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
 import { withdrawTurnAsks } from "./codex-asks.service.ts";
 import { releaseCommands } from "./codex-background.service.ts";
@@ -18,28 +21,9 @@ import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import type { TurnOutcome } from "./codex-running-turn.policy.ts";
 import { endTurnSteps } from "./codex-stop-step.service.ts";
 import { beginTurn, nameStartedTurn } from "./codex-turn-completion.service.ts";
+import { userInputOf } from "./codex-turn-input.policy.ts";
 import { turnEndOf } from "./codex-turn-outcomes.policy.ts";
 import { contextTokensOf } from "./codex-usage.policy.ts";
-
-// Conversation history is context for the person's turn, never a separate tool-capable request.
-function userInputBlocksOf(content: JsonValue | undefined): JsonRecord[] {
-  if (typeof content === "string") {
-    return [{ type: "text", text: content }];
-  }
-  if (!Array.isArray(content)) {
-    return [{ type: "text", text: "" }];
-  }
-  const parts: JsonRecord[] = [];
-  for (const entry of content.filter(isJsonRecord)) {
-    if (stringField(entry, "type") === "text") {
-      parts.push({ type: "text", text: stringField(entry, "text") ?? "" });
-    }
-  }
-  if (parts.length === 0) {
-    return [{ type: "text", text: "" }];
-  }
-  return parts;
-}
 
 /** Where the session's next turn works: by the permission mode, working folder and added folders it holds now. */
 function placeOf(state: CodexState): CodexPlace {
@@ -77,14 +61,19 @@ async function moveOf(live: LiveCodex, place: CodexPlace): Promise<JsonRecord> {
 /**
  * The input of a turn: the messages the person stopped before Codex was given them, each followed by Claude Code's
  * mark of a stopped message, as the transcript records them (`codex-owed.policy.ts`), then the message itself.
+ * Conversation history is context for the person's turn, never a separate tool-capable request.
  */
-function turnInputOf(state: CodexState, message: JsonRecord): JsonRecord[] {
+function turnInputOf(state: CodexState, live: LiveCodex, message: JsonRecord): JsonRecord[] {
+  const save = savingOrWarning(
+    (file: AttachedFile): string => state.deps.saveAttached(file),
+    (warning: string): void => state.deps.writeLine(warningFrame(live.sessionId, state.deps.uuid(), warning)),
+  );
   const stopped = state.stoppedAhead.flatMap((owed: JsonRecord): JsonRecord[] => [
-    ...userInputBlocksOf(owed.content),
+    ...userInputOf(owed.content, save),
     { type: "text", text: STOPPED_MARK },
   ]);
   const history = state.pendingHandoff;
-  const input = [...stopped, ...userInputBlocksOf(message.content)];
+  const input = [...stopped, ...userInputOf(message.content, save)];
   if (history !== undefined) {
     input.unshift({ type: "text", text: history });
   }
@@ -204,7 +193,7 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
     const startedAt = state.deps.now();
     const turnModel = state.currentModel;
     const outcome = await runTurnOnCodex(state, live, {
-      input: turnInputOf(state, message),
+      input: turnInputOf(state, live, message),
       turnModel,
     });
     withdrawTurnAsks(state);

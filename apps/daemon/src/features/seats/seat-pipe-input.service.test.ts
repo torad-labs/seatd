@@ -1,89 +1,23 @@
 import { expect, test } from "bun:test";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { createPipeInputs, PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "./seat-pipe-input.service.ts";
-import type { SentLineOptions } from "./seat-pipe-input.types.ts";
+import {
+  acknowledge,
+  ask,
+  LINE,
+  lanes,
+  lineOf,
+  NEXT_SESSION,
+  NEXT_TOKEN,
+  SENT,
+  SESSION,
+  seat,
+  TOKEN,
+} from "./_pipe-lanes-world.ts";
+import { PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "./seat-pipe-input.service.ts";
 import {
   PIPE_REPLACE_WINDOW_MS,
   PIPE_TAKE_WINDOW_MS,
   PIPE_WRITE_WINDOW_MS,
 } from "./seat-pipe-line.service.ts";
-
-/** A seat token's length, 32 bytes in hex. */
-const TOKEN_DIGITS = 64;
-const TOKEN = "a".repeat(TOKEN_DIGITS);
-const NEXT_TOKEN = "b".repeat(TOKEN_DIGITS);
-const LINE = '{"type":"user","message":{"role":"user","content":"his own words"}}';
-/** The session the seat's process runs, the one before it, and the one that takes its name after it. */
-const SESSION = episodeIdOf("seat_100");
-const NEXT_SESSION = episodeIdOf("seat_101");
-const SENT: SentLineOptions = { session: SESSION };
-
-function episodeIdOf(seatId: string): EpisodeId {
-  const parsed = parseSeatId(seatId);
-  if (parsed === undefined) {
-    throw new Error(seatId);
-  }
-  return parsed;
-}
-
-function seatNamed(name: string): SeatName {
-  const parsed = parseSeatName(name);
-  if (!parsed.ok) {
-    throw new Error(name);
-  }
-  return parsed.value;
-}
-
-interface Lanes {
-  readonly inputs: ReturnType<typeof createPipeInputs>;
-  advance(ms: number): void;
-  /** The seat's process is replaced by one under `token`, as when a new session takes the name. */
-  replace(token: string): void;
-}
-
-function lanes(generation = "first"): Lanes {
-  const clock = createManualClock(0);
-  let running = { token: TOKEN, session: SESSION };
-  const inputs = createPipeInputs({
-    clock,
-    generation,
-    quiesced: new AbortController().signal,
-    runningOf: () => running,
-  });
-  return {
-    inputs,
-    advance: (ms: number): void => clock.advance(ms),
-    replace: (token: string): void => {
-      running = { token, session: NEXT_SESSION };
-    },
-  };
-}
-
-const seat = seatNamed("desktop-session");
-
-/** An ask by the seat's launcher under `token`. */
-function ask(world: Lanes, token: string = TOKEN, written?: string): ReturnType<Lanes["inputs"]["take"]> {
-  return world.inputs.take(seat, { token, written });
-}
-
-/** The acknowledgement doubles as the next poll. It must not receive the acknowledged line again. */
-function acknowledge(world: Lanes, id: string): ReturnType<typeof ask> {
-  const next = ask(world, TOKEN, id);
-  world.advance(PIPE_HOLD_MS);
-  return next;
-}
-
-/** The line an ask was answered with; the test fails when it was answered with none. */
-async function lineOf(asked: ReturnType<Lanes["inputs"]["take"]>): Promise<{ id: string; line: string }> {
-  const taken = await asked;
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the ask was answered with no line");
-  }
-  return taken.value;
-}
 
 test("a paused launcher times out for one offer, then refuses immediately once gone", async () => {
   const world = lanes();
@@ -128,7 +62,7 @@ test("only an asking launcher can take a line; a lost handoff replays unchanged 
   expect(await offered).toEqual({ kind: "written" });
 });
 
-test("a new session never gets the line of the one before it, nor one sent to that session or to none", async () => {
+test("a new session never gets the line of the one before it, nor one sent to that session or to none, nor its end", async () => {
   const world = lanes();
   const asking = ask(world);
   const offered = world.inputs.offer(seat, LINE, SENT);
@@ -138,6 +72,10 @@ test("a new session never gets the line of the one before it, nor one sent to th
   expect(world.inputs.sessionOf(seat)).toBe(NEXT_SESSION);
   const next = ask(world, NEXT_TOKEN);
   expect(await offered).toEqual({ kind: "takenUnconfirmed" });
+  // The end of the process before it, heard late, takes nothing of this one's.
+  world.inputs.onSeatEnded(seat, TOKEN);
+  expect(world.inputs.isLauncherPresent(seat)).toBe(true);
+  expect(world.inputs.isStarting(seat)).toBe(false);
   world.advance(PIPE_HOLD_MS);
   expect(await next).toEqual({ ok: true, value: undefined });
 
@@ -150,6 +88,11 @@ test("a new session never gets the line of the one before it, nor one sent to th
     expect(await stray, String(session)).toMatchObject({ kind: "notTaken" });
     expect(await stray, String(session)).not.toHaveProperty("wait");
   }
+  const held = ask(world, NEXT_TOKEN);
+  world.inputs.onSeatEnded(seat, NEXT_TOKEN);
+  expect(await held).toEqual({ ok: true, value: undefined });
+  expect(world.inputs.isLauncherPresent(seat)).toBe(false);
+  expect(world.inputs.isStarting(seat)).toBe(true);
 });
 
 test("a late written ack cannot settle a new daemon’s line even when both start at the same time", async () => {
@@ -248,6 +191,11 @@ test("a line pinned to a program a switch replaced waits for the next one, hande
       wait: "launcher-busy",
       reason: expect.stringContaining("replaced"),
     });
+    expect(inputs.target(seat), String(isHanded)).toMatchObject(after);
+    inputs.onSeatEnded(seat, NEXT_TOKEN);
+    expect(inputs.target(seat), String(isHanded)).toMatchObject(after);
+    inputs.onSeatEnded(seat, TOKEN);
+    expect(inputs.target(seat), String(isHanded)).toBeUndefined();
   }
 });
 

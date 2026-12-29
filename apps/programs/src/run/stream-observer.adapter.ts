@@ -104,6 +104,11 @@ async function pollProcessEvents(root: string, options: ObserveStreamOptions): P
         observations.push(makeGap(capability, cur, cur, `process-events stream error: ${reply.error.kind}`));
         return;
       }
+      if (reply.value.coverage === "none") {
+        const cur = saved?.cursor ?? 0;
+        observations.push(makeGap(capability, cur, cur, "this host tells the daemon of no processes"));
+        return;
+      }
       checkTime(limit);
       const page = { saved, maxEvents: options.maxEvents ?? DEFAULT_MAX_EVENTS };
       cursorUpdate = { ...collectProcessObservations(capability, page, reply.value, observations), run };

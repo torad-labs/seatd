@@ -155,7 +155,7 @@ describe("capture and attach", () => {
       attach: raw,
       request: { env: Object.fromEntries([["APP", "value"]]), extraArgs: ["--env", "APP=argument"] },
     });
-    expect(reasonOf(...start, "--raw")).toBe("--raw and --safe only apply with --attach");
+    expect(reasonOf(...start, "--raw")).toBe("--raw, --safe and --read-only only apply with --attach");
     expect(reasonOf("--json", ...start, "--attach")).toBe(
       "--json cannot be combined with an attached terminal",
     );

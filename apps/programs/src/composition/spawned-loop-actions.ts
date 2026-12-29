@@ -1,6 +1,7 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import type { SpawnedLoopKind, SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { Receipt, Request } from "../run/reactions.types.ts";
+import { IDENTIFIER } from "./program-router.ts";
 import {
   admitSubprogramExecution,
   debitRefusedSubprogramAttempt,
@@ -9,7 +10,6 @@ import {
 } from "./spawned-loop-admit.ts";
 import {
   buildSubprogramReceipt,
-  type CompiledSubprogramProposal,
   compileSubprogramProposal,
   decodeRequestArguments,
   errorReasonOf,
@@ -40,22 +40,28 @@ function commitReceipt(
   return options.receipt;
 }
 
+function submitChild(
+  { managed }: Pick<LoopActionExecutor, "managed">,
+  { child, plan, subject }: SpawnedLoopRecord,
+): ReturnType<LoopActionExecutor["managed"]["submit"]> {
+  return managed.submit({ id: child, action: "run", plan, subject });
+}
+
 async function driveAdmittedChild(
   ctx: LoopActionExecutor,
   record: SpawnedLoopRecord,
-  options: {
-    readonly compiled: CompiledSubprogramProposal;
-    readonly signal: AbortSignal;
-  },
+  signal: AbortSignal,
 ): Promise<void> {
-  if (options.compiled.batch === undefined) {
-    await ctx.managed.submit({
-      id: record.child,
-      action: "run",
-      plan: record.plan,
-      subject: record.subject,
-    });
-    await ctx.waitForRunSettled(record.child, options.signal);
+  if (!record.isBatch) {
+    try {
+      await submitChild(ctx, record);
+    } catch (error) {
+      // A child's own fault is its result, which the parent reads as subprogramFailed.
+      if (ctx.rows.read(record.child)?.fault === undefined) {
+        throw error;
+      }
+    }
+    await ctx.waitForRunSettled(record.child, signal);
     return;
   }
   await ctx.groups.submit({ id: record.child, action: "reconcile" });
@@ -66,14 +72,13 @@ async function finishSyncRun(
   parentRun: string,
   options: {
     readonly record: SpawnedLoopRecord;
-    readonly compiled: CompiledSubprogramProposal;
     readonly request: Request;
     readonly signal: AbortSignal;
   },
 ): Promise<Receipt> {
-  const { compiled, record, request, signal } = options;
+  const { record, request, signal } = options;
   const childRunId = record.child;
-  await driveAdmittedChild(ctx, record, { compiled, signal });
+  await driveAdmittedChild(ctx, record, signal);
   await ctx.settleLoopOnce(record, signal);
   const existingReceipt = ctx.loops.readReceipt(parentRun, request.operation);
   if (existingReceipt !== undefined) {
@@ -109,7 +114,10 @@ function compileAndAdmitSubprogram(
     readonly wakeKey: string;
     readonly wakeEvent: string;
   },
-): { readonly compiled: CompiledSubprogramProposal; readonly record: SpawnedLoopRecord } {
+): SpawnedLoopRecord {
+  if (!IDENTIFIER.test(options.childRunId)) {
+    throw new Error(`Invalid subprogram run ID ${options.childRunId}`);
+  }
   const existing = ctx.loops.read(options.childRunId);
   const isOwnedRetry =
     existing !== undefined &&
@@ -124,7 +132,7 @@ function compileAndAdmitSubprogram(
     rawProposal: readStringField(options.args, "proposal"),
     rawBatch: readStringField(options.args, "batch"),
   });
-  const { record } = admitSubprogramExecution(ctx, {
+  return admitSubprogramExecution(ctx, {
     parentRun,
     parentPlan: options.parentPlan,
     operation: options.request.operation,
@@ -135,8 +143,7 @@ function compileAndAdmitSubprogram(
     wakeKey: options.wakeKey,
     wakeEvent: options.wakeEvent,
     compiled,
-  });
-  return { compiled, record };
+  }).record;
 }
 
 async function executeSyncRunAction(
@@ -149,9 +156,9 @@ async function executeSyncRunAction(
     parentRun,
     operation: options.request.operation,
   });
-  let admitted: { readonly compiled: CompiledSubprogramProposal; readonly record: SpawnedLoopRecord };
+  let record: SpawnedLoopRecord;
   try {
-    admitted = compileAndAdmitSubprogram(ctx, parentRun, {
+    record = compileAndAdmitSubprogram(ctx, parentRun, {
       parentPlan: options.parentPlan,
       request: options.request,
       kind: "run",
@@ -173,8 +180,7 @@ async function executeSyncRunAction(
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
   return await finishSyncRun(ctx, parentRun, {
-    record: admitted.record,
-    compiled: admitted.compiled,
+    record,
     request: options.request,
     signal: options.signal,
   });
@@ -191,12 +197,7 @@ function startBackgroundLoop(ctx: LoopActionExecutor, record: SpawnedLoopRecord)
     }
     return;
   }
-  const pending = ctx.managed.submit({
-    id: record.child,
-    action: "run",
-    plan: record.plan,
-    subject: record.subject,
-  });
+  const pending = submitChild(ctx, record);
   if (pending !== undefined) {
     void pending.then(
       () => ctx.onRunChanged(record.child),
@@ -218,7 +219,7 @@ function executeSpawnLoopAction(
   const wakeKey = readStringField(args, "wakeKey") || childRunId;
   let record: SpawnedLoopRecord;
   try {
-    ({ record } = compileAndAdmitSubprogram(ctx, parentRun, {
+    record = compileAndAdmitSubprogram(ctx, parentRun, {
       parentPlan: options.parentPlan,
       request: options.request,
       kind: "loop",
@@ -227,7 +228,7 @@ function executeSpawnLoopAction(
       wakeScope: readStringField(args, "wakeScope"),
       wakeKey,
       wakeEvent: readStringField(args, "wakeEvent"),
-    }));
+    });
   } catch (error) {
     debitRefusedSubprogramAttempt(ctx, options.parentPlan, {
       parentRun,

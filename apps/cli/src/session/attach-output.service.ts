@@ -108,9 +108,15 @@ export class OutputPump {
     return this.mouseModes.restore();
   }
 
-  /** Reads the seat's mouse modes from what was drawn, and corrects the terminal's alternate scroll after a reset. */
+  /**
+   * Reads the seat's mouse modes from what was drawn, and corrects the terminal's alternate scroll after a reset,
+   * once the seat has closed every sequence it opened.
+   */
   private followSeatMouse(visible: string): boolean {
     this.mouseModes.accept(visible);
+    if (!this.boundary.isComplete) {
+      return true;
+    }
     const correction = this.mouseModes.takeCorrection();
     if (correction.length === 0) {
       return true;
@@ -283,6 +289,7 @@ export class OutputPump {
       const erasure = this.options.note?.beforeOutput() ?? "";
       try {
         isKeepingUp = tty.writeSegment(`${erasure}${visible}`);
+        this.boundary.accept(visible);
         if (!this.options.isViewport) {
           isKeepingUp = this.followSeatMouse(visible) && isKeepingUp;
         }
@@ -291,7 +298,6 @@ export class OutputPump {
         return true;
       }
     }
-    this.boundary.accept(visible);
     this.pauseAtBoundary();
     return isKeepingUp;
   }

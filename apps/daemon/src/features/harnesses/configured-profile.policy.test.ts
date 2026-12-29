@@ -161,6 +161,16 @@ const REFUSAL_ROWS: readonly RefusalRow[] = [
     refusal: "profile 2 (quill): sessions.idFlags holds 'session', which is not a flag",
   },
   {
+    name: "a grammar whose levels are a list",
+    profile: { ...QUILL, sessions: { grammar: { levels: [] } } },
+    refusal: "profile 2 (quill): sessions.grammar.levels must be an object",
+  },
+  {
+    name: "a grammar with no levels",
+    profile: { ...QUILL, sessions: { grammar: { resumeSubcommand: "resume" } } },
+    refusal: "profile 2 (quill): sessions.grammar.levels must be an object",
+  },
+  {
     name: "a wake text with a control character",
     profile: { ...QUILL, wakeText: `wake${ESCAPE}[2J` },
     refusal: "profile 2 (quill): wakeText must be a non-empty string with no control characters",

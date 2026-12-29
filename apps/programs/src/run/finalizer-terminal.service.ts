@@ -43,7 +43,8 @@ async function lookupExit(row: Lifetime, request: Request, ctx: Context): Promis
   if (end && ["spawnFailed", "faultTruncated", "daemonShutdown"].includes(end.reason)) {
     return;
   }
-  return declaredReceipt(cap.endpoint, {
+  const spec = { endpoint: cap.endpoint, capId: cap.id };
+  return declaredReceipt(spec, {
     request,
     application: `terminal-exit:${seat}:${episode}`,
     outcome: "terminal.ok",

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -47,6 +48,61 @@ def verdict(root, approved):
             "protocol_sha256": hashlib.sha256(rv.immutable_projection((root / PROTOCOL).read_text()).encode()).hexdigest()}
     (root / APPROVAL).write_text(json.dumps(data))
     return data
+
+
+class Seatd:
+    """The seatd CLI at its edge: holds each run and asks for what research.ts asks for next."""
+
+    def __init__(self):
+        self.runs = {}
+        self.cut_at = ""
+
+    def __call__(self, root, action, *args, protocol=""):
+        if action == self.cut_at:
+            self.cut_at = ""
+            raise ValueError("cut short at " + action)
+        return getattr(self, action)(root, *args)
+
+    def list(self, root):
+        return list(self.runs)
+
+    def show(self, root, run):
+        return json.loads(json.dumps(self.runs[run]))
+
+    def build(self, root, source, *args):
+        plan = {"source": (root / source).read_text()}
+        Path(args[args.index("-o") + 1]).write_text(json.dumps(plan))
+
+    def check(self, root, *args):
+        return {"ok": True}
+
+    def run(self, root, plan, subject, *args):
+        run = args[args.index("--id") + 1]
+        assert run not in self.runs
+        objective = json.loads(Path(args[args.index("--objective") + 1]).read_text())
+        self.runs[run] = {"plan": Path(plan).read_text(), "objective": objective, "history": {"entries": []}}
+        self.ask(run, "snapshot")
+
+    def cancel(self, root, run):
+        self.runs[run]["cut"] = {"phase": "closed", "disposition": "invalidated"}
+
+    def answer(self, root, run, path):
+        receipt = json.loads(Path(path).read_text())
+        assert receipt["request"] == self.runs[run]["cut"]["request"]
+        self.runs[run]["history"]["entries"].append({"input": {"kind": "receipt", "receipt": receipt}})
+        outcome, fields = receipt["outcome"], receipt["fields"]
+        if outcome == "snapshot.done":
+            self.ask(run, {"framing": "framing", "wake": "turn", "pause": "pause"}[fields["outcome"]])
+        elif outcome == "framing.done":
+            self.ask(run, "confirm")
+        elif outcome == "turn.done" and fields["done"]:
+            self.ask(run, "final-receipt")
+        else:
+            self.ask(run, "snapshot")
+
+    def ask(self, run, action):
+        operation = f"{action}-{len(self.runs[run]['history']['entries'])}"
+        self.runs[run]["cut"] = {"phase": "sent", "request": {"operation": operation, "action": action}}
 
 
 class WorkflowTests(unittest.TestCase):
@@ -94,6 +150,109 @@ class WorkflowTests(unittest.TestCase):
         commit(self.root, APPROVAL)
         verdict(self.root, True)
         self.assertEqual(framing(self.root, PROTOCOL, {})[0]["approval"], "refused")
+
+    def use_seatd(self):
+        source = Path(workflow.__file__).resolve().parents[1]
+        for name in ("scripts", ".seatd"):
+            shutil.copytree(source / name, self.root / name)
+        seatd = Seatd()
+        self.enterContext(patch.object(workflow, "cli", seatd))
+        return seatd
+
+    def call(self, tool, action, **args):
+        return workflow.client(self.root, tool, dict(action=action, session="fixture", run_id="trial",
+                                                     execute=True, **args))
+
+    def answer_turn(self, seatd, opened, **fields):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipt.json"
+            path.write_text(json.dumps(dict(request=opened["request"], application="turn",
+                                            outcome="turn.done", fields=fields)))
+            seatd(self.root, "answer", opened["id"], str(path))
+
+    def approved_turn(self):
+        self.call("loop", "start", protocol_path=PROTOCOL)
+        verdict(self.root, True)
+        commit(self.root, APPROVAL)
+        return self.call("loop", "sync_approval")
+
+    def test_a_turn_with_work_left_leads_to_the_next_turn(self):
+        seatd = self.use_seatd()
+        turn = self.approved_turn()
+        self.assertEqual(turn["pending"], "turn")
+        self.answer_turn(seatd, turn, done=False, channel=CHANNEL, next_step="Read the room", evidence="room")
+
+        waiting = self.call("loop", "resume")
+        path = rt.completion_path(signals.signals_dir_for_experiment(self.root, FIXTURE_EXP_ID), CHANNEL)
+        self.assertEqual((waiting["pending"], waiting["waiting_for"]), ("snapshot", str(path)))
+        path.write_text(json.dumps(dict(completion_channel=CHANNEL, ok=True, mode="room")))
+
+        second = self.call("loop", "resume")
+        self.assertEqual(second["pending"], "turn")
+        self.assertNotEqual(second["request"], turn["request"])
+        brief = second["receipts"][-1]["fields"]["brief"]
+        self.assertIn("Read the room", brief)
+        self.assertIn(CHANNEL, brief)
+        with self.assertRaisesRegex(ValueError, "waits for turn"):
+            self.call("loop", "resume")
+
+    def test_the_same_label_finishes_a_start_that_was_cut_short(self):
+        seatd = self.use_seatd()
+        for step in ("run", "answer"):
+            seatd.cut_at = step
+            with self.assertRaisesRegex(ValueError, "cut short at " + step):
+                self.call("loop", "start", protocol_path=PROTOCOL)
+        started = self.call("loop", "start", protocol_path=PROTOCOL)
+        self.assertEqual(started["pending"], "framing")
+        self.assertEqual(self.call("loop", "start", protocol_path=PROTOCOL), started)
+        self.assertEqual(list(seatd.runs), [started["id"]])
+
+    def test_apply_and_rollback_replace_the_run_with_one_on_the_other_plan(self):
+        seatd = self.use_seatd()
+        turn = self.approved_turn()
+        self.assertEqual(self.call("loop_workflow", "apply")["replaced"], None)
+        self.assertEqual(list(seatd.runs), [turn["id"]])
+        self.answer_turn(seatd, turn, done=False, channel="", next_step="Try the second probe", evidence="probe")
+
+        source = self.root / workflow.SOURCE
+        source.write_text(source.read_text() + "// edited")
+        applied = self.call("loop_workflow", "apply")
+        self.assertEqual(applied["replaced"], turn["id"])
+        self.assertIn("edited", seatd.runs[applied["id"]]["plan"])
+        self.assertEqual(seatd.runs[turn["id"]]["cut"]["phase"], "closed")
+        # The approval and the handoff came along, so the replacement opens the next turn.
+        self.assertEqual(applied["pending"], "turn")
+        self.assertIn("Try the second probe", applied["receipts"][-1]["fields"]["brief"])
+
+        seatd.cut_at = "run"
+        with self.assertRaisesRegex(ValueError, "cut short at run"):
+            self.call("loop_workflow", "rollback")
+        restored = self.call("loop", "start", protocol_path=PROTOCOL)
+        self.assertEqual((restored["digest"], restored["pending"]), (turn["digest"], "turn"))
+        self.assertNotIn("edited", seatd.runs[restored["id"]]["plan"])
+        self.assertEqual(seatd.runs[applied["id"]]["cut"]["phase"], "closed")
+        with self.assertRaisesRegex(ValueError, "no earlier plan"):
+            self.call("loop_workflow", "rollback")
+
+    def test_a_run_recorded_before_runs_could_be_replaced_still_changes_plan_and_back(self):
+        seatd = self.use_seatd()
+        turn = self.approved_turn()
+        folder = rt.default_state_db(self.root).parent / "workflows" / turn["id"]
+        record = json.loads((folder / "meta.json").read_text())
+        older = {key: value for key, value in record.items() if key not in ("run", "attempt", "replaces")}
+        (folder / "meta.json").write_text(json.dumps(older))
+        (folder / f"{turn['digest']}.objective.json").unlink()
+        (folder / "objective.json").write_text(json.dumps({"written": "earlier"}))
+
+        self.assertEqual(self.call("loop", "status")["id"], turn["id"])
+        source = self.root / workflow.SOURCE
+        source.write_text(source.read_text() + "// edited")
+        applied = self.call("loop_workflow", "apply")
+        self.assertEqual(applied["replaced"], turn["id"])
+        self.assertEqual(seatd.runs[applied["id"]]["objective"], workflow.OBJECTIVE)
+        restored = self.call("loop_workflow", "rollback")
+        self.assertEqual(restored["digest"], turn["digest"])
+        self.assertEqual(seatd.runs[restored["id"]]["objective"], {"written": "earlier"})
 
     def test_receipt_pinned_to_channel(self):
         turn = dict(channel=CHANNEL, next_step="Read it", evidence="room")

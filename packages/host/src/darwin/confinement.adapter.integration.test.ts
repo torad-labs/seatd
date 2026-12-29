@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { bareNameOutput } from "../_bare-name-launch.ts";
 import { testsOn } from "../_platform-tests.ts";
 import { confinementContract } from "../confinement.contract.ts";
 import { createDarwinConfinement } from "./confinement.adapter.ts";
@@ -40,6 +41,8 @@ function createContractFixture(): {
   readonly backend: ReturnType<typeof createDarwinConfinement>;
   readonly workspace: string;
   readonly deniedPath: string;
+  /** A folder no sandbox names, for a program of the test's own. */
+  readonly programs: string;
   readonly argv: readonly string[];
   cleanup(): void;
 } {
@@ -52,6 +55,7 @@ function createContractFixture(): {
     backend: createDarwinConfinement(),
     workspace,
     deniedPath,
+    programs: `${root}/programs`,
     argv: ["/usr/bin/true"],
     cleanup(): void {
       rmSync(root, { recursive: true, force: true });
@@ -144,57 +148,92 @@ testsOn("darwin", () => {
       createAvailable: createContractFixture,
     });
 
-    test("enforces Seatbelt boundary, allows workspace writes, and exchanges messages over SEATD_BROKER_FD", async () => {
-      const root = mkdtempSync("/tmp/seatd-darwin-k3-");
+    test("a launch refused for a path Seatbelt cannot name leaves no scratch folder behind", async () => {
+      const env = createContractFixture();
+      const scratchFolders = (): readonly string[] =>
+        readdirSync("/tmp").filter((name) => name.startsWith("seatd-k3-scratch-"));
+      const before = scratchFolders();
       try {
-        const seatdRoot = `${root}/seatd-root`;
-        const workspace = `${root}/workspace`;
-        const fakeHome = `${root}/home`;
-        mkdirSync(seatdRoot, { recursive: true });
-        mkdirSync(workspace, { recursive: true });
-        mkdirSync(`${fakeHome}/.ssh`, { recursive: true });
-        writeFileSync(`${seatdRoot}/host.token`, crypto.randomUUID());
-        writeFileSync(`${fakeHome}/.ssh/id_ed25519`, crypto.randomUUID());
-
-        const backend = createDarwinConfinement();
-        expect((await backend.preflight()).available).toBe(true);
-        const scriptPath = `${workspace}/probe.ts`;
-        writeFileSync(scriptPath, probeScript());
-        const proc = await backend.spawn({
-          argv: [process.execPath, scriptPath, `${seatdRoot}/host.token`, `${fakeHome}/.ssh/id_ed25519`],
-          workspace,
-          deniedPaths: [seatdRoot],
-          homeDir: fakeHome,
-          shouldAttachBroker: true,
-          timeoutMs: TIMEOUT_MS,
-        });
-        expect(proc.broker).toBeDefined();
-        const first = await proc.broker?.read();
-        const parsed: ProbeOutput = JSON.parse(new TextDecoder().decode(first ?? new Uint8Array()).trim());
-        expect(parsed.fd).toBe(CHILD_BROKER_FD);
-        expect(parsed.probe.first).not.toBe("LEAKED");
-        expect(parsed.probe.second).not.toBe("LEAKED");
-        await proc.broker?.write("broker-ack\n");
-        expect(await proc.exited).toBe(0);
-        expect(await new Response(proc.stdout).text()).toBe("broker-ack\n");
-        expect(await Bun.file(`${workspace}/built.txt`).text()).toBe("ok");
+        await expect(
+          env.backend.spawn({
+            argv: env.argv,
+            workspace: env.workspace,
+            deniedPaths: [`${env.deniedPath}/my"dir`],
+            homeDir: env.deniedPath,
+          }),
+        ).rejects.toThrow("unsafe character in sandbox path");
+        expect(scratchFolders()).toEqual(before);
       } finally {
-        rmSync(root, { recursive: true, force: true });
+        env.cleanup();
       }
     });
 
-    test("requires homeDir, denies signals to external processes, and isolates scratchDir outside workspace", async () => {
-      const result = await runHardeningProbes(createDarwinConfinement());
-      expect(result.missingHomeError).toMatch(HOME_DIR_REQUIRED_RE);
-      expect(result.signalOut).toBe("DENIED");
-      expect(result.turn1Code).toBe(0);
-      expect(result.turn2Code).toBe(0);
-      expect(result.turn2Out).toBe("DENIED");
+    test("a bare program name found only on the host's PATH runs", async () => {
+      const { workspace, deniedPath, programs, cleanup } = createContractFixture();
+      try {
+        const adapterPath = `${import.meta.dir}/confinement.adapter.ts`;
+        const create = createDarwinConfinement.name;
+        expect(await bareNameOutput({ adapterPath, create, workspace, deniedPath, programs })).toBe(
+          "ran it\n",
+        );
+      } finally {
+        cleanup();
+      }
     });
   });
 });
 
 testsOn("darwin", () => {
+  test("enforces Seatbelt boundary, allows workspace writes, and exchanges messages over SEATD_BROKER_FD", async () => {
+    const root = mkdtempSync("/tmp/seatd-darwin-k3-");
+    try {
+      const seatdRoot = `${root}/seatd-root`;
+      const workspace = `${root}/workspace`;
+      const fakeHome = `${root}/home`;
+      mkdirSync(seatdRoot, { recursive: true });
+      mkdirSync(workspace, { recursive: true });
+      mkdirSync(`${fakeHome}/.ssh`, { recursive: true });
+      writeFileSync(`${seatdRoot}/host.token`, crypto.randomUUID());
+      writeFileSync(`${fakeHome}/.ssh/id_ed25519`, crypto.randomUUID());
+
+      const backend = createDarwinConfinement();
+      expect((await backend.preflight()).available).toBe(true);
+      const scriptPath = `${workspace}/probe.ts`;
+      writeFileSync(scriptPath, probeScript());
+      const proc = await backend.spawn({
+        argv: [process.execPath, scriptPath, `${seatdRoot}/host.token`, `${fakeHome}/.ssh/id_ed25519`],
+        workspace,
+        deniedPaths: [seatdRoot],
+        homeDir: fakeHome,
+        shouldAttachBroker: true,
+        timeoutMs: TIMEOUT_MS,
+      });
+      expect(proc.broker).toBeDefined();
+      const first = await proc.broker?.read();
+      const parsed: ProbeOutput = JSON.parse(new TextDecoder().decode(first ?? new Uint8Array()).trim());
+      expect(parsed.fd).toBe(CHILD_BROKER_FD);
+      expect(parsed.probe.first).not.toBe("LEAKED");
+      expect(parsed.probe.second).not.toBe("LEAKED");
+      await proc.broker?.write("broker-ack\n");
+      expect(await proc.exited).toBe(0);
+      expect(await new Response(proc.stdout).text()).toBe("broker-ack\n");
+      expect(await Bun.file(`${workspace}/built.txt`).text()).toBe("ok");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+testsOn("darwin", () => {
+  test("requires homeDir, denies signals to external processes, and isolates scratchDir outside workspace", async () => {
+    const result = await runHardeningProbes(createDarwinConfinement());
+    expect(result.missingHomeError).toMatch(HOME_DIR_REQUIRED_RE);
+    expect(result.signalOut).toBe("DENIED");
+    expect(result.turn1Code).toBe(0);
+    expect(result.turn2Code).toBe(0);
+    expect(result.turn2Out).toBe("DENIED");
+  });
+
   test("terminates background children when the confined process exits normally", async () => {
     const result = await runBgChildProbe();
     expect(result.exitCode).toBe(0);

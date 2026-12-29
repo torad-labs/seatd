@@ -3,13 +3,13 @@ import { DEFAULT_ENV_DENYLIST } from "@seatd/protocol/seatd-variables";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { AcpMcpServer } from "../acp/acp.types.ts";
 
-const SAFE_SERVER_NAME = /^[A-Za-z0-9_-]+$/u;
+const BARE_KEY = /^[A-Za-z0-9_-]+$/u;
 const SAFE_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 /** The translator's own slots for a connector's secrets (`CODEX_MCP_ENV_<n>`, `CODEX_MCP_HDR_<n>`). */
 const SLOT_PREFIX = "CODEX_MCP_";
 
 function tomlKey(key: string): string {
-  if (SAFE_SERVER_NAME.test(key)) {
+  if (BARE_KEY.test(key)) {
     return key;
   }
   return JSON.stringify(key);
@@ -109,11 +109,11 @@ function encodeStdioMcpServer(
 
 /**
  * Encodes normalized MCP servers into `-c mcp_servers.<name>...` CLI args and child environment variables
- * for `codex app-server`. Connector secrets and settings live in synthetic `CODEX_MCP_ENV_<n>` / `CODEX_MCP_HDR_<n>`
- * slots (`0400` in `/proc/<pid>/environ`, never on `argv` and never overriding `codex app-server`'s own environment),
- * and a server's loader variables (the seats' default denylist, `LD_*`, `DYLD_*`, `BASH_FUNC_*`, with what `env`'s
- * configured denylist adds), every variable in seatd's namespace (`SEATD_*`, `TORAD_*`) and the slots' own names are
- * stripped, by the environment contract.
+ * for `codex app-server`, each server under a name Codex can take (`codexServerNamesOf`). Connector secrets and
+ * settings live in synthetic `CODEX_MCP_ENV_<n>` / `CODEX_MCP_HDR_<n>` slots (`0400` in `/proc/<pid>/environ`, never on
+ * `argv` and never overriding `codex app-server`'s own environment), and a server's loader variables (the seats'
+ * default denylist, `LD_*`, `DYLD_*`, `BASH_FUNC_*`, with what `env`'s configured denylist adds), every variable in
+ * seatd's namespace (`SEATD_*`, `TORAD_*`) and the slots' own names are stripped, by the environment contract.
  *
  * Codex hands its own environment to every command the model runs, so each slot is given an empty value there
  * (`shell_environment_policy.set.<slot>=""`). A `set` entry is one key added to the user's own policy: their
@@ -135,7 +135,7 @@ function codexMcpLaunchOf(
     stdioEnvSlot: 0,
   };
   for (const server of servers) {
-    const base = `mcp_servers.${tomlKey(server.name)}`;
+    const base = `mcp_servers.${server.name}`;
     if ("url" in server) {
       encodeHttpMcpServer(base, server, state);
     } else {
@@ -143,7 +143,7 @@ function codexMcpLaunchOf(
     }
   }
   for (const name of desktopServers) {
-    state.args.push("-c", `mcp_servers.${tomlKey(name)}.tool_timeout_sec=${DESKTOP_CALL_SECONDS}`);
+    state.args.push("-c", `mcp_servers.${name}.tool_timeout_sec=${DESKTOP_CALL_SECONDS}`);
   }
   for (const [slot] of state.envEntries) {
     state.args.push("-c", `shell_environment_policy.set.${slot}=""`);

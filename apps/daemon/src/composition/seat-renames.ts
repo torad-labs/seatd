@@ -1,5 +1,7 @@
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
+import type { StoredDeclaration } from "#features/declarations/declaration.types.ts";
+import { corruptFailure } from "#features/declarations/declarations-failure.service.ts";
 import type { DoneRepository } from "#features/done/done.repository.ts";
 import type {
   RenameCause,
@@ -45,19 +47,15 @@ function failureOf(refusal: SeatRenameRefusal): SeatRenameFailure {
 }
 
 /**
- * Moves the declaration of `from` to `to`, unless `to` has one of its own, in one write, so a refused write leaves it
- * under `from` alone. Answers whether it moved.
+ * Moves `declaration` to `to`, unless `to` has one of its own, in one write, so a refused write leaves it under its
+ * old name alone. Answers whether it moved.
  */
 function moveDeclaration(
   parts: Pick<SeatRenamesParts, "declarations" | "now">,
-  rename: { readonly from: SeatName; readonly to: SeatName },
+  declaration: StoredDeclaration,
+  to: SeatName,
 ): boolean {
-  const { declarations } = parts;
-  const read = declarations.get(rename.from);
-  if (read === undefined || !read.ok) {
-    return false;
-  }
-  return declarations.move(rename.from, { ...read.value, seat: rename.to, updatedAt: parts.now() });
+  return parts.declarations.move(declaration.seat, { ...declaration, seat: to, updatedAt: parts.now() });
 }
 
 /**
@@ -136,7 +134,8 @@ function renameDeclared(
   },
 ): Result<SeatRenameOutcome, SeatRenameFailure> {
   const { from, to, exited } = rename;
-  if (!parts.declarations.has(from)) {
+  const declared = parts.declarations.get(from);
+  if (declared === undefined) {
     return err({ kind: "seatGone", seat: from });
   }
   const refusal = newSeatNameRefusal(to, parts.nameMaxBytes);
@@ -148,7 +147,13 @@ function renameDeclared(
   }
   // The exited seat's own names are free to it: its row still answers to them.
   const isTaken = parts.seats.isNameTaken(to) && (exited === undefined || parts.seats.seatOf(to) !== exited);
-  if (isTaken || !moveDeclaration(parts, rename)) {
+  if (isTaken) {
+    return err({ kind: "nameTaken", name: to });
+  }
+  if (!declared.ok) {
+    return err(corruptFailure(declared.error));
+  }
+  if (!moveDeclaration(parts, declared.value, to)) {
     return err({ kind: "nameTaken", name: to });
   }
   if (exited !== undefined) {
@@ -210,7 +215,17 @@ function foldRenamedSeat(
 ): void {
   parts.episodes.renameSeat(fold.episode, fold.name);
   parts.results?.renameRecipient(fold.episode, fold.name);
-  if (parts.declarations.has(fold.seat) && !moveDeclaration(parts, { from: fold.seat, to: fold.name })) {
+  const declared = parts.declarations.get(fold.seat);
+  if (declared === undefined) {
+    return;
+  }
+  if (!declared.ok) {
+    parts.logger.warn("a renamed seat's declaration stays under its old name: it cannot be read", {
+      seat: fold.seat,
+      name: fold.name,
+      reason: declared.error.reason,
+    });
+  } else if (!moveDeclaration(parts, declared.value, fold.name)) {
     parts.logger.warn("a renamed seat's declaration stays under its old name: the new one is declared", {
       seat: fold.seat,
       name: fold.name,

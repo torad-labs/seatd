@@ -57,16 +57,19 @@ describe("plain text scrollback capture", () => {
 });
 
 describe("the screen engine's answers", () => {
-  test("drains device attributes and a burst of cursor replies in order, even across buffers", () => {
+  test("drains answers in order, even across buffers, and claims no way to draw images", () => {
     using screen = new RioScreen({ cols: 80, rows: 24 });
     const queries = 20_000;
-    screen.feed(encoder.encode(`\x1b[c${"\x1b[6n".repeat(queries)}`));
+    const formats = ["sixel", "iterm2", "TK", "kitty"].map((name) =>
+      encoder.encode(name).toHex().toUpperCase(),
+    );
+    const graphics = `${CSI}?1;1S${CSI}?2;1S${CSI}?2;4S\x1bP+q${formats.join(";")}${ST}`;
+    screen.feed(encoder.encode(`${CSI}c${graphics}${`${CSI}6n`.repeat(queries)}`));
     const replies = decoder.decode(screen.takeReplies());
-    const positions = "\x1b[1;1R".repeat(queries);
-    const attributes = replies.slice(0, -positions.length);
-    expect(attributes).toStartWith("\x1b[?");
-    expect(attributes).toEndWith("c");
-    expect(replies.slice(attributes.length)).toBe(positions);
+    const refusals = `${CSI}?1;1S${CSI}?2;1S${CSI}?2;1S${formats.map((name) => `\x1bP0+r${name}${ST}`).join("")}`;
+    const positions = `${CSI}1;1R`.repeat(queries);
+    expect(replies.slice(0, -positions.length)).toBe(`${CSI}?62;6;22;52c${refusals}`);
+    expect(replies.slice(-positions.length)).toBe(positions);
     expect(screen.takeReplies().length).toBe(0);
   });
 });

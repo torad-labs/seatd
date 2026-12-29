@@ -70,26 +70,31 @@ function capabilityActions(cap: Capability): readonly string[] {
   return cap.endpoint.actions;
 }
 
+function qualifiedAction(cap: Capability, actionName: string): ResolvedCapabilityAction | undefined {
+  if (!actionName.startsWith(`${cap.id}.`)) {
+    return undefined;
+  }
+  const action = actionName.slice(cap.id.length + 1);
+  const actions = capabilityActions(cap);
+  if (actions.includes(action) || actions.includes(actionName)) {
+    return { capability: cap, action };
+  }
+  return undefined;
+}
+
 /**
- * Routes `capId.action` or a unique unqualified `action` name to its owning capability in `caps`.
+ * Routes `capId.action` or a unique unqualified `action` name to its owning capability in `caps`. An ID and an action
+ * may both contain dots; the shortest ID that owns the rest of the name wins.
  */
 function resolveCapabilityAction(
   caps: readonly Capability[],
   actionName: string,
 ): ResolvedCapabilityAction | undefined {
-  const dot = actionName.indexOf(".");
-  if (dot > 0) {
-    const capId = actionName.slice(0, dot);
-    const bare = actionName.slice(dot + 1);
-    const cap = caps.find((entry) => entry.id === capId);
-    if (cap === undefined) {
-      return undefined;
-    }
-    const actions = capabilityActions(cap);
-    if (actions.includes(bare) || actions.includes(actionName)) {
-      return { capability: cap, action: bare };
-    }
-    return undefined;
+  if (actionName.includes(".")) {
+    return caps
+      .map((cap) => qualifiedAction(cap, actionName))
+      .filter((match) => match !== undefined)
+      .toSorted((left, right) => left.capability.id.length - right.capability.id.length)[0];
   }
   const matches: ResolvedCapabilityAction[] = [];
   for (const cap of caps) {

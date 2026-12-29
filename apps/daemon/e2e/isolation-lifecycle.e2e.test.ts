@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "@seatd/protocol/verb-spawn-isolated";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import type { TerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
@@ -133,6 +134,38 @@ test("failed scope stops preserve the workspace until the last descendant is con
   expect(scopes.running).not.toContain(scope);
   expect((await resource(daemon, seat)).cleanupStatus).toBe("reclaimed");
   expect(await Bun.file(sentinel).exists()).toBe(false);
+});
+
+test("an isolated seat's output log goes on across a daemon restart", async () => {
+  const home = await rig.freshHome();
+  const scopes = createSeatScopesMemory({ isCapping: true });
+  const holder = memoryHolder();
+  const outputLog = `${home.dir}/isolated.log`;
+  const encoder = new TextEncoder();
+  const first = await rig.bootOver(home, holder, { scopes });
+  const { pid } = unwrap(
+    await first.host.call("spawnIsolated", {
+      args: { seat, mode: "ephemeral", argv: ["/bin/bash"], outputLog },
+      read: ISOLATED_SPAWN.readResult,
+    }),
+  );
+  if (typeof pid !== "number") {
+    throw new Error("no isolated process");
+  }
+  const terminal = terminalOf(holder, pid);
+  const logged = (daemon: BootedDaemon, text: string): Promise<true> =>
+    awaitValue(daemon, async () => (await Bun.file(outputLog).text()) === text || undefined, {
+      what: `${JSON.stringify(text)} in the log`,
+    });
+  terminal.emit(encoder.encode("before\n"));
+  await logged(first, "before\n");
+  await first.stop();
+
+  const next = await rig.bootOver(home, holder, { scopes });
+  const adopted = unwrap(await next.host.call("seatInfo", { args: { seat }, read: readSeatInfoResult }));
+  expect(adopted).toMatchObject({ state: "live", outputLog });
+  terminal.emit(encoder.encode("after\n"));
+  await logged(next, "before\nafter\n");
 });
 
 // The holder is an edge: keep a syntactically valid tag but return the wrong owner on takeover.

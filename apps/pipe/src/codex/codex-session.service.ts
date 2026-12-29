@@ -140,6 +140,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     mcpServers: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
     mcpOff: new Set(),
     openedMcp: new Map(),
+    codexServerNames: new Map(),
     ...noRestarts(),
     cwd: deps.cwd,
     addedFolders: addedFoldersOf(deps),

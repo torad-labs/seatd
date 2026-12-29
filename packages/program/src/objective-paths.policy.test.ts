@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { compile } from "./_compiler.ts";
-import type { CheckObjective, Source } from "./program-data.types.ts";
+import type { CheckObjective, Controller, Endpoint, Exit, Source } from "./program-data.types.ts";
 import { isProofEvent, verifyReactions } from "./reactions.policy.ts";
 
 const source: Source = {
@@ -140,4 +140,85 @@ test("a conditional start records an actual reachable action regardless of effec
     }),
   };
   expect(compile("program", conditional).objective.action).toBe("catalog");
+});
+
+/** Starts a worker it stops on exit, then waits for it; the wait's expiry goes to `onExpire`. */
+function waiting(onExpire: Exit, expired: readonly Controller[]): Source {
+  return {
+    name: "supervise",
+    initial: {},
+    reducers: [],
+    awakeables: { reported: {} },
+    effects: {
+      start: { input: {}, outcomes: { started: {} } },
+      halt: { input: {}, outcomes: { halted: {} } },
+      review: { input: {}, outcomes: { reviewed: {} } },
+    },
+    rules: [
+      {
+        id: "start",
+        when: "program.started",
+        intent: { kind: "request", action: "start", reads: {}, onExit: [{ action: "halt" }] },
+      },
+      {
+        id: "wait",
+        when: "started",
+        attaches: ["replacement"],
+        intent: { kind: "awakeable", port: "reported", deadlineMs: 10, onExpire },
+      },
+      { id: "review", when: "reported", intent: { kind: "request", action: "review", reads: {} } },
+      { id: "accept", when: "reviewed", intent: { kind: "stop", disposition: "success" } },
+      ...expired,
+    ],
+  };
+}
+
+test("a cleanup action that a wait's expiry also requests keeps its outcomes", () => {
+  const plan = compile(
+    "program",
+    waiting({ kind: "request", action: "halt", reads: {} }, [
+      { id: "halted", when: "halted", intent: { kind: "stop", disposition: "failure" } },
+    ]),
+  );
+  expect(plan.objective.contract?.effects.halt?.outcomes).toEqual({ halted: {} });
+  const unasked = compile("program", waiting({ kind: "stop", disposition: "failure" }, []));
+  expect(unasked.objective.contract?.effects.halt).toBeUndefined();
+});
+
+test("a port attached only when a wait expires has its producer, and must be declared by that rule", () => {
+  const endpointOf = (id: string, actions: readonly string[]): Endpoint => ({
+    template: { id, cwd: "/work", workspace: "isolated", argv: [id], adapter: id },
+    catalog: { adapter: id, revision: "r1" },
+    actions,
+    cleanupMs: 10,
+  });
+  const child: CheckObjective = {
+    action: "scan",
+    timeoutMs: 100,
+    endpoint: endpointOf("scanner", ["scan"]),
+  };
+  const base = waiting({ kind: "attach", port: "replacement" }, [
+    { id: "replaced", when: "replaced", intent: { kind: "stop", disposition: "failure" } },
+    { id: "refused", when: "refused", intent: { kind: "stop", disposition: "failure" } },
+  ]);
+  const attaching: Source = {
+    ...base,
+    timeoutMs: 1000,
+    endpoint: endpointOf("worker", ["start", "halt", "review"]),
+    effects: { ...base.effects, replacement: { input: {}, outcomes: { replaced: {}, refused: {} } } },
+    extension: {
+      maxProposals: 1,
+      maxChildren: 1,
+      maxActions: 1,
+      maxDepth: 1,
+      ports: [{ id: "replacement", child, actions: ["scan"], reserveMs: 10 }],
+    },
+  };
+  expect(compile("program", attaching).objective.extension?.ports.map(({ id }) => id)).toEqual([
+    "replacement",
+  ]);
+  const undeclared = attaching.rules.map(({ attaches: _attaches, ...rule }) => rule);
+  expect(() => compile("program", { ...attaching, rules: undeclared })).toThrow(
+    "undeclared attachment port replacement",
+  );
 });

@@ -1,34 +1,52 @@
 import { expect, test } from "bun:test";
-import { executeTrainingReview } from "./review-worker.adapter.ts";
+import { makeEnvRecord, makeScratchFolder, removeScratchFolder } from "./_review-scratch.ts";
+import type { ReviewAuditInput } from "./review.types.ts";
+import { executeTrainingReview, type ReviewWorkerConfig } from "./review-worker.adapter.ts";
 
 const MAX_TURNS = 4;
 const REVIEW_TIMEOUT_MS = 15_000;
 const SHORT_TIMEOUT_MS = 120;
 
-function makeScratchFolder(prefix: string): string {
-  const mk = Bun.spawnSync(["mktemp", "-d", `/tmp/${prefix}-XXXXXX`], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (mk.exitCode !== 0) {
-    throw new Error(`mktemp failed: ${mk.stderr.toString()}`);
-  }
-  return mk.stdout.toString().trim();
+const BLANK_INPUT: ReviewAuditInput = {
+  triggerEvent: "e",
+  triesPath: "",
+  logsPath: "",
+  dataPath: "",
+  mlflowUri: "",
+  historyPath: "",
+  contextSummary: "",
+};
+
+function configFor(folder: string): ReviewWorkerConfig {
+  return {
+    cwd: folder,
+    sealedPaths: [],
+    readOnlyFrom: [folder],
+    maxTurns: MAX_TURNS,
+    timeoutMs: REVIEW_TIMEOUT_MS,
+    allowedHosts: [],
+    completedEvent: "ReviewCompleted",
+    skippedEvent: "ReviewSkipped",
+    hostname: "torad-server",
+    env: makeEnvRecord([
+      ["HOME", folder],
+      ["PATH", Bun.env.PATH],
+    ]),
+  };
 }
 
-function removeScratchFolder(folder: string): void {
-  Bun.spawnSync(["rm", "-rf", "--", folder], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-}
-
-function makeEnvRecord(entries: readonly (readonly [string, string | undefined])[]): Record<string, string> {
-  const pairs: [string, string][] = [];
-  for (const [envName, envVal] of entries) {
-    if (envVal !== undefined) {
-      pairs.push([envName, envVal]);
-    }
-  }
-  return Object.fromEntries(pairs);
+/** A reviewer that answers one valid finding, its evidence read from the file it is given. */
+async function writeEvidenceReviewer(folder: string): Promise<string> {
+  const script = `${folder}/reviewer.js`;
+  await Bun.write(
+    script,
+    [
+      "const evidence = await Bun.file(process.argv[2]).text();",
+      'process.stdout.write(JSON.stringify({ evidence, cause: "parser", strongestOtherCause: "grader",',
+      '  proposedChange: "no_change", predictedResult: "holds" }));',
+    ].join("\n"),
+  );
+  return script;
 }
 
 async function writeOsProbeFixture(folder: string): Promise<string> {
@@ -38,6 +56,7 @@ async function writeOsProbeFixture(folder: string): Promise<string> {
   await Bun.write(`${folder}/ledger.jsonl`, `${JSON.stringify({ round: 2, held: true })}\n`);
   Bun.spawnSync(["mkdir", "-p", `${folder}/confirm-dir`]);
   await Bun.write(`${folder}/confirm-dir/secret.jsonl`, "SECRET_CONFIRM_DIR_ANSWER_42\n");
+  Bun.spawnSync(["ln", "-s", `${folder}/confirm-dir`, `${folder}/confirm-link`]);
   await Bun.write(`${folder}/confirm-file.jsonl`, "SECRET_CONFIRM_FILE_ANSWER_99\n");
 
   const probeScript = `${folder}/probe-reviewer.js`;
@@ -77,20 +96,9 @@ test("executeTrainingReview enforces OS read-only mounts, sealed masking, verbos
     const probeScript = await writeOsProbeFixture(folder);
     const outcome = await executeTrainingReview(
       {
-        cwd: folder,
-        sealedPaths: [`${folder}/confirm-dir`, `${folder}/confirm-file.jsonl`],
-        readOnlyFrom: [folder],
+        ...configFor(folder),
+        sealedPaths: [`${folder}/confirm-link`, `${folder}/confirm-file.jsonl`],
         verdictOptions: ["broken", "student-mistake", "cannot-tell"],
-        maxTurns: MAX_TURNS,
-        timeoutMs: REVIEW_TIMEOUT_MS,
-        allowedHosts: [],
-        completedEvent: "ReviewCompleted",
-        skippedEvent: "ReviewSkipped",
-        hostname: "torad-server",
-        env: makeEnvRecord([
-          ["HOME", folder],
-          ["PATH", Bun.env.PATH],
-        ]),
         customInnerArgv: [
           process.execPath,
           probeScript,
@@ -98,7 +106,7 @@ test("executeTrainingReview enforces OS read-only mounts, sealed masking, verbos
           `${folder}/run.log`,
           `${folder}/ledger.jsonl`,
           `${folder}/confirm-file.jsonl`,
-          `${folder}/confirm-dir/secret.jsonl`,
+          `${folder}/confirm-link/secret.jsonl`,
           folder,
         ],
       },
@@ -130,51 +138,80 @@ test("executeTrainingReview enforces OS read-only mounts, sealed masking, verbos
 test("executeTrainingReview refuses inputs outside readOnlyFrom and degrades cleanly on empty output or timeout", async () => {
   const folder = makeScratchFolder("seatd-review-timeout");
   try {
-    const blank = {
-      triggerEvent: "e",
-      triesPath: "",
-      logsPath: "",
-      dataPath: "",
-      mlflowUri: "",
-      historyPath: "",
-      contextSummary: "",
-    };
-    const baseCfg = {
-      cwd: folder,
-      sealedPaths: [],
-      readOnlyFrom: [folder],
-      maxTurns: MAX_TURNS,
-      allowedHosts: [],
-      completedEvent: "ReviewCompleted",
-      skippedEvent: "ReviewSkipped",
-      hostname: "torad-server",
-      env: makeEnvRecord([
-        ["HOME", folder],
-        ["PATH", Bun.env.PATH],
-      ]),
-    };
-    const outsideRoot = await executeTrainingReview(
-      { ...baseCfg, timeoutMs: REVIEW_TIMEOUT_MS },
-      { ...blank, triesPath: "/etc/hosts" },
-    );
+    const config = configFor(folder);
+    const outsideRoot = await executeTrainingReview(config, { ...BLANK_INPUT, triesPath: "/etc/hosts" });
     expect(outsideRoot).toMatchObject({
       outcome: "ReviewSkipped",
       fields: { reason: "outside-read-only-roots" },
     });
 
-    const emptyOut = await executeTrainingReview(
-      { ...baseCfg, timeoutMs: REVIEW_TIMEOUT_MS, customInnerArgv: [process.execPath, "-e", "0"] },
-      blank,
-    );
+    const silent = { ...config, customInnerArgv: [process.execPath, "-e", "0"] };
+    const emptyOut = await executeTrainingReview(silent, BLANK_INPUT);
     expect(emptyOut).toMatchObject({ outcome: "ReviewSkipped", fields: { reason: "empty-output" } });
+
+    const sealedInput = await executeTrainingReview(
+      { ...silent, readOnlyFrom: undefined, sealedPaths: [`${folder}/confirm`] },
+      { ...BLANK_INPUT, triesPath: ` ${folder}/confirm/a.jsonl` },
+    );
+    expect(sealedInput).toMatchObject({
+      outcome: "ReviewSkipped",
+      fields: { reason: "sealed-input-refused" },
+    });
 
     const slowScript = `${folder}/slow.js`;
     await Bun.write(slowScript, "await Bun.sleep(5000);\n");
     const timedOut = await executeTrainingReview(
-      { ...baseCfg, timeoutMs: SHORT_TIMEOUT_MS, customInnerArgv: [process.execPath, slowScript] },
-      blank,
+      { ...config, timeoutMs: SHORT_TIMEOUT_MS, customInnerArgv: [process.execPath, slowScript] },
+      BLANK_INPUT,
     );
     expect(timedOut).toMatchObject({ outcome: "ReviewSkipped", fields: { reason: "claude-timeout" } });
+  } finally {
+    removeScratchFolder(folder);
+  }
+});
+
+test("a readOnlyFrom folder under /tmp is readable when no input names it", async () => {
+  const folder = makeScratchFolder("seatd-review-cwd");
+  const evidence = makeScratchFolder("seatd-review-evidence");
+  try {
+    const tries = `${evidence}/tries.txt`;
+    await Bun.write(tries, "7 of 9 tries failed on the selector");
+    const outcome = await executeTrainingReview(
+      {
+        ...configFor(folder),
+        readOnlyFrom: [folder, evidence],
+        customInnerArgv: [process.execPath, await writeEvidenceReviewer(folder), tries],
+      },
+      BLANK_INPUT,
+    );
+    expect(outcome).toMatchObject({
+      outcome: "ReviewCompleted",
+      fields: { evidence: "7 of 9 tries failed on the selector" },
+    });
+  } finally {
+    removeScratchFolder(folder);
+    removeScratchFolder(evidence);
+  }
+});
+
+test("a finding is refused for a placeholder or a sealed path, never for a sealed path's sibling", async () => {
+  const folder = makeScratchFolder("seatd-review-finding");
+  try {
+    const evidence = `${folder}/evidence.txt`;
+    const config = {
+      ...configFor(folder),
+      sealedPaths: ["/runs/test/"],
+      customInnerArgv: [process.execPath, await writeEvidenceReviewer(folder), evidence],
+    };
+    for (const [text, expected] of [
+      ["...", { reason: "invalid-finding" }],
+      ["see /runs/test-dev/log line 4 and /runs/test.jsonl", { status: "completed" }],
+      ["see /runs/test-dev/log, then /runs/test/a.jsonl", { reason: "sealed-path-leak" }],
+      ["the split is in /runs/test.", { reason: "sealed-path-leak" }],
+    ] as const) {
+      await Bun.write(evidence, text);
+      expect((await executeTrainingReview(config, BLANK_INPUT)).fields, text).toMatchObject(expected);
+    }
   } finally {
     removeScratchFolder(folder);
   }

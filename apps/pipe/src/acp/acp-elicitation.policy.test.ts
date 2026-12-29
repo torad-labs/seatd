@@ -104,7 +104,13 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
   ]);
   expect(formatAskUserQuestionResult(parsed.summaries)).toContain("Balanced three-way hero (Recommended)");
 
-  // The visible label "1" belongs to the second choice, not the one whose internal id is "1".
+  // A number written in Other is what the person says, never the choice at that place.
+  const typed = parseElicitationBatchAnswer(firstBatch, {
+    answers: { "Which qualities matter?": ["Accessible", "1"], "Pick one of five": "3" },
+  });
+  expect(typed.summaries.map(({ said }) => said)).toEqual([["Accessible", "1"], ["3"]]);
+
+  // The visible label "1" is the second choice's, not the first choice's place.
   const last = parseElicitationBatchAnswer(secondBatch, { answers: { "Pick a number label": "1" } });
   expect(last).toEqual({
     isComplete: true,

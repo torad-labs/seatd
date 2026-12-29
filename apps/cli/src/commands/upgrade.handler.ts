@@ -11,7 +11,7 @@ import { JOURNAL_FILE } from "../adapters/host-files/swap-steps.adapter.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
-import type { UpgradeCommand } from "../cli/upgrade-command.policy.ts";
+import type { UpgradeCommand, UpgradeMode } from "../cli/upgrade-command.policy.ts";
 import {
   databasesOf,
   type Installed,
@@ -41,6 +41,7 @@ import {
   type PlatformMove,
   recoveredBlock,
   recoveredWire,
+  type UpgradeDone,
   unchangedBlock,
 } from "../views/upgrade-view.policy.ts";
 
@@ -158,17 +159,25 @@ async function replaceBuild(input: {
     if (input.target === undefined) {
       return await restorePrevious(install, { from: CLI_VERSION, site });
     }
-    const replaced = await installRelease(install, { version: input.target, from: CLI_VERSION, site });
-    if (!replaced.ok) {
-      return replaced;
+    const placed = await installRelease(install, { version: input.target, from: CLI_VERSION, site });
+    if (!placed.ok) {
+      return placed;
     }
-    return ok({ to: input.target, platform, replaced: replaced.value });
+    return ok({ ...placed.value, platform });
   } finally {
     // A swap cut off part way keeps its folder for the next run, which its journal names; any other is removed.
     if (!(await Bun.file(`${install.folder}/${JOURNAL_FILE}`).exists())) {
       closeStaging(staging.value);
     }
   }
+}
+
+/** What a change under `mode` is reported as, once it is done. */
+function doneKindOf(mode: UpgradeMode): UpgradeDone["kind"] {
+  if (mode.kind === "rollback") {
+    return "rolledBack";
+  }
+  return "upgraded";
 }
 
 /** Under the lock: settle what an earlier run left, or else move the install and report it. */
@@ -213,15 +222,11 @@ async function changeLocked(
   if (!changed.ok) {
     return reportFailure(report, { failure: changed.error });
   }
-  let kind: "upgraded" | "rolledBack" = "upgraded";
-  if (mode.kind === "rollback") {
-    kind = "rolledBack";
-  }
   const { builtPlatform } = installed;
   using databases = databasesOf(installed, { rootFlag, env });
   return await finishChange(
     {
-      kind,
+      kind: doneKindOf(mode),
       from: CLI_VERSION,
       to: changed.value.to,
       folder,
@@ -237,7 +242,8 @@ async function changeLocked(
       report,
       systemctlFolders: context.host?.systemctlFolders,
       systemdBooted: context.host?.systemdBooted,
-      database: async () => (await databases.read()).state,
+      opens: changed.value.opens,
+      database: () => databases.read(),
     },
   );
 }

@@ -17,7 +17,7 @@ import {
   openTerminalWithLease,
 } from "./cluster-service.service.ts";
 import { resolveService } from "./cluster-service-route.service.ts";
-import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { endpointChecker, openEndpoint, retireEndpoint } from "./endpoint.adapter.ts";
 import { isolateChecker } from "./isolate-endpoint.adapter.ts";
 import { verifyAndRenewLease } from "./lease-fence.adapter.ts";
 import { assertEnvironmentAvailable } from "./lease-reset.adapter.ts";
@@ -26,19 +26,9 @@ import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker, Claim } from "./reactions.service.ts";
 import { subprogramChecker } from "./subprogram-endpoint.service.ts";
 import { terminalChecker } from "./terminal-endpoint.adapter.ts";
-import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
+import { endpointSpecFor, endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
 const MIN_LEASE_TTL_MS = 1000;
-
-function endpointSpecFor(row: Lifetime, cap: EndpointCapability, deadlineOverride?: number): Spec {
-  const workspace = resolveCapWorkspace(cap, row.run);
-  return {
-    run: row.run,
-    key: capLaunchKey(row.key, cap.id),
-    endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
-    deadline: deadlineOverride ?? row.started + row.plan.objective.timeoutMs,
-  };
-}
 
 async function openEndpointCap(
   ctx: ClusterRuntimeContext,
@@ -188,6 +178,7 @@ async function checkerForCapability(
       root: ctx.root,
       broker: ctx.broker,
       endpoint: cap.endpoint,
+      capId: cap.id,
       live: capLive,
       deadline,
       signal: ctx.signal,

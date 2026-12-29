@@ -110,7 +110,7 @@ test("compact tools stay typed and instructions keep the argument details omitte
       {
         name: "start_session",
         description:
-          "Start a separate Claude Code session for a task while you stay with the user. Args by type (details in instructions.md): string: prompt, title?, model?, effort?, target?, context?, permission_mode?, cwd?, branch_name?, source_branch?, repository?; boolean: use_worktree?, wake_when_done?",
+          "Start a separate Claude Code session for a task while you stay with the user. Args by type (details in server instructions): string: prompt, title?, model?, effort?, target?, context?, permission_mode?, cwd?, branch_name?, source_branch?, repository?; boolean: use_worktree?, wake_when_done?",
         inputSchema: { type: "object" },
       },
       { name: "minimal_tool" },
@@ -214,7 +214,7 @@ function sampleNestedUpdatePlanTool(): JsonRecord {
   ]);
 }
 
-test("preserves array item object shapes, nested properties, unions, and untyped parameters in instructions.md", () => {
+test("preserves array item object shapes, nested properties, unions, and untyped parameters in the reference", () => {
   const reference = mcpToolReferenceForInstructions({ tools: [sampleNestedUpdatePlanTool()] });
   expect(reference).toContain("  - `items` (array<object>, required): Ordered steps.");
   expect(reference).toContain("    - `text` (string, required): Step title.");

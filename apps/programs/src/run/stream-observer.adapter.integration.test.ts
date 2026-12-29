@@ -89,6 +89,30 @@ test("filtered pages advance raw positions; a watch reset invalidates the remain
   ]);
 });
 
+test("a daemon that hears no processes withdraws the evidence and leaves no position", async () => {
+  using dir = replayDirectory();
+  using db = new WorkflowStore(":memory:");
+  const store = new Endpoints(db);
+  const journal = reactions(db);
+  const requires = [{ id: "ended", producer: capability.id, generation: 1, after: [] }];
+  const goal = { ...objective, requires };
+  journal.admit(
+    { ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) },
+    1,
+  );
+  using _daemon = standIn(dir.path, [PROCESS_EVENTS_CAPABILITY], {
+    undefined: () => ({ ok: true, result: { watch: "", next: 0, there: 0, coverage: "none", events: [] } }),
+  });
+  const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
+  const batch = await pollDaemonStreamBatch(dir.path, { run, capability, store, limit });
+  store.commitStreamBatch(run, { journal, subject: admission.input, at: 2, ...batch });
+  expect(journal.read(run).cut).toMatchObject({ phase: "closed", invalidated: "withdrawn" });
+  expect(journal.history(run).entries.at(-1)?.input).toMatchObject({
+    gap: expect.stringContaining("no processes"),
+  });
+  expect(store.readStreamCursor(run, capability.id)).toBeUndefined();
+});
+
 const gate: EvidencePort = { id: "prediction", producer: service.id, generation: 1, after: [] };
 const ports: EvidencePort[] = Array.from({ length: burstSize }, (_, index) => ({
   id: `slot${index}`,

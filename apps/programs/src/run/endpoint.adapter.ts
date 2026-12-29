@@ -12,7 +12,7 @@ import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignme
 import { turnClaim } from "./endpoint-catalog.policy.ts";
 import { declaredReceipt, managedTemplate } from "./endpoint-driver.policy.ts";
 import { agentTurnPayloadOf, bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
-import { identities, owned, ready, type Spec } from "./endpoint-identity.policy.ts";
+import { endpointAction, identities, owned, ready, type Spec } from "./endpoint-identity.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { confirmRetired } from "./endpoint-settled.adapter.ts";
 import { changed, checkTime, type Limit } from "./endpoint-wait.adapter.ts";
@@ -113,7 +113,11 @@ async function inspect(root: string, spec: Spec, live: Live, limit?: Limit): Pro
   return row;
 }
 
-async function send(root: string, recording: Recording, limit: Limit): Promise<void> {
+async function send(
+  root: string,
+  recording: Recording,
+  { actionKind, limit }: { readonly actionKind: string; readonly limit: Limit },
+): Promise<void> {
   const { launch, evidence } = recording;
   const { episode, assignment, launchKey, seat, source, generation, child } = launch;
   if (
@@ -128,7 +132,6 @@ async function send(root: string, recording: Recording, limit: Limit): Promise<v
   await verifyAssignment(root, launch, assignment, limit);
   checkTime(limit);
   const envelope = payloadOf(evidence.request);
-  const actionKind = bareActionName(evidence.request.action);
   let actionPayload: JsonObject = envelope;
   if (evidence.isAgentTurn) {
     actionPayload = agentTurnPayloadOf(evidence.request);
@@ -171,11 +174,10 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
 
   function recording(request: Request, launch: ManagedLaunch): Recording {
     checkTime(limit);
-    const bare = bareActionName(request.action);
     if (
       request.run !== spec.run ||
       JSON.stringify(request.binding) !== JSON.stringify(live.binding) ||
-      !(spec.endpoint.actions.includes(request.action) || spec.endpoint.actions.includes(bare))
+      !spec.endpoint.actions.includes(endpointAction(spec, request.action))
     ) {
       throw new Error("Wrong endpoint request");
     }
@@ -184,7 +186,7 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
 
   async function result(journal: Recording, mode?: "recorded"): Promise<Receipt | undefined> {
     const receipt = await reconcile(root, journal, limit, mode);
-    return receipt && declaredReceipt(spec.endpoint, receipt);
+    return receipt && declaredReceipt(spec, receipt);
   }
 
   return {
@@ -212,7 +214,7 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
           limit,
         );
         if (prior.receipt === null) {
-          await send(root, journal, limit);
+          await send(root, journal, { actionKind: endpointAction(spec, request.action), limit });
         }
       }
       return await result(journal);

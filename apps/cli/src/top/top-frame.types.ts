@@ -1,3 +1,5 @@
+import type { ClientFailure } from "@seatd/client/client-failure";
+import type { Result } from "@seatd/protocol/protocol-result";
 import type { GroupStatusResult } from "@seatd/protocol/verb-group";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import type { SeatScopeUsage, SeatUsageResult } from "@seatd/protocol/verb-seat-usage";
@@ -23,6 +25,12 @@ export interface TopFrame {
   readonly groups: ReadonlyMap<string, GroupStatusResult>;
 }
 
+/** What the daemon answered for the seat whose panel is open: its status, or why it gave none. */
+export interface TopStatus {
+  readonly seat: string;
+  readonly read: Result<StatusResult, ClientFailure>;
+}
+
 /** The terminal's size, in cells. */
 export interface TopSize {
   readonly cols: number;
@@ -34,10 +42,11 @@ export interface TopView {
   readonly frame: TopFrame | undefined;
   readonly samples: TopSamples;
   readonly state: TopState;
-  /** The status the panel shows, once it has been read. */
-  readonly status: StatusResult | undefined;
+  /** What the panel shows, once it has been read. */
+  readonly status: TopStatus | undefined;
   /** A line about the view itself: the daemon lost, a seat detached from. */
   readonly notice: Line | undefined;
+  /** How the screen is drawn, as wide as `size`. */
   readonly look: Look;
   readonly size: TopSize;
   readonly intervalMs: number;

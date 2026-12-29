@@ -145,6 +145,7 @@ class AcpSession extends Session {
       this.notify("session/cancel", { sessionId: this.session });
     }
     this.stop.requestedFor = this.events.active?.turn ?? "";
+    this.writes.push(...this.entities.cancel());
   }
   incoming(method: string, params: JsonRecord, id: unknown): void {
     if (this.session === undefined || params.sessionId !== this.session) {
@@ -163,6 +164,11 @@ class AcpSession extends Session {
       this.entities.ask(id, params.toolCallId, { kind: "question", params }, elicited);
     } else {
       this.unsupported(id);
+    }
+    const { active } = this.events;
+    // A request the agent sent before it read the stop is cancelled like those open at the stop.
+    if (active !== undefined && active.turn === this.stop.requestedFor) {
+      this.writes.push(...this.entities.cancel());
     }
   }
   override retire(): AdapterFact[] {

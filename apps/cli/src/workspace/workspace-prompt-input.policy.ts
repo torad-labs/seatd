@@ -10,7 +10,12 @@ const MAX_PROMPT = 65_536;
 const LAST_CHARACTER = /.$/su;
 const DECODER_OPTIONS: ConstructorParameters<typeof TextDecoder>[1] = {};
 DECODER_OPTIONS.ignoreBOM = true;
-type PromptInputResult = "continue" | "submit" | "cancel";
+const NOTHING = new Uint8Array();
+/** What a read did to the prompt, and the bytes of it typed after the prompt ended. */
+interface PromptInputResult {
+  readonly kind: "continue" | "submit" | "cancel";
+  readonly rest: Uint8Array;
+}
 
 /** A prompt owns its decoder and every byte of a paste, including controls and split markers. */
 class WorkspacePromptInput {
@@ -26,24 +31,24 @@ class WorkspacePromptInput {
     while (index < bytes.length) {
       const { sequence } = this;
       if (sequence === undefined) {
-        const result = this.acceptByte(bytes[index] ?? 0);
+        const kind = this.acceptByte(bytes[index] ?? 0);
         index += 1;
-        if (result !== "continue") {
-          return result;
+        if (kind !== "continue") {
+          return { kind, rest: bytes.subarray(index) };
         }
       } else {
         const rest = sequence.accept(bytes.subarray(index));
         if (sequence.hasPendingInput) {
-          return "continue";
+          return { kind: "continue", rest: NOTHING };
         }
         this.sequence = undefined;
         if (sequence.kind !== "paste") {
-          return "cancel";
+          return { kind: "cancel", rest };
         }
         index = bytes.length - rest.length;
       }
     }
-    return "continue";
+    return { kind: "continue", rest: NOTHING };
   }
   /** Only a bare Escape expires; partial paste markers keep their owner across reads. */
   flush(): boolean {

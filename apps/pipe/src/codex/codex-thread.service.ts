@@ -3,7 +3,6 @@ import { codexDeveloperInstructionsOf } from "../acp/acp-guidance.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexState } from "./codex.types.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
-import { wantedMcpOf } from "./codex-mcp-servers.policy.ts";
 import { approvalPolicyOf, type CodexPlace, sandboxModeOf } from "./codex-permission.policy.ts";
 
 /** The thread a Codex opens the session on, if any: its own, or the one of the session it forks, which it copies. */
@@ -27,7 +26,12 @@ function openEarlier(
 async function openCodexThread(
   state: CodexState,
   connection: CodexConnection,
-  options: { readonly model: string | undefined; readonly earlier: EarlierThread | undefined },
+  options: {
+    readonly model: string | undefined;
+    readonly earlier: EarlierThread | undefined;
+    /** Desktop's own servers, as Codex calls them. */
+    readonly desktopServers: readonly string[];
+  },
 ): Promise<{
   readonly threadId: string | undefined;
   readonly isResumed: boolean;
@@ -37,7 +41,7 @@ async function openCodexThread(
   const place: CodexPlace = { sandbox: sandboxModeOf(state.permissionMode), cwd: state.cwd, folders: [] };
   const developerInstructions = codexDeveloperInstructionsOf({
     desktopGuidance: state.desktopGuidance,
-    sdkServerNames: wantedMcpOf(state).sdkNames,
+    sdkServerNames: options.desktopServers,
     gatewayModelsNote: state.gatewayModelsNote,
   });
   const common: JsonRecord = {

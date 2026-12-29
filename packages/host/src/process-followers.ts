@@ -13,10 +13,33 @@ const MAX_PROCESSES = 4096;
 
 type Hear = (event: ProcessEvent) => void;
 
+/** What following asks of the host beyond its process facts. */
+interface FollowedHost {
+  workDirOf(pid: number): string | undefined;
+  /**
+   * For a host that tells only of processes it was asked about. It is called for each one before its command is read,
+   * so that whatever it becomes after that is told.
+   */
+  ask?(pid: number): void;
+  /**
+   * For a host that tells of each thread's end: whether any thread of `pid` still runs, as one can after the first
+   * has ended, when the process reads as absent.
+   */
+  hasRunningThread?(pid: number): boolean;
+}
+
+/** How a process or a thread ended; both null where the host does not say. */
+interface Ending {
+  readonly code: number | null;
+  readonly signal: number | null;
+}
+
 interface Member {
   readonly followers: Set<Hear>;
   /** Which life of the pid this is, where the host said. */
   readonly start: ProcessStart | undefined;
+  /** Its first thread has ended, so it ends with the last of the others. */
+  hasLostFirst: boolean;
 }
 
 function tell(followers: Iterable<Hear>, event: ProcessEvent): void {
@@ -27,22 +50,12 @@ function tell(followers: Iterable<Hear>, event: ProcessEvent): void {
 
 class ProcessFollowers {
   readonly #facts: ProcessFacts;
-  readonly #workDirOf: (pid: number) => string | undefined;
-  readonly #ask: (pid: number) => void;
+  readonly #host: FollowedHost;
   readonly #members = new Map<number, Member>();
 
-  /**
-   * `ask` is for a host that tells only of processes it was asked about. It is called for each one before its command
-   * is read, so that whatever it becomes after that is told.
-   */
-  constructor(
-    facts: ProcessFacts,
-    workDirOf: (pid: number) => string | undefined,
-    ask: (pid: number) => void = (): void => undefined,
-  ) {
+  constructor(facts: ProcessFacts, host: FollowedHost) {
     this.#facts = facts;
-    this.#workDirOf = workDirOf;
-    this.#ask = ask;
+    this.#host = host;
   }
 
   #startOf(pid: number): ProcessStart | undefined {
@@ -58,15 +71,15 @@ class ProcessFollowers {
     if (fact.kind !== "known") {
       return { command: null, workDir: null };
     }
-    return { command: fact.value.command, workDir: this.#workDirOf(pid) ?? null };
+    return { command: fact.value.command, workDir: this.#host.workDirOf(pid) ?? null };
   }
 
   /** The followers of `pid` that are added, which it did not have. */
   #join(pid: number, followers: Iterable<Hear>): readonly Hear[] {
     let member = this.#members.get(pid);
     if (member === undefined) {
-      this.#ask(pid);
-      member = { followers: new Set(), start: this.#startOf(pid) };
+      this.#host.ask?.(pid);
+      member = { followers: new Set(), start: this.#startOf(pid), hasLostFirst: false };
       this.#members.set(pid, member);
     }
     const { followers: known } = member;
@@ -109,11 +122,40 @@ class ProcessFollowers {
   replaced(pid: number): void {
     const member = this.#members.get(pid);
     if (member !== undefined) {
+      // Whichever thread becomes the new program is its first.
+      member.hasLostFirst = false;
       tell(member.followers, { kind: "replaced", pid, ...this.#described(pid) });
     }
   }
 
-  exited(pid: number, how: { readonly code: number | null; readonly signal: number | null }): void {
+  /** Whether the life of `pid` that is followed goes on; unknown where the host does not let it be read. */
+  #lifeOf(pid: number, { start }: Member): "running" | "over" | "unknown" {
+    const now = this.#facts.identity(pid);
+    if (now.kind === "unreadable") {
+      return "unknown";
+    }
+    const isRunning =
+      (now.kind === "known" && (start === undefined || now.value.start === start)) ||
+      (now.kind === "absent" && this.#host.hasRunningThread?.(pid) === true);
+    if (isRunning) {
+      return "running";
+    }
+    return "over";
+  }
+
+  /** A thread of `pid` ended, its first or another. The process is told of as gone once none of them runs. */
+  threadEnded(pid: number, { isFirst, how }: { readonly isFirst: boolean; readonly how: Ending }): void {
+    const member = this.#members.get(pid);
+    if (member === undefined) {
+      return;
+    }
+    member.hasLostFirst ||= isFirst;
+    if (member.hasLostFirst && this.#lifeOf(pid, member) !== "running") {
+      this.exited(pid, how);
+    }
+  }
+
+  exited(pid: number, how: Ending): void {
     const member = this.#members.get(pid);
     if (member !== undefined) {
       this.#members.delete(pid);
@@ -141,12 +183,8 @@ class ProcessFollowers {
 
   /** After events were lost: who is gone is told of as gone, and who is new as started. */
   rescan(): void {
-    for (const [pid, { start }] of this.#members) {
-      const now = this.#facts.identity(pid);
-      if (
-        now.kind === "absent" ||
-        (now.kind === "known" && start !== undefined && now.value.start !== start)
-      ) {
+    for (const [pid, member] of this.#members) {
+      if (this.#lifeOf(pid, member) === "over") {
         this.exited(pid, { code: null, signal: null });
       }
     }

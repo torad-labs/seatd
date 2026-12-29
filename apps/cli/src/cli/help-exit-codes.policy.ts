@@ -54,6 +54,7 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
 
 /** What exit 5 means on each command that can end with it: the outcome it waited for did not come. */
 const AWAITED_FAILURE_LABELS: Partial<Record<CommandName, string>> = {
+  fleet: "dispatch linked its brief, but the message failed, was unverifiable or its delivery is unknown",
   sendMessage: "the message failed, was unverifiable or did not settle under --wait",
   wait: WAIT_TIMEOUT_LABEL,
   submitDraft:

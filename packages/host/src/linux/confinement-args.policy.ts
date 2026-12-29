@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { resolvedProgram } from "../confined-program.ts";
 import { type ConfinementLaunchSpec, isPathWithin } from "../confinement.port.ts";
 import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 
@@ -17,20 +18,51 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function appendSystemMounts(args: string[]): void {
+/**
+ * What is really there at each denied path that exists, a symbolic link's target in place of the link: bwrap mounts
+ * nothing on a link. A path inside another comes first, since nothing can be mounted inside one already covered.
+ */
+function deniedTargets(denied: readonly string[]): readonly string[] {
+  const real = denied.filter((path) => existsSync(path)).map((path) => realpathSync(path));
+  return [...new Set(real)].toSorted().toReversed();
+}
+
+/** Covers `target` with an empty folder nobody can write, or a file with a device that a sandbox may not open. */
+function appendMask(args: string[], target: string, isDirectory: boolean): void {
+  if (isDirectory) {
+    args.push("--tmpfs", target, "--remount-ro", target);
+  } else {
+    args.push("--ro-bind", "/dev/null", target);
+  }
+}
+
+/** Shows the host's `path` at the same path, less every denied target inside it; not at all when it is inside one. */
+function appendReadOnlyBind(args: string[], path: string, targets: readonly string[]): void {
+  const source = realpathSync(path);
+  if (targets.some((target) => isPathWithin(source, target))) {
+    return;
+  }
+  args.push("--ro-bind", path, path);
+  for (const target of targets.filter((entry) => isPathWithin(entry, source))) {
+    appendMask(args, `${path}${target.slice(source.length)}`, lstatSync(target).isDirectory());
+  }
+}
+
+function appendSystemMounts(args: string[], denied: readonly string[]): void {
+  const targets = deniedTargets(denied);
   for (const mountPath of SYSTEM_RO_BINDS) {
     if (existsSync(mountPath)) {
       const stat = lstatSync(mountPath);
       if (stat.isSymbolicLink()) {
         args.push("--symlink", readlinkSync(mountPath), mountPath);
       } else {
-        args.push("--ro-bind", mountPath, mountPath);
+        appendReadOnlyBind(args, mountPath, targets);
       }
     }
   }
   for (const etcPath of ETC_RO_BINDS) {
     if (existsSync(etcPath)) {
-      args.push("--ro-bind", etcPath, etcPath);
+      appendReadOnlyBind(args, etcPath, targets);
     }
   }
 }
@@ -40,24 +72,20 @@ function isUnderSystemTree(path: string): boolean {
 }
 
 function appendExecutableBind(args: string[], executable: string, denied: readonly string[]): void {
-  let resolved = executable;
-  if (!executable.startsWith("/")) {
-    resolved = Bun.which(executable) ?? executable;
-  }
-  if (!(resolved.startsWith("/") && existsSync(resolved))) {
+  if (!(executable.startsWith("/") && existsSync(executable))) {
     return;
   }
-  const real = realpathSync(resolved);
+  const real = realpathSync(executable);
   for (const blocked of denied) {
-    if (isPathWithin(resolved, blocked) || isPathWithin(real, blocked)) {
+    if (isPathWithin(executable, blocked) || isPathWithin(real, blocked)) {
       throw new Error(`confinement_invalid_spec: executable lies inside denied path ${blocked}`);
     }
   }
   if (!isUnderSystemTree(real)) {
     args.push("--ro-bind", real, real);
   }
-  if (resolved !== real && !isUnderSystemTree(resolved)) {
-    args.push("--ro-bind", real, resolved);
+  if (executable !== real && !isUnderSystemTree(executable)) {
+    args.push("--ro-bind", real, executable);
   }
 }
 
@@ -94,21 +122,20 @@ function buildBwrapArgs(
   },
 ): string[] {
   const args: string[] = ["--unshare-all", "--die-with-parent", "--new-session", "--tmpfs", "/"];
-  appendSystemMounts(args);
+  appendSystemMounts(args, options.denied);
   args.push("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp");
   args.push("--bind", options.workspace, options.workspace);
   if (options.scratchDir !== undefined) {
     args.push("--bind", options.scratchDir, options.scratchDir);
   }
-  const [executable] = spec.argv;
-  if (executable !== undefined) {
-    appendExecutableBind(args, executable, options.denied);
-  }
+  const [program = "", ...programArgs] = spec.argv;
+  const executable = resolvedProgram(program, options.env.PATH);
+  appendExecutableBind(args, executable, options.denied);
   args.push("--chdir", options.workspace, "--clearenv");
   for (const [key, value] of Object.entries(options.env)) {
     args.push("--setenv", key, value);
   }
-  args.push("--", ...spec.argv);
+  args.push("--", executable, ...programArgs);
   return args;
 }
 

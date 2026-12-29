@@ -18,6 +18,8 @@ interface ServiceTicketStore {
   deleteServiceTicket(serviceId: string, run: string): void;
 }
 
+const MAX_DELAY = 2_147_483_647;
+
 interface AdmissionOptions {
   readonly resume?: string;
   readonly signal: AbortSignal;
@@ -148,13 +150,17 @@ class ServicePool {
     const waiter = this.waiters.get(key) ?? Promise.withResolvers<ServiceTicketRecord>();
     this.waiters.set(key, waiter);
 
-    const remainingMs = Math.max(1, options.deadline - Date.now());
-    const timer = setTimeout(() => {
-      if (this.waiters.delete(key)) {
+    let timer: ReturnType<typeof setTimeout>;
+    const expireAtDeadline = (): void => {
+      const remainingMs = options.deadline - Date.now();
+      if (remainingMs > 0) {
+        timer = setTimeout(expireAtDeadline, Math.min(MAX_DELAY, remainingMs));
+      } else if (this.waiters.delete(key)) {
         this.release(capability.id, run, capability.capacity);
         waiter.reject(new Error(`Shared service ${capability.id} queue wait expired`));
       }
-    }, remainingMs);
+    };
+    expireAtDeadline();
 
     const onAbort = (): void => {
       if (this.waiters.delete(key)) {

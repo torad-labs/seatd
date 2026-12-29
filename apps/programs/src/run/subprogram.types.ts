@@ -12,6 +12,7 @@ interface SubprogramRuntime {
     parentRun: string,
     options: { readonly signal: AbortSignal; readonly closingRuns?: ReadonlySet<string> },
   ): Promise<void>;
+  onRunChanged(runId: string): void;
 }
 
 export type { SubprogramRuntime };

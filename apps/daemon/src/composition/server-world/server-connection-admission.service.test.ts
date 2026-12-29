@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildTokenFrame } from "@seatd/protocol/frame-builders";
+import { buildTokenFrame, buildVerbFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { ResponseFrame } from "@seatd/protocol/messages.types";
@@ -20,6 +20,8 @@ const FRAME_PREFIX_BYTES = 3;
 // shared budget.
 const LARGE_FRAME_PAD_CHARS = 240_000;
 const LARGE_FRAMES_EACH_SIDE = 5;
+/** Most of the five seconds an unfinished frame has: two such waits pass its deadline, and one does not. */
+const MOST_OF_FRAME_DEADLINE_MS = 4000;
 
 /** What a reply says: the seat a success names, the code of a refusal. */
 function answerOf(response: ResponseFrame): JsonValue | undefined {
@@ -107,4 +109,30 @@ describe("framing on the connection", () => {
     expect(peer.connection.transport.isDestroyed).toBe(false);
     await world.server.close();
   });
+});
+
+test("each unfinished frame has the whole deadline, which more bytes of the same frame do not extend", async () => {
+  const world = await startedWorld();
+  const peer = await tokenPeer(world, world.features.hostToken());
+  const encoded = encodeFrame(buildVerbFrame("whoami"));
+  if (!encoded.ok) {
+    throw new Error("test frame too large");
+  }
+  const head = encoded.value.subarray(0, FRAME_PREFIX_BYTES);
+  const restAndNextHead = new Uint8Array(encoded.value.byteLength);
+  restAndNextHead.set(encoded.value.subarray(FRAME_PREFIX_BYTES));
+  restAndNextHead.set(head, encoded.value.byteLength - FRAME_PREFIX_BYTES);
+
+  peer.sendBytes(head);
+  world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
+  peer.sendBytes(restAndNextHead);
+  await untilUnread(peer, 1);
+  expect(answerOf(onlyResponse(peer.messages()))).toBe("host");
+  world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
+  expect(peer.connection.transport.isDestroyed).toBe(false);
+
+  peer.sendBytes(encoded.value.subarray(FRAME_PREFIX_BYTES, FRAME_PREFIX_BYTES + 1));
+  world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
+  expect(peer.connection.transport.isDestroyed).toBe(true);
+  await world.server.close();
 });

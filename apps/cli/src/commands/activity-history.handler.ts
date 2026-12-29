@@ -6,6 +6,7 @@ import { activityHistoryBlock } from "../views/activity-history-view.policy.ts";
 
 /** The minutes a strip covers when the line asks for none: the hour the daemon keeps at least. */
 const DEFAULT_MINUTES = 60;
+const MS_PER_MINUTE = 60_000;
 /** What a strip is drawn after: the indent before it. */
 const STRIP_INDENT = 2;
 
@@ -29,13 +30,22 @@ function historyArgumentsOf(command: CommandOf<"activityHistory">): ActivityHist
   return { ...window, seats };
 }
 
-/** The minutes each strip covers: those asked, or the hour, cut to what the terminal's width holds. */
-function stripMinutesOf(command: CommandOf<"activityHistory">, width: number | undefined): number {
+/**
+ * The minutes each strip covers: those asked, or the hour, cut to the hour or the oldest record's start, whichever
+ * reaches further back, and to what the terminal's width holds.
+ */
+function stripMinutesOf(
+  command: CommandOf<"activityHistory">,
+  drawn: { readonly result: ActivityHistoryResult; readonly now: number; readonly width: number | undefined },
+): number {
+  const { result, now, width } = drawn;
+  const recorded = result.seats.map((history) => Math.ceil((now - history.since) / MS_PER_MINUTE));
   const asked = Math.ceil(command.sinceMinutes ?? DEFAULT_MINUTES);
+  const minutes = Math.min(asked, Math.max(DEFAULT_MINUTES, ...recorded));
   if (width === undefined) {
-    return asked;
+    return minutes;
   }
-  return Math.max(1, Math.min(asked, width - STRIP_INDENT));
+  return Math.max(1, Math.min(minutes, width - STRIP_INDENT));
 }
 
 /** The reply as `--json` prints it. */
@@ -59,14 +69,13 @@ export async function activityHistoryCommand(
   const look = context.report.looks.out;
   return reportOutcome(context.report, {
     outcome,
-    view: (result: ActivityHistoryResult) =>
-      viewOf({
+    view: (result: ActivityHistoryResult) => {
+      const now = Date.now();
+      const minutes = stripMinutesOf(command, { result, now, width: look.width });
+      return viewOf({
         wire: historyJson(result),
-        out: activityHistoryBlock(result, {
-          look,
-          now: Date.now(),
-          minutes: stripMinutesOf(command, look.width),
-        }),
-      }),
+        out: activityHistoryBlock(result, { look, now, minutes }),
+      });
+    },
   });
 }

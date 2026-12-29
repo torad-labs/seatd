@@ -30,8 +30,22 @@ const CLAUDE_OPEN_LINE = `${JSON.stringify(
     ["message", { content: [{ type: "text", text: "Working" }] }],
   ]),
 )}\n`;
+/** A turn the program began itself, told in the same read as the end of the one before it. */
+const CODEX_SELF_STARTED_LINE =
+  '{"type":"result","subtype":"success","is_error":false,"result":"Woke up.","session_id":"codex-ckpt-9","usage":{"input_tokens":500,"output_tokens":1}}\n';
+const CLAUDE_STEERED_LINES =
+  '{"type":"user","uuid":"st-1","isReplay":true}\n' +
+  '{"type":"result","subtype":"success","is_error":false,"result":"Shorter","user_message_uuid":"st-1","usage":{"input_tokens":10,"output_tokens":1}}\n';
 const CLAUDE_CANCEL_LINE =
-  '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Interrupted"}\n';
+  '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Interrupted","usage":{"input_tokens":20,"output_tokens":2}}\n';
+
+/** What the host asks of `driver` in its first generation. */
+function hostAct(
+  driver: PipeDriver,
+  action: Pick<Parameters<PipeDriver["act"]>[0], "id" | "name" | "payload">,
+): Promise<DriverResult> {
+  return driver.act({ generation: 1, actor: "host", ...action });
+}
 
 test("Codex stream session correlates prompt, provenance, tool, steer fencing, and receipt", async () => {
   const adapter = createAgentTurnAdapter(claudeStreamAdapter("host", "codex"), {
@@ -40,17 +54,13 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
   await adapter.driver.initialize(1);
   await adapter.driver.receive({ generation: 1, chunk: CODEX_INIT_LINE });
 
-  const prompted = await adapter.driver.act({
-    generation: 1,
+  const prompted = await hostAct(adapter.driver, {
     id: "act-codex-1",
-    actor: "host",
     name: "prompt",
     payload: { brief: "Fix test" },
   });
-  const concurrent = await adapter.driver.act({
-    generation: 1,
+  const concurrent = await hostAct(adapter.driver, {
     id: "act-codex-2",
-    actor: "host",
     name: "prompt",
     payload: { brief: "Extra" },
   });
@@ -65,17 +75,13 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
   });
   expect(findFact(opened.facts, "turn.tool")?.payload.tool).toBe("bash");
 
-  const badSteer = await adapter.driver.act({
-    generation: 1,
+  const badSteer = await hostAct(adapter.driver, {
     id: "st-bad",
-    actor: "host",
     name: "steer",
     payload: { turnActionId: "stale", guidance: "no" },
   });
-  const queuingSteer = await adapter.driver.act({
-    generation: 1,
+  const queuingSteer = await hostAct(adapter.driver, {
     id: "st-queue",
-    actor: "host",
     name: "steer",
     payload: { turnActionId: "act-codex-1", guidance: "minimal" },
   });
@@ -83,7 +89,10 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
   expect(queuingSteer.outcome).toBe("refused");
   expect(queuingSteer.reason).toContain("in-turn steering");
 
-  const done = await adapter.driver.receive({ generation: 1, chunk: CODEX_DONE_LINE });
+  const done = await adapter.driver.receive({
+    generation: 1,
+    chunk: CODEX_DONE_LINE + CODEX_SELF_STARTED_LINE,
+  });
   expect(findFact(done.facts, "turn.completed")?.payload).toMatchObject({
     id: "act-codex-1",
     outcome: "completed",
@@ -91,6 +100,7 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
   const receipt = receiptOf(findFact(done.facts, "application"));
   expect(receipt.model).toBe("codex-5");
   expect(receipt.lastSteer).toBeUndefined();
+  expect(receipt.usage).toEqual({ quantity: 60, unit: "tokens", measurement: "tokens" });
 });
 
 function switchModel(driver: PipeDriver): Promise<DriverResult> {
@@ -139,15 +149,18 @@ test("Claude-stream session supports targeted steer, cancelTurn without killing 
   expect(cancel.outcome).toBe("accepted");
   expect(cancel.input.some((line) => line.includes("interrupt"))).toBe(true);
 
-  const ended = await adapter.driver.receive({ generation: 1, chunk: CLAUDE_CANCEL_LINE });
+  const ended = await adapter.driver.receive({
+    generation: 1,
+    chunk: CLAUDE_STEERED_LINES + CLAUDE_CANCEL_LINE,
+  });
   expect(findFact(ended.facts, "turn.completed")?.payload).toMatchObject({
     id: "act-claude-1",
     outcome: "cancelled",
     detail: "user requested stop",
   });
-  expect(receiptOf(findFact(ended.facts, "application")).lastSteer).toEqual({
-    action: "st-1",
-    actor: "host",
+  expect(receiptOf(findFact(ended.facts, "application"))).toMatchObject({
+    lastSteer: { action: "st-1", actor: "host" },
+    usage: { quantity: 33 },
   });
   const next = await adapter.driver.act({
     generation: 1,

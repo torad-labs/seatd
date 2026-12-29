@@ -152,6 +152,15 @@ test("a green shard requires an unconditional whole-suite run of its own matrix 
   const matrix = bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"]);
   const valid = workflowWith(matrix);
   expect(ciShardFindings(valid)).toEqual([]);
+  // The job may set the variable for its steps, and a step's own value still wins over it.
+  const steps = "    steps:\n      - name: Tests\n";
+  const variable = `SHARD: ${expression("matrix.part")}\n`;
+  const setByTheJob = valid.replace(
+    `${steps}        env:\n          ${variable}`,
+    `    env:\n      ${variable}${steps}`,
+  );
+  expect(setByTheJob).not.toBe(valid);
+  expect(ciShardFindings(setByTheJob)).toEqual([]);
   const invalid = [
     [workflowWith(matrix, "1/4"), "outright"],
     [
@@ -175,6 +184,8 @@ test("a green shard requires an unconditional whole-suite run of its own matrix 
       ),
       "the leg's own",
     ],
+    [setByTheJob.replace(steps, `${steps}        env:\n          SHARD: 1/4\n`), "the leg's own"],
+    [valid.replace(` --shard="${THE_LEG_S_PART}"`, ""), "no step of `parts` passes"],
     [
       valid.replace("--timings=scripts/test-timings.json", "--timings=scripts/test-timings.json apps/pipe"),
       "apps/pipe",

@@ -8,10 +8,11 @@ import {
   removeFolderSync,
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
+import { realFolderOf } from "../adapters/host-files/real-place.adapter.ts";
 
 /*
- * A kept check run, started from source as a person starts it with `--keep`, against a scripted agent whose wire
- * carries credentials: a line with an MCP server's bearer header, a token field and a token in a URL, and
+ * A kept check run, started from source as a person starts it with a relative `--keep`, against a scripted
+ * agent whose wire carries credentials: a line with an MCP server's bearer header, a token field and a token in a URL, and
  * a bearer on its stderr. The scripted agent is the edge; the translator, the recorder and the check are this
  * build's own. This protects that nothing a kept run leaves on disk holds a credential, while the line that carried
  * one is still recorded, and that the run's working folder is one the `--sync-agy` mirror never copies. What a run
@@ -90,8 +91,9 @@ test(
       );
       const bin = talkativeAgent(folder);
       const check = Bun.spawn(
-        [process.execPath, PIPE, "--check", "antigravity", "--keep", keep, "--root", root],
+        [process.execPath, PIPE, "--check", "antigravity", "--keep", "kept", "--root", root],
         {
+          cwd: folder,
           env: Object.fromEntries([
             ["PATH", `${bin}:${Bun.env.PATH ?? ""}`],
             ["HOME", folder],
@@ -112,7 +114,8 @@ test(
       const files = filesUnder(kept);
 
       expect({ code, errors }).toMatchObject({ code: NOT_RUN_EXIT });
-      expect(output).toContain(kept);
+      // The folder a relative path is taken from is said by its real place, where macOS's /var is a link.
+      expect(output).toContain(`run kept in ${realFolderOf(kept)}`);
       expect(files.map((file) => file.path)).toEqual(
         expect.arrayContaining(["wire.jsonl", "timeline.jsonl", "runs.json"]),
       );

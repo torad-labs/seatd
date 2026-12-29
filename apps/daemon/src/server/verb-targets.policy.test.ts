@@ -148,11 +148,14 @@ test("the host may call every core verb, roles and seats all but isolation, and 
   }
 });
 
-test("only a reply or a stream about the resolved seat takes the call's spelling; another seat's reply and a refusal are unchanged", () => {
-  const alias = { seat: own, spelled: other };
+test("only a reply or a stream about the resolved seat takes the call's spelling; another seat's reply and a refusal are unchanged, and so is a rename's new name", () => {
+  const alias = { verb: "status", spelling: { seat: own, spelled: other } } as const;
   const reply = { kind: "reply", result: { seat: own, isAlive: true } } as const;
   expect(spelledAsCalled(reply, alias)).toEqual({ kind: "reply", result: { seat: other, isAlive: true } });
-  expect(spelledAsCalled(reply, undefined)).toEqual({ kind: "reply", result: { seat: own, isAlive: true } });
+  expect(spelledAsCalled(reply, { verb: "status", spelling: undefined })).toEqual({
+    kind: "reply",
+    result: { seat: own, isAlive: true },
+  });
   const unrelated = { kind: "reply", result: { seat: "reviewer" } } as const;
   expect(spelledAsCalled(unrelated, alias)).toEqual({ kind: "reply", result: { seat: "reviewer" } });
 
@@ -161,6 +164,10 @@ test("only a reply or a stream about the resolved seat takes the call's spelling
   expect(spelledAsCalled(stream, alias)).toEqual({ ...stream, label: other });
   const refused = { kind: "refused", failure: { code: "UNKNOWN_SEAT", reason: "unknown seat: x" } } as const;
   expect(spelledAsCalled(refused, alias)).toEqual(refused);
+
+  // Renamed back to the name it was launched under, by its id: the seat is called that name now.
+  const renamed = { kind: "reply", result: { seat: own, from: "reviewer", launchedAs: own } } as const;
+  expect(spelledAsCalled(renamed, { ...alias, verb: "seatRename" })).toEqual(renamed);
 });
 
 test("target requirements, raw spelling and canonical name agree even for optional screen evidence", () => {

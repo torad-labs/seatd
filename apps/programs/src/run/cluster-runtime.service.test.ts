@@ -86,6 +86,22 @@ test("resolveCapabilityAction routes qualified and unique unqualified actions an
   expect(resolveCapabilityAction(caps, "beta.run")?.capability.id).toBe("beta");
   expect(resolveCapabilityAction(caps, "onlyA")?.capability.id).toBe("alpha");
   expect(resolveCapabilityAction(caps, "run")).toBeUndefined();
+
+  // A dot in an ID or in an action's own name does not hide the owner.
+  const dotted = [
+    { id: "lab.tool", actions: ["measure", "repo.check"] },
+    { id: "lab", actions: ["tool.weigh"] },
+  ].map(({ id, actions }) =>
+    cap.endpoint(id, { kind: "pipe-tool", mode: "exclusive", endpoint: { ...endpoint, actions } }),
+  );
+  const routed = (name: string): [string, string] | undefined => {
+    const match = resolveCapabilityAction(dotted, name);
+    return match && [match.capability.id, match.action];
+  };
+  expect(routed("lab.tool.measure")).toEqual(["lab.tool", "measure"]);
+  expect(routed("lab.tool.repo.check")).toEqual(["lab.tool", "repo.check"]);
+  expect(routed("lab.tool.weigh")).toEqual(["lab", "tool.weigh"]);
+  expect(routed("lab.measure")).toBeUndefined();
 });
 
 test("ServicePool enforces capacity + queue and releases only the cancelled client's ticket", async () => {

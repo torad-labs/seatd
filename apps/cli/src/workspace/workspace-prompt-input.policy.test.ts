@@ -13,18 +13,18 @@ test("prompt paste markers and UTF-8 survive every split without submitting past
   const bytes = encoder.encode(PASTE_START + payload + PASTE_END);
   for (let split = 1; split < bytes.length; split += 1) {
     const input = new WorkspacePromptInput();
-    expect(input.accept(bytes.subarray(0, split))).toBe("continue");
+    expect(input.accept(bytes.subarray(0, split)).kind).toBe("continue");
     expect(input.flush()).toBe(split === 1);
-    expect(input.accept(bytes.subarray(split))).toBe("continue");
+    expect(input.accept(bytes.subarray(split)).kind).toBe("continue");
     expect(input.text).toBe(payload);
-    expect(input.accept(encoder.encode("\r"))).toBe("submit");
+    expect(input.accept(encoder.encode("\r")).kind).toBe("submit");
   }
 });
 
 test("typed prompt Unicode stays literal and backspace removes a complete Unicode character", () => {
   const input = new WorkspacePromptInput();
   for (const byte of encoder.encode(`${BOM}é界🌍`)) {
-    expect(input.accept(Uint8Array.of(byte))).toBe("continue");
+    expect(input.accept(Uint8Array.of(byte)).kind).toBe("continue");
   }
   expect(input.text).toBe(`${BOM}é界🌍`);
   input.accept(Uint8Array.of(DELETE));
@@ -73,14 +73,24 @@ test("a genuine canceled bare Escape admits a fresh key, chord or terminal unit 
   }
 });
 
-test("an active prompt retains fragmented terminal keys until the whole unit cancels it", () => {
+test("an active prompt ends at Enter or at a whole terminal unit, and hands back what the read holds after it", () => {
   for (const sequence of ["\u001bx", "\u001b[A", "\u001bOA", "\u001b🌍"]) {
     const bytes = encoder.encode(sequence);
     const input = new WorkspacePromptInput();
     for (const byte of bytes.subarray(0, -1)) {
-      expect(input.accept(Uint8Array.of(byte))).toBe("continue");
+      expect(input.accept(Uint8Array.of(byte)).kind).toBe("continue");
     }
-    expect(input.accept(bytes.subarray(-1))).toBe("cancel");
+    expect(input.accept(bytes.subarray(-1)).kind).toBe("cancel");
     expect(input.text).toBe("");
+  }
+  for (const [ending, kind] of [
+    ["\r", "submit"],
+    ["\u001bx", "cancel"],
+  ] as const) {
+    for (const after of ["ls\r", ""]) {
+      const ended = new WorkspacePromptInput().accept(encoder.encode(`name${ending}${after}`));
+      expect(ended.kind).toBe(kind);
+      expect(new TextDecoder().decode(ended.rest)).toBe(after);
+    }
   }
 });

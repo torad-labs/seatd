@@ -1,6 +1,14 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { setUpGit, withTree } from "./_temp-tree.ts";
-import { changedFiles, digestsOf, passedFiles, staticCommands, testsOf } from "./check-changed.ts";
+import {
+  changedFiles,
+  digestsOf,
+  haveTestsPassed,
+  passedFiles,
+  staticCommands,
+  testsHere,
+  testsOf,
+} from "./check-changed.ts";
 import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
@@ -61,6 +69,33 @@ test("a test that passed is owed again only when it or its own source changes", 
     expect(await digestsOf(root, [mine])).toEqual(before);
     await Bun.write(`${root}/${shape}`, 'export type Shape = "square";');
     expect(await digestsOf(root, [mine])).not.toEqual(before);
+  });
+});
+
+test("a change that owes only the other platform's tests passes, and a test of this one is never left out", async () => {
+  const [other = ""] = ["linux", "darwin"].filter((name) => name !== process.platform);
+  const ofBun = 'import { test } from "bun:test";';
+  const ofTheOther = `import { describe, test } from "../_${other}-tests.ts";`;
+  const block = `testsOn("${other}", () => {\n  test("a", run);\n});`;
+  const theirs = {
+    "block.test.ts": [ofBun, block],
+    "blocks.test.ts": [ofBun, "beforeAll(open);", block, block],
+    "whole.test.ts": [ofTheOther, 'describe("a", () => {\n  test("b", run);\n});'],
+  };
+  const ours = {
+    "plain.test.ts": [ofBun],
+    "beside.test.ts": [ofBun, block, 'test("b", run);'],
+    "each.test.ts": [ofBun, block, 'test.each([1])("b", run);'],
+    "both.test.ts": [ofBun, block, block.replace(other, process.platform)],
+    "contract.test.ts": [ofBun, block, "leaseContract(open);"],
+    "whole-contract.test.ts": [ofTheOther, "leaseContract(open);"],
+    "expects.test.ts": [ofBun, `import { expect } from "../_${other}-tests.ts";`, 'test("b", run);'],
+  };
+  const files = Object.entries({ ...theirs, ...ours }).map(([path, lines]) => [path, lines.join("\n")]);
+  await withTree(Object.fromEntries(files), async (root) => {
+    expect(await testsHere(root, [...Object.keys(theirs), ...Object.keys(ours)])).toEqual(Object.keys(ours));
+    expect(await haveTestsPassed(root, Object.keys(theirs))).toBe(true);
+    expect(await haveTestsPassed(root, Object.keys(theirs))).toBe(true);
   });
 });
 

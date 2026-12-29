@@ -19,7 +19,7 @@ import { ABSENT, type HeldMap, lookedAt } from "./model-switch-maps.ts";
  * harness map"): each profile's own switches, with the Splice map it names laid over them. A plan looks at the map as
  * it is composed, and reads it again only when the look says it changed, so a choice made in Splice reaches the next
  * pipe seat with no reload. The start and each reload look too, for the log and `seatd doctor`. Each change in what a
- * map gives is logged once, wherever it is first seen.
+ * map gives is logged once, wherever it is first seen; a map missing from the first look on is no change.
  */
 
 /** What a pipe seat's plan carries: the switch older launchers read alone, and every switch, longest prefix first. */
@@ -71,15 +71,12 @@ function stateOf(read: DesktopHarnessMapRead): string {
   }
 }
 
-function changesOf(path: string, read: DesktopHarnessMapRead): readonly MapChange[] {
+function changeOf(path: string, read: DesktopHarnessMapRead): MapChange {
   const message = `Splice's harness map ${path} ${stateOf(read)}`;
-  if (read.kind === "absent") {
-    return [];
-  }
   if (read.kind === "unusable") {
-    return [{ level: "warn", message }];
+    return { level: "warn", message };
   }
-  return [{ level: "info", message }];
+  return { level: "info", message };
 }
 
 function switchLine(provider: string, entry: SourcedSwitch): string {
@@ -186,9 +183,9 @@ function lookAgain(state: SourceState, paths: ReadonlySet<string>): readonly Map
     if (now !== undefined) {
       state.held.set(path, now);
     }
-    if (now !== undefined && JSON.stringify(before?.read) !== JSON.stringify(now.read)) {
+    if (now !== undefined && JSON.stringify(before?.read ?? ABSENT) !== JSON.stringify(now.read)) {
       changed.add(path);
-      changes.push(...changesOf(path, now.read));
+      changes.push(changeOf(path, now.read));
     }
   }
   return [...changes, ...notesOfChanged(state, changed)];

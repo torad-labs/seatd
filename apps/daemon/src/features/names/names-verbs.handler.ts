@@ -27,6 +27,7 @@ function renameRefusal(failure: SeatRenameFailure): WireFailure {
       };
     case "nameTaken":
       return { code: "DECLARATION_EXISTS", reason: `seat name already in use: ${failure.name}` };
+    case "malformed":
     case "nameRefused":
       return { code: "MALFORMED", reason: failure.reason };
     default: {

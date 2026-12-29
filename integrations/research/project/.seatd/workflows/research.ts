@@ -1,7 +1,12 @@
 import { on, port, program, reduce, programAction, stop } from "@seatd/program";
 
 
-const turn = port<{ done: boolean; channel: string }>("turn.done", { done: "boolean", channel: "string" });
+const turn = port<{ done: boolean; channel: string; next_step: string; evidence: string }>("turn.done", {
+  done: "boolean",
+  channel: "string",
+  next_step: "string",
+  evidence: "string",
+});
 const finalReceipt = port<{ ok: boolean }>("final-receipt.done", { ok: "boolean" });
 
 // The caller supplies the action contracts and answers these requests.
@@ -47,7 +52,7 @@ export default program({
       (_,ctx)=>ctx.state.valid?snapshot({protocol:ctx.state.protocol}):stop("failure")),
     on<{resume:boolean},typeof initial>({id:"after-pause",when:"pause.done",reads:["protocol"],requests:[snapshot],stops:["failure"]},
       (event,ctx)=>event.resume?snapshot({protocol:ctx.state.protocol}):stop("failure")),
-    on<{done:boolean;channel:string},typeof initial>({id:"after-turn",when:turn,reads:["channel","protocol"],requests:[verify,snapshot]},
+    on<{done:boolean;channel:string;next_step:string;evidence:string},typeof initial>({id:"after-turn",when:turn,reads:["channel","protocol"],requests:[verify,snapshot]},
       (event,ctx)=>event.done?verify({channel:ctx.state.channel}):snapshot({protocol:ctx.state.protocol})),
     on({ when: finalReceipt, stops: ["success", "failure"] }, event =>
       event.ok ? stop("success") : stop("failure"),

@@ -1,4 +1,4 @@
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { classificationOf, type SeatClassification } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -80,12 +80,20 @@ function requestOf(tag: SeatTag, episode: StoredEpisode): SpawnRequest | undefin
   };
 }
 
+/** The diagnostic file the launch named: an isolated seat's is in its resource, any other's in its tag. */
+function outputLogOf(core: SeatCore, tag: SeatTag): AbsolutePath | undefined {
+  if (tag.isolation !== undefined) {
+    return core.deps.isolation?.outputLogOf(tag.isolation.resourceId);
+  }
+  return tag.launch?.outputLog;
+}
+
 /**
  * The diagnostic file the launch named, opened again under the same budget: the bytes already in it count. A
  * file that cannot be opened again leaves the seat without one, and says so, since the seat itself runs on.
  */
 function reopenedLog(core: SeatCore, tag: SeatTag): SeatRuntime["outputLog"] {
-  const path = tag.launch?.outputLog;
+  const path = outputLogOf(core, tag);
   if (path === undefined) {
     return undefined;
   }

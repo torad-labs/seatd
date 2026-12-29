@@ -51,6 +51,9 @@ or bounded:
   `MAX_ZEROWIDTH_PER_CELL = 16` caps combining marks per cell in `attach_to_prev_cell` and `try_cluster_append`;
   `MAX_TITLE_BYTES = 4096` and `TITLE_STACK_MAX_DEPTH = 16` bound window titles; `set_user_var` is bounded to
   64 entries (`<= 256` name bytes, `<= 4096` value bytes) and cleared on `reset_state`.
+  The answers say so, so a program prints its text form: `identify_terminal` leaves out `4` (sixel), and
+  `graphics_attribute` (`CSI ? Pi ; Pa S`) answers every item with status 1, an item it does not have.
 - `src/performer/parser/mod.rs`: `OscBuffer` caps accumulation at `MAX_OSC_BYTES = 65_536`.
 - `src/performer/handler.rs`: APC accumulation (`apc_start`/`apc_put`/`apc_put_slice`/`apc_end`) is a no-op,
-  and `XtgettcapState::buffer` is capped at `MAX_XTGETTCAP_BYTES = 16_384`.
+  and `XtgettcapState::buffer` is capped at `MAX_XTGETTCAP_BYTES = 16_384`; `get_termcap_capability` knows no
+  `sixel`, `iterm2`, `TK` or `kitty`.

@@ -4,7 +4,7 @@ import type {
   IsolationStatus,
   IsolationSummary,
 } from "@seatd/protocol/isolation.types";
-
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -43,7 +43,12 @@ function createIsolation(deps: IsolationDeps): SeatIsolation {
   return {
     plan: (seat: SeatName, args: IsolatedLaunch): ReturnType<SeatIsolation["plan"]> =>
       plan(state, { seat, args }),
-    reserve: (seat: SeatName, identity: IsolationIdentity): void => reserve(state, { seat, identity }),
+    reserve: (
+      seat: SeatName,
+      identity: IsolationIdentity,
+      options: { readonly outputLog: AbsolutePath | undefined },
+    ): void => reserve(state, { seat, identity, outputLog: options.outputLog }),
+    outputLogOf: (id: string): AbsolutePath | undefined => state.get(id).outputLog,
     provision: (identity: IsolationIdentity): Promise<void> => provision(state, identity),
     program: (identity: IsolationIdentity, scope: ScopeName | undefined): LaunchProgram | undefined =>
       program(state, identity, scope),

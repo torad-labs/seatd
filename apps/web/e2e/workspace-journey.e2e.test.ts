@@ -14,6 +14,7 @@ import {
   exerciseRestoreAndWatch,
   exerciseStop,
   pidOf,
+  programHistory,
 } from "./_workspace-behavior.adapter.ts";
 import { exerciseWorkspaceCapacity } from "./_workspace-capacity.adapter.ts";
 import {
@@ -29,7 +30,11 @@ import {
   screenshotWorkspace,
   waitUntil,
 } from "./_workspace-journey.adapter.ts";
-import { exerciseWorkspaceModes, launchWorkspaceProbe } from "./_workspace-modes.adapter.ts";
+import {
+  exercisePaneOrder,
+  exerciseWorkspaceModes,
+  launchWorkspaceProbe,
+} from "./_workspace-modes.adapter.ts";
 
 const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 180_000;
@@ -42,18 +47,6 @@ const LAUNCH_FOLDER = new TextDecoder()
 
 let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
 type Gateway = (verb: string, args: JsonObject) => Promise<JsonValue>;
-async function programHistory(request: Gateway, seat: string): Promise<string> {
-  let text = "";
-  await waitUntil(async () => {
-    const capture = readCaptureResult(await request("capture", { seat, lines: 100 }));
-    if (!capture.ok) {
-      throw new Error("Cannot read program history.");
-    }
-    ({ text } = capture.value);
-    return text.includes("line two; $(printf unexpected)");
-  }, "literal program output");
-  return text;
-}
 
 beforeAll(async () => {
   world = await startBrowserWorld();
@@ -228,6 +221,7 @@ test(
       await focusWorkspacePane(page, fixture.invitations.seat);
       expect(await visibleText(page)).not.toContain("APP_PASTE=");
       await screenshotWorkspace(page, "modes");
+      expect(await exercisePaneOrder(page, { seat, shell: fixture.invitations.seat })).toEqual([1, 2, 0]);
     } finally {
       await context.close();
       if (hasLaunch) {

@@ -60,6 +60,7 @@ function depsOf(world: Omit<RestartWorld, "running">, args: readonly string[]): 
     writeLine: (line: JsonRecord): unknown => world.emitted.push(line),
     log: (): void => undefined,
     realFolderOf: (path: string): string | undefined => [...world.folders].find((folder) => folder === path),
+    saveAttached: (): string => "/attached/file",
     moveSession: (_sessionId: string, folder: string): void => {
       if (world.unmovable !== undefined) {
         throw new Error(world.unmovable);

@@ -101,9 +101,13 @@ async function sentWithin(
   if (raced.kind === "timedOut") {
     return outOfTime(input.seat, "afterSend");
   }
-  const outcome = raced.value;
+  const { outcome, isSent } = raced.value;
   if (!outcome.ok && isPassingStopFailure(outcome.error)) {
-    return { kind: "passing", failure: failureOf(outcome.error), isReplyLost: isReplyLost(outcome.error) };
+    return {
+      kind: "passing",
+      failure: failureOf(outcome.error),
+      isReplyLost: isSent && isReplyLost(outcome.error),
+    };
   }
   return { kind: "ended", end: { kind: "answered", outcome } };
 }
@@ -225,12 +229,19 @@ export type StopEnd =
   | { readonly kind: "stoppedUnanswered" }
   | { readonly kind: "failed"; readonly failure: CliFailure };
 
+/** What one connection answered the stop. */
+export interface StopAnswer {
+  readonly outcome: Result<KillResult, ClientFailure>;
+  /** False for a failure that came before the stop was sent, so nothing was stopped. */
+  readonly isSent: boolean;
+}
+
 export interface StopAcrossRestartInput {
   readonly seat: string;
   /** Finds the daemon and connects to it, reading the token again each time, since each run writes its own. */
   connect(): Promise<Result<SeatdClient, CliFailure>>;
-  /** The stop itself, on a connection just opened: `stop`, or `kill` with an episode label. */
-  send(client: SeatdClient): Promise<Result<KillResult, ClientFailure>>;
+  /** The stop itself, on a connection just opened: `stop`, `kill` with an episode label, or a program run's cancel. */
+  send(client: SeatdClient): Promise<StopAnswer>;
   /** Told once, before the first wait, why the stop waits. */
   onWait?(failure: CliFailure): void;
   readonly edges: StopWaitEdges;

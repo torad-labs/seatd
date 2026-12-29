@@ -6,7 +6,7 @@ import { parseInboxCommand } from "./inbox-command.policy.ts";
  * takes every word after `--` as an operand, so a seat whose name starts with a dash is still reachable.
  */
 
-test("send treats a dash word as an option before the seat, a name after -- and text after the seat", () => {
+test("send reads options up to the text; after the seat a dash word is text, and a -- option is refused", () => {
   expect(parseInboxCommand(["inbox", "send", "-w", "builder", "hi"])).toMatchObject({
     ok: false,
     error: { reason: expect.stringContaining("a seat that starts with a dash goes after --") },
@@ -23,9 +23,34 @@ test("send treats a dash word as an option before the seat, a name after -- and 
     ok: true,
     value: { seat: "builder", textWords: ["-"] },
   });
+  expect(parseInboxCommand(["inbox", "send", "-h"])).toMatchObject({ ok: true, value: { isHelp: true } });
+  expect(
+    parseInboxCommand([
+      "inbox",
+      "send",
+      "--from",
+      "lead",
+      "builder",
+      "--root",
+      "/r",
+      "what",
+      "does",
+      "-h",
+      "do",
+    ]),
+  ).toMatchObject({
+    ok: true,
+    value: { seat: "builder", fromLabel: "lead", root: "/r", textWords: ["what", "does", "-h", "do"] },
+  });
+  for (const option of ["--help", "--root", "--json"]) {
+    expect(parseInboxCommand(["inbox", "send", "builder", "run", option, "x"]), option).toMatchObject({
+      ok: false,
+      error: { reason: expect.stringContaining(`${option} follows the message text`), isJson: false },
+    });
+  }
 });
 
-test("the separator allows dash-prefixed operands, not extra operands or options before it", () => {
+test("the separator allows dash-prefixed operands and a literal --json, not extra operands or options before it", () => {
   expect(parseInboxCommand(["inbox", "pending", "-v", "builder"])).toMatchObject({
     ok: false,
     error: { reason: "unexpected option -v" },
@@ -45,6 +70,14 @@ test("the separator allows dash-prefixed operands, not extra operands or options
   expect(parseInboxCommand(["inbox", "now", "builder", "--", "m1"])).toMatchObject({
     ok: true,
     value: { action: "now", seat: "builder", messageId: "m1" },
+  });
+  expect(parseInboxCommand(["inbox", "send", "builder", "hi", "--json"])).toMatchObject({
+    ok: true,
+    value: { textWords: ["hi"], isJson: true },
+  });
+  expect(parseInboxCommand(["inbox", "send", "builder", "--", "hi", "--json"])).toMatchObject({
+    ok: true,
+    value: { textWords: ["hi", "--json"], isJson: false },
   });
 });
 

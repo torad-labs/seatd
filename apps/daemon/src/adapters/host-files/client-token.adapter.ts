@@ -16,16 +16,10 @@ const OWNER_ONLY_FILE_MODE = 0o600;
 const TEMP_NAME_BYTES = 16;
 
 function describeFailure(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return String(error);
+  if (error instanceof Error) {
+    return error.message;
   }
-  if ("code" in error) {
-    const { code } = error;
-    if (typeof code === "string") {
-      return `${code}: ${error.message}`;
-    }
-  }
-  return error.message;
+  return String(error);
 }
 
 /** The repository's name for each step of the shared whole-file write. */

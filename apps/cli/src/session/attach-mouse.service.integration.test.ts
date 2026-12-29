@@ -74,6 +74,22 @@ for (const { isSafeRender, under } of [
 }
 
 test(
+  "the scroll correction after a full reset waits for the end of a sequence the seat's read cut",
+  inSession(async (attach) => {
+    const { daemon, tty, ending } = await attach({ isViewport: false });
+    const chunks = [`${ESC}cfresh${ESC}[3`, "1mred", `${ESC}c${ESC}]0;ti`, "t", "le\u0007done"];
+    for (const chunk of chunks) {
+      daemon.output(chunk);
+    }
+    daemon.exit();
+    expect(await ending).toEqual({ cause: "seat-exited" });
+    expect(tty.written.join("")).toBe(
+      `${ALTERNATE_SCROLL_OFF}${chunks.slice(0, 2).join("")}${ALTERNATE_SCROLL_OFF}${chunks.slice(2).join("")}${ALTERNATE_SCROLL_OFF}${TERMINAL_RESTORE}`,
+    );
+  }),
+);
+
+test(
   "under --safe a blocked sequence leaves a full-screen program's cells where it drew them, and is said once the terminal is back",
   inSession(async (attach) => {
     const engines = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: undefined });

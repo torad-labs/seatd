@@ -114,7 +114,7 @@ function sink(
       deps.note("usage", id);
     }
   } catch (error) {
-    deps.io.logger.warn("managed usage unavailable", { seat: record.seat, kind: typeof error });
+    deps.io.logger.warn("managed usage unavailable", { seat: record.seat, error });
   }
 }
 function createManagedUsage(deps: ManagedDeps): ManagedUsage {
@@ -142,7 +142,7 @@ function createManagedUsage(deps: ManagedDeps): ManagedUsage {
           source,
           deps.io.watchUsage(record, (error?: unknown) => {
             if (error !== undefined) {
-              deps.io.logger.warn("managed usage watch ended", { seat: record.seat, kind: typeof error });
+              deps.io.logger.warn("managed usage watch ended", { seat: record.seat, error });
               watches.get(source)?.();
               watches.delete(source);
             }
@@ -150,7 +150,7 @@ function createManagedUsage(deps: ManagedDeps): ManagedUsage {
           }),
         );
       } catch (error) {
-        deps.io.logger.warn("managed usage watch unavailable", { seat: record.seat, kind: typeof error });
+        deps.io.logger.warn("managed usage watch unavailable", { seat: record.seat, error });
       }
     }
     ingest(record);

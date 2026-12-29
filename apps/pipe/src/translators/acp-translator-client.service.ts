@@ -15,6 +15,8 @@ import {
   SERVER_ERROR_CODE,
   sessionUpdateFrame,
 } from "./acp-translator.policy.ts";
+import type { OpenTurn, PendingPrompt } from "./acp-translator-answers.service.ts";
+import { handleCancel } from "./acp-translator-cancel.service.ts";
 import type { AcpModes } from "./acp-translator-modes.service.ts";
 import { emptyTranslatorOutput } from "./translator-wire.policy.ts";
 
@@ -42,8 +44,8 @@ interface AcpClientHost {
   readonly sessionId: string;
   readonly model: string;
   readonly effort: string;
-  readonly activeTurn: string | undefined;
-  readonly pendingPrompts: Map<string, RpcId>;
+  readonly activeTurn: OpenTurn | undefined;
+  readonly pendingPrompts: Map<string, PendingPrompt>;
   readonly openRequests: Map<string, OpenAcpPrompt>;
   readonly openRequestsByNative: Map<string, string>;
   readonly pendingConfigs: Map<string, PendingAcpConfig>;
@@ -155,7 +157,7 @@ function handleAcpClientRequest(
   }
   if (options.method === "session/prompt") {
     const inputId = host.nextActionId("acp-input");
-    host.pendingPrompts.set(inputId, id);
+    host.pendingPrompts.set(inputId, { rpcId: id, isCancelled: false });
     return {
       frames: [],
       actions: [
@@ -251,17 +253,8 @@ function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorO
     ({ params } = record);
   }
   if (record.id === undefined) {
-    if (record.method === "session/cancel" && host.activeTurn !== undefined && host.hasAction("interrupt")) {
-      const actionId = host.nextActionId("acp-cancel");
-      return {
-        frames: [],
-        actions: [
-          host.makeAction(actionId, "interrupt", {
-            payload: { turn: host.activeTurn },
-            target: { kind: "turn", id: host.activeTurn },
-          }),
-        ],
-      };
+    if (record.method === "session/cancel") {
+      return handleCancel(host);
     }
     return emptyTranslatorOutput();
   }

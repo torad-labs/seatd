@@ -4,7 +4,7 @@ import type { DeclarationRepository } from "#features/declarations/declaration.r
 import type { HarnessProfile, SessionNaming } from "#features/harnesses/harness.types.ts";
 import { launchNameIn, launchNamingOf, namingEntryOf } from "#features/harnesses/session-naming.policy.ts";
 import { namedEntriesIn, personNameOf } from "#features/harnesses/session-person-name.policy.ts";
-import type { SeatSessionNames } from "#features/names/seat-session-names.port.ts";
+import type { SeatSessionNames, SessionNameRead } from "#features/names/seat-session-names.port.ts";
 import type { SessionNameLines } from "#features/names/session-name-lines.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
@@ -129,7 +129,7 @@ function seatNamesOf(state: NamesState, seat: SeatName): ReadonlySet<string> {
   return new Set([...state.parts.seats.namesOf(seat), ...(state.written.get(seat) ?? [])]);
 }
 
-function personNameOfSeat(state: NamesState, seat: SeatName): string | undefined {
+function personNameOfSeat(state: NamesState, seat: SeatName): SessionNameRead | undefined {
   const session = sessionOf(state, seat);
   if (session === undefined) {
     return undefined;
@@ -138,17 +138,14 @@ function personNameOfSeat(state: NamesState, seat: SeatName): string | undefined
     names: namesOf(state, session),
     seatNames: seatNamesOf(state, seat),
   });
-  if (person === undefined) {
-    return undefined;
-  }
   // The name the launch's own arguments set is the launch speaking, never a person's naming: a seat its starter
   // launched with `-n lab` keeps the name it was declared as while the session's newest is still lab. A restart
   // holds too, since the adoption reads the same launch from the holder's tag (docs/architecture.md section 2).
   const launched = state.parts.seats.summary(seat)?.launch?.argv;
   if (launched !== undefined && launchNameIn(session.naming, launched) === person) {
-    return undefined;
+    return { person: undefined };
   }
-  return person;
+  return { person };
 }
 
 /** Writes `name` as the session's newest, in its file, as the seat's own. */
@@ -263,7 +260,7 @@ function createSeatSessionNames(parts: SeatSessionNamesParts): SeatSessionNames 
   const state: NamesState = { parts, names: new Map(), written: new Map(), named: new Map(), lookups };
   return {
     seats: (): readonly SeatName[] => namedSeats(state),
-    personNameOf: (seat: SeatName): string | undefined => personNameOfSeat(state, seat),
+    personNameOf: (seat: SeatName): SessionNameRead | undefined => personNameOfSeat(state, seat),
     // A rename is rare and writes to the session's file, so it looks the session up afresh.
     nameSession: (seat: SeatName, name: SeatName): boolean =>
       nameSession(state, seat, { session: lookSession(parts, seat), name }),

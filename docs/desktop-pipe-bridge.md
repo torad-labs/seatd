@@ -385,7 +385,8 @@ added, unless that folder is somewhere else by then, and each server as the pers
 after the servers themselves (`pipe-control-replay.policy.ts`).
 
 A document or an image attached to a message is kept in a folder `agy` may read, and `agy` is told its
-path; one given as a link is told as the link (`acp-prompt-blocks.policy.ts`).
+path; one given as a link is told as the link (`acp-prompt-blocks.policy.ts`). Codex is told the same of a
+document and of a linked image, and is given an attached image as an image (`codex-turn-input.policy.ts`).
 
 The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
 Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or
@@ -536,6 +537,9 @@ turn, withdrawing the message it was pressed for takes it back. A message being 
 until Desktop is told it started, while Codex is started for it as while the one before is ended: it is never
 given to Codex, and the next one waiting is.
 
+What a Codex subagent says, and a compaction of its own thread, stay out of the session's answer and
+transcript; the steps it takes are shown.
+
 Stopping one task ends that command's terminal and leaves the turn running, in the turn it runs in as
 after it (`codex-background.service.ts`); a second stop of it waits for the first and gets the same answer. The
 stop goes to the thread that runs the command, which is a subagent's for a subagent's command. The row ends as
@@ -554,7 +558,9 @@ once, as a permission mode's sandbox does (`codex-session-folders.service.ts`). 
 transcript with it, as on `agy`. Codex itself is started in the folder the session works in then, since
 the one it began in may be gone. Codex takes its MCP servers only as launch flags, so
 `mcp_set_servers`, `mcp_reconnect` and `mcp_toggle` change what the session holds and Codex is
-restarted on the same thread (`codex-restart.service.ts`). What it is owed is the difference
+restarted on the same thread (`codex-restart.service.ts`). Codex is given each server under the name `agy`
+would be, since it takes no name with a space or a dot; of two that come out alike one is numbered, and
+Desktop is told of each by its own name (`codex-mcp-servers.policy.ts`). What it is owed is the difference
 between the servers held and those the running Codex was opened with
 (`codex-mcp-servers.policy.ts`), so the same list sent again restarts nothing. It is never
 restarted during a turn: the change is answered at once, `mcp_status` shows the server
@@ -653,8 +659,9 @@ always draws one, even in bypass, and an allow, or a read inside a granted folde
 call as, every place the call names, spelled and with links followed, a command with no shell
 syntax, and for an MCP tool the server `agy` named for the call. A model switch replays a granted
 folder to the next program only while its real place is the one it was granted for
-(`pipe-permission-replay.policy.ts`). A deny is generous: either form of a place, a command's parts with quoting, spacing and
-wrappers set aside (`acp-permission-command.policy.ts`), and a command the shell would rewrite is
+(`pipe-permission-replay.policy.ts`). A deny is generous: either form of a place, a command's parts with quoting, spacing,
+shell keywords, redirections and wrappers set aside, and the text a shell is given with `-c`
+(`acp-permission-command.policy.ts`), and any other command the shell would rewrite is
 asked wherever a deny or an ask names commands. A deny Desktop writes while a card is open refuses
 the call even if Desktop approves the card. A call the person declines is shown with the result Claude Code
 gives one, which is how Desktop knows it was declined, and its row ends without a word of a failed task: it

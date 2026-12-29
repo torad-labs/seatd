@@ -2,6 +2,7 @@ import type { Endpoint, EndpointTemplate } from "@seatd/program/reactions";
 import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { prepareGuest } from "./guest.adapter.ts";
 import type { Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
@@ -72,16 +73,30 @@ interface Frame {
 
 function translate({ id, name, payload }: Frame["action"]): string {
   const { run, operation, action } = payload.request;
-  if (name !== "transform" || action !== name || id !== payload.id || digest([run, operation]) !== id) {
+  if (
+    name !== "transform" ||
+    bareActionName(action) !== name ||
+    id !== payload.id ||
+    digest([run, operation]) !== id
+  ) {
     throw new Error("Invalid confined operation");
   }
   return `${JSON.stringify(payload)}\n`;
 }
 
+/** The lines given on standard input. Bun's console also gives the empty text after the last one, which is no line. */
+async function* inputLines(): AsyncGenerator<string> {
+  for await (const line of console) {
+    if (line !== "") {
+      yield line;
+    }
+  }
+}
+
 async function adapter(): Promise<void> {
   await Bun.stdout.write(`${JSON.stringify(catalog)}\n`);
   let tail = "";
-  for await (const line of console) {
+  for await (const line of inputLines()) {
     const frame: Frame = JSON.parse(line);
     const { sequence, generation } = frame;
     const input: string[] = [];
@@ -117,7 +132,7 @@ async function adapter(): Promise<void> {
 // authority crosses the private pipe until the engine has linked the exact ABI.
 async function vm(): Promise<void> {
   let guest: ReturnType<typeof prepareGuest> | undefined;
-  for await (const line of console) {
+  for await (const line of inputLines()) {
     if (guest !== undefined) {
       const content = guest.transform(JSON.parse(line));
       await Bun.stdout.write(JSON.stringify(content));
@@ -182,7 +197,7 @@ async function receive(root: string, key: string): Promise<void> {
   });
   try {
     await negotiate(child, broker, key);
-    for await (const line of console) {
+    for await (const line of inputLines()) {
       const delivery: Delivery = JSON.parse(line);
       const receipt = await perform(child, broker, key, delivery);
       await Bun.stdout.write(`${JSON.stringify({ id: delivery.id, receipt })}\n`);

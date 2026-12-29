@@ -190,3 +190,27 @@ describe("what an idle seat follows after a lookup that could not tell", () => {
     expect(await isListedSoon(daemon, "work-healed-name")).toBe(true);
   });
 });
+
+test("a seat numbered past a taken name keeps its number once that name is free, until a person names its session again", async () => {
+  const watched = await bootWatched(cleanups);
+  const { daemon, workDir } = watched;
+  const sessionId = `${SESSION_PREFIX}50`;
+  const title = customTitle("Perf", sessionId);
+  unwrap(await daemon.host.declare({ seat: "work-perf", provider: "/bin/cat", workDir }));
+  await claudeSeat(watched, "builder", { sessionId, isBegun: true });
+  await advance(daemon, SETTLE_PERIODS * WATCH_MS);
+  await appendTo(transcriptOf(watched, sessionId), title);
+  await advance(daemon, WATCH_MS);
+  expect(await isListedSoon(daemon, "work-perf-2")).toBe(true);
+
+  unwrap(await daemon.host.undeclare("work-perf"));
+  await advance(daemon, SETTLE_PERIODS * WATCH_MS);
+  expect(await isListedSoon(daemon, "work-perf-2")).toBe(true);
+
+  // A caller's rename names the session too, so the person's same title after it is a new one.
+  unwrap(await daemon.host.seatRename("work-perf-2", "composer"));
+  await advance(daemon, SETTLE_PERIODS * WATCH_MS);
+  await appendTo(transcriptOf(watched, sessionId), title);
+  await advance(daemon, WATCH_MS);
+  expect(await isListedSoon(daemon, "work-perf")).toBe(true);
+});

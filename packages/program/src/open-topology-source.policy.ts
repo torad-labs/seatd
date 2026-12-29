@@ -1,5 +1,5 @@
 import type { Capability, Exit, ExtensionPort, Source } from "./program.types.ts";
-import { possibleFromIntent } from "./program-checks.policy.ts";
+import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
 import {
   SUBPROGRAM_ADAPTER,
@@ -24,7 +24,7 @@ function referencedRuleActions(source: Source): Set<string> {
   const used = new Set<string>();
   for (const rule of source.rules) {
     const reducer = source.reducers.find((patch) => patch.when === rule.when);
-    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
+    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id).flatMap(withExpiryRoutes)) {
       recordExitActions(exit, used);
     }
   }

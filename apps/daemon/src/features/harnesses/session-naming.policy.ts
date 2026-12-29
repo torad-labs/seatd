@@ -1,4 +1,5 @@
 import { type Fields, isFields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
+import { optionsOf, withOptions } from "#kernel/option-args.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { readFlagList } from "./configured-profile-fields.policy.ts";
 import type { HarnessProfile, SessionNameFile, SessionNaming } from "./harness.types.ts";
@@ -158,23 +159,11 @@ function launchNamingOf(profile: HarnessProfile | undefined, executable: string)
   return naming;
 }
 
-/** The marker after which every argument is a positional one, never an option. */
-const END_OF_OPTIONS = "--";
-
-/** Where the options end: the place of the first `--`, or past the last argument when there is none. */
-function optionsEndOf(args: readonly string[]): number {
-  const end = args.indexOf(END_OF_OPTIONS);
-  if (end === -1) {
-    return args.length;
-  }
-  return end;
-}
-
 /** Whether the launch's options name its session already: a naming flag alone, or as `--flag=value`. */
 function isSessionNamedIn(naming: SessionNaming, args: readonly string[]): boolean {
-  return args
-    .slice(0, optionsEndOf(args))
-    .some((arg) => naming.flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+  return optionsOf(args).some((arg) =>
+    naming.flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)),
+  );
 }
 
 /**
@@ -183,7 +172,7 @@ function isSessionNamedIn(naming: SessionNaming, args: readonly string[]): boole
  * (docs/architecture.md section 2): the seat keeps the name it was declared as while the session's newest is it.
  */
 function launchNameIn(naming: SessionNaming, args: readonly string[]): string | undefined {
-  const options = args.slice(0, optionsEndOf(args));
+  const options = optionsOf(args);
   const at = options.findIndex((option) =>
     naming.flags.some((own) => option === own || option.startsWith(`${own}=`)),
   );
@@ -212,7 +201,7 @@ function namedLaunchArgs(
     return args;
   }
   const named = naming.launch.map((arg) => arg.replaceAll(NAME_PLACEHOLDER, name));
-  return args.toSpliced(optionsEndOf(args), 0, ...named);
+  return withOptions(args, named);
 }
 
 /** The entry that names `session` `name`, written at `now`, as one line of JSON. */

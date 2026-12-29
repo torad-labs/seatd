@@ -9,6 +9,7 @@ import type { ProcessFact, ProcessFacts, Read } from "./process-facts.port.ts";
 import { type Visited, walkTree } from "./process-tree.ts";
 import { type Placement, placementOf } from "./scope-variables.ts";
 import { leaderPlacement, memberPlacement, ownTerminalOf } from "./session-evidence.ts";
+import { sparedByScope, startedFrom } from "./spared-processes.ts";
 
 /*
  * Session containment's membership (.dev/plans/macos-support, milestone 10): ContainmentMembership for a host that
@@ -46,56 +47,6 @@ interface SweepRequest {
 
 /** What a read of a scope's members found: its processes and the mark of its leader, or that the leader is gone. */
 type Found = Read<Members>;
-
-/** The spared processes that carry a scope's id, by that id: each was itself started in that scope. */
-function sparedByScope(deps: SweepDeps): ReadonlyMap<string, ReadonlySet<number>> {
-  const byScope = new Map<string, Set<number>>();
-  for (const pid of deps.spared ?? []) {
-    const placement = placementOf(deps.facts, pid);
-    if (placement.kind === "known" && placement.value.scope !== undefined) {
-      const started = byScope.get(placement.value.scope) ?? new Set<number>();
-      byScope.set(placement.value.scope, started.add(pid));
-    }
-  }
-  return byScope;
-}
-
-/** A process's parent, or 0 when the process is gone or unread. */
-function parentOf(facts: ProcessFacts, pid: number): number {
-  const fact = facts.fact(pid);
-  if (fact.kind !== "known") {
-    return 0;
-  }
-  return fact.value.parent;
-}
-
-/**
- * Answers whether a process is one of `tops` or was started below one, by its parents up to the first that is gone or
- * unread. It keeps what it found of each process on the way, so one pass reads no process's parent twice.
- */
-function startedFrom(facts: ProcessFacts, tops: ReadonlySet<number> | undefined): (pid: number) => boolean {
-  const found = new Map<number, boolean>();
-  return (pid: number): boolean => {
-    if (tops === undefined) {
-      return false;
-    }
-    const walked: number[] = [];
-    let at = pid;
-    while (at > 1 && !tops.has(at) && !found.has(at)) {
-      walked.push(at);
-      // Until the walk's end says otherwise, which also ends a walk that comes round to itself.
-      found.set(at, false);
-      at = parentOf(facts, at);
-    }
-    const isFromTops = tops.has(at) || found.get(at) === true;
-    if (isFromTops) {
-      for (const below of walked) {
-        found.set(below, true);
-      }
-    }
-    return isFromTops;
-  };
-}
 
 /**
  * The leader, when the containment may hold it: alive, not spared, and placed here or where its environment cannot be
@@ -137,14 +88,33 @@ function visitOf(deps: SweepDeps, id: string | undefined): (pid: number) => Read
 }
 
 /**
- * The tree under `root`, less any subtree whose top is spared or carries another scope's id: what is in scope `id`.
- * With no `id`, all of the tree but what is spared.
+ * What of the tree under `root` could be read, less any subtree whose top is spared or carries another scope's id: what
+ * is in scope `id`, or with no `id` all of the tree but what is spared. A process whose children the host refuses to
+ * show, as macOS does another user's (a `sudo` in the seat), is kept without them, and the walk ends where its budget
+ * does, so every process it names was reached by descent.
  */
 function treeOf(
   deps: SweepDeps,
   request: { readonly id: string | undefined; readonly root: number; readonly budget: MemberBudget },
-): Read<readonly number[]> {
-  return walkTree(request.root, { visit: visitOf(deps, request.id), budget: request.budget });
+): readonly number[] {
+  const visit = visitOf(deps, request.id);
+  const pending = new Set([request.root]);
+  const tree: number[] = [];
+  for (const pid of pending) {
+    if (tree.length === request.budget.processes) {
+      break;
+    }
+    const visited = visit(pid);
+    if (visited.kind !== "absent") {
+      tree.push(pid);
+    }
+    if (visited.kind === "known") {
+      for (const child of visited.value.children) {
+        pending.add(child);
+      }
+    }
+  }
+  return tree;
 }
 
 /** Whether a process carries no other scope's id. */
@@ -187,7 +157,7 @@ function matesOf(
       reason: `${containment.id}'s tree and terminal hold more than its budget can read`,
     };
   }
-  const isFromSpared = startedFrom(facts, sparedByScope(deps).get(containment.id));
+  const isFromSpared = startedFrom(facts, sparedByScope(facts, spared).get(containment.id));
   return {
     kind: "known",
     value: onTerminal.value.filter(
@@ -226,7 +196,7 @@ function membersOf(
  * inherited its scope from a spared process: the spared process itself, and what it started without a scope of its own.
  */
 function userPlacements(deps: SweepDeps): Read<Placements> {
-  const { facts } = deps;
+  const { facts, spared } = deps;
   const pids = facts.ofUser();
   if (pids.kind !== "known") {
     return pids;
@@ -239,7 +209,7 @@ function userPlacements(deps: SweepDeps): Read<Placements> {
     }
   }
   const fromSpared = new Map(
-    [...sparedByScope(deps)].map(([scope, tops]) => [scope, startedFrom(facts, tops)]),
+    [...sparedByScope(facts, spared)].map(([scope, tops]) => [scope, startedFrom(facts, tops)]),
   );
   for (const [pid, { scope }] of placements) {
     if (scope !== undefined && fromSpared.get(scope)?.(pid) === true) {
@@ -247,6 +217,27 @@ function userPlacements(deps: SweepDeps): Read<Placements> {
     }
   }
   return { kind: "known", value: placements };
+}
+
+/**
+ * What a sweep takes under one root of a scope: what could be read of its tree, and the processes on its own terminal
+ * where they could be listed; nothing when the root is not the scope's.
+ */
+function reachedFrom(
+  deps: SweepDeps,
+  request: { readonly containment: ContainmentKey; readonly budget: MemberBudget },
+): readonly number[] {
+  const { containment, budget } = request;
+  const root = rootOf(deps, containment);
+  if (root.kind !== "known") {
+    return [];
+  }
+  const tree = treeOf(deps, { id: containment.id, root: containment.leader, budget });
+  const mates = matesOf(deps, { containment, leader: root.value, tree, budget });
+  if (mates.kind !== "known") {
+    return tree;
+  }
+  return [...tree, ...mates.value];
 }
 
 /** The pids a pass found carrying `id`, whose parent does not: each is the root of what it started. */
@@ -267,7 +258,8 @@ function rootsCarrying(
 /**
  * Every process of scope `id`: each one of the user's that carries the id, with what each root of them started, and
  * the members of the leader the daemon names while that leader is not proven elsewhere (the variable of a restricted
- * binary cannot be read on macOS, so a plain shell's leader is found only so). Unreadable when the pass was.
+ * binary cannot be read on macOS, so a plain shell's leader is found only so). A tree that could not all be read gives
+ * what could be, so a stop and a group's reading take that much of it. Unreadable when the pass was.
  */
 function sweep(deps: SweepDeps, request: SweepRequest): Read<readonly number[]> {
   const { facts } = deps;
@@ -289,11 +281,9 @@ function sweep(deps: SweepDeps, request: SweepRequest): Read<readonly number[]> 
   }
   const found = new Set<number>();
   for (const leader of roots) {
-    const members = membersOf(deps, { containment: { id: request.id, leader }, budget: request.budget });
-    if (members.kind === "known") {
-      for (const pid of members.value.pids) {
-        found.add(pid);
-      }
+    const containment = { id: request.id, leader };
+    for (const pid of reachedFrom(deps, { containment, budget: request.budget })) {
+      found.add(pid);
     }
   }
   return { kind: "known", value: [...found].sort((left, right) => left - right) };

@@ -3,7 +3,7 @@ import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { clusterChecker } from "./cluster-runtime.service.ts";
 import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
-import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { retireEndpoint } from "./endpoint.adapter.ts";
 import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
 import { terminatingChecker } from "./finalizer-terminal.service.ts";
@@ -13,19 +13,9 @@ import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Cut, Journal } from "./reactions.policy.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
 import { retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
-import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
+import { endpointSpecFor, resolveCapWorkspace } from "./workspace-target.service.ts";
 
 const DEFAULT_CLEANUP_BUDGET_MS = 10_000;
-
-function endpointSpecFor(row: Lifetime, cap: EndpointCapability): Spec {
-  const workspace = resolveCapWorkspace(cap, row.run);
-  return {
-    run: row.run,
-    key: capLaunchKey(row.key, cap.id),
-    endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
-    deadline: row.started + row.plan.objective.timeoutMs,
-  };
-}
 
 function cleanupBudgetFor(row: Lifetime): number {
   let maxCleanup = DEFAULT_CLEANUP_BUDGET_MS;

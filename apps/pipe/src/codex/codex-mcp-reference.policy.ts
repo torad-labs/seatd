@@ -3,9 +3,9 @@ import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-j
 import { clipProse } from "./codex-mcp-compact.policy.ts";
 
 /*
- * The typed tool and parameter reference written into each Desktop MCP server's `instructions.md` for `agy`: every
+ * The typed tool and parameter reference added to the instructions of each Desktop MCP server given to Codex: every
  * tool's full description and every parameter's name, type, enum values, required flag and description, nested to
- * `MAX_PARAM_DEPTH`. It costs nothing of `agy`'s tool budget, since `agy` keeps it in a file the agent reads on demand.
+ * `MAX_PARAM_DEPTH`. The tools themselves are given compacted (`codex-mcp-compact.policy.ts`).
  */
 
 const MAX_GUIDE_TOOL_DESC_CHARS = 240;
@@ -162,7 +162,7 @@ function toolNoteLinesOf(tool: JsonRecord): readonly string[] {
   return lines;
 }
 
-/** Extracts a typed markdown tool/parameter reference from an uncompacted `tools/list` result for `instructions.md`. */
+/** A typed markdown reference of the tools and parameters in an uncompacted `tools/list` result. */
 function mcpToolReferenceForInstructions(toolsListResult: JsonRecord | undefined): string | undefined {
   const rawTools = arrayField(toolsListResult, "tools");
   const lines: string[] = [];

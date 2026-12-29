@@ -1,13 +1,19 @@
 import { compareKey } from "./field-schema.policy.ts";
-import type { Capability, ClusterSpec, Contract, ProgramPlan } from "./program-data.types.ts";
+import {
+  type Capability,
+  type ClusterSpec,
+  type Contract,
+  MAX_REQUESTS,
+  type ProgramPlan,
+} from "./program-data.types.ts";
 
-const maximumActions = 64;
+const defaultActions = 64;
 const defaultTimeoutMs = 60_000;
 
 /** Only the outer units contribute to the root ceiling. A nested unit never adds to its parent's allowance. */
 function aggregateBudget(clusters: readonly ClusterSpec[] = []): { maxActions: number; timeoutMs: number } {
   if (clusters.length === 0) {
-    return { maxActions: maximumActions, timeoutMs: defaultTimeoutMs };
+    return { maxActions: defaultActions, timeoutMs: defaultTimeoutMs };
   }
   const nested = new Set(clusters.flatMap((unit) => unit.children ?? []));
   let maxActions = 0;
@@ -21,7 +27,7 @@ function aggregateBudget(clusters: readonly ClusterSpec[] = []): { maxActions: n
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
     throw new Error("Invalid aggregate cluster deadline");
   }
-  return { maxActions: Math.min(maximumActions, maxActions), timeoutMs };
+  return { maxActions: Math.min(MAX_REQUESTS, maxActions), timeoutMs };
 }
 
 interface Membership {

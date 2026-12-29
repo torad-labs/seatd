@@ -13,6 +13,7 @@ const service = cap.service("build", {
   actions: ["compile"],
 });
 const waitMs = 5000;
+const longestTimerMs = 2_147_483_647;
 
 test("retiring a provider fences active work but preserves FIFO and drops only the withdrawn client", async () => {
   using db = new WorkflowStore(":memory:");
@@ -51,11 +52,11 @@ test("retiring a provider fences active work but preserves FIFO and drops only t
   expect(rows.listServiceTickets(service.id)).toEqual([]);
 });
 
-test("an idle owner reacquires its admitted ticket behind new work", async () => {
+test("an idle owner reacquires its admitted ticket behind new work, however far off its deadline", async () => {
   using db = new WorkflowStore(":memory:");
   const rows = new Endpoints(db);
   const pool = new ServicePool(rows);
-  const options = { deadline: Date.now() + waitMs, signal: new AbortController().signal };
+  const options = { deadline: Date.now() + longestTimerMs + waitMs, signal: new AbortController().signal };
   const idle = await pool.acquire("idle", service, options);
   pool.retireGeneration(service.id, capacity);
   const worker = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], { stdin: "pipe" });
@@ -66,6 +67,7 @@ test("an idle owner reacquires its admitted ticket behind new work", async () =>
   expect(fresh.ticketId).not.toBe(idle.ticketId);
   await worker.stdin.end();
   expect(await worker.exited).toBe(0);
+  expect(rows.listServiceTickets(service.id).map((row) => row.state)).toEqual(["active", "queued"]);
   pool.release(service.id, owner);
   expect((await resume).ticketId).toBe(idle.ticketId);
   await expect(pool.acquire("idle", service, { ...options, resume: fresh.ticketId })).rejects.toThrow(

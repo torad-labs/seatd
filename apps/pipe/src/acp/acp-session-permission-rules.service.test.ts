@@ -43,12 +43,21 @@ test("an allowed command runs with no card, and the same command chained to anot
 });
 
 test("a denied command is refused with no card, even where the mode allows everything", async () => {
-  const world = startSession("bypassPermissions", [commandCall("ls && rm -rf build"), commandCall("ls")]);
+  const denied = ["ls && rm -rf build", "if true; then rm -rf build; fi", "bash --norc -c 'rm -rf build'"];
+  const world = startSession(
+    "bypassPermissions",
+    [...denied, "ls"].map((command) => commandCall(command)),
+  );
   try {
     await write(world, "w-1", { deny: ["Bash(rm:*)"] });
-    await turn(world, 1);
-    await turn(world, 2);
-    expect(world.answers).toEqual([refused(1, BY_SETTINGS), allowed(2)]);
+    for (const [index] of denied.entries()) {
+      await turn(world, index + 1);
+    }
+    await turn(world, denied.length + 1);
+    expect(world.answers).toEqual([
+      ...denied.map((_command, index) => refused(index + 1, BY_SETTINGS)),
+      allowed(denied.length + 1),
+    ]);
     expect(askedOfDesktop(world.emitted)).toEqual([]);
   } finally {
     await end(world);

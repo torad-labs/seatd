@@ -108,7 +108,7 @@ const objective = {
 };
 ```
 
-Use exactly those three objective fields. There are no additional actions or settlement duties. An enclosing parent can request this objective at an extension port and check the returned artifact itself. Use the scoped managed service, not a local outbox.
+Use exactly those three objective fields. There are no additional actions or settlement duties. In a program with several capabilities, declare the endpoint as a `transform-wasm` capability and request its `transform` action. Each such capability transforms the run's subject once, and a finished transform is the first outcome its effect declares. An enclosing parent can request this objective at an extension port and check the returned artifact itself. Use the scoped managed service, not a local outbox.
 
 This identity transform illustrates the interface in WebAssembly text format. Supply its **binary**, not this text, to the endpoint:
 
@@ -132,7 +132,7 @@ The host writes the UTF-8 subject at offset zero. The guest returns the number o
 
 If linking fails, inspect generated imports and exports, including compiler-added memory exports or runtime initialization. If output fails, check the returned byte count and UTF-8 encoding. A changed binary needs a newly pinned objective and plan.
 
-Use authenticated `show` for the artifact ID, content and digest, or `links` on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the [confined module examples](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined.e2e.test.ts) and [child artifact return](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined-return.e2e.test.ts).
+Use authenticated `show` for the artifact ID, content and digest, or `links` on the parent after a child returns. When several capabilities have returned one, `show` gives the last as `artifact` and all of them as `artifacts`. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the [confined module examples](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined.e2e.test.ts) and [child artifact return](https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined-return.e2e.test.ts).
 
 ---
 

@@ -155,7 +155,9 @@ test("a Bash allow cannot override a matching deny or unprovable command under a
     ["sudo -E git status", "deny"],
     ["$CMD status", "ask"],
     ['eval "git status"', "ask"],
-    ["sh -c 'git status'", "ask"],
+    ["sh -c 'git status'", "deny"],
+    ["if true; then git status; fi", "deny"],
+    ["bash --norc -c 'ls'", "ask"],
   ] as const) {
     const facts = bash(command);
     expect(verdict({ allow: ["Bash"], deny: ["Bash(git status:*)"] }, facts), command).toBe(expected);

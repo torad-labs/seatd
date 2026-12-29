@@ -1,4 +1,4 @@
-import { clearActions, controls, isActing } from "./console-actions.js";
+import { clearActions, controls, isActing, isReplying } from "./console-actions.js";
 import { historyView } from "./console-history.js";
 import { inspection } from "./console-inspector.js";
 import { resetMap } from "./console-map.js";
@@ -120,7 +120,6 @@ function displayRun(data) {
   if (id !== name && !data.batch && !data.parent) {
     summary.append(element("code", id));
   }
-  byId("choice").replaceChildren();
 
   const details = byId("current");
   details.replaceChildren();
@@ -201,7 +200,9 @@ async function refresh() {
   } catch (error) {
     if (version === generation) {
       byId("sync").textContent = `Stale / ${error.message}`;
-      clearActions();
+      if (!isReplying()) {
+        clearActions();
+      }
       shown = "";
     }
   } finally {

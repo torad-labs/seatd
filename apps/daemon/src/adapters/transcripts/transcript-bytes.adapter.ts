@@ -1,8 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 
-/** Open regular files without blocking on a FIFO placed at the path. */
-const READ_FLAGS: number = constants.O_RDONLY + constants.O_NONBLOCK;
-
 /** The errors that mean no file is at the path, as opposed to a file that is there and cannot be reached. */
 function isAbsent(error: unknown): boolean {
   if (!(error instanceof Error && "code" in error)) {
@@ -10,6 +7,9 @@ function isAbsent(error: unknown): boolean {
   }
   return error.code === "ENOENT" || error.code === "ENOTDIR";
 }
+
+/** Open regular files without blocking on a FIFO placed at the path. */
+export const READ_FLAGS: number = constants.O_RDONLY + constants.O_NONBLOCK;
 
 /** A span of a file's bytes: `from` is the first byte, `to` the one after the last. */
 export interface ByteRange {

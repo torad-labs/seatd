@@ -102,6 +102,16 @@ test("launch, explicit reload and doctor each consume a map change once and agre
   expect(after.kind === "usable" && after.switches).toContain("claude: no model switches");
   expect(source.refresh()).toEqual([]);
   expect(source.planSwitchesOf(CLAUDE)).toEqual(off);
+
+  await Bun.file(home.mapPath).delete();
+  expect(source.refresh()).toEqual([
+    {
+      level: "info",
+      message: `Splice's harness map ${home.mapPath} is not there; the profile's own switches are in force`,
+    },
+  ]);
+  expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([agy]);
+  expect(source.refresh()).toEqual([]);
 });
 
 test("harness-profiles.json merges an args-only codex patch over inactive defaults, and its own switches win over the map", async () => {

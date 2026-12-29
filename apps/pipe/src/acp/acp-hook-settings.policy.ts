@@ -1,6 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
 import type { HookCommand, HookEvent, HookGroup, HookTable } from "./acp-hook-edge.types.ts";
-import { isSafeMatcherPattern } from "./acp-hook-matcher.policy.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -12,7 +11,8 @@ import { arrayField, isJsonRecord, numberField, recordField, stringField } from 
  * another's hooks. `disableAllHooks: true` in any source turns every hook off; in managed settings,
  * `allowManagedHooksOnly: true` keeps only the managed hooks. A matcher is a tool-name pattern for PreToolUse and
  * PostToolUse (absent, empty and `*` match all; otherwise a whole-name regular expression, `Edit|Write` included) and
- * a source (`startup`, `resume`) for SessionStart; other events ignore it.
+ * a source (`startup`, `resume`) for SessionStart; other events ignore it. One that does not compile takes nothing, and
+ * the log names it (`acp-hook-settings.adapter.ts`).
  */
 
 const FAILURE_SUFFIX = "Failure";
@@ -26,6 +26,13 @@ const HOOK_EVENTS: readonly HookEvent[] = [
   POST_TOOL_USE_FAILURE,
   "Stop",
   "SessionEnd",
+];
+/** The events whose matcher is read. */
+const MATCHED_EVENTS: readonly HookEvent[] = [
+  "SessionStart",
+  "PreToolUse",
+  "PostToolUse",
+  POST_TOOL_USE_FAILURE,
 ];
 /** Claude Code's default for a command hook with no `timeout`: 60 seconds. */
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -152,22 +159,32 @@ function mergeHookSources(sources: readonly SettingsSource[]): HookTable {
   return concatHookTables(keptSourcesOf(sources).map((source) => hookTableOf(source.settings)));
 }
 
+/** A matcher as the pattern of a whole name, or nothing when it is not a regular expression. */
+function matcherPatternOf(matcher: string): RegExp | undefined {
+  try {
+    return new RegExp(`^(?:${matcher})$`, "u");
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** The matchers in `table` that do not compile, whose hooks never run. */
+function brokenMatchersOf(table: HookTable): readonly string[] {
+  return MATCHED_EVENTS.flatMap((event) => table[event] ?? [])
+    .map((group) => group.matcher)
+    .filter((matcher) => matcher !== undefined)
+    .filter((matcher) => matcher !== MATCH_ALL && matcherPatternOf(matcher) === undefined);
+}
+
 /** Whether a group's matcher takes `subject` (a tool name, or SessionStart's source). */
 function matcherTakes(matcher: string | undefined, subject: string): boolean {
   if (matcher === undefined || matcher.length === 0 || matcher === MATCH_ALL) {
     return true;
   }
-  if (!isSafeMatcherPattern(matcher)) {
-    return matcher === subject;
-  }
-  try {
-    return new RegExp(`^(?:${matcher})$`, "u").test(subject);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return matcher === subject;
-    }
-    throw error;
-  }
+  return matcherPatternOf(matcher)?.test(subject) === true;
 }
 
 /** The commands an event runs for its subject, every matching group's in order; with no subject, every group's. */
@@ -218,6 +235,7 @@ function jsonObjectOf(text: string | undefined): JsonRecord | undefined {
 
 export type { SettingsScope, SettingsSource };
 export {
+  brokenMatchersOf,
   commandsFor,
   concatHookTables,
   hasManagedSetting,

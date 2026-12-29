@@ -78,8 +78,9 @@ test("one stalled read has one wait budget; later readers cannot restart it", as
   expect(await cache.read("stuck", alternative)).toBeUndefined();
 });
 
-test("a replacement process cannot inherit its predecessor's reading, even when the new read fails", async () => {
-  const cache = createReadingCache<string>({ clock: createManualClock(), times: TIMES });
+test("a replacement process never inherits its predecessor's reading, even when the new read fails or the old one ends late", async () => {
+  const clock = createManualClock();
+  const cache = createReadingCache<string>({ clock, times: TIMES });
   const previous = { version: "pid 1", read: () => Promise.resolve("working") };
   expect(await cache.read("one", previous)).toBe("working");
   const failing = (): Promise<string> => Promise.reject(new Error("unreadable"));
@@ -89,6 +90,14 @@ test("a replacement process cannot inherit its predecessor's reading, even when 
   expect(cache.newest("one", "pid 2")).toBeUndefined();
   expect(await cache.read("one", { version: "pid 2", read: () => Promise.resolve("idle") })).toBe("idle");
   expect(cache.newest("one", "pid 1")).toBeUndefined();
+
+  const late = Promise.withResolvers<string>();
+  const replaced = cache.read("late", { version: "pid 1", read: () => late.promise });
+  clock.advance(1);
+  expect(await cache.read("late", { version: "pid 2", read: () => Promise.resolve("idle") })).toBe("idle");
+  late.resolve("working");
+  expect(await replaced).toBe("working");
+  expect(cache.newest("late", "pid 2")).toEqual({ value: "idle" });
 });
 
 test("status bypasses a fresh result; a late replacement falls back without rolling back newer evidence", async () => {

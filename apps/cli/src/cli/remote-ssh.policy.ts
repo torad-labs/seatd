@@ -1,11 +1,11 @@
 import { withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
-import { INBOX_VALUE_OPTIONS } from "../inbox/inbox-command.policy.ts";
 import { SEAT_SWITCH_OPTIONS, SEAT_VALUE_OPTIONS } from "../launch/launch-options.policy.ts";
 import { parseWorkspaceCommand, WORKSPACE_VALUE_OPTIONS } from "../workspace/workspace-command.policy.ts";
 import type { Environment } from "./cli-environment.types.ts";
 import { resolveCommandName } from "./command-alias.policy.ts";
 import { parseCommandLine } from "./command-line.policy.ts";
 import { COMMAND_SPECS, type CommandSpec, isCommandName, isFlagToken } from "./command-spec.policy.ts";
+import { messageValueFlagsOf, startsMessageText } from "./message-start.policy.ts";
 
 type RemoteProgram = "seat" | "seatd";
 
@@ -33,26 +33,10 @@ interface Scan {
   spec: CommandSpec | undefined;
   command: string | undefined;
   replacement: IndexedWord | undefined;
-  /** The first word after the command: for `inbox`, its action. */
-  action: string | undefined;
-  operands: number;
+  readonly operands: string[];
   isJson: boolean;
   isDetached: boolean;
   isHelp: boolean;
-}
-
-/** `inbox send <seat>`: the words that come before a message's text. */
-const INBOX_SEND_OPERANDS = 2;
-
-/** Whether `word` begins a message's text, after which every word is the sender's and none is an option. */
-function isFreeText(word: string, scan: Scan): boolean {
-  if (isFlagToken(word)) {
-    return false;
-  }
-  if (scan.command === "inbox") {
-    return scan.action === "send" && scan.operands >= INBOX_SEND_OPERANDS;
-  }
-  return scan.spec?.isVariadic === true && scan.operands >= scan.spec.operands.length;
 }
 
 function hasValue(word: string, program: RemoteProgram, scan: Scan): boolean {
@@ -64,7 +48,7 @@ function hasValue(word: string, program: RemoteProgram, scan: Scan): boolean {
     word === "--color" ||
     scan.spec?.valueFlags.includes(word) === true ||
     (scan.command === "workspace" && WORKSPACE_VALUE_OPTIONS.has(word)) ||
-    (scan.command === "inbox" && INBOX_VALUE_OPTIONS.has(word))
+    messageValueFlagsOf(scan).includes(word)
   );
 }
 
@@ -74,7 +58,7 @@ function commandWord(token: IndexedWord, scan: Scan): void {
     // A flag is never the command: leave the command unread so its text stays guarded.
     return;
   }
-  if (scan.command === undefined || (scan.command === "help" && scan.operands === 0)) {
+  if (scan.command === undefined || (scan.command === "help" && scan.operands.length === 0)) {
     const legacy = resolveCommandName(word);
     if (legacy !== undefined && legacy !== word) {
       // The installed remote seatd may predate kebab spellings.
@@ -88,10 +72,7 @@ function commandWord(token: IndexedWord, scan: Scan): void {
       return;
     }
   }
-  if (scan.operands === 0) {
-    scan.action = word;
-  }
-  scan.operands += 1;
+  scan.operands.push(word);
 }
 
 function remoteAt(
@@ -154,7 +135,12 @@ function remoteArgumentAt(
   const { scan } = options;
   const word = argv[index] ?? "";
   // Everything after workflow belongs to the client, including a filename spelled --remote.
-  if (word === "--" || scan.command === "workflow" || scan.command === "run" || isFreeText(word, scan)) {
+  if (
+    word === "--" ||
+    scan.command === "workflow" ||
+    scan.command === "run" ||
+    startsMessageText(word, scan)
+  ) {
     return "stop";
   }
   if (word === "--remote" || word.startsWith("--remote=")) {
@@ -220,8 +206,7 @@ function remoteInvocationOf(input: {
     spec: undefined,
     command: undefined,
     replacement: undefined,
-    action: undefined,
-    operands: 0,
+    operands: [],
     isJson: false,
     isDetached: false,
     isHelp: false,

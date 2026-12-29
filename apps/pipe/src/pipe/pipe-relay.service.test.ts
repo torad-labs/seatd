@@ -164,12 +164,21 @@ test("a large user line streams immediately and the next control still swaps wit
     '{"extra":1,"request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"},"request_id":"r9","type":"control_request"}';
   const relay = createRelay(old.sink, switchingTo(next.sink));
   const partial = `${INITIALIZE}\n{"type":"user","message":"${"x".repeat(ONE_MIB)}`;
-  await relay.pump(
-    piecesOf([partial, `"}\n${reorderedSetModel}\n`], () => {
-      expect(old.read()).toBe(partial);
-      return Promise.resolve();
-    }),
-  );
+  const held = reorderedSetModel.slice(0, SPLIT_MID_PREFIX);
+  const pieces = piecesOf([partial, `"}\n${held}`], () => {
+    expect(old.read()).toBe(partial);
+    return Promise.resolve();
+  });
+  async function* typed(): AsyncGenerator<Uint8Array> {
+    for await (const piece of pieces) {
+      yield piece;
+    }
+    // The relay keeps what it holds of a line from the program, and says there is more to come.
+    expect(relay.hasPendingInput()).toBe(true);
+    yield encoder.encode(`${reorderedSetModel.slice(SPLIT_MID_PREFIX)}\n`);
+    expect(relay.hasPendingInput()).toBe(false);
+  }
+  await relay.pump(typed());
   expect(old.read()).toBe(`${partial}"}\n`);
   expect(next.read()).toBe(`${INITIALIZE}\n${reorderedSetModel}\n`);
 });

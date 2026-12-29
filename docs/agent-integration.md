@@ -46,7 +46,7 @@ it is busy, how it resumes a session) lives in [harness-profiles.md](harness-pro
 
 ## 1. The CLI with --json
 
-Put `--json` before the command. Ordinary commands print one envelope; help stays text and `subscribe` streams. `type` and `sendMessage` reject a separate `--json` word after free-form text unless it follows the literal `--` separator (where it is message text). `inbox send` still recognizes it anywhere before that separator. Example: `seatd --json status worker-1`. A success or error envelope looks like:
+Put `--json` before the command. Ordinary commands print one envelope; help stays text and `subscribe` streams. `type`, `sendMessage` and `inbox send` reject a separate `--json` word after free-form text unless it follows the literal `--` separator (where it is message text). Example: `seatd --json status worker-1`. A success or error envelope looks like:
 
 ```json
 {"ok":true,"command":"readScreen","result":{"frame":"$ npm test\n...","hash":"662da74e"}}

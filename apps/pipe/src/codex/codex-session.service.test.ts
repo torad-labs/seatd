@@ -44,6 +44,7 @@ function createCodexHarness(options: {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
     realFolderOf: (path: string): string => path,
+    saveAttached: (): string => "/attached/file",
     moveSession: (): void => undefined,
     launch: parseClaudeArgs(options.argv),
     now: () => {

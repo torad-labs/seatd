@@ -4,7 +4,13 @@ import { evalExpr } from "./expr-eval.policy.ts";
 import { compose } from "./fragments.ts";
 import { cap } from "./program.types.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
-import { checkWorkspaceWaits, compileProgram, deriveObjective } from "./reactions.policy.ts";
+import {
+  checkWorkspaceWaits,
+  compileOpenTopologySource,
+  compileProgram,
+  deriveObjective,
+  verifyLink,
+} from "./reactions.policy.ts";
 import { bindingRules, checkObservations } from "./signal-profile.policy.ts";
 import { stdioFor } from "./stdio.policy.ts";
 
@@ -25,6 +31,8 @@ interface Stages {
   binding: typeof binding;
   program: typeof compileProgram;
   objective: typeof deriveObjective;
+  child: typeof compileOpenTopologySource;
+  link: typeof verifyLink;
   waits(goal: CheckObjective): void;
   fragment: typeof compose;
   expression: typeof evaluate;
@@ -47,6 +55,10 @@ function run(request: Request): unknown {
       return compileProgram(...request.args);
     case "objective":
       return deriveObjective(...request.args);
+    case "child":
+      return compileOpenTopologySource(...request.args);
+    case "link":
+      return verifyLink(...request.args);
     case "waits":
       checkWorkspaceWaits(...request.args);
       return undefined;

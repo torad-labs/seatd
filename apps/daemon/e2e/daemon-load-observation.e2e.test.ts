@@ -41,10 +41,11 @@ function median(values: readonly number[]): number {
   return sorted[Math.floor(sorted.length / HALF)] ?? Number.POSITIVE_INFINITY;
 }
 
-async function timed<T>(call: () => Promise<T>): Promise<{ readonly ms: number; readonly value: T }> {
+/** How long a call takes to be answered. One that is refused, or whose connection is lost, fails the test. */
+async function answerMs(call: () => Promise<Parameters<typeof unwrap>[0]>): Promise<number> {
   const started = performance.now();
-  const value = await call();
-  return { ms: performance.now() - started, value };
+  unwrap(await call());
+  return performance.now() - started;
 }
 
 /** A connection of the test's own beside the rig's, as another client of the daemon would have. */
@@ -56,8 +57,7 @@ async function anotherClient(): Promise<SeatdClient> {
 /** What one whoami takes, once whatever was just let go or held still has settled. */
 async function settledWhoamiMs(client: SeatdClient): Promise<number> {
   await Bun.sleep(WHOAMI_GAP_MS);
-  const { ms } = await timed(async () => unwrap(await client.whoami()));
-  return ms;
+  return answerMs(() => client.whoami());
 }
 
 /** Another process asking list again and again until stopped; it answers how many lists it got. */
@@ -111,10 +111,10 @@ interface Callers {
 function roundOfCalls(callers: Callers, round: number): Promise<(readonly [string, number])[]> {
   const tree = treeSeats[round % treeSeats.length] ?? "tree-0";
   return Promise.all([
-    timed(() => callers.whoami.whoami()).then(({ ms }) => ["whoami", ms] as const),
-    timed(() => callers.list.list()).then(({ ms }) => ["list", ms] as const),
-    timed(() => callers.printer.status("printer")).then(({ ms }) => ["status", ms] as const),
-    timed(() => callers.tree.status(tree)).then(({ ms }) => ["status", ms] as const),
+    answerMs(() => callers.whoami.whoami()).then((ms) => ["whoami", ms] as const),
+    answerMs(() => callers.list.list()).then((ms) => ["list", ms] as const),
+    answerMs(() => callers.printer.status("printer")).then((ms) => ["status", ms] as const),
+    answerMs(() => callers.tree.status(tree)).then((ms) => ["status", ms] as const),
   ]);
 }
 

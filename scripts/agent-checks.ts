@@ -20,6 +20,8 @@ const SEPARATOR = /[;&|\n(){}`]|\b(?:do|then|else)\b|\s--\s/u;
 /** What may stand before a program: assignments, and the programs that only start another. */
 const LEAD = /^\s*(?:(?:\w+=\S*|time|exec|env|nohup|command|nice|timeout\s+\S+)\s+)*/u;
 const CHANGES = /^\s*cd\s+(?<folder>[^\s;&|]+)/u;
+/** What stands for a quoted text while a command line is split: its place among the quoted texts. */
+const HELD = /'(?<place>\d+)'/gu;
 
 const OWN_CHECK =
   /^(?:(?:\S*\/)?bun\s+(?:run\s+)?(?:check:changed\b|scripts\/check-changed\.ts)|rig-check\b)/u;
@@ -50,16 +52,23 @@ interface Step {
   readonly folder: string;
 }
 
-/** The simple commands of `command`, with quoted text and heredoc bodies left out and `sh -c` bodies read. */
+/**
+ * The simple commands of `command`, with heredoc bodies left out, `sh -c` bodies read, and quoted text read only in
+ * the folder a `cd` names.
+ */
 function stepsOf(command: string, cwd: string): Step[] {
+  const quoted: string[] = [];
   const plain = command
     .replace(HEREDOC, "$<rest>")
     .replace(SHELL_BODY, " ; $<body> ; ")
-    .replace(QUOTED, "''");
+    .replace(QUOTED, (text) => `'${quoted.push(text.slice(1, -1)) - 1}'`);
   let folder = cwd;
   const steps: Step[] = [];
   for (const part of plain.split(SEPARATOR)) {
-    const target = CHANGES.exec(part)?.groups?.folder;
+    const target = CHANGES.exec(part)?.groups?.folder?.replace(
+      HELD,
+      (_held, place: string) => quoted[Number(place)] ?? "",
+    );
     if (target === undefined) {
       steps.push({ text: part.replace(LEAD, ""), folder });
     } else if (target.startsWith("/")) {

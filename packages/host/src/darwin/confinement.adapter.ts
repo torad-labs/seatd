@@ -1,16 +1,19 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { resolvedProgram } from "../confined-program.ts";
 import {
   type ConfinedProcess,
   type ConfinementAvailability,
   type ConfinementBackend,
   type ConfinementLaunchSpec,
   isPathWithin,
+  normalizeAbsolutePath,
   validateConfinementSpec,
 } from "../confinement.port.ts";
 import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
 import { createDarwinBrokerPair, type DarwinBrokerPair } from "./broker-channel.adapter.ts";
 import { expandPathVariants } from "./confinement-paths.adapter.ts";
 import { trackDarwinProcessTree } from "./process-tree.adapter.ts";
+import { buildSeatbeltProfile } from "./seatbelt-profile.ts";
 
 interface DarwinConfinementOptions {
   /** Override path to `sandbox-exec`; set to empty string to disable. */
@@ -22,46 +25,6 @@ const DARWIN_PERL = "/usr/bin/perl";
 const SETPGID_EXEC = "use POSIX qw(setpgid); setpgid(0, 0); exec { $ARGV[0] } @ARGV or exit 127;";
 const DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin";
 const PREFLIGHT_TIMEOUT_MS = 5000;
-const UNSAFE_SBPL = /["\\\r\n\0]/u;
-
-function sbplQuote(path: string): string {
-  if (UNSAFE_SBPL.test(path)) {
-    throw new Error(`confinement_invalid_spec: unsafe character in sandbox path: ${path}`);
-  }
-  return `"${path}"`;
-}
-
-function buildSeatbeltProfile(input: {
-  readonly writableDirs: readonly string[];
-  readonly deniedPaths: readonly string[];
-}): string {
-  const writableFilters = expandPathVariants(input.writableDirs)
-    .map((dir) => `(subpath ${sbplQuote(dir)})`)
-    .join(" ");
-  const deniedFilters = expandPathVariants(input.deniedPaths)
-    .map((entry) => `(subpath ${sbplQuote(entry)})`)
-    .join(" ");
-
-  const lines = [
-    "(version 1)",
-    "(allow default)",
-    "(deny signal)",
-    "(allow signal (target self))",
-    "(allow signal (target same-sandbox))",
-    "(deny network-outbound (remote ip))",
-    "(deny network-inbound)",
-    "(deny network-bind)",
-    "(deny network-outbound (remote unix-socket))",
-    `(allow network-outbound (remote unix-socket ${writableFilters}))`,
-    "(deny file-write*)",
-    `(allow file-write* ${writableFilters} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper"))`,
-  ];
-  if (deniedFilters.length > 0) {
-    lines.push(`(deny file-read* ${deniedFilters})`);
-    lines.push(`(deny file-write* ${deniedFilters})`);
-  }
-  return lines.join("\n");
-}
 
 function buildSafeEnv(
   spec: ConfinementLaunchSpec,
@@ -122,36 +85,41 @@ function assertDisjoint(path: string, label: string, denied: readonly string[]):
   }
 }
 
-function resolveDarwinPaths(spec: ConfinementLaunchSpec): {
+/** Where a launch keeps its temporary files: the folder its caller named, or one of its own. */
+interface Scratch {
+  readonly path: string;
+  readonly isOwned: boolean;
+}
+
+function resolveDarwinPaths(
+  spec: ConfinementLaunchSpec,
+  scratch: Scratch,
+): {
   readonly workspace: string;
   readonly scratchDir: string;
-  readonly hasOwnedScratch: boolean;
   readonly denied: readonly string[];
 } {
   if (spec.homeDir === undefined || spec.homeDir.length === 0) {
     throw new Error("confinement_invalid_spec: homeDir is required on macOS to deny user credentials");
   }
-  const { workspace, scratchDir: validatedScratch, denied } = validateConfinementSpec(spec);
+  const { workspace, denied } = validateConfinementSpec(spec);
   if (!(existsSync(workspace) && lstatSync(workspace).isDirectory())) {
     throw new Error(`confinement_invalid_spec: workspace directory does not exist: ${workspace}`);
   }
   const resolvedWorkspace = realpathSync(workspace);
   const expandedDenied = expandPathVariants(denied);
   assertDisjoint(resolvedWorkspace, "workspace", expandedDenied);
-  const hasOwnedScratch = validatedScratch === undefined;
-  const scratchDir = validatedScratch ?? mkdtempSync("/tmp/seatd-k3-scratch-");
-  if (!existsSync(scratchDir)) {
-    mkdirSync(scratchDir, { recursive: true });
+  if (!existsSync(scratch.path)) {
+    mkdirSync(scratch.path, { recursive: true });
   }
-  const resolvedScratch = realpathSync(scratchDir);
-  if (resolvedScratch === "/" || (!hasOwnedScratch && isPathWithin(resolvedScratch, resolvedWorkspace))) {
+  const resolvedScratch = realpathSync(scratch.path);
+  if (resolvedScratch === "/" || (!scratch.isOwned && isPathWithin(resolvedScratch, resolvedWorkspace))) {
     throw new Error("confinement_invalid_spec: scratchDir must be a non-root path outside workspace");
   }
   assertDisjoint(resolvedScratch, "scratchDir", expandedDenied);
   return {
     workspace: resolvedWorkspace,
     scratchDir: resolvedScratch,
-    hasOwnedScratch,
     denied: expandedDenied,
   };
 }
@@ -186,8 +154,8 @@ function spawnSandbox(
   return Bun.spawn([...cmd], { ...common, stdio });
 }
 
-function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
-  const { workspace, scratchDir, hasOwnedScratch, denied } = resolveDarwinPaths(spec);
+function launchInScratch(binary: string, spec: ConfinementLaunchSpec, scratch: Scratch): ConfinedProcess {
+  const { workspace, scratchDir, denied } = resolveDarwinPaths(spec, scratch);
   const profile = buildSeatbeltProfile({ writableDirs: [workspace, scratchDir], deniedPaths: denied });
   const shouldAttachBroker = spec.shouldAttachBroker === true;
   if (shouldAttachBroker && spec.stdin !== undefined) {
@@ -199,9 +167,10 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     brokerPair = createDarwinBrokerPair();
   }
   const hasOwnProcessGroup = existsSync(DARWIN_PERL);
-  let innerCmd: readonly string[] = spec.argv;
+  const [program = "", ...programArgs] = spec.argv;
+  let innerCmd: readonly string[] = [resolvedProgram(program, env.PATH), ...programArgs];
   if (hasOwnProcessGroup) {
-    innerCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...spec.argv];
+    innerCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...innerCmd];
   }
   const launchCmd = [binary, "-p", profile, ...innerCmd];
   let child: ReturnType<typeof spawnSandbox>;
@@ -216,9 +185,6 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
   } catch (error) {
     brokerPair?.closeChildFd();
     brokerPair?.channel.close();
-    if (hasOwnedScratch) {
-      rmSync(scratchDir, { recursive: true, force: true });
-    }
     throw error;
   }
   brokerPair?.closeChildFd();
@@ -232,8 +198,8 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
     exited: child.exited.finally(() => {
       brokerPair?.channel.close();
       tracker.killAll();
-      if (hasOwnedScratch) {
-        rmSync(scratchDir, { recursive: true, force: true });
+      if (scratch.isOwned) {
+        rmSync(scratch.path, { recursive: true, force: true });
       }
     }),
     kill(): void {
@@ -244,6 +210,20 @@ function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): Conf
       }
     },
   };
+}
+
+/** Launches in the scratch folder the caller named, or in one of its own, which goes when the launch fails or ends. */
+function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
+  if (spec.scratchDir !== undefined) {
+    return launchInScratch(binary, spec, { path: normalizeAbsolutePath(spec.scratchDir), isOwned: false });
+  }
+  const path = mkdtempSync("/tmp/seatd-k3-scratch-");
+  try {
+    return launchInScratch(binary, spec, { path, isOwned: true });
+  } catch (error) {
+    rmSync(path, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 /**

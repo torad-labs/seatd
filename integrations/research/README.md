@@ -61,12 +61,14 @@ a service. Review the changes including new files. Use the
 preview `loop start`, pin a protocol and run label, and opt into one managed
 run with `execute:true`. The calling session is never a delivery target.
 Framing is a versioned receipt, not a model-supplied yes. Reuse the label on
-retry. Never migrate the same run concurrently from another client.
+retry.
 
 ## Roll back
 
-For a running workflow, use `loop_workflow` action `rollback` at a quiescent
-boundary. This restores pinned plan bytes, not external effects. To remove the
+For a running workflow, use `loop_workflow` action `rollback`. It cancels the run
+and starts a replacement with the plan it had before the last `apply`, because
+seatd can't change the plan of a run that has started. This restores pinned plan
+bytes, not external effects. To remove the
 source integration, first finish or cancel the run and verify all managed
 seats have retired. Preserve receipts and reconcile uncertain effects before
 returning ownership. Source removal is separate and explicit:

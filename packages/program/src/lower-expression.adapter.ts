@@ -203,17 +203,26 @@ function primitive(node: ts.Expression): Expr | undefined {
     return { op: "lit", value: node.kind === ts.SyntaxKind.TrueKeyword };
   }
 }
+function property(node: ts.PropertyAccessExpression, env: Environment): Expr {
+  if (node.questionDotToken) {
+    return fail(node);
+  }
+  if (node.name.text === "length") {
+    const target = expression(node.expression, env);
+    if (target.op === "event" && target.path.length === 0) {
+      // The event is a record of its payload's fields, so this names one of them.
+      return { op: "event", path: ["length"] };
+    }
+    return { op: "len", target };
+  }
+  if (ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression)) {
+    return lookup(node, env);
+  }
+  return { op: "get", target: expression(node.expression, env), key: node.name.text };
+}
 function access(node: ts.Expression, env: Environment): Expr | undefined {
   if (ts.isPropertyAccessExpression(node)) {
-    if (node.questionDotToken) {
-      return fail(node);
-    }
-    if (node.name.text === "length") {
-      return { op: "len", target: expression(node.expression, env) };
-    }
-    if (!(ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))) {
-      return { op: "get", target: expression(node.expression, env), key: node.name.text };
-    }
+    return property(node, env);
   }
   if (ts.isElementAccessExpression(node) && !node.questionDotToken) {
     return {
@@ -222,7 +231,7 @@ function access(node: ts.Expression, env: Environment): Expr | undefined {
       key: expression(node.argumentExpression, env),
     };
   }
-  if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+  if (ts.isIdentifier(node)) {
     return lookup(node, env);
   }
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {

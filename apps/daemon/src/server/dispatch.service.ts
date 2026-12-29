@@ -185,7 +185,7 @@ async function executeCoreVerb<Name extends VerbName>(
   }
   try {
     leave();
-    const spelled = spelledAsCalled(ran, targetSpellingOf({ features, verb, args }));
+    const spelled = spelledAsCalled(ran, { verb, spelling: targetSpellingOf({ features, verb, args }) });
     return withUnknownSeatDetail(runtime, { verb, rawArgs: args, resolvedArgs: parsed.value }, spelled);
   } catch (error) {
     // The dispatch owns the answer until it returns it: a handover it held goes back with the throw.

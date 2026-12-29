@@ -327,7 +327,7 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
 
   return {
     ...root,
-    isolationConfigPath: env[SEATD_VARIABLE.isolationConfig.current],
+    isolationConfigPath: envValue(env, SEATD_VARIABLE.isolationConfig.current),
     roles: rolesOf(env),
     logLevel: logLevelOf(env),
     pid,

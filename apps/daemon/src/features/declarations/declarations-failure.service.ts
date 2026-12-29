@@ -67,7 +67,10 @@ function admissionFailure(
   return failure;
 }
 
-function corruptFailure(corrupt: CorruptDeclaration): DeclarationsFailure {
+function corruptFailure(corrupt: CorruptDeclaration): {
+  readonly kind: "malformed";
+  readonly reason: string;
+} {
   return {
     kind: "malformed",
     reason: `declaration for ${corrupt.seat} is corrupt: ${corrupt.reason}; undeclare it to repair`,

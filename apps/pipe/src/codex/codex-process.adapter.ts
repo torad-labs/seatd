@@ -14,6 +14,8 @@ import { fetchGatewayModelIds } from "../acp/acp-gateway-models.adapter.ts";
 import { startSdkMcpBridge } from "../acp/acp-mcp-bridge.adapter.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { resolveFallbackClaudeVersion } from "../acp/acp-version.adapter.ts";
+import type { AttachedFile } from "../acp/agy-connection.types.ts";
+import { removeAttachedSync, saveAttachedSync } from "../adapters/host-files/attached-files.adapter.ts";
 import { realFolderOf } from "../adapters/host-files/real-place.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { hostProcesses, signalsOver } from "../composition/platform.ts";
@@ -39,6 +41,8 @@ import { createTerminalEnder } from "./codex-terminal-stop.adapter.ts";
 
 interface CodexResources {
   readonly children: Set<CodexProcess>;
+  /** The folder of the files the person attaches, made with the first one and removed with the session. */
+  readonly attached: string;
   record: SessionRecordStore | undefined;
 }
 
@@ -195,6 +199,7 @@ function sessionDeps(
     },
     log: writeCodexStderr,
     realFolderOf,
+    saveAttached: (file: AttachedFile): string => saveAttachedSync(options.resources.attached, file),
     moveSession: files.moveSession,
     startCodex: (start: CodexStartOptions): ReturnType<CodexSessionDeps["startCodex"]> => {
       if (options.signal.aborted) {
@@ -235,7 +240,10 @@ async function runCodexBridge(argv: readonly string[], options: BridgeRunOptions
 
 /** Runs one Codex bridge, bounded by the shutdown controller only after a signal. */
 async function runCodex(argv: readonly string[]): Promise<number> {
-  const resources: CodexResources = { children: new Set(), record: undefined };
+  const runtimeDir = Bun.env.XDG_RUNTIME_DIR ?? Bun.env.TMPDIR ?? "/tmp";
+  const attached = `${runtimeDir}/seatd-pipe-attached-${crypto.randomUUID()}`;
+  const resources: CodexResources = { children: new Set(), attached, record: undefined };
+  using _attached = { [Symbol.dispose]: (): void => removeAttachedSync(attached) };
   using shutdown = createCodexShutdown({
     schedule(ms: number, expire: () => void): () => void {
       const timer = setTimeout(expire, ms);

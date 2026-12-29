@@ -96,21 +96,14 @@ function buildClaudeReviewArgv(options: BuildClaudeReviewArgsOptions): readonly 
   return args;
 }
 
-function uniqueSealedMounts(targets: readonly ResolvedSealedPath[]): readonly {
-  readonly mountPath: string;
-  readonly kind: Exclude<SealedTargetKind, "missing">;
-}[] {
-  const seen = new Set<string>();
-  const mounts: { readonly mountPath: string; readonly kind: Exclude<SealedTargetKind, "missing"> }[] = [];
+/** Masks go on real paths: bwrap can't mount on a symlink, and a link to a masked path meets the mask. */
+function sealedMounts(
+  targets: readonly ResolvedSealedPath[],
+): ReadonlyMap<string, Exclude<SealedTargetKind, "missing">> {
+  const mounts = new Map<string, Exclude<SealedTargetKind, "missing">>();
   for (const target of targets) {
     if (target.kind !== "missing") {
-      for (const candidate of [target.realPath, target.requestedPath]) {
-        const normalized = normalizePosixPath(candidate);
-        if (!seen.has(normalized)) {
-          seen.add(normalized);
-          mounts.push({ mountPath: normalized, kind: target.kind });
-        }
-      }
+      mounts.set(normalizePosixPath(target.realPath), target.kind);
     }
   }
   return mounts;
@@ -149,11 +142,11 @@ function buildLinuxBwrapLaunch(spec: ReviewSandboxSpec): readonly string[] {
     args.push("--tmpfs", normalizePosixPath(scratchSubdir));
   }
 
-  for (const mount of uniqueSealedMounts(spec.sealedTargets)) {
-    if (mount.kind === "directory") {
-      args.push("--tmpfs", mount.mountPath, "--remount-ro", mount.mountPath);
+  for (const [mountPath, kind] of sealedMounts(spec.sealedTargets)) {
+    if (kind === "directory") {
+      args.push("--tmpfs", mountPath, "--remount-ro", mountPath);
     } else {
-      args.push("--ro-bind", "/dev/null", mount.mountPath);
+      args.push("--ro-bind", "/dev/null", mountPath);
     }
   }
 

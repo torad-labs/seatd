@@ -199,13 +199,16 @@ test("a program exit of 255 remains 255, including after a stop", async () => {
   expect(await running).toBe(PROGRAM_EXIT_255);
 });
 
+const WEDGED = `seatd-pipe: escaped process ${CHILD_PID} did not exit after SIGKILL; continuing`;
+const OBSCURED = `seatd-pipe: escaped process ${CHILD_PID} may still run: the host cannot tell, so SIGKILL was not sent; continuing`;
+
 test("only a visible claimant is signalled at the grace boundaries, and neither kind can hang the launch", async () => {
   const killed = [TERM_TO_CHILD, { pid: CHILD_PID, signal: "SIGKILL" }];
   const signalled = { exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" };
-  for (const [state, options, initial, final] of [
-    ["obeys KILL", signalled, [TERM_TO_CHILD], killed],
-    ["wedged", { exitCode: CHILD_FAILURE_EXIT }, [TERM_TO_CHILD], killed],
-    ["obscured", signalled, [], []],
+  for (const [state, options, initial, final, said] of [
+    ["obeys KILL", signalled, [TERM_TO_CHILD], killed, []],
+    ["wedged", { exitCode: CHILD_FAILURE_EXIT }, [TERM_TO_CHILD], killed, [WEDGED]],
+    ["obscured", signalled, [], [], [OBSCURED]],
   ] as const) {
     const edge = edgeOf({ isSpawnHeld: true, ...options });
     const running = createPipeEscape(edge.deps).run(ARGS);
@@ -231,9 +234,6 @@ test("only a visible claimant is signalled at the grace boundaries, and neither 
     expect(beforeDeadline === "waiting", state).toBe(state !== "obeys KILL");
     expect(await running, state).toBe(options.exitCode);
     expect(edge.killed, state).toEqual([...final]);
-    expect(
-      edge.lines.some((line) => line.includes("SIGKILL")),
-      state,
-    ).toBe(state !== "obeys KILL");
+    expect(edge.lines, state).toEqual([...said]);
   }
 });

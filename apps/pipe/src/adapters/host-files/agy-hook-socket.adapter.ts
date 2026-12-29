@@ -21,6 +21,8 @@ interface Peer {
 
 /** One hook that waits: `gone` settles once it waits no more. */
 interface HookPeer extends Peer {
+  /** Its own, since a chunk may end inside a character while another hook writes. */
+  readonly decoder: TextDecoder;
   readonly gone: PromiseWithResolvers<void>;
 }
 
@@ -63,15 +65,19 @@ interface HookSocket {
 /** `take` answers each hook once, now or later. A hook whose session is gone finds its socket closed. */
 function listenForHooks(dir: string, take: (hook: WaitingHook) => void): HookSocket {
   const path = socketPathOf(dir);
-  const decoder = new TextDecoder();
   const listener = Bun.listen<HookPeer>({
     unix: path,
     socket: {
       open(connection: Bun.Socket<HookPeer>): void {
-        connection.data = { received: "", unsent: new Uint8Array(), gone: Promise.withResolvers<void>() };
+        connection.data = {
+          decoder: new TextDecoder(),
+          received: "",
+          unsent: new Uint8Array(),
+          gone: Promise.withResolvers<void>(),
+        };
       },
       data(connection: Bun.Socket<HookPeer>, chunk: Uint8Array): void {
-        connection.data.received += decoder.decode(chunk, { stream: true });
+        connection.data.received += connection.data.decoder.decode(chunk, { stream: true });
         if (!connection.data.received.endsWith(NEWLINE)) {
           return;
         }

@@ -111,11 +111,8 @@ function targetsOf(stop: Stop): Read<readonly number[]> {
   const targets = [...stop.found.keys()].filter((pid) => !spared.has(pid) && isStillFound(stop, pid));
   const seen = new Set(swept.value);
   for (const root of targets) {
-    const tree = treeOf(session, { id: stop.scope, root, budget });
-    if (tree.kind === "known") {
-      for (const pid of tree.value) {
-        seen.add(pid);
-      }
+    for (const pid of treeOf(session, { id: stop.scope, root, budget })) {
+      seen.add(pid);
     }
   }
   for (const pid of [...seen].filter((each) => !stop.found.has(each))) {

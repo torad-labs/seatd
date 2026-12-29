@@ -3,8 +3,13 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { StoredDeclaration } from "./declaration.types.ts";
 import { sendWake, startDeclared, waitUntilStartable } from "./declarations-admission.service.ts";
 import { admissionFailure, type DeclarationsFailure } from "./declarations-failure.service.ts";
-import { plannedLaunch, resumeLaunch } from "./declarations-launch.service.ts";
-import { type DeclarationsState, withRunningSession } from "./declarations-state.service.ts";
+import { resumeLaunch, resumeLaunchFrom } from "./declarations-launch.service.ts";
+import {
+  type DeclarationsState,
+  type Launch,
+  type LaunchFrom,
+  withRunningSession,
+} from "./declarations-state.service.ts";
 import { parseNewSeat, readDeclaration, validateSessionId } from "./declarations-validation.service.ts";
 import type { ResumeInput } from "./declarations-verbs.types.ts";
 import type { SeatStartOutcome } from "./seat-control.port.ts";
@@ -91,6 +96,25 @@ async function stopForRestart(
   return await ending;
 }
 
+/** A resume's launches, refused while a live process holds the session one would continue. */
+function unheldLaunchFrom(state: DeclarationsState, launchFrom: LaunchFrom): LaunchFrom {
+  return (declaration: StoredDeclaration): Result<Launch, DeclarationsFailure> => {
+    const launch = launchFrom(declaration);
+    if (!launch.ok || launch.value.sessionId === undefined) {
+      return launch;
+    }
+    const { sessionId } = launch.value;
+    const holder = state.sessionRegistry.holderOf(declaration.provider, sessionId);
+    if (holder === undefined) {
+      return launch;
+    }
+    return err({
+      kind: "resumeRefused",
+      reason: `session ${sessionId} is already held by live process ${holder.pid}`,
+    });
+  };
+}
+
 export async function resume(
   state: DeclarationsState,
   input: ResumeInput,
@@ -105,22 +129,11 @@ export async function resume(
     return startable;
   }
 
-  const planned = resumeLaunch(state, existing, { requestedSessionId: input.sessionId, mode: "resume" });
-  if (!planned.ok) {
-    return planned;
-  }
-  const { sessionId } = planned.value;
-  if (sessionId !== undefined) {
-    const holder = state.sessionRegistry.holderOf(existing.provider, sessionId);
-    if (holder !== undefined) {
-      return err({
-        kind: "resumeRefused",
-        reason: `session ${sessionId} is already held by live process ${holder.pid}`,
-      });
-    }
-  }
-
-  const result = await startDeclared(state, seat, { launchFrom: plannedLaunch(planned.value, "resume") });
+  const launchFrom = resumeLaunchFrom(state, existing, {
+    requestedSessionId: input.sessionId,
+    mode: "resume",
+  });
+  const result = await startDeclared(state, seat, { launchFrom: unheldLaunchFrom(state, launchFrom) });
   if (!result.ok) {
     return err(admissionFailure(result.error, { seat, name: "resume" }));
   }
@@ -145,7 +158,8 @@ export async function restart(
 
   // The resume argv is worked out before the kill: a restart the provider cannot resume is
   // refused with the seat still running, never after it has been stopped.
-  const planned = resumeLaunch(state, declaration, { requestedSessionId: input.sessionId, mode: "restart" });
+  const options = { requestedSessionId: input.sessionId, mode: "restart" } as const;
+  const planned = resumeLaunch(state, declaration, options);
   if (!planned.ok) {
     return planned;
   }
@@ -155,9 +169,10 @@ export async function restart(
     return stopped;
   }
 
-  // The row is read again: the kill is awaited, and a row undeclared or re-declared meanwhile is not restarted from
-  // the plan made before it.
-  const result = await startDeclared(state, seat, { launchFrom: plannedLaunch(planned.value, "restart") });
+  // The row is read again: the kill is awaited, and a row undeclared or re-declared meanwhile is not restarted.
+  const result = await startDeclared(state, seat, {
+    launchFrom: resumeLaunchFrom(state, declaration, options),
+  });
   if (!result.ok) {
     return err(admissionFailure(result.error, { seat, name: "restart" }));
   }

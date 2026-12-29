@@ -47,6 +47,7 @@ function harnessDeps(options: {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
     realFolderOf: (path: string): string => path,
+    saveAttached: (): string => "/attached/file",
     moveSession: (): void => undefined,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-1"]),
     now: (): number => {

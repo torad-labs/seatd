@@ -176,7 +176,7 @@ function questionAskOf(params: JsonRecord): CodexAsk {
       rawQuestion: text,
       header,
       isMultiSelect: false,
-      choices: choices.map(({ label, description }) => ({ constValue: label, rawTitle: label, description })),
+      choices: choices.map(({ label, description }) => ({ rawTitle: label, description })),
     }),
   );
   const [batch, ...more] = questionBatchesOf(specs);

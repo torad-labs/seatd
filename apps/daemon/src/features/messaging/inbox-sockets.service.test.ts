@@ -78,6 +78,29 @@ describe("renames", () => {
   });
 });
 
+test("a name that moves to a seat listed before the one that had it reaches the new seat on every later look", async () => {
+  const { seats, folder, listener, sockets } = world([
+    takingTurns("builder-b"),
+    takingTurns("builder-a", ["builder-a", "review"]),
+  ]);
+  await sockets.reconcile();
+  expect(folder.targetOf("review")).toBe("builder-a");
+
+  seats[0] = takingTurns("builder-b", ["builder-b", "review"]);
+  seats[1] = takingTurns("builder-a", ["builder-a", "draft"]);
+  for (const id of ["the-look-after-the-renames", "a-later-look"]) {
+    await sockets.reconcile();
+    expect(folder.targetOf("review"), id).toBe("builder-b");
+    expect(folder.targetOf("draft"), id).toBe("builder-a");
+    const caller = createInboxTransportMemory();
+    const connection = listener.connect(`${ROOT}/inbox/${folder.targetOf("review")}.sock`, caller);
+    connection?.received(line({ v: 1, id, text: "hello" }));
+    await settle();
+    expect(caller.lines(), id).toContainEqual(expect.objectContaining({ id, receipt: "entered" }));
+  }
+  await sockets.stop();
+});
+
 describe("seat loss and profile reloads", () => {
   test("followers of the same id on different seats learn whether the seat ended or lost its input box", async () => {
     const peer = takingTurns("builder-b");

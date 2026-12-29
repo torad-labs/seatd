@@ -6,7 +6,7 @@ export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: stri
   ["4", "refused, daemon unreachable, or a recover where any seat failed"],
   [
     "5",
-    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait), a seat did not reach the states before --timeout (wait), or a draft was not submitted or not found (submit-draft)",
+    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, fleet dispatch), a seat did not reach the states before --timeout (wait), or a draft was not submitted or not found (submit-draft)",
   ],
   [
     "6",

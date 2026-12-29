@@ -92,7 +92,7 @@ function skillBodyOf(document: SkillDocument, file: string): string {
   if (!document.isTruncated) {
     return document.body;
   }
-  return `${document.body}\n\n[truncated: ${fileNameOf(file)} exceeds 1 MiB; read the full file at ${file}]`;
+  return `${document.body}\n\n[truncated: this is only the start of ${fileNameOf(file)}; read the full file at ${file}]`;
 }
 
 export type { SkillDocument };

@@ -19,8 +19,6 @@ import {
 
 const TIMEOUT_DEFAULT_MS = 60_000;
 const FIFTEEN_SECONDS_MS = 15_000;
-const OVERLONG_MATCHER_CHARS = 300;
-const SEQUENTIAL_REPEAT_COUNT = 12;
 
 /** A settings file whose `event` runs one command hook. */
 function onEvent(event: string, command: string, extra = ""): string {
@@ -80,7 +78,7 @@ test("disableAllHooks silences only its tier and below, up to managed-only and m
   expect(mergeHookSources([disable("managed"), extra, user])).toEqual({});
 });
 
-test("a tool matcher is a whole-name pattern; absent, empty and * take every tool, and unsafe or bad patterns only match literally", () => {
+test("a tool matcher is a whole-name pattern; absent, empty and * take every tool, and one that does not compile takes none", () => {
   expect(matcherTakes(undefined, "Bash")).toBe(true);
   expect(matcherTakes("", "Bash")).toBe(true);
   expect(matcherTakes("*", "Bash")).toBe(true);
@@ -91,15 +89,11 @@ test("a tool matcher is a whole-name pattern; absent, empty and * take every too
   expect(matcherTakes("(?:foo_)+tool", "foo_foo_tool")).toBe(true);
   expect(matcherTakes("(?:Read)|(?:Write)|(?:Edit)|(?:Bash)|(?:Grep)", "Bash")).toBe(true);
   expect(matcherTakes("mcp__.*?__.*?__.*?", "mcp__a__b__c")).toBe(true);
-  expect(matcherTakes("(", "(")).toBe(true);
+  // Every tool but one, and more repeats than a plain name needs.
+  expect(matcherTakes("^(?!Read$).*", "Bash")).toBe(true);
+  expect(matcherTakes("^(?!Read$).*", "Read")).toBe(false);
+  expect(matcherTakes("mcp__.*_.*_.*_.*_.*", "mcp__a_b_c_d_e")).toBe(true);
   expect(matcherTakes("(", "Bash")).toBe(false);
-  // Nested, optional-repeated, and sequential repeating patterns fall back to literal matching without backtracking.
-  expect(matcherTakes("(a+)+", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!")).toBe(false);
-  expect(matcherTakes("(a|a)+", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!")).toBe(false);
-  expect(matcherTakes("((a?)a?)+b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaa")).toBe(false);
-  expect(matcherTakes(`${"a*".repeat(SEQUENTIAL_REPEAT_COUNT)}b`, "aaaaaaaaaaaaaaaaaaaaaaaa")).toBe(false);
-  expect(matcherTakes("(a+)+", "(a+)+")).toBe(true);
-  expect(matcherTakes("a".repeat(OVERLONG_MATCHER_CHARS), "a".repeat(OVERLONG_MATCHER_CHARS))).toBe(true);
   const table = hookTableOf(
     jsonObjectOf(`{"hooks": {"PreToolUse": [
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "bash-only"}]},

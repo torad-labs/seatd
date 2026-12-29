@@ -120,6 +120,7 @@ function waitRunGone(deps: EscapeWatchDeps, run: EscapedRun): Promise<void> {
   const gone = Promise.withResolvers<void>();
   let ticks = 0;
   let hasEscalated = false;
+  let ending = `may still run: the host cannot tell, so ${KILL_SIGNAL} was not sent`;
   const poll = (): void => {
     const presence = deps.presenceOf(run);
     if (presence === "gone") {
@@ -132,9 +133,10 @@ function waitRunGone(deps: EscapeWatchDeps, run: EscapedRun): Promise<void> {
       ticks = 0;
       if (presence === "alive") {
         deps.signalRun(run, KILL_SIGNAL);
+        ending = `did not exit after ${KILL_SIGNAL}`;
       }
     } else if (hasEscalated && ticks >= KILL_GIVE_UP_TICKS) {
-      deps.err(`seatd-pipe: escaped process ${run.pid} did not exit after ${KILL_SIGNAL}; continuing`);
+      deps.err(`seatd-pipe: escaped process ${run.pid} ${ending}; continuing`);
       gone.resolve();
       return;
     }

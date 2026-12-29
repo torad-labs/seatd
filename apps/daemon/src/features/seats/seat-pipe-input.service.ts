@@ -163,9 +163,7 @@ function endSeat(lanes: Lanes, seat: SeatName, token: string): void {
   if (pending !== undefined && pending.token === token) {
     settlePending(lanes, seat, discardedAs(pending, PROCESS_ENDED));
   }
-  if (lanes.waiters.tokenOf(seat) === token) {
-    lanes.waiters.wake(seat, EMPTY_INPUT);
-  }
+  lanes.waiters.end(seat, token);
 }
 async function takeLineOnly(
   lanes: Lanes,

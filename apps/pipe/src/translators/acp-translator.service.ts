@@ -12,13 +12,18 @@ import {
   elicitationRpcFrame,
   jsonRpcError,
   jsonRpcResult,
-  type RpcId,
   requestPermissionRpcFrame,
   SERVER_ERROR_CODE,
   taskFrame,
   taskUpdateFrame,
 } from "./acp-translator.policy.ts";
-import { answerTurn, answerUnrun } from "./acp-translator-answers.service.ts";
+import {
+  answerTurn,
+  answerUnrun,
+  type OpenTurn,
+  type PendingPrompt,
+} from "./acp-translator-answers.service.ts";
+import { heldInterruptOf } from "./acp-translator-cancel.service.ts";
 import {
   type AcpClientHost,
   handleAcpClientRecord,
@@ -58,8 +63,8 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   effort: string;
   actionSeq = 0;
   rpcSeq = 0;
-  activeTurn: string | undefined;
-  readonly pendingPrompts = new Map<string, RpcId>();
+  activeTurn: OpenTurn | undefined;
+  readonly pendingPrompts = new Map<string, PendingPrompt>();
   readonly openRequests = new Map<string, OpenAcpPrompt>();
   readonly openRequestsByNative = new Map<string, string>();
   readonly pendingConfigs = new Map<string, PendingAcpConfig>();
@@ -175,12 +180,12 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   }
 
   handleOutcome(receipt: ActionReceipt): string[] {
-    const promptRpcId = this.pendingPrompts.get(receipt.id);
-    if (promptRpcId !== undefined) {
+    const prompt = this.pendingPrompts.get(receipt.id);
+    if (prompt !== undefined) {
       if (receipt.outcome === "refused") {
         this.pendingPrompts.delete(receipt.id);
         return [
-          jsonRpcError(promptRpcId, SERVER_ERROR_CODE, {
+          jsonRpcError(prompt.rpcId, SERVER_ERROR_CODE, {
             message: receipt.detail ?? receipt.reason ?? "input refused",
           }),
         ];
@@ -228,10 +233,15 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
     }
     switch (fact.name) {
       case "input":
+        if (fact.payload.status === "absorbed") {
+          return { frames: [], actions: heldInterruptOf(this, fact.payload.input) };
+        }
         return { frames: answerUnrun(this, fact.payload), actions: [] };
-      case "turnOpened":
-        this.activeTurn = fact.payload.turn;
-        return emptyTranslatorOutput();
+      case "turnOpened": {
+        const { turn, opener } = fact.payload;
+        this.activeTurn = { turn, opener, isInterrupted: false };
+        return { frames: [], actions: heldInterruptOf(this, opener) };
+      }
       case "turnEnded":
         return { frames: answerTurn(this, fact.payload), actions: [] };
       case "promptOpened":
@@ -247,7 +257,7 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   }
 
   failPending(reason: string): string[] {
-    const frames = Array.from(this.pendingPrompts.values(), (rpcId) =>
+    const frames = Array.from(this.pendingPrompts.values(), ({ rpcId }) =>
       jsonRpcError(rpcId, SERVER_ERROR_CODE, { message: reason }),
     );
     for (const pending of this.pendingConfigs.values()) {

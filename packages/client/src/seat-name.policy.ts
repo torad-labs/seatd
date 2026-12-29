@@ -21,14 +21,14 @@ const FIRST_COPY = 2;
 const FALLBACK_NAME = "seat";
 
 function partOf(raw: string): string {
-  return raw.toLowerCase().replaceAll(UNSAFE, "-").replaceAll(EDGE_DASHES, "").slice(0, PART_LENGTH);
+  return fitted(raw.toLowerCase().replaceAll(UNSAFE, "-").replaceAll(EDGE_DASHES, ""), PART_LENGTH);
 }
 
 function lastOf(path: string, separator: string): string {
   return path.split(separator).findLast((part) => part.length > 0) ?? "";
 }
 
-/** A name cut to what a seat's name may hold, never ending in a dash its cut left. */
+/** A name, or one part of it, cut to the room it has, never ending in a dash its cut left. */
 function fitted(name: string, room: number): string {
   if (name.length <= room) {
     return name;

@@ -187,9 +187,7 @@ export class BrowserWorkspaces {
 
   #outcome(outcome: BrowserWorkspaceOutcome, target: BrowserWorkspaceTarget): void {
     if (outcome.isDeleted === true && this.#selectedId === target.workspace?.id) {
-      this.#canvas.clear();
-      this.#options.onFocus(undefined);
-      this.#showMode();
+      this.#choose(undefined);
     }
     if (outcome.workspace !== undefined) {
       if (target.workspace === undefined) {
