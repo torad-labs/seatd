@@ -89,6 +89,9 @@ async function checkCommand(context: UpgradeContext): Promise<number> {
   if (installed.ok) {
     notice = installed.value.disk?.notice();
   }
+  if (recovered?.warning !== undefined) {
+    notice = `${notice ?? "Original entries restored"}${recovered.warning}`;
+  }
   let wire: JsonObject = { ...checkWire(check), recovered: recoveredWire(recovered) };
   if (notice !== undefined) {
     wire = { ...wire, notice };
@@ -119,7 +122,7 @@ function settledInstead(
   }
   return reportFailure(input.report, {
     failure: upgradeRefusal("EARLIER_UPGRADE_SETTLED", {
-      reason: `an earlier seatd upgrade from ${recovered.from} to ${recovered.to} was cut off, and this run ${did} it; ${input.folder} holds seatd ${now}, and nothing else was changed`,
+      reason: `an earlier seatd upgrade from ${recovered.from} to ${recovered.to} was cut off, and this run ${did} it; ${input.folder} holds seatd ${now}, and nothing else was changed${recovered.warning ?? ""}`,
       hint,
     }),
     result: {

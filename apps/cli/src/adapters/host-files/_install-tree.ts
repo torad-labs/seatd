@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -113,5 +114,33 @@ function removeEntry(path: string): void {
   rmSync(path, { recursive: true, force: true });
 }
 
+/** Keep the installed program under a versioned name and use it through an applet link. */
+function linkProgram(folder: string, name: string, target: string): void {
+  renameSync(`${folder}/${name}`, `${folder}/${target}`);
+  symlinkSync(target, `${folder}/${name}`);
+}
+
+/** Temporarily take a versioned program out of the folder, returning the operation that restores it. */
+function setAside(path: string, saved: string): () => void {
+  renameSync(path, saved);
+  return () => renameSync(saved, path);
+}
+
+function appletLink(folder: string, name: string, target: string): void {
+  rmSync(`${folder}/${name}`, { force: true });
+  symlinkSync(target, `${folder}/${name}`);
+}
+
 export type { BuildSays };
-export { APPLETS, buildScript, leftovers, makeInstalled, pictureOf, removeEntry, setFolderMode };
+export {
+  APPLETS,
+  appletLink,
+  buildScript,
+  leftovers,
+  linkProgram,
+  makeInstalled,
+  pictureOf,
+  removeEntry,
+  setAside,
+  setFolderMode,
+};

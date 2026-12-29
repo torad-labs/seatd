@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { pictureOf } from "../adapters/host-files/_install-tree.ts";
+import { appletLink, linkProgram, pictureOf, setAside } from "../adapters/host-files/_install-tree.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import { systemctlCalls, systemdStandIn } from "./_systemd-stand-in.ts";
@@ -108,6 +108,123 @@ describe("upgrading to the latest release", () => {
       ...keptAs(before),
     });
   });
+});
+
+test("a kept link follows the restored sibling, not its replacement, through both rollbacks", async () => {
+  const { home, installed } = newHome();
+  linkProgram(installed, "seatd-holder", "seatd.old");
+  appletLink(installed, "seatd-retired", "seatd.old");
+  appletLink(installed, "seatd-pipe", "./seatd-holder");
+  const before = buildPicture(installed);
+  const { base } = await releaseServer(home, { latest: NEWER, extraApplets: ["seatd.old"] });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const upgraded = buildPicture(installed);
+  expect(upgraded["/seatd.old"]).toBe("link -> seatd");
+  const rollback = { ...input, mode: { kind: "rollback" } } as const;
+  expect((await upgrade(rollback)).exitCode).toBe(0);
+  expect(buildPicture(installed)).toEqual({
+    ...before,
+    ...keptAs({ ...installedBuild(NEWER, RELEASE_SAYS), "/seatd.old": "link -> seatd" }),
+  });
+  expect((await upgrade(rollback)).exitCode).toBe(0);
+  expect(buildPicture(installed)).toEqual(upgraded);
+});
+
+test("rollback resolves absolute, nested and hidden targets from the installation", async () => {
+  const { home, installed } = newHome();
+  await Bun.write(`${installed}/tools/marker`, "");
+  linkProgram(installed, "seatd-holder", "tools/.holder");
+  linkProgram(installed, "libseatd_screen.so", "tools/screen.so");
+  appletLink(installed, ".helper", "tools/.holder");
+  appletLink(installed, "seatd-pipe", `${installed}/seatd-holder`);
+  appletLink(installed, "seatd-send", ".helper");
+  const before = buildPicture(installed);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  expect((await upgrade({ ...input, mode: { kind: "rollback" } })).exitCode).toBe(0);
+  expect(buildPicture(installed)).toEqual({ ...before, ...keptAs(installedBuild(NEWER, RELEASE_SAYS)) });
+});
+
+test("a loop through an absolute link back into the kept build is not rescued by the live release", async () => {
+  const { home, installed } = newHome();
+  appletLink(installed, "seatd-holder", "seatd-pipe");
+  appletLink(installed, "seatd-pipe", `${installed}/seatd-holder`);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const before = buildPicture(installed);
+  const done = await upgrade({ ...input, mode: { kind: "rollback" } });
+  expect(done.reply).toMatchObject({ error: "INSTALL_FAILED", reason: expect.stringContaining("loop") });
+  expect(buildPicture(installed)).toEqual(before);
+});
+
+test("a missing or non-executable sibling leaves both builds intact until repaired", async () => {
+  const { home, installed } = newHome();
+  linkProgram(installed, "seatd-holder", "holder.old");
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const rollback = { ...input, mode: { kind: "rollback" } } as const;
+  const restore = setAside(`${installed}/holder.old`, `${home}/saved`);
+  for (const target of ["missing", "not executable"]) {
+    if (target === "not executable") {
+      await Bun.write(`${installed}/holder.old`, "not a program");
+    }
+    const before = buildPicture(installed);
+    expect((await upgrade(rollback)).reply).toMatchObject({
+      error: "INSTALL_FAILED",
+      reason: expect.stringContaining("holder.old"),
+    });
+    expect(buildPicture(installed)).toEqual(before);
+  }
+  restore();
+  expect((await upgrade(rollback)).exitCode).toBe(0);
+});
+
+test("a target removed after the rollback trial cannot leave a broken applet installed", async () => {
+  const { home, installed } = newHome();
+  linkProgram(installed, "seatd-holder", "holder.old");
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const before = buildPicture(installed);
+  let restore: (() => void) | undefined;
+  const done = await upgrade({
+    ...input,
+    mode: { kind: "rollback" },
+    disk: {
+      flush(): void {
+        restore ??= setAside(`${installed}/holder.old`, `${home}/saved`);
+      },
+      notice: () => undefined,
+    },
+  });
+  expect(done.reply).toMatchObject({
+    error: "INSTALL_FAILED",
+    reason: expect.stringContaining("holder.old"),
+  });
+  restore?.();
+  expect(buildPicture(installed)).toEqual(before);
+});
+
+test("a downloaded link to a sibling other than seatd is still refused", async () => {
+  const { home, installed } = newHome();
+  const before = buildPicture(installed);
+  const { base } = await releaseServer(home, { latest: NEWER, linkTarget: "seatd.old" });
+  const done = await upgrade({
+    home,
+    installed,
+    base,
+    systemctl: `${home}/nowhere`,
+    mode: { kind: "latest" },
+  });
+  expect(done.reply).toMatchObject({
+    error: "RELEASE_INVALID",
+    reason: expect.stringContaining("seatd.old"),
+  });
+  expect(buildPicture(installed)).toEqual(before);
 });
 
 describe("--rollback after an upgrade", () => {
