@@ -43,7 +43,10 @@ interface InboxPendingSnapshot {
   readonly answers: readonly JsonObject[];
 }
 
-type InboxControlAction = { readonly cancel: string } | { readonly now: string } | { readonly stop: true };
+type InboxControlAction =
+  | { readonly cancel: string }
+  | { readonly now: string; readonly acceptsQueued?: true }
+  | { readonly stop: true };
 
 interface TurnTracker {
   ahead: number | undefined;

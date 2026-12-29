@@ -51,6 +51,9 @@ export interface PipeMessage extends AnsweredMessage {
   phase: PipePhase;
   /** It goes, or went again, ahead of the running turn. */
   isNow: boolean;
+  /** Retry only an unwritten request, never a line the launcher may have accepted. */
+  shouldRetryPromotion: boolean;
+  shouldInterrupt: boolean;
   /** A program wrote it, so its line says it is no person's. */
   readonly isProgram: boolean | undefined;
   /** The launcher was handed its line and never said it wrote it, by then: past it, seatd cannot tell. */
@@ -90,6 +93,7 @@ export interface PipeQueueDeps extends StoringDeps {
 }
 
 export interface PipeState extends PipeQueueDeps, AnsweringState {
+  readonly closingReader: ReturnType<PipeSession["closingReader"]>;
   readonly messages: PipeMessage[];
   readonly byId: Map<string, PipeMessage>;
   /** The pass in flight, which an action waits for, and whether something asked for another meanwhile. */
@@ -119,6 +123,10 @@ export function pipeFactsOf(message: PipeMessage): PipeFacts {
     ...(message.targetGeneration !== undefined && { targetGeneration: message.targetGeneration }),
     phase: message.phase,
     isNow: message.isNow,
+    ...((message.shouldRetryPromotion ||
+      (message.phase === "cancelling" && message.cancelIntent === "now")) && {
+      isPromoting: true,
+    }),
     isProgram: message.isProgram,
     mark: message.handedAt,
     write: message.write,

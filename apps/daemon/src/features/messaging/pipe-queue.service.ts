@@ -1,10 +1,10 @@
 import { INBOX_HOLD, type InboxRequest } from "@seatd/protocol/inbox";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
-import { cancelOf, nowOf, stopOf, stopTaskOf } from "./pipe-queue-actions.service.ts";
+import { cancelOf, nowOf, resumePromotions, stopOf, stopTaskOf } from "./pipe-queue-actions.service.ts";
 import { advanceQueuedNow } from "./pipe-queue-advance.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
 import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
-import { refusal } from "./pipe-queue-session.service.ts";
+import { confirmAtExit, refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeQueueDeps, PipeState } from "./pipe-queue-state.service.ts";
 import { holdWaiting, newMessageTargetOf, sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
@@ -59,6 +59,7 @@ async function pass(state: PipeState): Promise<void> {
   await sendAll(state);
   if (isQueueActive(state)) {
     look(state);
+    resumePromotions(state);
   }
 }
 
@@ -184,6 +185,7 @@ function receive(queue: PipeQueueParts, request: QueueRequest, follower: InboxFo
       actions.answerLater({
         follower,
         asked: { now: request.id },
+        promoted: state.byId.get(request.id),
         answer: nowOf(state, request.id),
         afterwards: kickAfter,
       });
@@ -209,6 +211,7 @@ function seatEnded(queue: PipeQueueParts, reason: string): void {
   const { state } = queue;
   stopLooking(state);
   for (const message of state.messages) {
+    confirmAtExit(state, message);
     const { cancel, nowAsker } = message;
     endOpenMessage(state, message, reason);
     message.phase = "done";
@@ -233,6 +236,7 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
   const { waiting = [], ...live } = deps;
   const state: PipeState = {
     ...live,
+    closingReader: live.session.closingReader(live.seat),
     launcherWaitUntil: deps.clock.monotonicMs() + FIRST_POLL_WINDOW_MS,
     messages: [],
     byId: new Map(),
@@ -260,7 +264,12 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
       if (
         !state.isEnded &&
         state.isReady() &&
-        state.messages.some((m) => m.phase === "waiting" || m.phase === "sending")
+        state.messages.some(
+          (m) =>
+            m.phase === "waiting" ||
+            m.phase === "sending" ||
+            (m.phase === "inSession" && (m.shouldRetryPromotion || m.shouldInterrupt)),
+        )
       ) {
         kick(state);
       }

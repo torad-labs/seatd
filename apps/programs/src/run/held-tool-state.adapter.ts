@@ -19,7 +19,8 @@ interface HeldToolState extends HeldTool {
  */
 const SEEN_ENDS: ReadonlySet<string> = new Set(["natural", "signaled", "killed", "spawnFailed"]);
 
-async function stateOf(client: SeatdClient, tool: HeldTool): Promise<HeldToolState> {
+/** What the daemon behind `client` can say of `tool`. */
+async function heldToolState(client: SeatdClient, tool: HeldTool): Promise<HeldToolState> {
   const { seat, episode } = tool;
   if (seat === undefined) {
     return { ...tool, state: "gone" };
@@ -58,7 +59,7 @@ async function heldToolStates(
   try {
     return await withDaemon(
       root,
-      async (client) => await Promise.all(tools.map(async (tool) => await stateOf(client, tool))),
+      async (client) => await Promise.all(tools.map(async (tool) => await heldToolState(client, tool))),
       limit,
     );
   } catch (error) {
@@ -73,4 +74,4 @@ async function heldToolStates(
 }
 
 export type { HeldState, HeldToolState };
-export { heldToolStates };
+export { heldToolState, heldToolStates };

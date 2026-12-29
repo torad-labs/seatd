@@ -1,4 +1,5 @@
 import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
+import { look } from "./pipe-queue-look.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import type { PipeWrite } from "./pipe-session.port.ts";
 import { isQueueActive } from "./turn-queue-marks.service.ts";
@@ -38,39 +39,57 @@ async function detachRunning(state: PipeState, target: PipeTarget | undefined): 
   }
 }
 
-async function advanceOneQueuedNow(state: PipeState, message: PipeMessage): Promise<void> {
-  await detachRunning(state, message.target);
-  if (
-    isQueueActive(state) &&
-    message.phase === "inSession" &&
-    samePipeTarget(state.session.target?.(state.seat), message.target)
-  ) {
-    await serially(state, () => writeWhileCurrent(state, () => state.session.interrupt(state.seat))).catch(
-      (error: unknown): void => {
-        state.logger.warn("pipe inbox interrupt raised an error", { seat: state.seat, error });
-      },
-    );
-  }
-  if (isQueueActive(state)) {
-    const asker = message.nowAsker;
-    message.nowAsker = undefined;
-    asker?.answer({ now: message.id, receipt: "done" });
-  }
+/** Re-read inside the write lane. A tool may have finished and the promoted prompt may already be running. */
+async function interruptQueued(state: PipeState, message: PipeMessage): Promise<void> {
+  await serially(state, async () => {
+    if (!isQueueActive(state)) {
+      return;
+    }
+    look(state);
+    if (
+      message.phase !== "inSession" ||
+      !samePipeTarget(state.session.target?.(state.seat), message.target)
+    ) {
+      return;
+    }
+    const written = await state.session.interrupt(state.seat);
+    message.shouldInterrupt = written.kind === "notTaken" && written.wait !== undefined;
+  });
 }
 
-/** Interrupts the running turn and detaches open tools so an unwithdrawn queued Send now runs next. */
+/** An outstanding interrupt never writes the user's words again. */
 async function advanceQueuedNow(state: PipeState): Promise<void> {
-  if (!isQueueActive(state)) {
+  if (!state.messages.some((message) => message.shouldInterrupt && message.phase === "inSession")) {
     return;
   }
-  const next = state.messages.find(
-    (message) => message.phase === "inSession" && message.nowAsker !== undefined,
+  look(state);
+  const next = state.messages.filter((message) => message.phase === "inSession" && message.shouldInterrupt);
+  await Promise.all(
+    next.map(async (message: PipeMessage): Promise<void> => {
+      if (
+        !isQueueActive(state) ||
+        message.phase !== "inSession" ||
+        !samePipeTarget(state.session.target?.(state.seat), message.target)
+      ) {
+        return;
+      }
+      await detachRunning(state, message.target);
+      await interruptQueued(state, message);
+      const asker = message.nowAsker;
+      message.nowAsker = undefined;
+      asker?.answer({ now: message.id, receipt: "done" });
+    }),
   );
-  if (next === undefined) {
-    return;
-  }
-  await advanceOneQueuedNow(state, next);
-  await advanceQueuedNow(state);
 }
 
-export { advanceQueuedNow, detachRunning, serially, writeWhileCurrent };
+/** A native dequeue names no UUID. Only one withdrawal can own that observation window. */
+function nativePredecessor(state: PipeState, message: PipeMessage): PipeMessage | undefined {
+  if (message.phase === "cancelling" || message.target?.cancelScope !== undefined) {
+    return undefined;
+  }
+  return state.messages.find(
+    (other) => other.phase === "cancelling" && other.target?.cancelScope === undefined,
+  );
+}
+
+export { advanceQueuedNow, detachRunning, nativePredecessor, serially, writeWhileCurrent };

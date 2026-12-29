@@ -123,6 +123,6 @@ test("hello asks for the durable revision without changing the request version",
     kind: "refused",
     reason: "malformed",
   });
-  const hello = { hello: true, receipt: "done", rev: 4, durable: true, keepsMs: 604_800_000 } as const;
+  const hello = { hello: true, receipt: "done", rev: 5, durable: true, keepsMs: 604_800_000 } as const;
   expect(JSON.parse(inboxAnswerLine(hello))).toEqual(hello);
 });

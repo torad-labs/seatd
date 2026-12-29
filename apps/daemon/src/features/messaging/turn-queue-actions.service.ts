@@ -1,5 +1,5 @@
 import { INBOX_ACTION_REFUSAL, type InboxActionAnswer, type InboxMessageAnswer } from "@seatd/protocol/inbox";
-import { statusFromStore, unheldReason } from "./turn-queue-admission.service.ts";
+import { statusFromStore, storedNow, unheldReason } from "./turn-queue-admission.service.ts";
 import { deliver, emit, hold, replay } from "./turn-queue-answers.service.ts";
 import { waitingOrder } from "./turn-queue-entry.service.ts";
 import { isQueueActive } from "./turn-queue-marks.service.ts";
@@ -107,7 +107,10 @@ async function sendNow(state: QueueState, id: string): Promise<InboxActionAnswer
   }
   const message = state.byId.get(id);
   if (message === undefined) {
-    return { now: id, receipt: "refused", reason: unheldReason(state, id) };
+    return storedNow(state, id);
+  }
+  if (message.status === "entered") {
+    return { now: id, receipt: "done" };
   }
   if (message.status !== "waiting") {
     return { now: id, receipt: "refused", reason: tooLate(message) };
@@ -135,7 +138,7 @@ async function sendNow(state: QueueState, id: string): Promise<InboxActionAnswer
     return { now: id, receipt: "refused", reason: STORE_FAILED };
   }
   state.nowCount = message.nowOrder;
-  return { now: id, receipt: "done" };
+  return { now: id, receipt: "queued" };
 }
 
 /** `stop`: one interrupt of the running turn, which seatd sends only while the screen shows it working. */

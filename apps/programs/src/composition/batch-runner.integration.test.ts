@@ -113,7 +113,9 @@ test("only settlement of the exact quarantined run permits abandonment and reuse
   const store = new Batches(db);
   store.finish(originalRun, { disposition: "uncertain", isQuarantined: true });
   const abandon = { action: "abandon", id, slotId, originalRun };
-  await expect(submit(groups, abandon)).rejects.toThrow();
+  const slot = `Slot ${slotId} of batch ${id}`;
+  const held = `${slot}: the tools of run ${originalRun} are not confirmed stopped. seatd take ${id} stops them and closes the slot`;
+  await expect(submit(groups, abandon)).rejects.toThrow(held);
   expect(store.read(id)?.slots.at(0)?.state).toBe("quarantined");
 
   await managed.submit({ action: "cancel", id: originalRun });
@@ -124,14 +126,20 @@ test("only settlement of the exact quarantined run permits abandonment and reuse
     throw new Error("Missing retirement evidence");
   }
   endpointsForRun.save({ ...retired, isRetired: false });
-  await expect(submit(groups, abandon)).rejects.toThrow("verified endpoint retirement");
+  await expect(submit(groups, abandon)).rejects.toThrow(held);
   endpointsForRun.save(retired);
   const stale = "batch:stale";
   new Endpoints(db).save({ run: stale, key: "old", plan, subject, started: 1, settled: true });
-  await expect(submit(groups, { ...abandon, originalRun: stale })).rejects.toThrow();
+  await expect(submit(groups, { ...abandon, originalRun: stale })).rejects.toThrow(
+    `${slot} is held by run ${originalRun}, not ${stale}. To close it: seatd abandon ${id} ${slotId} ${originalRun}`,
+  );
   expect(store.read(id)?.slots.at(0)?.state).toBe("quarantined");
   await groups.submit(abandon);
   expect(store.read(id)?.slots.at(0)?.disposition).toBe("uncertain");
+  // A second abandon of the same slot finds it closed and says so.
+  await expect(submit(groups, abandon)).rejects.toThrow(
+    `${slot} is settled: only a slot that ended uncertain is abandoned`,
+  );
   store.admit("next", plan, batch);
   store.claim();
   expect(store.read("next")?.slots.at(0)?.state).toBe("active");

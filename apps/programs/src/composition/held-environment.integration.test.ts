@@ -206,3 +206,30 @@ test("take on the run whose cleanup failed, or on the run that started it, stops
   // A take on the run itself now finds nothing held.
   expect(await at.holds.start(kept, take)).toEqual({ cut: "closed" });
 });
+
+test("what a tool held comes free by itself once the daemon saw the tool end, and not before", async () => {
+  const seen = { ends: 0 };
+  using dir = replayDirectory();
+  using tools = heldDaemon(dir.path, () => {
+    if (seen.ends > 0) {
+      return { state: "exited", episode: "seat_1", end: SEEN };
+    }
+    return { state: "running", episode: "seat_1" };
+  });
+  using store = new WorkflowStore(":memory:");
+  const at = await world(store, dir.path);
+  tools.free();
+  await at.holds.sweep();
+  expect(at.first()?.isRetired).toBe(false);
+  expect(at.holds.waitingOn(at.second)).toMatchObject([at.waiting()]);
+
+  seen.ends = 1;
+  await at.holds.sweep();
+  const freed = at.first();
+  expect(freed).toMatchObject({ isRetired: true, cleanupFault: { recoveredAt: expect.any(Number) } });
+  expect(at.holds.waitingOn(at.second)).toEqual([]);
+  // A later look finds nothing held and changes nothing.
+  await at.holds.sweep();
+  expect(at.first()).toEqual(freed);
+  expect(at.begun).toEqual([]);
+});

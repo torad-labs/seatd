@@ -161,14 +161,12 @@ test("a line waiting for its launcher can be cancelled, sent now, or ended by it
   const actor = world.listener();
   await world.send({ kind: "cancel", id: "m1" }, actor);
   await world.send({ kind: "now", id: "m3" }, actor);
-  expect(actor.heard).toEqual([
-    { cancel: "m1", receipt: "done" },
-    { now: "m3", receipt: "done" },
-  ]);
+  expect(actor.heard).toEqual([{ cancel: "m1", receipt: "done" }]);
   world.session.setLauncher("written");
   await world.tick();
   world.session.endTurn();
   await world.tick();
+  expect(actor.heard.at(-1)).toEqual({ now: "m3", receipt: "done" });
   expect(world.session.ran()).toEqual(["sooner", "later"]);
 
   world.session.setLauncher("notTaken");

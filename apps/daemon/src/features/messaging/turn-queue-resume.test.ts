@@ -19,12 +19,13 @@ describe("a message whose entry a dialog interrupted", () => {
     world.setReady(false);
     await world.send(message("m2", "the next one"), caller);
     await world.send({ kind: "now", id: "m2" }, caller);
-    expect(caller.actionAnswer("now")).toMatchObject({ receipt: "done" });
+    expect(caller.actionAnswer("now")).toBeUndefined();
     world.setReady(true);
     world.entry.setActivity("working");
     world.queue.ready();
     world.clock.advance(0);
     await world.settle();
+    expect(caller.actionAnswer("now")).toEqual({ now: "m2", receipt: "done" });
     expect(world.entry.interrupts()).toBe(0);
     expect(world.entry.entered().map(({ text }) => text)).toEqual(["a long message", "the next one"]);
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "held", "entered"]);
