@@ -93,6 +93,7 @@ export interface PipeQueueDeps extends StoringDeps {
 }
 
 export interface PipeState extends PipeQueueDeps, AnsweringState {
+  readonly closingReader: ReturnType<PipeSession["closingReader"]>;
   readonly messages: PipeMessage[];
   readonly byId: Map<string, PipeMessage>;
   /** The pass in flight, which an action waits for, and whether something asked for another meanwhile. */

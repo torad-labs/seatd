@@ -245,4 +245,27 @@ function judge(
   }
 }
 
-export { dropped, judge, refusal };
+/** A short-lived program can take its last turn and exit between observations. At exit only
+ * exact intake evidence on the original transcript counts. No inference, cancellation or writes. */
+function confirmAtExit(state: PipeState, message: PipeMessage): void {
+  const { handedAt, uuid } = message;
+  if (message.phase === "done" || handedAt?.path === undefined) {
+    return;
+  }
+  try {
+    const read = state.closingReader({
+      from: handedAt,
+      isPinnedToPath: true,
+      uuids: [uuid],
+      uuidOnly: [uuid],
+      texts: [message.text],
+    });
+    if (read.started.has(uuid) || read.absorbed.has(uuid)) {
+      enter(state, message, !read.absorbed.has(uuid) && message.hold === undefined);
+    }
+  } catch (error) {
+    state.logger.warn("final pipe transcript read failed", { seat: state.seat, id: message.id, error });
+  }
+}
+
+export { confirmAtExit, dropped, judge, refusal };

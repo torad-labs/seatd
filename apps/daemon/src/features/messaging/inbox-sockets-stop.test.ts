@@ -169,3 +169,18 @@ test("priority that takes over during the queue window is not itself interrupted
   expect(pipeSession.isWorking()).toBe(true);
   await sockets.stop();
 });
+
+test("an exit between observations confirms only the exact last turn, not another copy of its words", async () => {
+  const { seats, pipeSession, send, lines, sockets } = await connectedPipe();
+  pipeSession.startTurn();
+  await send({ id: "m1", text: "same" });
+  await send({ id: "m2", text: "same" });
+  pipeSession.endTurn();
+  seats.splice(0);
+  await sockets.reconcile();
+  expect(lines()).toContainEqual(expect.objectContaining({ id: "m1", receipt: "entered" }));
+  expect(lines()).toContainEqual({ id: "m1", receipt: "settled" });
+  expect(lines()).toContainEqual({ id: "m2", receipt: "uncertain", reason: "seat-gone" });
+  expect(pipeSession.ran()).toEqual(["same"]);
+  await sockets.stop();
+});

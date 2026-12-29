@@ -200,6 +200,10 @@ function portOf(state: SessionState): PipeSession {
     hasBegun: (_seat: SeatName, uuid: string): boolean => state.delayedStart?.uuid === uuid,
     mark: (): TranscriptMark => ({ path: MEMORY_PATH, offset: state.facts.length }),
     read: (_seat: SeatName, watch: PipeWatch): PipeRead => read(state, watch),
+    closingReader:
+      () =>
+      (watch: PipeWatch): PipeRead =>
+        read(state, watch),
   };
 }
 

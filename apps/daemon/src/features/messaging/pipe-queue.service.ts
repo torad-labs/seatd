@@ -4,7 +4,7 @@ import { cancelOf, nowOf, resumePromotions, stopOf, stopTaskOf } from "./pipe-qu
 import { advanceQueuedNow } from "./pipe-queue-advance.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
 import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
-import { refusal } from "./pipe-queue-session.service.ts";
+import { confirmAtExit, refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeQueueDeps, PipeState } from "./pipe-queue-state.service.ts";
 import { holdWaiting, newMessageTargetOf, sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
@@ -211,6 +211,7 @@ function seatEnded(queue: PipeQueueParts, reason: string): void {
   const { state } = queue;
   stopLooking(state);
   for (const message of state.messages) {
+    confirmAtExit(state, message);
     const { cancel, nowAsker } = message;
     endOpenMessage(state, message, reason);
     message.phase = "done";
@@ -235,6 +236,7 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
   const { waiting = [], ...live } = deps;
   const state: PipeState = {
     ...live,
+    closingReader: live.session.closingReader(live.seat),
     launcherWaitUntil: deps.clock.monotonicMs() + FIRST_POLL_WINDOW_MS,
     messages: [],
     byId: new Map(),
