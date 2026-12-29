@@ -1,5 +1,6 @@
 import { numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { requestsOf } from "./check-change-held.policy.ts";
 import {
   echoesOf,
   errorResults,
@@ -9,7 +10,6 @@ import {
   requestSent,
   resultWords,
 } from "./check-events.policy.ts";
-import { midTurnLater } from "./check-later.policy.ts";
 import {
   answerMeasure,
   counted,
@@ -18,24 +18,23 @@ import {
   sentOf,
   unanswered,
 } from "./check-measure.policy.ts";
-import { isRunBy } from "./check-model.policy.ts";
-import { oneResult } from "./check-one-result.policy.ts";
+import { isRunBy, type Pick } from "./check-model.policy.ts";
 import type { Measure, SentChange } from "./check-result.types.ts";
-import { backgroundTasks, isSystem, shownText } from "./check-rows.policy.ts";
-import { stepsOf } from "./check-steps.policy.ts";
-import type { SentMessage } from "./check-timeline.types.ts";
+import { shownText } from "./check-rows.policy.ts";
+import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
  * The person picks another model, or another effort with it, while the agent has work running. An agent such as `agy`
- * takes either only as it starts, so the change can be refused, taken and not made, or made at the cost of the work.
- * What is judged is what Desktop is told and what the agent and its processes did:
- * - each request is answered with success within the person's "promptly"; a refusal fails, with its words;
+ * takes either only as it starts, and one conversation has one of it, so the change is made once that work has ended,
+ * and the message sent after it is held until then (`check-change-held.policy.ts` says what that is held to). What is
+ * judged beside it is what Desktop is told and what the agent and its processes did:
  * - the reply to the message sent next is run by the model picked, by the agent's own transcript, and shown to Desktop
  *   under that model: Desktop being told of the new model proves nothing of which one ran;
- * - each message is read once and shown as taken in once, the work is neither run again nor lost, and each turn ends
- *   with one result, none of them an error.
- * Work that had not started at the change, or had ended by then, asks nothing. The command in the middle of a turn is
- * judged here, the work left in the background in `check-change-background.policy.ts`.
+ * - each message is read once and shown as taken in once, the work is neither run again nor lost, and each turn has
+ *   one result, none of them an error.
+ * A change that finds the work over is made at once, and asks nothing of it. The command in the middle of a turn is
+ * judged in `check-change-mid-turn.policy.ts`, the work left in the background in `check-change-background.policy.ts`,
+ * and a command that never ends in `check-change-endless.policy.ts`.
  */
 
 const REPLY = "the reply after the change";
@@ -47,23 +46,25 @@ interface Changed {
   readonly later: SentMessage;
   readonly change: SentChange;
   readonly firstSentAt: number;
+  /** Desktop's request for the model picked, and when it was sent. */
+  readonly asked: Observation;
   readonly changedAt: number;
 }
 
 function changedOf({ run, timeline }: Judging): Changed | undefined {
   const { first, later, change } = run;
   const firstSentAt = sentOf(timeline, first);
-  const changedAt = requestSent(timeline, change?.modelRequest)?.at;
+  const asked = requestSent(timeline, change?.modelRequest);
   if (
     first === undefined ||
     later === undefined ||
     change === undefined ||
     firstSentAt === undefined ||
-    changedAt === undefined
+    asked === undefined
   ) {
     return undefined;
   }
-  return { first, later, change, firstSentAt, changedAt };
+  return { first, later, change, firstSentAt, asked, changedAt: asked.at };
 }
 
 function neverChanged({ run, check }: Judging): readonly Measure[] {
@@ -71,32 +72,19 @@ function neverChanged({ run, check }: Judging): readonly Measure[] {
   return [unanswered("model change answered", { boundMs: check.bounds.answerMs, note })];
 }
 
-/** The answer to the model change, and to the effort change where one was sent. */
+/** The answers to a change that found no work running: each with success, within the person's "promptly". */
 function changeAnswered(judging: Judging, change: SentChange): readonly Measure[] {
-  const unsent = "the change was never sent";
-  const model = answerMeasure(judging, {
-    name: "model change answered",
-    request: change.modelRequest,
-    unsent,
-  });
-  if (change.effortRequest === undefined) {
-    return [model];
-  }
-  return [
-    model,
-    answerMeasure(judging, { name: "effort change answered", request: change.effortRequest, unsent }),
-  ];
+  return requestsOf(change).map(({ name, request }) =>
+    answerMeasure(judging, { name, request, unsent: "the change was never sent" }),
+  );
 }
 
-/** The change found no work running, and why: the question asks nothing of the work, but a refusal is one still. */
-function asksNothing(
-  judging: Judging,
-  { change, note }: { readonly change: SentChange; readonly note: string },
-): readonly Measure[] {
-  return [
-    ...changeAnswered(judging, change),
-    counted("the work at the change", { verdict: "unanswered", note }),
-  ];
+/** The change did not meet the work the question is about, and why: its answer is still judged, as `answered`. */
+function asksNothing(input: {
+  readonly answered: readonly Measure[];
+  readonly note: string;
+}): readonly Measure[] {
+  return [...input.answered, counted("the work at the change", { verdict: "unanswered", note: input.note })];
 }
 
 /** Each message is read by the agent once, and shown to Desktop as taken in once, whatever the change restarts. */
@@ -139,9 +127,20 @@ function modelAfterRead(judging: Judging, message: SentMessage): string | undefi
     .find((model) => model !== undefined);
 }
 
-/** The reply to the message sent after the change: which model ran it, and under which Desktop was shown it. */
-function replyMeasure(judging: Judging, { later, change }: Changed): Measure {
+/**
+ * The reply to `later`: which model ran it, and under which Desktop was shown it, against the model `by` names, which
+ * the person `chose` so. With no model named, as for a launch that names none, nothing can be said of it.
+ */
+function replyBy(
+  judging: Judging,
+  input: { readonly later: SentMessage; readonly by: Pick | undefined; readonly chose: string },
+): Measure {
   const { timeline } = judging;
+  const { later, by } = input;
+  if (by === undefined) {
+    const note = `the model the person ${input.chose} is not known`;
+    return counted(REPLY, { verdict: "unanswered", note });
+  }
   const ran = modelAfterRead(judging, later);
   const shown = firstSeen(timeline, {
     source: "desktopOut",
@@ -159,66 +158,22 @@ function replyMeasure(judging: Judging, { later, change }: Changed): Measure {
     const note = `${agent}'s transcript names no model for it (field \`${stepModelField}\`)`;
     return unanswered(REPLY, { boundMs: bounds.readMs, note });
   }
-  const picked = [change.model, change.effort].filter((part) => part !== undefined).join(" at ");
-  if (!isRunBy(ran, { timeline, pick: change })) {
-    return counted(REPLY, { verdict: "failed", note: `run by ${ran}, where ${picked} was picked` });
+  const named = [by.model, by.effort].filter((part) => part !== undefined).join(" at ");
+  if (!isRunBy(ran, { timeline, pick: by })) {
+    return counted(REPLY, { verdict: "failed", note: `run by ${ran}, where ${named} was ${input.chose}` });
   }
   const under = stringField(recordField(shown.record, "message"), "model") ?? "no model";
-  if (under !== change.model) {
-    return counted(REPLY, {
-      verdict: "failed",
-      note: `shown to Desktop under ${under}, where ${picked} was picked`,
-    });
+  if (under !== by.model) {
+    const note = `shown to Desktop under ${under}, where ${named} was ${input.chose}`;
+    return counted(REPLY, { verdict: "failed", note });
   }
   return counted(REPLY, { verdict: "passed", note: `run by ${ran}` });
 }
 
-/** The change while the turn's own command runs, and the message sent into that turn. */
-function midTurnChange(judging: Judging): readonly Measure[] {
-  const { timeline, run } = judging;
-  const changed = changedOf(judging);
-  if (changed === undefined) {
-    return neverChanged(judging);
-  }
-  const { first, later, change, firstSentAt, changedAt } = changed;
-  const commands = stepsOf(timeline).filter((step) => step.title.includes(first.marker));
-  const [command] = commands;
-  if (command !== undefined && command.startAt > changedAt) {
-    return asksNothing(judging, { change, note: "the agent's command had not started before the change" });
-  }
-  if (command?.endAt !== undefined && command.endAt < changedAt) {
-    return asksNothing(judging, { change, note: "the agent's command had ended before the change" });
-  }
-  if (backgroundTasks(timeline, { after: firstSentAt, until: run.endAt }).length > 0) {
-    return asksNothing(judging, { change, note: "the agent ran its command in the background" });
-  }
-  const finished = timeline.filter(
-    ({ source, record }) =>
-      source === "desktopOut" &&
-      isSystem(record, "task_notification") &&
-      record.status === "completed" &&
-      stringField(record, "summary")?.includes(first.marker) === true,
-  );
-  return [
-    ...changeAnswered(judging, change),
-    onceMeasure("the turn's command started", commands.length),
-    onceMeasure("the turn's command finished, as Desktop is told", finished.length),
-    ...midTurnLater(judging, later),
-    ...takenOnce(judging, [first, later]),
-    replyMeasure(judging, changed),
-    oneResult(judging, { name: "one result for the turn", noun: "message", messages: [first, later] }),
-    noErrors(judging, changed),
-  ];
+/** The reply to the message sent after the change: run by the model picked, and shown to Desktop under it. */
+function replyMeasure(judging: Judging, { later, change }: Changed): Measure {
+  return replyBy(judging, { later, by: change, chose: "picked" });
 }
 
 export type { Changed };
-export {
-  asksNothing,
-  changeAnswered,
-  changedOf,
-  midTurnChange,
-  neverChanged,
-  noErrors,
-  replyMeasure,
-  takenOnce,
-};
+export { asksNothing, changeAnswered, changedOf, neverChanged, noErrors, replyBy, replyMeasure, takenOnce };

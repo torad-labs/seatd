@@ -92,7 +92,7 @@ test("cancelling a deferred folder addition leaves the current owner and the nex
   await inSession(async (session) => {
     const owner = (await session.world.agy()).pid;
     const folder = `${session.world.root}/jobs`;
-    session.changePick = "Cancel changes";
+    session.changePick = "Keep";
     const reply = await control(
       session,
       wireObject([

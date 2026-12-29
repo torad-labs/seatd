@@ -15,7 +15,10 @@ import type { Observation, ObservationSource, SentMessage, SentRequest } from ".
  * A question is answered from what a run saw, and from nothing else. This protects the person's reading of the
  * report: a pass only when every measure came in within its bound; a failure that says what the message was
  * waiting behind when its bound ran out; and "unanswered", never a pass, when the agent did not do what the
- * scenario needed or the check stopped watching before the bound.
+ * scenario needed or the check stopped watching before the bound. And that Send now is judged on a message the agent
+ * was handed: one it was never handed fails that first. Send now may stop the first message's turn and run the steered
+ * message in one of its own: a later message sent while that turn runs is judged, and only one sent with no turn open
+ * asks nothing.
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
@@ -28,6 +31,7 @@ const STEERED: SentMessage = {
   reply: "ALPHA",
 };
 const SEND_NOW: SentRequest = { label: "Send now", requestId: "r-now" };
+const HANDED = "the steered message handed over";
 
 function readCheck(check: AgentCheck | undefined): AgentCheck {
   if (check === undefined) {
@@ -131,52 +135,109 @@ test("parallel commands need a reply to be judged and a turn end to pass", () =>
   ]);
 });
 
-test("Send now answered only after the turn fails, behind the unanswered request and the messages not read", () => {
-  const at = {
-    given: 4,
-    background: 2000,
-    steered: 5000,
-    steeredGiven: 5004,
-    sendNow: 5100,
-    laterSent: 17_500,
-    answered: 92_000,
-    laterGiven: 95_000,
-    end: 100_000,
-  };
-  const timeline = [
+/** When each thing of the Send now run was seen. */
+const SEND_NOW_AT = {
+  given: 4,
+  background: 2000,
+  steered: 5000,
+  steeredGiven: 5004,
+  sendNow: 5100,
+  stopped: 5110,
+  steeredDone: 9000,
+  laterSent: 17_500,
+  laterGiven: 17_503,
+  answered: 92_000,
+  laterLate: 95_000,
+  end: 100_000,
+} as const;
+
+/** The translator gave agy the message, which opened a turn. */
+function opened(at: number, message: SentMessage): readonly Observation[] {
+  return witnessed(at, ({ trace, connection }) => {
+    trace.admit(message.uuid, { origin: "desktop", isAnonymous: false });
+    trace.dispatch(connection, [message.uuid]);
+    trace.openTurn(connection, message.uuid);
+  });
+}
+
+/** The translator's answer to Send now. */
+function nowAnswered(at: number): Observation {
+  const response = wireObject([["request_id", SEND_NOW.requestId]]);
+  return seen(at, "desktopOut", { type: "control_response", response });
+}
+
+/** A steered message handed over in the first message's turn, Send now pressed on it, and the later message sent. */
+function sendNowRun(after: readonly Observation[]): readonly Observation[] {
+  const at = SEND_NOW_AT;
+  const request = wireObject([
+    ["type", "control_request"],
+    ["request_id", SEND_NOW.requestId],
+  ]);
+  return [
     sent(0, FIRST),
-    ...given(at.given, FIRST),
+    ...opened(at.given, FIRST),
     background(at.background),
     sent(at.steered, STEERED),
     ...given(at.steeredGiven, STEERED),
-    seen(
-      at.sendNow,
-      "desktopIn",
-      wireObject([
-        ["type", "control_request"],
-        ["request_id", SEND_NOW.requestId],
-      ]),
-    ),
-    sent(at.laterSent, LATER),
-    seen(at.answered, "desktopOut", {
-      type: "control_response",
-      response: wireObject([["request_id", SEND_NOW.requestId]]),
-    }),
-    ...given(at.laterGiven, LATER),
+    seen(at.sendNow, "desktopIn", request),
+    ...after,
   ];
+}
+
+/** Send now answered at once: it stops the first message's turn, and the steered message opens the next. */
+function steeredTurn(): readonly Observation[] {
+  const at = SEND_NOW_AT;
+  return [
+    nowAnswered(at.sendNow),
+    ...witnessed(at.sendNow, (told) =>
+      answeredTurn(told, { opener: FIRST.uuid, reply: "Working", outcome: "interrupted" }),
+    ),
+    ...opened(at.stopped, STEERED),
+  ];
+}
+
+/** Each measure of the question's answer: its name, its verdict and its time. */
+function judged(timeline: readonly Observation[], run: ScenarioRun): readonly (readonly unknown[])[] {
+  const { measures } = answerQuestion(timeline, { check: CHECK, run });
+  return measures.map(({ name, verdict, ms }) => [name, verdict, ms]);
+}
+
+test("Send now answered only after the turn fails; a later message is judged in whichever turn it met, or none", () => {
+  const at = SEND_NOW_AT;
   const run = runOf({ name: "sendNow", steered: STEERED, later: LATER, sendNow: SEND_NOW, endAt: at.end });
+  const late = [sent(at.laterSent, LATER), nowAnswered(at.answered), ...given(at.laterLate, LATER)];
+  const timeline = sendNowRun(late);
 
   const answer = answerQuestion(timeline, { check: CHECK, run });
 
   expect(answer.verdict).toBe("failed");
-  expect(answer.measures.map((measure) => [measure.name, measure.verdict, measure.ms])).toEqual([
+  expect(judged(timeline, run)).toEqual([
+    [HANDED, "passed", at.steeredGiven - at.steered],
     ["Send now answered", "failed", at.answered - at.sendNow],
-    ["given to the agent", "failed", at.laterGiven - at.laterSent],
+    ["given to the agent", "failed", at.laterLate - at.laterSent],
   ]);
-  expect(answer.measures[0]?.waitingBehind.slice(0, 2)).toEqual([
+  expect(answer.measures[1]?.waitingBehind.slice(0, 2)).toEqual([
     "Desktop's control request, unanswered for 3.0 s",
     "the first message, given to the agent 8.1 s before and not read",
   ]);
+  const notHanded = timeline.filter(
+    ({ source, record }) => source !== "driver" || record.input !== STEERED.uuid,
+  );
+  expect(judged(notHanded, run)[0]).toEqual([HANDED, "failed", at.end - at.steered]);
+
+  const inTurn = [sent(at.laterSent, LATER), ...given(at.laterGiven, LATER)];
+  expect(judged(sendNowRun([...steeredTurn(), ...inTurn]), run)).toEqual([
+    [HANDED, "passed", at.steeredGiven - at.steered],
+    ["Send now answered", "passed", 0],
+    ["given to the agent", "passed", at.laterGiven - at.laterSent],
+  ]);
+
+  const over = witnessed(at.steeredDone, (told) =>
+    answeredTurn(told, { opener: STEERED.uuid, reply: "ALPHA" }),
+  );
+  const none = answerQuestion(sendNowRun([...steeredTurn(), ...over, ...inTurn]), { check: CHECK, run });
+  expect(none.verdict).toBe("unanswered");
+  expect(none.measures[1]?.note).toBe("no turn was open when the later message was sent");
 });
 
 test("a mid-turn message sent after the turn already ended asks nothing and is unanswered", () => {

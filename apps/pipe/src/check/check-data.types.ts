@@ -54,6 +54,8 @@ interface CheckTimes {
    * up to this long before the record of the read it follows.
    */
   readonly sameMomentMs: number;
+  /** How long a message held behind a change the person chose to wait for is watched, to see that it stays held. */
+  readonly heldMs: number;
 }
 
 /** The person's "promptly", per measure, in milliseconds. */
@@ -96,6 +98,9 @@ type ScenarioName =
   | "changeBackground"
   | "changeSubagent"
   | "changeStopTask"
+  | "changeEndlessNow"
+  | "changeEndlessKeep"
+  | "changeEndlessWait"
   | "startsSession";
 
 interface AgentCheck {
@@ -127,6 +132,12 @@ interface AgentCheck {
   readonly outOfQuota: string;
   readonly backgroundCommand: string;
   readonly backgroundMs: number;
+  /**
+   * A command that does not end while a check runs, for `{endless}` in a prompt: only the person's choice ends it, or
+   * the check's own stop once it is done watching. It holds none of the other commands' words, so a look at the run's
+   * processes for one never counts the other.
+   */
+  readonly endlessCommand: string;
   readonly times: CheckTimes;
   readonly bounds: CheckBounds;
   readonly next: CheckMessage;

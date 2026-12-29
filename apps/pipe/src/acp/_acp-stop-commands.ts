@@ -122,10 +122,14 @@ async function reportFinishedAgain(session: Session, job: Job): Promise<void> {
   await report(session, { job, text: `Task id "${job.taskId}" finished with result:\n${FINISHED_OK}` });
 }
 
-/** `agy` sees that the command of a call it still waits for has ended. */
-async function reportFailed(session: Session, job: Job, result: string): Promise<void> {
+/**
+ * `agy` sees that the command of a call it still waits for has ended with `exitCode`: the step is done, with the
+ * code beside it and in its text, as `agy` records a command that failed.
+ */
+async function reportFailed(session: Session, job: Job, exitCode: number): Promise<void> {
   const agy = await session.world.agy();
-  await agy.cue({ cue: "result", step: job.step, status: "ERROR", text: result });
+  const text = `Command exited with code ${exitCode}.`;
+  await agy.cue({ cue: "result", step: job.step, status: "DONE", text, exitCode });
 }
 
 function isRunning(job: Job): boolean {

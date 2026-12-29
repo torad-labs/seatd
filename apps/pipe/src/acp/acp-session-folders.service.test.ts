@@ -47,6 +47,11 @@ function settingsAsked(world: FolderWorld): readonly JsonRecord[] {
   return world.agy.calls.filter(({ method }) => method === "configure").map(({ params }) => params);
 }
 
+/** How many messages `agy` was given. */
+function promptsGiven(world: FolderWorld): number {
+  return world.agy.calls.filter(({ method }) => method === "prompt").length;
+}
+
 async function inSession(
   body: (world: FolderWorld) => Promise<void>,
   args: readonly string[] = [],
@@ -140,12 +145,18 @@ test("a session moved to another folder goes on there, its transcript and what D
     const back = world.ask("back", moveOf(LAUNCHED_IN));
     const expectedChanges = [away, added, back].length;
     await waitUntil(() => pending.length === expectedChanges);
-    await world.message("steer");
+    // Sent after the moves: it waits for them, so agy is not given it in the folder the person left.
+    const given = promptsGiven(world);
+    const later = world.message("later");
+    await world.ask("while-busy", { subtype: "get_settings" });
+    expect(promptsGiven(world)).toBe(given);
     expect(settingsAsked(world)).toEqual([]);
     expect(world.movedTo).toEqual([]);
     for (const apply of pending) {
       apply();
     }
+    await later;
+    expect(promptsGiven(world)).toBe(given + 1);
     expect((await away)?.response).toMatchObject({ cwd: OTHER, changed: true });
     expect(await added).toMatchObject({ subtype: "success" });
     expect((await back)?.response).toMatchObject({ cwd: LAUNCHED_IN, changed: true });

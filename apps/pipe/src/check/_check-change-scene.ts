@@ -1,190 +1,100 @@
-import { wireObject } from "../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { given, readStep, type Step, stepEnded, stepStarted } from "./_check-agy-records.ts";
+import { given, readStep, stepEnded, stepStarted } from "./_check-agy-records.ts";
+import {
+  answered,
+  asked,
+  BEFORE,
+  CHECK,
+  cardAnswered,
+  carded,
+  delegated,
+  echoed,
+  FIRST,
+  LATER,
+  looked,
+  offered,
+  PICKED,
+  readAndAnswered,
+  STEP,
+  sent,
+  shown,
+  taskEnded,
+  taskFrame,
+  taskStarted,
+  withdrawn,
+} from "./_check-change-frames.ts";
+import {
+  AT,
+  type ChangeName,
+  COMMAND,
+  EFFORT,
+  ENDLESS,
+  MODEL,
+  RAN_BEFORE,
+  RAN_PICKED,
+  STOP,
+  timesOf,
+} from "./_check-change-times.ts";
 import { desktopResult } from "./_check-interaction-witness.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import type { CardChoice } from "./check-card.policy.ts";
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult, SentChange } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
-import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
+import type { Observation, SentRequest } from "./check-timeline.types.ts";
 
 /*
  * A run in which the person changes the model while the agent has work running, for the tests of how it is judged
  * (`check-change.policy.test.ts`): what each scenario sees of a build that works, in named parts a test can break.
+ * When each thing is seen is in `_check-change-times.ts`.
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
-const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
-const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
-const BEFORE = "claude-antigravity--gem-4-carbon";
-const PICKED = "claude-antigravity--gem-4-neon";
-const RAN_BEFORE = "gemini-4-carbon-high";
-const RAN_PICKED = "gemini-4-neon-high";
-const MODEL: SentRequest = { label: "the model change", requestId: "r-model" };
-const EFFORT: SentRequest = { label: "the effort change", requestId: "r-effort" };
-const STOP: SentRequest = { label: "the task's stop", requestId: "r-stop" };
-const TASK = "task-1";
-/** Where each stands in the agent's transcript. */
-const STEP = { command: 3, read: 5, reply: 6, again: 8 } as const;
-const COMMAND: Step = { index: STEP.command, command: "sleep 6 && echo m-first" };
-const AT = {
-  offered: 0,
-  first: 100,
-  started: 4000,
-  replied: 6000,
-  change: 7000,
-  look: 7050,
-  stop: 7100,
-  gone: 7400,
-  later: 7500,
-  commandEnded: 10_000,
-  cut: 20_000,
-  afterPong: 14_500,
-  read: 11_000,
-  pong: 14_000,
-  ended: 50_000,
-  spoken: 53_000,
-  endedLast: 190_000,
-  end: 200_000,
-  next: 205_000, // In the scenario played after this one.
-} as const;
+/** What the translator answers a change with that the person dropped. */
+const CANCELLED = "The pending setting was cancelled. The current setting was kept.";
+/** The change of every scenario but the one that asks for an effort with it, as its card names it. */
+const MODEL_ONLY: readonly string[] = [`model ${PICKED}`];
 
 /** The parts of a run that works, by name. */
 type Parts = Readonly<Record<string, readonly Observation[]>>;
 
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
+/**
+ * The card of the change, and what a person of `choice` does with it: with none they wait, and the card that stays is
+ * sent; with one they leave it, as it was not written for a message.
+ */
+function carding(choice: CardChoice | undefined, changes = MODEL_ONLY): Parts {
+  const card = carded(AT.card, { id: "c-change", changes, held: 0, isWaiting: false });
+  const answer = cardAnswered(AT.wait, card, choice);
+  if (answer.length === 0) {
+    return { card: [card], stays: [] };
   }
-  return check;
+  const stays = carded(AT.stays, { id: "c-stays", changes, held: 0, isWaiting: true });
+  return { card: [card, ...answer], stays: [stays] };
 }
 
-function seen(at: number, source: ObservationSource, record: JsonRecord): Observation {
-  return { at, source, record };
+/** What every scenario sees: the change asked for and answered, and the message after it, answered as picked. */
+function taken(name: ChangeName): Parts {
+  const at = timesOf(name);
+  return {
+    opening: [offered(), sent(AT.first, FIRST)],
+    firstRead: [readStep(AT.first, { message: FIRST, datedAt: AT.first })],
+    firstEcho: [echoed(AT.first, FIRST)],
+    change: [asked(AT.change, MODEL)],
+    ...carding(undefined),
+    later: [sent(at.later, LATER)],
+    made: [answered(at.made, MODEL)],
+    given: given(at.given, LATER),
+    model: readAndAnswered(at, RAN_PICKED),
+    laterEcho: [echoed(at.read, LATER)],
+    reply: [shown(at.pong, LATER.reply)],
+    result: [desktopResult(at.pong, { uuid: LATER.uuid })],
+  };
 }
 
-function sent(at: number, message: SentMessage): Observation {
-  return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
-}
-
-function asked(at: number, request: SentRequest): Observation {
-  return seen(
-    at,
-    "desktopIn",
-    wireObject([
-      ["type", "control_request"],
-      ["request_id", request.requestId],
-    ]),
-  );
-}
-
-function answered(at: number, request: SentRequest, refusal?: string): Observation {
-  let response: JsonRecord = { subtype: "success", response: {} };
-  if (refusal !== undefined) {
-    response = { subtype: "error", error: refusal };
-  }
-  return seen(at, "desktopOut", {
-    type: "control_response",
-    response: { ...response, ...wireObject([["request_id", request.requestId]]) },
-  });
-}
-
-/** The models Desktop is offered as the session opens. */
-function offered(): Observation {
-  const models = [BEFORE, PICKED].map((value) => ({ value, supportedEffortLevels: ["low", "high"] }));
-  return seen(AT.offered, "desktopOut", {
-    type: "control_response",
-    response: { subtype: "success", response: { models } },
-  });
-}
-
-function taskFrame(
-  at: number,
-  subtype: string,
-  fields: Readonly<Record<string, string | boolean>>,
-): Observation {
-  const record = wireObject([["type", "system"], ["subtype", subtype], ...Object.entries(fields)]);
-  return seen(at, "desktopOut", record);
-}
-
-function taskStarted(at: number, id = TASK): Observation {
-  return taskFrame(
-    at,
-    "task_started",
-    Object.fromEntries([
-      ["task_id", id],
-      ["is_backgrounded", true],
-    ]),
-  );
-}
-
-function taskEnded(at: number, status: string): Observation {
-  return taskFrame(
-    at,
-    "task_notification",
-    Object.fromEntries([
-      ["task_id", TASK],
-      ["status", status],
-    ]),
-  );
-}
-
-function shown(at: number, text: string, model = PICKED): Observation {
-  return seen(at, "desktopOut", { type: "assistant", message: { model, content: [{ type: "text", text }] } });
-}
-
-/** A look at the run's processes that found `running` of them running the background command. */
-function looked(at: number, running: number): Observation {
-  return seen(at, "processes", { command: CHECK.backgroundCommand, running });
-}
-
-function echoed(at: number, message: SentMessage): Observation {
-  return seen(at, "desktopOut", { type: "user", uuid: message.uuid, isReplay: true });
-}
-
-/** The subagent's own shell command, as Desktop is shown it, under the call that started the subagent. */
-function delegated(at: number, id: string): Observation {
-  const input = { command: `${CHECK.backgroundCommand} && echo ${FIRST.marker}` };
-  const record = wireObject([
-    ["type", "assistant"],
-    ["parent_tool_use_id", "call-1"],
-    ["message", { content: [{ type: "tool_use", id, name: "Bash", input }] }],
-  ]);
-  return seen(at, "desktopOut", record);
-}
-
-/** The agent's read of the later message, and the model step that answers it, run by `model`. */
-function readAndAnswered(model: string): readonly Observation[] {
-  const read = [
-    ["step_index", STEP.read],
-    ["type", "USER_INPUT"],
-    ["content", LATER.marker],
-  ] as const;
-  const reply = [
-    ["step_index", STEP.reply],
-    ["source", "MODEL"],
-    ["type", "PLANNER_RESPONSE"],
-    ["model", model],
-  ] as const;
-  return [seen(AT.read, "transcript", wireObject(read)), seen(AT.pong, "transcript", wireObject(reply))];
-}
-
-/** What every one of the scenarios sees: the change taken, and the message after it answered by the model picked. */
-const TAKEN: Parts = {
-  opening: [offered(), sent(AT.first, FIRST)],
-  firstRead: [readStep(AT.first, { message: FIRST, datedAt: AT.first })],
-  firstEcho: [echoed(AT.first, FIRST)],
-  laterEcho: [echoed(AT.read, LATER)],
-  change: [asked(AT.change, MODEL), answered(AT.change, MODEL)],
-  later: [sent(AT.later, LATER), ...given(AT.later, LATER)],
-  model: readAndAnswered(RAN_PICKED),
-  reply: [shown(AT.pong, "PONG")],
-};
-
+/**
+ * The change is answered once the turn's command ended, the agent started on the model picked goes on in the first
+ * message's turn, and the message sent into it is answered there: the reply to the first is shown after the answer,
+ * and the one result names the first.
+ */
 const MID_TURN: Parts = {
-  ...TAKEN,
+  ...taken("changeMidTurn"),
   command: [stepStarted(AT.started, COMMAND), stepEnded(AT.commandEnded, COMMAND)],
   finished: [
     taskFrame(AT.commandEnded, "task_notification", {
@@ -192,61 +102,132 @@ const MID_TURN: Parts = {
       summary: `Command output:\n${FIRST.marker}`,
     }),
   ],
-  result: [desktopResult(AT.pong, { uuid: FIRST.uuid })],
+  firstReply: [shown(timesOf("changeMidTurn").read, FIRST.reply)],
+  result: [desktopResult(timesOf("changeMidTurn").pong, { uuid: FIRST.uuid })],
+};
+/** The same where the first message's turn ends before the change is answered, and the later message has its own. */
+const OWN_TURNS: Parts = {
+  firstReply: [shown(AT.firstDone, FIRST.reply, BEFORE)],
+  firstResult: [desktopResult(AT.turnEnded, { uuid: FIRST.uuid })],
+  result: [desktopResult(timesOf("changeMidTurn").pong, { uuid: LATER.uuid })],
 };
 
-/** The first message's result comes before the next message, so it stays before it where both have one time. */
-const BACKGROUND: Parts = {
-  started: [taskStarted(AT.started)],
-  firstReply: [shown(AT.replied, FIRST.reply, BEFORE)],
-  firstResult: [desktopResult(AT.replied, { uuid: FIRST.uuid })],
-  ...TAKEN,
-  result: [desktopResult(AT.pong, { uuid: LATER.uuid })],
-  ended: [taskEnded(AT.ended, "completed")],
-  spoken: [shown(AT.spoken, "It has finished.")],
-};
+/** The first turn ends with work left in the background; its result comes before everything of the change. */
+function background(name: ChangeName): Parts {
+  return {
+    started: [taskStarted(AT.started)],
+    firstReply: [shown(AT.replied, FIRST.reply, BEFORE)],
+    firstResult: [desktopResult(AT.replied, { uuid: FIRST.uuid })],
+    ...taken(name),
+  };
+}
+
+/** The work ends by itself; the agent speaks of it in a turn of its own, and the change is made once that ended. */
+function endedByItself(name: ChangeName): Parts {
+  return {
+    ...background(name),
+    ended: [taskEnded(AT.ended, "completed")],
+    spoken: [shown(AT.spoken, "It has finished.", BEFORE)],
+    woke: [desktopResult(AT.woke, { uuid: undefined })],
+  };
+}
 
 /** The step that started `command` in the background. */
 function launched(command: string): readonly Observation[] {
   return [stepStarted(AT.started, { index: STEP.command, command })];
 }
 
-const SUBAGENT: Parts = { ...BACKGROUND, delegated: [delegated(AT.look, "sub-1")] };
+function stopped(): Parts {
+  const at = timesOf("changeStopTask");
+  return {
+    ...background("changeStopTask"),
+    command: launched(CHECK.backgroundCommand),
+    change: [asked(AT.change, MODEL), asked(AT.change, EFFORT)],
+    ...carding(undefined, [`model ${PICKED}`, "effort high"]),
+    made: [answered(at.made, MODEL), answered(at.made, EFFORT)],
+    look: [looked(AT.stopLook, 1)],
+    stop: [asked(AT.stop, STOP), answered(AT.stop, STOP)],
+    ended: [taskEnded(AT.stop, "stopped")],
+    gone: [looked(AT.stopGone, 0)],
+    lookAgain: [looked(at.looked, 0)],
+  };
+}
 
-const STOPPED: Parts = {
-  ...BACKGROUND,
-  command: launched(CHECK.backgroundCommand),
-  change: [
-    asked(AT.change, MODEL),
-    asked(AT.change, EFFORT),
-    answered(AT.change, MODEL),
-    answered(AT.change, EFFORT),
-  ],
-  look: [looked(AT.look, 1)],
-  stop: [asked(AT.stop, STOP), answered(AT.stop, STOP)],
-  gone: [looked(AT.gone, 0)],
-  ended: [taskEnded(AT.stop, "stopped")],
-  spoken: [],
-  lookAgain: [looked(AT.afterPong, 0)],
-};
+/**
+ * A command that never ends is left in the background, the change's card is left open, and the card written for the
+ * message sent next is answered as a person of `choice` does.
+ */
+function endless(name: ChangeName, choice: CardChoice): Parts {
+  const heldCard = carded(AT.heldCard, { id: "c-held", changes: MODEL_ONLY, held: 1, isWaiting: false });
+  return {
+    ...background(name),
+    command: launched(ENDLESS),
+    look: [looked(AT.look, 1, ENDLESS)],
+    ...carding(choice),
+    heldCard: [withdrawn(AT.heldCard, "c-change"), heldCard],
+    choice: cardAnswered(AT.choice, heldCard, choice),
+  };
+}
 
-type ChangeName = Extract<ScenarioName, `change${string}`>;
+/** The change dropped, the message answered by the model in force, and the check's own stop of the command after. */
+function keptModel(name: ChangeName): Parts {
+  const at = timesOf(name);
+  return {
+    made: [answered(at.made, MODEL, CANCELLED)],
+    model: readAndAnswered(at, RAN_BEFORE),
+    reply: [shown(at.pong, LATER.reply, BEFORE)],
+    lookAgain: [looked(at.looked, 1, ENDLESS)],
+    ownStop: [
+      asked(at.stopped, STOP),
+      answered(at.stopped, STOP),
+      taskEnded(at.stopped, "stopped"),
+      looked(at.gone, 0, ENDLESS),
+    ],
+  };
+}
+
+/** After `Wait` the card that stays is sent, nothing moves for the hold, and the check then drops the change. */
+function waiting(): Parts {
+  const stays = carded(AT.staysHeld, { id: "c-held-stays", changes: MODEL_ONLY, held: 1, isWaiting: true });
+  return {
+    ...endless("changeEndlessWait", "wait"),
+    stays: [stays],
+    hold: [looked(AT.held, 1, ENDLESS)],
+    dropped: cardAnswered(AT.dropped, stays, "sendHeld"),
+    ...keptModel("changeEndlessWait"),
+  };
+}
 
 const WORKS: Readonly<Record<ChangeName, Parts>> = {
   changeMidTurn: MID_TURN,
   changeBackground: {
-    ...BACKGROUND,
+    ...endedByItself("changeBackground"),
     command: launched(`${CHECK.backgroundCommand} && echo ${FIRST.marker}`),
   },
-  changeSubagent: SUBAGENT,
-  changeStopTask: STOPPED,
+  changeSubagent: { ...endedByItself("changeSubagent"), delegated: [delegated(AT.look, "sub-1")] },
+  changeStopTask: stopped(),
+  changeEndlessNow: {
+    ...endless("changeEndlessNow", "switchNow"),
+    ended: [taskEnded(AT.gone, "stopped")],
+    gone: [looked(AT.gone, 0, ENDLESS)],
+    lookAgain: [looked(timesOf("changeEndlessNow").looked, 0, ENDLESS)],
+  },
+  changeEndlessKeep: {
+    ...endless("changeEndlessKeep", "sendHeld"),
+    ...keptModel("changeEndlessKeep"),
+  },
+  changeEndlessWait: waiting(),
 };
-const NAMES: readonly ChangeName[] = [
+/** The scenarios in which the change is made, and the model picked answers the message sent after it. */
+const MADE: readonly ChangeName[] = [
   "changeMidTurn",
   "changeBackground",
   "changeSubagent",
   "changeStopTask",
+  "changeEndlessNow",
 ];
+/** The scenarios the check ends with a stop of its own, or whose question is about Desktop's stop. */
+const STOPS: readonly ChangeName[] = ["changeStopTask", "changeEndlessKeep", "changeEndlessWait"];
 
 /** The question of `name` asked of a run that works but for the parts in `broken`. */
 function answerOf(name: ChangeName, broken: Parts = {}): QuestionResult {
@@ -262,42 +243,12 @@ function answerOf(name: ChangeName, broken: Parts = {}): QuestionResult {
   let stopTask: SentRequest | undefined;
   if (name === "changeStopTask") {
     change = { ...change, effort: "high", effortRequest: EFFORT };
+  }
+  if (STOPS.includes(name)) {
     stopTask = STOP;
   }
   const run = { ...NOTHING_SENT, name, first: FIRST, later: LATER, change, stopTask, endAt: AT.end };
   return answerQuestion(timeline, { check: CHECK, run });
 }
 
-function failuresOf(answer: QuestionResult): readonly (readonly [string, string | undefined])[] {
-  return answer.measures
-    .filter(({ verdict }) => verdict === "failed")
-    .map(({ name, note }) => [name, note] as const);
-}
-
-export {
-  AT,
-  answered,
-  answerOf,
-  asked,
-  BEFORE,
-  COMMAND,
-  delegated,
-  EFFORT,
-  echoed,
-  FIRST,
-  failuresOf,
-  LATER,
-  looked,
-  MODEL,
-  NAMES,
-  PICKED,
-  RAN_BEFORE,
-  readAndAnswered,
-  STEP,
-  STOP,
-  seen,
-  shown,
-  taskEnded,
-  taskFrame,
-  taskStarted,
-};
+export { answerOf, MADE, OWN_TURNS };

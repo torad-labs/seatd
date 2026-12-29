@@ -1,6 +1,6 @@
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { firstSeen, resultsNaming, seenAfter } from "./check-events.policy.ts";
+import { firstSeen, seenAfter } from "./check-events.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -14,10 +14,9 @@ interface BackgroundTask {
   readonly startedAt: number;
 }
 
-/** The end of work in the background, and when the agent spoke after it. */
+/** The end of work in the background, and when the agent spoke of it. */
 interface WorkEnd {
   readonly at: number;
-  readonly isEarly: boolean;
   readonly spokenAt: number | undefined;
 }
 
@@ -66,7 +65,8 @@ function shownText(record: JsonRecord): string {
 
 /**
  * The end of the task as Desktop was first told of it, and when the agent itself, and no subagent of its, first spoke to
- * the person after. Its answer to `later` is no word on it, so an end told before that answer's result is `isEarly`.
+ * the person of it after. A change that waited for the work is made at that end, and only then is `later` answered:
+ * words that hold what `later` asked for are its answer, and no word on the end.
  */
 function workEnd(
   timeline: readonly Observation[],
@@ -76,17 +76,19 @@ function workEnd(
   if (end === undefined) {
     return undefined;
   }
-  const [answered] = resultsNaming(timeline, [input.later]);
+  const isWordOnEnd = (record: JsonRecord): boolean => {
+    const said = shownText(record);
+    return said.trim() !== "" && !said.includes(input.later.reply);
+  };
   const spoken = firstSeen(seenAfter(timeline, end), {
     source: "desktopOut",
     until: input.until,
     where: (record: JsonRecord): boolean =>
       record.type === "assistant" &&
       stringField(record, "parent_tool_use_id") === undefined &&
-      shownText(record).trim() !== "",
+      isWordOnEnd(record),
   });
-  const isEarly = answered === undefined || timeline.indexOf(end) < timeline.indexOf(answered);
-  return { at: end.at, isEarly, spokenAt: spoken?.at };
+  return { at: end.at, spokenAt: spoken?.at };
 }
 
 /** The shell commands holding `text` that a subagent of the agent's ran in the window, as Desktop is shown them. */

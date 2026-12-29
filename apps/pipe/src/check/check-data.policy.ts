@@ -45,6 +45,9 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "changeBackground",
   "changeSubagent",
   "changeStopTask",
+  "changeEndlessNow",
+  "changeEndlessKeep",
+  "changeEndlessWait",
   "startsSession",
 ];
 const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground", "ownCommand"];
@@ -193,6 +196,9 @@ function scenariosOf(reader: FieldReader): Readonly<Record<ScenarioName, Scenari
     changeBackground: scenarioOf(nested, "changeBackground"),
     changeSubagent: scenarioOf(nested, "changeSubagent"),
     changeStopTask: scenarioOf(nested, "changeStopTask"),
+    changeEndlessNow: scenarioOf(nested, "changeEndlessNow"),
+    changeEndlessKeep: scenarioOf(nested, "changeEndlessKeep"),
+    changeEndlessWait: scenarioOf(nested, "changeEndlessWait"),
     startsSession: scenarioOf(nested, "startsSession"),
   };
 }
@@ -208,6 +214,7 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       stopMs: millisecondsOf(times, "stopMs"),
       forgetMs: millisecondsOf(times, "forgetMs"),
       sameMomentMs: millisecondsOf(times, "sameMomentMs"),
+      heldMs: millisecondsOf(times, "heldMs"),
     },
     bounds: {
       turnEndMs: millisecondsOf(bounds, "turnEndMs"),
@@ -253,6 +260,7 @@ function readAgentCheck(
     outOfQuota: textOf(reader, "outOfQuota"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
     backgroundMs: millisecondsOf(reader, "backgroundMs"),
+    endlessCommand: textOf(reader, "endlessCommand"),
     ...timesAndBoundsOf(reader),
     next: messageOf(reader, "next"),
     steer: messageOf(reader, "steer"),

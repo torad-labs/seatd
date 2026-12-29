@@ -101,4 +101,4 @@ function exportedNameOf(records: readonly JsonRecord[], now: number): string {
   return `${["conversation", day, time, said].filter((part) => part.length > 0).join("-")}.txt`;
 }
 
-export { exportedNameOf, exportedTextOf };
+export { exportedNameOf, exportedTextOf, textOf };

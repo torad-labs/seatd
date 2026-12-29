@@ -7,27 +7,28 @@ import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostLinuxPid } from "../composition/platform.ts";
 import { runChild } from "./check-child.adapter.ts";
-import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { type Ended, enderOf, type StopSignals } from "./check-end.adapter.ts";
 import { type CheckEnv, variableOf } from "./check-env.policy.ts";
 import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
 import { KEPT_RUNS_FILE, keptRunsText } from "./check-kept.policy.ts";
 import { verdictOf } from "./check-measure.policy.ts";
+import { scenariosAsked } from "./check-questions.policy.ts";
 import type { CheckOutcome, CheckRecord, CheckTrigger, ConversationMark } from "./check-record.types.ts";
 import type { ReportFacts } from "./check-report.policy.ts";
-import type { QuestionResult } from "./check-result.types.ts";
+import type { QuestionId, QuestionResult } from "./check-result.types.ts";
 import { type RunResult, runScenarios } from "./check-run.service.ts";
 import { type RunningSession, startSession } from "./check-session.adapter.ts";
 import { sweepGoneRuns } from "./check-sweep.adapter.ts";
 
 /*
  * One check run, from its folder to its record: a private folder of the run's own (or the one `--keep` names),
- * the translator started from this build with the real agent recorded behind it, every scenario played, every
- * process it started ended, its folder removed unless kept, the agent asked with its own delete command to delete
- * the conversation the run created (the check never writes the agent's store), and the outcome appended to the
- * records under the seatd root, naming that conversation. Whatever fails part way, and a Ctrl-C or SIGTERM to the
- * check, still ends what it started and writes the record (`check-end.adapter.ts`).
+ * the translator started from this build with the real agent recorded behind it, every scenario played (or, for a
+ * run asked for some questions by name, only theirs, and the record then says which, so it is never taken for the
+ * build's check), every process it started ended, its folder removed unless kept, the agent asked with its own
+ * delete command to delete the conversation the run created (the check never writes the agent's store), and the
+ * outcome appended to the records under the seatd root, naming that conversation. Whatever fails part way, and a
+ * Ctrl-C or SIGTERM to the check, still ends what it started and writes the record (`check-end.adapter.ts`).
  */
 
 const RUN_ID_LENGTH = 8;
@@ -40,6 +41,8 @@ interface OneRun {
   readonly env: CheckEnv;
   readonly keep: string | undefined;
   readonly trigger: CheckTrigger;
+  /** The questions to ask and no other; undefined asks every one. */
+  readonly only: readonly QuestionId[] | undefined;
 }
 
 function outcomeOf(result: RunResult): CheckOutcome {
@@ -85,6 +88,7 @@ function recordOf(
       id: question.id,
       verdict: question.verdict,
     })),
+    only: run.only,
     conversation: input.conversation,
   };
 }
@@ -206,7 +210,7 @@ async function runOne(
   const result = await Promise.race([
     runScenarios(session, {
       check: run.check,
-      names: SCENARIO_NAMES,
+      names: scenariosAsked(run.only),
       runId: `sc-${runId}`,
       newId: () => crypto.randomUUID(),
     }).catch((error: unknown): RunResult => ({ ...NOT_BEGUN, notRun: `the run failed: ${String(error)}` })),

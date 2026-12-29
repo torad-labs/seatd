@@ -14,6 +14,7 @@ import {
 import { normalizeTranscriptArgs } from "./acp-subagent-transcript.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { transcriptLineOf } from "./acp-transcript.policy.ts";
+import { stepStatusOf } from "./acp-wakeup.policy.ts";
 import type { MirrorChunkOptions, MirrorChunkResult } from "./agy-mirror.types.ts";
 import {
   desktopModelFromAgyStep,
@@ -103,8 +104,7 @@ function toolResultMessageOf(record: JsonRecord, pendingToolIds: string[]): Json
   if (toolId === undefined) {
     return undefined;
   }
-  const status = stringField(record, "status")?.toUpperCase() ?? "DONE";
-  const isError = status === "ERROR" || status === "FAILED";
+  const isError = stepStatusOf(record) === "ERROR";
   let resultText = stringField(record, "content") ?? "";
   const errorText = stringField(record, "error")?.trim() ?? "";
   if (isError && errorText.length > 0) {

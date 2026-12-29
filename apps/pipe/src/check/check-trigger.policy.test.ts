@@ -9,8 +9,8 @@ import { dueAt } from "./check-trigger.policy.ts";
  * When a check starts by itself. Each start costs an agent conversation and several turns of the person's quota, so
  * this protects that it starts only when something changed that no record covers: a build installed and never
  * checked with this agent, or an agent replaced since its latest check; that each moment's switch turns it off;
- * that a session never starts the first check on a root; and that one agent change starts one check, not one per
- * session.
+ * that a session never starts the first check on a root; that one agent change starts one check, not one per
+ * session; and that a run asked for some questions only is no check of the build, whatever it found.
  */
 
 const PIPE: FileMark = { path: "/opt/seatd/seatd-pipe", size: 100, mtimeMs: 1000, inode: 7, device: 1 };
@@ -38,8 +38,11 @@ const RECORD: CheckRecord = {
   outcome: "passed",
   reason: undefined,
   questions: [],
+  only: undefined,
   conversation: undefined,
 };
+/** A run asked for one question by name, which it passed. */
+const PARTIAL: CheckRecord = { ...RECORD, only: ["send-now"] };
 
 const checked: Parameters<typeof dueAt>[1] = {
   check: CHECK,
@@ -55,6 +58,7 @@ test("install checks an enabled, previously unchecked build and agent pair", () 
     why: "this build was already checked with this agent",
   });
   expect(dueAt("install", { ...checked, build: NEW_BUILD })).toEqual({ isDue: true, why: "" });
+  expect(dueAt("install", { ...checked, records: [PARTIAL] })).toEqual({ isDue: true, why: "" });
   expect(dueAt("install", { ...checked, check: checkWith({ onInstall: false }), records: [] })).toEqual({
     isDue: false,
     why: "onInstall is off in its profile",
@@ -66,9 +70,18 @@ test("an opted-in session starts one check after a previously checked agent chan
     isDue: false,
     why: "it was never checked here, which is the install's or the person's to start",
   });
+  expect(dueAt("agentChange", { ...checked, records: [PARTIAL] })).toEqual({
+    isDue: false,
+    why: "it was never checked here, which is the install's or the person's to start",
+  });
   expect(dueAt("agentChange", checked)).toEqual({
     isDue: false,
     why: "the agent has not changed since its latest check",
+  });
+  const partialOnNew: CheckRecord = { ...PARTIAL, agent: { ...PARTIAL.agent, file: NEW_AGY } };
+  expect(dueAt("agentChange", { ...checked, records: [RECORD, partialOnNew], agentFile: NEW_AGY })).toEqual({
+    isDue: true,
+    why: "",
   });
   const changed = { ...checked, agentFile: NEW_AGY };
   expect(dueAt("agentChange", changed)).toEqual({ isDue: true, why: "" });

@@ -61,7 +61,7 @@ interface Session {
   /** The `agy` conversation the session's calls are made in. */
   conversationId: string;
   nextRequest: number;
-  changePick?: "Wait" | "Switch now" | "Cancel changes";
+  changePick?: "Wait" | "Switch now" | "Keep";
   /** How many of the messages `agy` was given a test has waited for. */
   heard: number;
 }

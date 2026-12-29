@@ -1,12 +1,14 @@
 import { shortCommit } from "@seatd/protocol/build-identity";
-import { isSameBuild, isSameFile } from "./check-record.policy.ts";
+import { isFullCheck, isSameBuild, isSameFile } from "./check-record.policy.ts";
 import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
 
 /*
  * What `seatd doctor` says of each agent check (`seatd-pipe --check --status`): whether the agent as installed now
  * passed on this seatd build, and when; or failed, naming the questions; or was never checked on this build; or has
  * changed since it was. And whether running pipe sessions run the build installed, or one replaced on disk since they
- * started, which they keep until they restart. Every line says only what a record or a file shows.
+ * started, which they keep until they restart. Every line says only what a record or a file shows. Only a run of
+ * every question is a check of the build: one asked for some questions by name is named beside the line, never
+ * counted as it.
  */
 
 type StatusLevel = "ok" | "warn";
@@ -102,7 +104,7 @@ function buildName(build: BuildMark): string {
 }
 
 function checkCommand(harness: string): string {
-  return `run \`seatd-pipe --check ${harness}\` (about fourteen minutes, one agent conversation)`;
+  return `run \`seatd-pipe --check ${harness}\` (about eighteen minutes, one agent conversation)`;
 }
 
 function agentName(record: CheckRecord): string {
@@ -168,7 +170,9 @@ function recordedLine(input: CheckFacts): StatusLine {
       remediation: undefined,
     };
   }
-  const onBuild = input.records.filter((record) => isSameBuild(record.build, input.build));
+  const onBuild = input.records.filter(
+    (record) => isFullCheck(record) && isSameBuild(record.build, input.build),
+  );
   const latest = onBuild.at(-1);
   if (latest === undefined) {
     return {
@@ -191,13 +195,27 @@ function recordedLine(input: CheckFacts): StatusLine {
 }
 
 /**
+ * The latest run on this build, when it asked only the questions named to it: said beside the line, so a pass of
+ * those is not read as the build's.
+ */
+function partialClause(input: CheckFacts): string {
+  const latest = input.records.findLast((record) => isSameBuild(record.build, input.build));
+  if (input.agentFile === undefined || latest?.only === undefined) {
+    return "";
+  }
+  const asked = `${latest.only.join(", ")} (${latest.outcome})`;
+  return `; a run on ${dayOf(latest.checkedAt)} asked only ${asked}, which is no check of the build`;
+}
+
+/**
  * The line for one agent check, from its records, this build, and the agent's file as installed now. A check a
  * session started runs unseen, so when it wrote errors (something it owns it could not finish, such as asking the
  * agent to delete its conversation) the line names the file, whatever the outcome; only while the file changed after
  * the latest run of that check began, so one old error is not shown on every doctor run for good.
  */
 function agentCheckLine(input: CheckFacts): StatusLine {
-  const line = recordedLine(input);
+  const recorded = recordedLine(input);
+  const line = { ...recorded, detail: `${recorded.detail}${partialClause(input)}` };
   const { errors } = input;
   const latest = input.records.at(-1);
   if (errors === undefined || (latest !== undefined && errors.changedMs <= Date.parse(latest.checkedAt))) {

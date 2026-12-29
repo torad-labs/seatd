@@ -7,7 +7,13 @@ import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { isStoppedMessage, requeueUntaken } from "./acp-requeue.service.ts";
-import { putBackInQueue, reorderQueue, reviseQueued, withdrawFromQueue } from "./acp-scheduler.service.ts";
+import {
+  isHeldInPlace,
+  putBackInQueue,
+  reorderQueue,
+  reviseQueued,
+  withdrawFromQueue,
+} from "./acp-scheduler.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, type QueuedAction, trackImmediate } from "./acp-session-mcp.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
@@ -30,22 +36,24 @@ const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
  * The card holds messages and nothing else: a change sent after a message that waits for it, a mode change included,
  * is made now, as it would be with no message waiting, and the message runs once the card is answered, under what
  * the person chose last. A change sent before a message still goes first (`acp-served-change.service.ts`). No message
- * goes past one sent now that is still to be decided (`holdsMessagesBehind`).
+ * goes past one sent now that is still to be decided (`holdsMessagesBehind`). A change `agy` takes once its work
+ * ends (`isHeldInPlace`) holds the messages sent after it like a held one, and no request.
+ * A message a Stop reached is not held by it.
  */
 function nextRunnableActionIndex(state: AcpSessionState): number {
-  const selfTurn = state.wakeup?.isSelfTurnActive() === true;
   const isCardOpen = hasBlockingCard(state);
   let isMessageHeldPast = false;
   let isNowUndecided = false;
+  let isChangeAwaited = false;
   for (const [index, action] of state.queuedActions.entries()) {
-    if (action.kind === "control") {
+    if (isHeldInPlace(action)) {
+      isChangeAwaited = true;
+    } else if (action.kind === "control") {
       if ((action.beginMode !== undefined && isMessageHeldPast) || action.serving !== undefined) {
         return -1;
       }
       return index;
-    }
-    const held = selfTurn && isHeldByHooks(state.hookState, action.line);
-    if (held || state.cancellingMessageUuids.has(action.uuid)) {
+    } else if (isPassedBy(state, action, isChangeAwaited)) {
       isMessageHeldPast = true;
       isNowUndecided ||= holdsMessagesBehind(state, action);
     } else if (!(isCardOpen || isNowUndecided)) {
@@ -53,6 +61,17 @@ function nextRunnableActionIndex(state: AcpSessionState): number {
     }
   }
   return -1;
+}
+
+/**
+ * Whether the runner passes `action` by where it waits: behind a change `agy` has yet to take, held by its hooks
+ * during a self-turn, or being withdrawn. One a Stop reached waits for no change: it is only answered, as stopped.
+ */
+function isPassedBy(state: AcpSessionState, action: QueuedUserAction, isChangeAwaited: boolean): boolean {
+  const isHeldForChange = isChangeAwaited && state.stoppedMessages?.has(action.uuid) !== true;
+  const selfTurn = state.wakeup?.isSelfTurnActive() === true;
+  const isHeldInSelfTurn = selfTurn && isHeldByHooks(state.hookState, action.line);
+  return isHeldForChange || isHeldInSelfTurn || state.cancellingMessageUuids.has(action.uuid);
 }
 
 /**

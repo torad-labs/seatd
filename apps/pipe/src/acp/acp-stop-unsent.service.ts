@@ -2,10 +2,11 @@ import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { errorResultFrame, resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
+import { isHeldInPlace } from "./acp-scheduler.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
-import { isTurnInProgress } from "./acp-turn-progress.service.ts";
+import { isShownRunning, isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { wasPresented } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
@@ -20,7 +21,8 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
  * what waits behind it runs after it, as before: a Desktop turn from the moment `agy` is given its message until
  * Desktop has its result, through giving it again to an `agy` opened in place of one lost holding it; a turn `agy`
  * began itself; a prompt it still holds. A change of settings is not a message: one waiting for the open is made of
- * the `agy` that opens.
+ * the `agy` that opens. While `agy` only holds a prompt for work left in the background, a message held behind a change
+ * that waits for that work (`acp-served-change.service.ts`) is reached too: it is in no turn, and would wait on.
  */
 
 /** A message the person typed: not a peer's, not a `seatd` inbox delivery, not one Desktop sends on its own. */
@@ -28,21 +30,38 @@ function isPersonsMessage(entry: QueuedUserAction): boolean {
   return entry.peerDelivery === undefined && !isInboxEntry(entry) && isTypedTurn(entry);
 }
 
-/** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
-function stopUnsentMessages(state: AcpSessionState): void {
+function isMessage(action: QueuedAction): action is QueuedUserAction {
+  return action.kind === "user";
+}
+
+/** The messages held behind a change `agy` takes once its work ends: they are in no turn, and no prompt of `agy`'s. */
+function heldBehindChange(state: AcpSessionState): QueuedUserAction[] {
+  const at = state.queuedActions.findIndex(isHeldInPlace);
+  if (at < 0) {
+    return [];
+  }
+  return state.queuedActions.slice(at).filter(isMessage);
+}
+
+/** The messages a Stop reaches now: all `agy` has not been given, with no turn; none while Desktop's turn runs. */
+function reachedByStop(state: AcpSessionState): QueuedUserAction[] {
+  if (isShownRunning(state)) {
+    return [];
+  }
   if (isTurnInProgress(state)) {
-    return;
+    // `agy` only holds a prompt for work in the background: what is held behind a change is not that prompt's.
+    return heldBehindChange(state);
   }
   const waiting: QueuedUserAction[] = [];
   if (state.dispatching?.phase === "taken") {
     waiting.push(state.dispatching.entry);
   }
-  for (const action of state.queuedActions) {
-    if (action.kind === "user") {
-      waiting.push(action);
-    }
-  }
-  for (const entry of waiting.filter(isPersonsMessage)) {
+  return [...waiting, ...state.queuedActions.filter(isMessage)];
+}
+
+/** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
+function stopUnsentMessages(state: AcpSessionState): void {
+  for (const entry of reachedByStop(state).filter(isPersonsMessage)) {
     state.stoppedMessages ??= new Set();
     state.stoppedMessages.add(entry.uuid);
   }

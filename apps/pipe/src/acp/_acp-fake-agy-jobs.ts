@@ -66,13 +66,19 @@ async function tellEnd(world: World, job: StartedJob): Promise<void> {
 /** The call at `step` came to something, or was left running in the background. */
 function endCall(
   world: World,
-  came: { readonly step: number; readonly status: string; readonly text: string },
+  came: {
+    readonly step: number;
+    readonly status: string;
+    readonly text: string;
+    readonly exitCode?: number | undefined;
+  },
 ): void {
   record(world, came.step, {
     source: "MODEL",
     type: "GENERIC",
     status: came.status,
     content: came.text,
+    ...(came.exitCode !== undefined && { exitCode: came.exitCode }),
   });
   const job = world.jobs.find((started) => started.step === came.step);
   if (came.status !== "RUNNING") {

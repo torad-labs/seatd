@@ -23,6 +23,8 @@ function picksIn(input: JsonRecord, choice: string): JsonRecord {
   return { ...input, answers: Object.fromEntries(picked) };
 }
 
+const WAIT = "Wait";
+
 /** The choice that tells a card asking what is to happen to a command a Stop did not end. */
 const LEAVE = "Leave it running";
 
@@ -42,12 +44,27 @@ function decisionOn(input: JsonRecord, choice: string): JsonRecord {
   return { behavior: "allow", updatedInput: picksIn(input, choice) };
 }
 
+/** Whether the card is the one that stays while a change waits: the ways past the wait, and no "Wait". */
+function isStandingCard(input: JsonRecord): boolean {
+  const labels = arrayField(input, "questions")
+    .filter(isJsonRecord)
+    .flatMap((asked) => arrayField(asked, "options"))
+    .filter(isJsonRecord)
+    .map((option) => stringField(option, "label"));
+  return labels.includes("Switch now") && !labels.includes(WAIT);
+}
+
 /**
- * Desktop's answer to a card, and nothing for any other frame. The person allows every call, once, and chooses how pending changes should proceed.
+ * Desktop's answer to a card, and nothing for any other frame. The person allows every call, once, and chooses how
+ * pending changes should proceed: "Wait", "Switch now", or "Keep", the card's last choice, which drops them. Having
+ * chosen to wait, they leave the card that stays unanswered.
  */
-function answerToCard(frame: JsonRecord, choice = "Cancel changes"): JsonRecord | undefined {
+function answerToCard(frame: JsonRecord, choice = "Keep"): JsonRecord | undefined {
   const request = recordField(frame, "request");
   if (frame.type !== "control_request" || request?.subtype !== "can_use_tool") {
+    return undefined;
+  }
+  if (choice === WAIT && isStandingCard(recordField(request, "input") ?? {})) {
     return undefined;
   }
   const response = wireObject([
@@ -58,4 +75,27 @@ function answerToCard(frame: JsonRecord, choice = "Cancel changes"): JsonRecord 
   return { type: "control_response", response };
 }
 
-export { answerToCard };
+/** The cards that stay while a change waits, among `frames`, oldest first. */
+function standingCardsIn(frames: readonly JsonRecord[]): JsonRecord[] {
+  return frames.filter((frame) => {
+    const request = recordField(frame, "request");
+    const isCard = frame.type === "control_request" && request?.subtype === "can_use_tool";
+    return isCard && isStandingCard(recordField(request, "input") ?? {});
+  });
+}
+
+/** Desktop's answer to a card the person put aside by writing a message: their words, which are none of its choices. */
+function asideAnswerTo(card: JsonRecord): JsonRecord {
+  const input = recordField(recordField(card, "request"), "input") ?? {};
+  const answers = arrayField(input, "questions")
+    .filter(isJsonRecord)
+    .map((asked) => [stringField(asked, "question") ?? "", "What is it doing?"] as const);
+  const response = wireObject([
+    ["subtype", "success"],
+    ["request_id", stringField(card, "request_id") ?? ""],
+    ["response", { behavior: "allow", updatedInput: { ...input, answers: Object.fromEntries(answers) } }],
+  ]);
+  return { type: "control_response", response };
+}
+
+export { answerToCard, asideAnswerTo, standingCardsIn };

@@ -48,6 +48,20 @@ function writableOf(state: Pick<AcpSessionState, "queuedActions">): QueuedAction
   return queue;
 }
 
+/**
+ * The changes that keep their place past their serving, until `agy` takes them once its work ends
+ * (`acp-served-change.service.ts`): each holds the messages after it, and no other request.
+ */
+const HELD_IN_PLACE = new WeakSet<QueuedAction>();
+
+function holdInPlace(action: QueuedAction): void {
+  HELD_IN_PLACE.add(action);
+}
+
+function isHeldInPlace(action: QueuedAction): boolean {
+  return HELD_IN_PLACE.has(action);
+}
+
 /** New work joins the queue at `place.at`, its end when no place is given. */
 function admitToQueue(
   state: Pick<AcpSessionState, "queuedActions">,
@@ -190,7 +204,8 @@ function putBackInQueue(
  */
 function releaseReadyHead(state: AcpSessionState): void {
   while (state.isTurnRunning && !state.isClosed) {
-    const [head] = state.queuedActions;
+    // A change that waits for the work to end holds the messages after it, never another request.
+    const head = state.queuedActions.find((action) => !isHeldInPlace(action));
     if (head?.kind !== "control" || head.serving !== undefined) {
       return;
     }
@@ -209,6 +224,8 @@ export {
   admitOwnMessage,
   admitToQueue,
   createQueue,
+  holdInPlace,
+  isHeldInPlace,
   putBackInQueue,
   releaseReadyHead,
   reorderQueue,

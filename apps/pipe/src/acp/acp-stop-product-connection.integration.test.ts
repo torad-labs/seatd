@@ -1,6 +1,8 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { agyLogIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
+import { asideAnswerTo, standingCardsIn } from "./_acp-stop-cards.ts";
 import { accountCarried, falseEnds, runningRowFaults, toldOf, unaskedFaults } from "./_acp-stop-claims.ts";
 import { gone, startJob } from "./_acp-stop-commands.ts";
 import { isSuccess, replyTo, unmadeIn } from "./_acp-stop-frames.ts";
@@ -11,16 +13,20 @@ import {
   control,
   controlReply,
   conversationOf,
+  held,
   heldPromptsOf,
   inSession,
   openSession,
   requestControl,
   rowEnded,
+  type Session,
   say,
   stop,
   turn,
+  userLine,
 } from "./_acp-stop-scene.ts";
 import { agyDies, behindLauncher, clear, outliving } from "./_acp-stop-session-scene.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 
 /*
@@ -34,6 +40,9 @@ import { recordField } from "./acp-json.policy.ts";
 
 const TEST_TIMEOUT_MS = 180_000;
 const OTHER_MODEL = "claude-antigravity--gem-4-argon";
+/** That model by the name `agy` lists it under, which is what the card and the pending changes say. */
+const OTHER_SHOWN = "gemini-4-argon";
+const QUESTION = "Is it still running?";
 /**
  * How long the translator and its `agy` may outlive a launcher that was killed: twice the five seconds the
  * launcher itself gives a translator it is ending.
@@ -125,57 +134,154 @@ test("after a clear, the old conversation's command is accounted for, and the ne
   });
 });
 
-test("Wait preserves work and accepts messages while a model and effort change are pending until idle", async () => {
+/** The setting names that wait for `agy`'s work to end, as Desktop is told them. */
+async function pendingOf(session: Session): Promise<unknown> {
+  const settings = await control(session, { subtype: "get_settings" });
+  return recordField(recordField(settings, "response"), "response")?.pending;
+}
+
+/** The texts of the messages any `agy` of the session was given. */
+async function givenTexts(session: Session): Promise<readonly string[]> {
+  return (await messagesGivenIn(session.world.root)).map(({ text }) => text);
+}
+
+/** What the `agy` started last was started with. */
+async function lastStartedWith(session: Session): Promise<string> {
+  const started = (await agyLogIn(session.world.root)).findLast((entry) => entry.event === "started");
+  return JSON.stringify(started?.args ?? []);
+}
+
+/** The times a card that was put aside is shown once more by itself. */
+const SHOWN_AGAIN = 3;
+
+/**
+ * The person puts the card that stays aside until it is no longer shown by itself, as Desktop does for them with
+ * their words when they write on: each time before, it came back, so the ways past the wait stayed within reach, and
+ * then a line says what waits and how to go on. How many times it came back.
+ */
+async function putAsideUntilTold(session: Session): Promise<number> {
+  const shown = (): JsonRecord[] => standingCardsIn(session.world.frames);
+  await session.world.until({ what: "the card for the held message", settled: () => shown().length > 1 });
+  const before = shown().length;
+  for (const again of Array.from({ length: SHOWN_AGAIN }, (_, at) => at + 1)) {
+    session.world.send(asideAnswerTo(shown().at(-1) ?? {}));
+    await session.world.until({
+      what: `the card shown again (${again})`,
+      settled: () => shown().length === before + again,
+    });
+  }
+  session.world.send(asideAnswerTo(shown().at(-1) ?? {}));
+  const isToldTheWay = (): boolean =>
+    session.world.frames.some((frame) => JSON.stringify(frame).includes('To go on, send \\"switch now\\"'));
+  await session.world.until({ what: "the line that says how to go on", settled: isToldTheWay });
+  return shown().length - before;
+}
+
+test("Wait preserves work, and a message sent after a model and effort change waits until agy takes them at idle", async () => {
   await inSession(async (session) => {
-    const command = notingCommand(session.world);
-    const left = await startJob(session, { name: "left", command });
+    const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
     await answer(session, "It is running.");
 
     const agys = session.world.agyCount();
-    const picked = { subtype: "set_model", model: OTHER_MODEL };
     session.changePick = "Wait";
-    const modelRequest = requestControl(session, picked);
-    const first = await control(session, { subtype: "get_settings" });
-    expect(recordField(recordField(first, "response"), "response")?.pending).toEqual([
-      `model ${OTHER_MODEL}`,
-    ]);
+    const modelRequest = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    const eased = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
+    const effortRequest = requestControl(session, eased);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`, "effort low"]);
     expect(replyTo(session.world.frames, modelRequest)).toBeUndefined();
-    await turn(session, "Is it still running?");
+    expect(replyTo(session.world.frames, effortRequest)).toBeUndefined();
+
+    // Written for the model picked: the agy that runs the old one is not given it, and its work goes on.
+    session.world.send(userLine(QUESTION));
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`, "effort low"]);
+    expect(await givenTexts(session)).not.toContain(QUESTION);
     expect(session.world.agyCount()).toBe(agys);
-    expect(await conversationOf(session)).toBe(session.conversationId);
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(runningRowFaults(session, left)).toEqual([]);
 
-    const eased = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
-    const effortRequest = requestControl(session, eased);
-    const both = await control(session, { subtype: "get_settings" });
-    expect(recordField(recordField(both, "response"), "response")?.pending).toEqual([
-      `model ${OTHER_MODEL}`,
-      "effort low",
-    ]);
-    expect(replyTo(session.world.frames, effortRequest)).toBeUndefined();
-    await turn(session, "And now?");
-    expect(session.world.agyCount()).toBe(agys);
-    expect(await unaskedFaults(session, left.job)).toEqual([]);
+    // Put aside, the card that stays comes back, and past the limit a line says what waits and how to go on.
+    expect(await putAsideUntilTold(session)).toBe(SHOWN_AGAIN);
+    expect(await givenTexts(session)).not.toContain(QUESTION);
 
-    // Both jobs stay with one process and Stop still targets the first.
-    await say(session, "Run it once more.");
-    const after = await startJob(session, { name: "after", command });
-    await answer(session, "It is running.");
+    // The person ends the work themself. agy is idle, takes both changes, and the message starts the next agy on them.
     expect(unmadeIn(await stop(session, left.row))).toBe("");
     await gone(session, left.job);
     await rowEnded(session, left.row);
     expect(toldOf(session, left.row)).toEqual(["stopped"]);
-    expect(await unaskedFaults(session, after.job)).toEqual([]);
-    expect(runningRowFaults(session, after)).toEqual([]);
-    expect(unmadeIn(await stop(session, after.row))).toBe("");
-    await gone(session, after.job);
-    await rowEnded(session, after.row);
     await (await session.world.agy()).cue({ cue: "endTurn" });
     expect(isSuccess(await controlReply(session, modelRequest))).toBe(true);
     expect(isSuccess(await controlReply(session, effortRequest))).toBe(true);
+    await held(session, QUESTION);
+    expect(session.world.agyCount()).toBe(agys + 1);
+    expect(await lastStartedWith(session)).toContain("argon");
+    expect((await givenTexts(session)).filter((text) => text.includes(QUESTION))).toHaveLength(1);
+    await answer(session, "No, you stopped it.");
     expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
+  });
+});
+
+test("dropping the change sends a message that waited for the model on at once, to the agy that kept its work", async () => {
+  await inSession(async (session) => {
+    const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
+    await answer(session, "It is running.");
+
+    const agys = session.world.agyCount();
+    session.changePick = "Wait";
+    const modelRequest = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    session.world.send(userLine(QUESTION));
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    expect(await givenTexts(session)).not.toContain(QUESTION);
+
+    // Picked again, the card comes back. Typed, its choice does what the button does: the change is dropped, and the
+    // words are the person's answer, never a message for Gemini.
+    const again = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    session.world.send(userLine("Keep current settings"));
+    expect(isSuccess(await controlReply(session, modelRequest))).toBe(false);
+    expect(isSuccess(await controlReply(session, again))).toBe(false);
+    await held(session, QUESTION);
+    expect(await givenTexts(session)).not.toContain("Keep current settings");
+    expect(await pendingOf(session)).toBeUndefined();
+    expect(session.world.agyCount()).toBe(agys);
+    expect(await lastStartedWith(session)).not.toContain("argon");
+    expect(await unaskedFaults(session, left.job)).toEqual([]);
+    await answer(session, "Yes, it is.");
+    expect(unmadeIn(await stop(session, left.row))).toBe("");
+    await gone(session, left.job);
+    expect(await closeSession(session)).toBe(0);
+    expect(falseEnds(session)).toEqual([]);
+  });
+});
+
+test("a Stop reaches a message that waits for the model: it is answered as stopped, and agy and its command go on", async () => {
+  await inSession(async (session) => {
+    const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
+    await answer(session, "It is running.");
+
+    session.changePick = "Wait";
+    const modelRequest = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    session.world.send(userLine(QUESTION));
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+
+    await control(session, { subtype: "interrupt" });
+    const result = await session.world.frame({
+      what: "the stopped message's result",
+      wanted: (frame: JsonRecord): boolean => frame.type === "result" && frame.stop_reason === "cancelled",
+    });
+    expect(result.duration_ms).toBe(0);
+    // The message is the person's again: agy was never given it, and the model still waits for the work.
+    expect(await givenTexts(session)).not.toContain(QUESTION);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    expect(replyTo(session.world.frames, modelRequest)).toBeUndefined();
+    expect(await unaskedFaults(session, left.job)).toEqual([]);
+    // A second Stop finds nothing more to stop.
+    await control(session, { subtype: "interrupt" });
+    expect(await unaskedFaults(session, left.job)).toEqual([]);
+    expect(unmadeIn(await stop(session, left.row))).toBe("");
+    await gone(session, left.job);
+    expect(await closeSession(session)).toBe(0);
   });
 });
 

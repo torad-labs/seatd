@@ -1,7 +1,10 @@
-import { midTurnChange } from "./check-change.policy.ts";
 import { backgroundChange, stopTaskChange } from "./check-change-background.policy.ts";
+import { sentWithModelInForce, switchedNow } from "./check-change-endless.policy.ts";
+import { midTurnChange } from "./check-change-mid-turn.policy.ts";
+import { waited } from "./check-change-wait.policy.ts";
+import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
-import { repliedAt, resultAt } from "./check-events.policy.ts";
+import { givenAt, repliedAt, resultAt } from "./check-events.policy.ts";
 import { exitHoldingMeasures, heldAtStopMeasures } from "./check-held-stop.policy.ts";
 import { firstAnswerMeasure } from "./check-interaction.policy.ts";
 import { laterMessage, midTurnLater } from "./check-later.policy.ts";
@@ -54,7 +57,7 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   },
   sendNow: {
     id: "send-now",
-    asks: "Is Send now on a message already handed over answered at once, and is a later message given to the agent without waiting for the turn to end?",
+    asks: "Is Send now on a message already handed over answered at once, and is a message sent after it given to the agent in the turn then running, without waiting for that turn to end?",
   },
   heldAtStop: {
     id: "held-at-stop",
@@ -66,11 +69,11 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   },
   changeMidTurn: {
     id: "model-change-mid-turn",
-    asks: "When the person picks another model while the turn's command runs, is the change taken at once, does the command run once, and does the new model answer the message sent next into that turn?",
+    asks: "When the person picks another model while the turn's command runs, is the change shown as waiting and made once that command ended, does the command run once, and is the message sent next held until then and answered by the new model?",
   },
   changeBackground: {
     id: "model-change-background",
-    asks: "When the person picks another model while a background command runs, is the change taken at once, does the new model answer the next message, and is the command's end still brought up?",
+    asks: "When the person picks another model while a background command runs, is the change shown as waiting and made once the command ends, is the next message held until then and answered by the new model, and is the command's end still brought up?",
   },
   changeSubagent: {
     id: "model-change-subagent",
@@ -78,7 +81,19 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   },
   changeStopTask: {
     id: "model-change-stop-task",
-    asks: "After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked?",
+    asks: "After the person picks another model and effort while a background command runs, does Desktop's stop end that command, are the changes made once it ended, and does the session answer the next message as the model and effort picked?",
+  },
+  changeEndlessNow: {
+    id: "model-change-endless-now",
+    asks: "With a background command that never ends, another model picked and the next message held, does Switch now end the command, make the change and have the new model answer the message?",
+  },
+  changeEndlessKeep: {
+    id: "model-change-endless-keep",
+    asks: "The same, when the person sends the held message with the model in force: is the change dropped, the message answered by that model, and the command left running?",
+  },
+  changeEndlessWait: {
+    id: "model-change-endless-wait",
+    asks: "The same, when the person waits: a minute on, is the message still held, the change still waiting, the command still running, and the card with the ways past the wait still open?",
   },
   startsSession: {
     id: "starts-session",
@@ -147,12 +162,42 @@ function waitingMeasures(judging: Judging): readonly Measure[] {
   return waitingLater(judging, judging.run.later);
 }
 
-function sendNowMeasures(judging: Judging): readonly Measure[] {
-  if (isTurnOverFirst(judging)) {
-    return midTurnMeasures(judging);
+/** Send now is pressed on a message the agent was already given: the steered one, within its bound of the send. */
+function handedOver(judging: Judging, steered: SentMessage | undefined): Measure {
+  const name = "the steered message handed over";
+  const boundMs = judging.check.bounds.givenMs;
+  const sent = sentOf(judging.timeline, steered);
+  if (steered === undefined || sent === undefined) {
+    return unanswered(name, { boundMs, note: judging.run.stopped ?? "the steered message was never sent" });
   }
+  return measured(judging, { name, start: sent, end: givenAt(judging.timeline, steered), boundMs });
+}
+
+/**
+ * Whether the driver witness shows no turn open as `later` was sent: its last word on a turn by then is not that one
+ * opened. Send now may stop the first message's turn and run the steered message in one of its own, so which turn the
+ * later message met is the witness's to say, not the first message's result.
+ */
+function isNoTurnOpen({ timeline }: Judging, later: SentMessage | undefined): boolean {
+  const sent = sentOf(timeline, later);
+  if (sent === undefined) {
+    return false;
+  }
+  const last = timeline.findLast(
+    ({ at, source, record }) => source === "driver" && record.kind === "turn" && at <= sent,
+  );
+  return last?.record.status !== "opened";
+}
+
+function sendNowMeasures(judging: Judging): readonly Measure[] {
   const { run } = judging;
+  const handed = handedOver(judging, run.steered);
+  if (isNoTurnOpen(judging, run.later)) {
+    const note = "no turn was open when the later message was sent";
+    return [handed, unanswered("given to the agent", { boundMs: judging.check.bounds.givenMs, note })];
+  }
   return [
+    handed,
     answerMeasure(judging, {
       name: "Send now answered",
       request: run.sendNow,
@@ -202,8 +247,19 @@ const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Mea
   changeBackground: backgroundChange,
   changeSubagent: backgroundChange,
   changeStopTask: stopTaskChange,
+  changeEndlessNow: switchedNow,
+  changeEndlessKeep: sentWithModelInForce,
+  changeEndlessWait: waited,
   startsSession,
 };
+
+/** Every question's id, in the order the scenarios are played. */
+const ALL_QUESTION_IDS: readonly QuestionId[] = SCENARIO_NAMES.map((name) => QUESTIONS[name].id);
+
+/** The scenarios a run plays: every one, or, asked for some questions by name, only theirs. */
+function scenariosAsked(only: readonly QuestionId[] | undefined): readonly ScenarioName[] {
+  return SCENARIO_NAMES.filter((name) => only === undefined || only.includes(QUESTIONS[name].id));
+}
 
 /** The one line of a question that does not apply to the agent, saying why. */
 function notApplicable(why: string): Measure {
@@ -241,4 +297,4 @@ function answerQuestion(
   return { id, asks, verdict: judgedVerdictOf(measures), measures };
 }
 
-export { answerQuestion, QUESTIONS };
+export { ALL_QUESTION_IDS, answerQuestion, QUESTIONS, scenariosAsked };

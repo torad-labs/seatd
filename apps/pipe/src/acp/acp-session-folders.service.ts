@@ -45,8 +45,9 @@ function askedPathOf(
 }
 
 /**
- * Validate now and return the queue to steering as soon as the change is staged. Desktop gets its
- * answer when the change actually runs. On an idle connection finish before the next action as usual.
+ * Validate now. Desktop gets its answer when the change actually runs: at once on an idle connection, before the
+ * next action as usual, and otherwise once the work running ends, with the messages sent after it waiting until
+ * then (`atChangeBoundary`), so none of them runs in the folders the person moved away from.
  */
 async function atFolderBoundary(
   state: AcpSessionState,
@@ -82,6 +83,7 @@ async function atFolderBoundary(
   }
   atChangeBoundary(state, live, {
     label,
+    requestId: asked.requestId,
     apply: (): void => {
       if (live.pendingCwd === destination) {
         live.pendingCwd = undefined;

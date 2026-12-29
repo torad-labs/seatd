@@ -1,20 +1,24 @@
+import { ALL_QUESTION_IDS } from "./check-questions.policy.ts";
 import type { CheckTrigger } from "./check-record.types.ts";
+import type { QuestionId } from "./check-result.types.ts";
 
 /*
- * `seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] [--trigger install|agentChange]` runs a
- * check; `seatd-pipe --check --status [--json] [--root DIR]` says what is known of every check without running one.
+ * `seatd-pipe --check [HARNESS|AGENT] [--only QUESTION[,QUESTION...]] [--json] [--keep DIR] [--root DIR]
+ * [--trigger install|agentChange]` runs a check, or, with `--only`, the questions named and no other;
+ * `seatd-pipe --check --status [--json] [--root DIR]` says what is known of every check without running one.
  */
 
 const CHECK_USAGE =
-  "usage: seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR]\n" +
+  "usage: seatd-pipe --check [HARNESS|AGENT] [--only QUESTION[,QUESTION...]] [--json] [--keep DIR] [--root DIR]\n" +
   "       seatd-pipe --check --status [--json] [--root DIR]\n" +
   "       seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]\n" +
+  "--only asks the questions named and no other. Such a run is recorded as partial: it is never the build's check.\n" +
   "--keep DIR keeps the run in DIR for reading on this machine. A kept run holds private content (your paths, the\n" +
   "agent's conversation and the context it loaded); credentials are scrubbed, nothing else is. Do not publish it or\n" +
   "use it as a fixture.";
 /** A flag and its value written as one word, `--flag=value`: the first `=` splits them. */
 const INLINE_VALUE = /[=](?<value>.*)/su;
-const VALUE_FLAGS: ReadonlySet<string> = new Set(["--keep", "--root", "--trigger", "--answer"]);
+const VALUE_FLAGS: ReadonlySet<string> = new Set(["--keep", "--root", "--trigger", "--answer", "--only"]);
 const TRIGGERS: ReadonlyMap<string, CheckTrigger> = new Map<string, CheckTrigger>([
   ["command", "command"],
   ["install", "install"],
@@ -32,6 +36,8 @@ interface CheckArgs {
   readonly keep: string | undefined;
   readonly root: string | undefined;
   readonly trigger: CheckTrigger;
+  /** The questions to ask, by id, and no other; undefined asks every one, which alone is a check of the build. */
+  readonly only: readonly QuestionId[] | undefined;
 }
 
 type ParsedArgs =
@@ -64,6 +70,21 @@ function splitArgs(args: readonly string[]): {
   return { values, words };
 }
 
+/** The questions `--only` names, and the names among them that are no question's. */
+interface Named {
+  readonly only: readonly QuestionId[] | undefined;
+  readonly unknown: readonly string[];
+}
+
+function onlyOf(named: string | undefined): Named {
+  if (named === undefined) {
+    return { only: undefined, unknown: [] };
+  }
+  const names = named.split(",").map((name) => name.trim());
+  const only = ALL_QUESTION_IDS.filter((id) => names.includes(id));
+  return { only, unknown: names.filter((name) => !only.some((id) => id === name)) };
+}
+
 function parseCheckArgs(args: readonly string[]): ParsedArgs {
   const split = splitArgs(args);
   if (split.error !== undefined) {
@@ -79,6 +100,12 @@ function parseCheckArgs(args: readonly string[]): ParsedArgs {
   if (trigger === undefined) {
     return { ok: false, error: `--trigger is install or agentChange\n${CHECK_USAGE}` };
   }
+  const { only, unknown } = onlyOf(split.values.get("--only"));
+  if (unknown.length > 0) {
+    const named = unknown.map((name) => JSON.stringify(name)).join(", ");
+    const error = `--only names no question ${named}; the questions are ${ALL_QUESTION_IDS.join(", ")}`;
+    return { ok: false, error: `${error}\n${CHECK_USAGE}` };
+  }
   return {
     ok: true,
     args: {
@@ -89,6 +116,7 @@ function parseCheckArgs(args: readonly string[]): ParsedArgs {
       keep: split.values.get("--keep"),
       root: split.values.get("--root"),
       trigger,
+      only,
     },
   };
 }
