@@ -1,7 +1,7 @@
 import { linkSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import type { SwapJournal, SwapName, SwapPhase } from "../../upgrade/swap-journal.policy.ts";
 import { type DiskFlush, flushPath } from "./durable-files.adapter.ts";
-import { entryAt } from "./folder-entry.adapter.ts";
+import { type Entry, entryAt } from "./folder-entry.adapter.ts";
 import { closeStaging, PREVIOUS_FOLDER } from "./install-folder.adapter.ts";
 
 /*
@@ -37,6 +37,48 @@ function duplicateEntry(from: string, to: string): void {
     symlinkSync(entry.target, to);
   } else {
     linkSync(from, to);
+  }
+}
+
+/** A shared library's name, as cargo and the release name them: `libseatd_screen.so`, `.dylib`, or a versioned `.so.1`. */
+const SHARED_LIBRARY = /\.(?:so(?:\.[0-9.]+)?|dylib)$/u;
+
+const LEADING_CURRENT = /^(?:[.]\/)+/u;
+
+function targetEntry(folder: string, target: string, installed: string | undefined): Entry {
+  const path = `${folder}/${target}`;
+  const entry = entryAt(path);
+  if (entry.kind !== "absent" || installed === undefined) {
+    return entry;
+  }
+  const sibling = `${installed}/${target}`;
+  const current = entryAt(sibling);
+  if (current.kind === "file" || current.kind === "link") {
+    duplicateEntry(sibling, path);
+  }
+  return current;
+}
+
+/**
+ * Resolve links against the build as it will be installed. A replaced target comes from next/, never from the
+ * current release. Bring unchanged siblings into the trial too (not the swap), so a linked library can load.
+ */
+function checkBuildLinks(folder: string, names: readonly string[], installed?: string): void {
+  for (const name of names) {
+    let entry = entryAt(`${folder}/${name}`);
+    const seen = new Set([name]);
+    while (entry.kind === "link") {
+      const target = entry.target.replace(LEADING_CURRENT, "");
+      if (target === "" || target.startsWith(".") || target.includes("/") || seen.has(target)) {
+        throw new Error(`repair ${name}: ${entry.target} does not lead to a distinct sibling file`);
+      }
+      seen.add(target);
+      entry = targetEntry(folder, target, installed);
+      const usable = entry.kind === "file" && (entry.isExecutable || SHARED_LIBRARY.test(name));
+      if (entry.kind !== "link" && !usable) {
+        throw new Error(`${name} needs ${target}: missing or unusable; restore that file beside seatd`);
+      }
+    }
   }
 }
 
@@ -134,8 +176,16 @@ function placeRemaining(swap: Swap): void {
   flushPath(swap.folder, swap.disk);
 }
 
+function checkPlacedLinks(swap: Swap): void {
+  checkBuildLinks(
+    swap.folder,
+    swap.journal.names.map(({ name }) => name),
+  );
+}
+
 function finishSwap(swap: Swap, phase: SwapPhase): void {
   placeRemaining(swap);
+  checkPlacedLinks(swap);
   if (phase === "placing") {
     moveJournal(swap, "keeping");
   }
@@ -145,6 +195,8 @@ function finishSwap(swap: Swap, phase: SwapPhase): void {
 
 export type { Swap };
 export {
+  checkBuildLinks,
+  checkPlacedLinks,
   draftOf,
   duplicateEntry,
   endSwap,
@@ -156,5 +208,6 @@ export {
   placeRemaining,
   restoreBuild,
   restoreName,
+  SHARED_LIBRARY,
   stagingOf,
 };

@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
-import { makeInstalled, pictureOf } from "../adapters/host-files/_install-tree.ts";
+import { linkProgram, makeInstalled, pictureOf, setAside } from "../adapters/host-files/_install-tree.ts";
 import { writeDatabaseAt } from "../adapters/sqlite/_database-file.ts";
 import { cutOffSwap } from "./_cut-off-swap.ts";
 import {
@@ -31,6 +31,23 @@ const PAST_BOTH: number = DATABASE_SCHEMA + 1;
 const SEATD_PLACED = 2;
 
 afterAll(cleanUpWorld);
+
+test("a cut upgrade retains its journal until the original applet target is back", async () => {
+  const { home, installed } = newHome();
+  linkProgram(installed, "seatd-holder", "holder.old");
+  const before = buildPicture(installed);
+  cutOffSwap(installed, { placed: Object.keys(before).length - 1 });
+  const restore = setAside(`${installed}/holder.old`, `${home}/saved`);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` } as const;
+  expect((await upgrade(input)).reply).toMatchObject({
+    error: "INSTALL_INTERRUPTED",
+    reason: expect.stringContaining("holder.old"),
+  });
+  restore();
+  expect((await upgrade(input)).reply).toMatchObject({ error: "EARLIER_UPGRADE_SETTLED" });
+  expect(buildPicture(installed)).toEqual(before);
+});
 
 test("over a compatible database check and upgrade both undo a cut; only check reads the release", async () => {
   const recovered = { action: "undone", from: OLD_BUILD, to: NEWER };

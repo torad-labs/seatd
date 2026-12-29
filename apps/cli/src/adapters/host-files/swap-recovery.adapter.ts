@@ -12,6 +12,7 @@ import type { DiskFlush } from "./durable-files.adapter.ts";
 import { entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
 import {
+  checkPlacedLinks,
   draftOf,
   endSwap,
   finishSwap,
@@ -125,6 +126,7 @@ async function recoverSwap(
         return err(stayRefusal(swap, after.reason));
       }
       if (after.kind === "undo") {
+        checkPlacedLinks(swap);
         endSwap(swap);
         return ok({ kind: "undone", from: rest.from, to: rest.to });
       }

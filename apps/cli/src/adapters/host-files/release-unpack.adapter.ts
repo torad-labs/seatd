@@ -1,8 +1,9 @@
-import { chmodSync, linkSync, mkdirSync, readdirSync, renameSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { type Entry, entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
+import { checkBuildLinks, duplicateEntry, SHARED_LIBRARY } from "./swap-steps.adapter.ts";
 
 /*
  * A build made ready in a change's private folder, `next/`, before anything installed is touched: unpacked from a
@@ -14,9 +15,6 @@ import type { InstallRefusal } from "./install-folder.adapter.ts";
 const EXECUTABLE = "seatd";
 const PROGRAM_MODE = 0o755;
 const LIBRARY_MODE = 0o644;
-/** A shared library's name, as cargo and the release name them: `libseatd_screen.so`, `.dylib`, or a versioned `.so.1`. */
-const SHARED_LIBRARY = /\.(?:so(?:\.[0-9.]+)?|dylib)$/u;
-
 /** A build ready to be placed: the folder holding it, and its names in the order they are placed. */
 interface ReadyBuild {
   readonly folder: string;
@@ -43,9 +41,9 @@ function placingOrder(parts: ReadonlyMap<string, Part>): readonly string[] {
 }
 
 /** Whether a build folder's entry is part of the build, left out, or a reason the whole build is refused. */
-function partOf(name: string, entry: Entry): Part | "leftOut" | string {
+function partOf(name: string, entry: Entry, source: "archive" | "kept"): Part | "leftOut" | string {
   if (entry.kind === "link") {
-    if (entry.target === EXECUTABLE) {
+    if (source === "kept" || entry.target === EXECUTABLE) {
       return "link";
     }
     return `${name} links to ${entry.target}, not to ${EXECUTABLE}`;
@@ -56,17 +54,17 @@ function partOf(name: string, entry: Entry): Part | "leftOut" | string {
   if (name === EXECUTABLE) {
     return "executable";
   }
-  if (entry.isExecutable || SHARED_LIBRARY.test(name)) {
+  if (source === "kept" || entry.isExecutable || SHARED_LIBRARY.test(name)) {
     return "file";
   }
   return "leftOut";
 }
 
 /** The parts of the build in `folder`, by name; or why it is refused. Names that start with a dot are not read. */
-function partsIn(folder: string): Result<ReadonlyMap<string, Part>, string> {
+function partsIn(folder: string, source: "archive" | "kept"): Result<ReadonlyMap<string, Part>, string> {
   const parts = new Map<string, Part>();
   for (const name of readdirSync(folder).filter((entry) => !entry.startsWith("."))) {
-    const part = partOf(name, entryAt(`${folder}/${name}`));
+    const part = partOf(name, entryAt(`${folder}/${name}`), source);
     if (part === "file" || part === "executable" || part === "link") {
       parts.set(name, part);
     } else if (part !== "leftOut") {
@@ -87,7 +85,7 @@ function modeOf(name: string): typeof LIBRARY_MODE | typeof PROGRAM_MODE {
   return PROGRAM_MODE;
 }
 
-/** Moves the parts from `from` into a new `next/` in `staging`, links made new. */
+/** Moves the parts from `from` into a new `next/` in `staging`, preserving link targets. */
 function readyFrom(
   staging: string,
   input: {
@@ -98,12 +96,8 @@ function readyFrom(
 ): ReadyBuild {
   const next = `${staging}/next`;
   mkdirSync(next);
-  for (const [name, part] of input.parts) {
-    if (part === "link") {
-      symlinkSync(EXECUTABLE, `${next}/${name}`);
-    } else {
-      input.move(`${input.from}/${name}`, `${next}/${name}`);
-    }
+  for (const name of input.parts.keys()) {
+    input.move(`${input.from}/${name}`, `${next}/${name}`);
   }
   return { folder: next, names: placingOrder(input.parts) };
 }
@@ -159,7 +153,7 @@ async function unpackRelease(
   if (!from.ok) {
     return from;
   }
-  const parts = partsIn(from.value);
+  const parts = partsIn(from.value, "archive");
   if (!parts.ok) {
     return err({
       code: "RELEASE_INVALID",
@@ -177,7 +171,7 @@ async function unpackRelease(
 
 /** Readies the kept build for a rollback: each of its files linked into `staging`, so the kept build stays as it is. */
 function readyKept(staging: string, previous: string): Result<ReadyBuild, InstallRefusal> {
-  const parts = partsIn(previous);
+  const parts = partsIn(previous, "kept");
   if (!parts.ok) {
     return err({
       code: "INSTALL_FAILED",
@@ -185,7 +179,9 @@ function readyKept(staging: string, previous: string): Result<ReadyBuild, Instal
     });
   }
   try {
-    return ok(readyFrom(staging, { from: previous, parts: parts.value, move: linkSync }));
+    const ready = readyFrom(staging, { from: previous, parts: parts.value, move: duplicateEntry });
+    checkBuildLinks(ready.folder, ready.names, previous.slice(0, previous.lastIndexOf("/")));
+    return ok(ready);
   } catch (error: unknown) {
     return err(notReady(error));
   }

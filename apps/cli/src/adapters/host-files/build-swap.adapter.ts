@@ -20,6 +20,7 @@ import { entryAt } from "./folder-entry.adapter.ts";
 import { type InstallRefusal, SCHEMA_RECORD } from "./install-folder.adapter.ts";
 import type { ReadyBuild } from "./release-unpack.adapter.ts";
 import {
+  checkPlacedLinks,
   draftOf,
   duplicateEntry,
   endSwap,
@@ -176,6 +177,7 @@ async function putBack(
         return { code: "INSTALL_INTERRUPTED", reason: `${whyNotBack(after)}; ${nextRunText(journal)}` };
       }
     }
+    checkPlacedLinks(swap);
     endSwap(swap);
   } catch (undoError: unknown) {
     return {
@@ -193,6 +195,7 @@ async function putBack(
 function restoreAfterRefusal(swap: Swap, refused: DatabaseRefusal): InstallRefusal | DatabaseRefusal {
   try {
     restoreBuild(swap);
+    checkPlacedLinks(swap);
     endSwap(swap);
     return { ...refused, reason: `${refused.reason}; the original build was restored` };
   } catch (error: unknown) {
@@ -240,6 +243,8 @@ async function completeSwap(
         return err(restoreAfterRefusal(swap, refusal));
       }
     }
+    // A trial hard link can outlive the installed sibling while the trial or database read runs.
+    checkPlacedLinks(swap);
     // The rename alone: once it is done the journal says "keeping", and nothing after it may put the old build back.
     renameSync(draftOf(swap, "keeping"), `${swap.folder}/${JOURNAL_FILE}`);
   } catch (error: unknown) {

@@ -452,6 +452,9 @@ an older journal cannot undo external effects. Save the current databases too.
 After 0.5.0 writes compact program history, 0.4.x cannot read it. Returning to
 0.4.x then requires the pre-upgrade backup, not just a binary rollback.
 Use `seatd upgrade --rollback` only if the saved release opens the current schemas.
+Rollback preserves local links to sibling programs and libraries. Keep versioned targets beside the installation:
+if a target was also replaced, rollback uses its saved entry; otherwise it must still be present and usable.
+Names absent from the incoming release stay in place. Downloaded links must still point to `seatd`.
 If it refuses, do not bypass the guard. To restore the pre-upgrade state, stop
 both writers, move the current databases with their WAL and SHM files aside,
 restore the matched backups, old installation, units and any original drop-ins.
