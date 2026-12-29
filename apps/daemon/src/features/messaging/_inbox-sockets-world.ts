@@ -4,6 +4,7 @@ import { seatNamed } from "#kernel/_seat-names.ts";
 import { settle as settleTurns } from "#kernel/_settle.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { digestOf } from "./_turn-queue-world.ts";
+import { unwatchedInput } from "./_unwatched-input.ts";
 import { createInboxFolderMemory } from "./inbox-folder.memory.ts";
 import { createInboxListenerMemory } from "./inbox-listener.memory.ts";
 import type { InboxSeat, InboxSeats } from "./inbox-seats.port.ts";
@@ -51,6 +52,7 @@ function world(
   const inbox = options.inbox ?? createTurnInboxRepositoryMemory();
   let lastId = 0;
   const sockets = createInboxSockets({
+    watchInput: unwatchedInput,
     seats: {
       list: (): readonly InboxSeat[] => seats,
       runOf: (seat: SeatName): number | undefined => seats.find((row) => row.key === seat)?.run,

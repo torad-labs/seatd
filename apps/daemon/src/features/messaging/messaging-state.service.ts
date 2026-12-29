@@ -94,6 +94,9 @@ export interface ClaimStore {
   takenOrdinals(transcript: ClaimKey): Set<number>;
 }
 
+/** Calls `ready` whenever the seat may be able to take input again, until the call it gives back is made. */
+export type InputWatch = (seat: SeatName, ready: () => void) => () => void;
+
 /**
  * What every part of the messaging service works on: the ports it was given, the claim cache, and the one
  * piece of memory it keeps. The parts are functions of this state, so each can be read and tested alone.
@@ -102,7 +105,7 @@ export interface MessagingState {
   wake: ((seat: SeatName) => void) | undefined;
   readonly blocked: Map<string, () => void>;
   readonly observations: Map<SeatName, { timer: TimerId; at: number; ids: Set<string> }>;
-  readonly watchInput: ((seat: SeatName, ready: () => void) => () => void) | undefined;
+  readonly watchInput: InputWatch;
   readonly pasteConfirmWindowMs: number;
   readonly modalHoldWindowMs: number;
   readonly inputWaitWindowMs: number;
