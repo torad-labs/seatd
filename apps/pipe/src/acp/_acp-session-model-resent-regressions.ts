@@ -157,6 +157,31 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: UNOFFERED_MODEL, effort: "low" },
   },
+  {
+    name: "an effort sent again after a model without it was picked is refused, and its first copy still taken, as agy exits",
+    // Seed 997048625, from the sweep before 0.5.1: the checker took the first copy's answer for the refused one's.
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "effort", level: "max" },
+      { kind: "set_model", isOffered: true, pick: 1 },
+      // The effort change again, under its own id (the first request Desktop sent).
+      { kind: "control_again", pick: 0 },
+      { kind: "exit" },
+    ],
+  },
+  {
+    name: "an effort sent again after a model without it and an effort it has were picked is refused, its first copy replaced",
+    // Seed -348160576, from the same sweep.
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "initialize" },
+      { kind: "effort", level: "max" },
+      { kind: "set_model", isOffered: true, pick: 1 },
+      { kind: "effort", level: "low" },
+      // The first effort change again, under its own id (the second request Desktop sent).
+      { kind: "control_again", pick: 1 },
+    ],
+  },
 ];
 
 /** Those whose sequence also shows a violation a named exception excuses, which every other invariant holds past. */
