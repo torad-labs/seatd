@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { openStorage } from "#composition/daemon-storage.ts";
 import type { TerminalStamp } from "#features/seats/episode.repository.ts";
 import { PIPE_LIVENESS_POLL_MS } from "#features/seats/seat-pipes.service.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { awaitDelivery, awaitSeatGone, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";

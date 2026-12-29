@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { TokenBytes } from "#kernel/id-source.port.ts";
 import { createCryptoIdSource } from "./crypto-id-source.adapter.ts";
+import type { TokenBytes } from "./id-source.port.ts";
 
 const SCOPE_SUFFIX_BYTES: TokenBytes = 4;
 const ATTACH_MINT_ID_BYTES: TokenBytes = 8;

@@ -1,5 +1,6 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { installScript, realProgram } from "#adapters/systemd/_seat-scopes-host.ts";
@@ -7,7 +8,6 @@ import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { createShutdownSignalsMemory } from "#features/daemon/shutdown-signals.memory.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
 import { createDaemonRoot } from "./daemon-root.ts";
 import { platformHost } from "./platform.ts";

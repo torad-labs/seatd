@@ -1,9 +1,9 @@
 import { expect, test } from "@seatd/host/_seated-tests";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { createSeatReader } from "#adapters/transcripts/seat-reader.adapter.ts";
 import type { ReaderAnswer, ReaderHandlers, SeatTable } from "#adapters/transcripts/seat-reader.types.ts";
 import { launchSeatReader } from "#adapters/transcripts/seat-reader-launch.adapter.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { seatReaderLaunch } from "./own-build.ts";
 

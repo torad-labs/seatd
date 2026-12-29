@@ -13,9 +13,9 @@ import type {
   StopExactMessage,
 } from "@seatd/holder-protocol/holder-messages.types";
 import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
+import type { Logger } from "@seatd/host/logger.port";
 import type { TerminalRefusal } from "#features/terminals/terminal.types.ts";
 import type { TerminalTable } from "#features/terminals/terminal-table.service.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import type { Result } from "#kernel/result.ts";
 import { fitsHandOver } from "./hand-over.policy.ts";
 

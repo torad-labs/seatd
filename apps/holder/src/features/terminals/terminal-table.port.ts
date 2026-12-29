@@ -1,7 +1,7 @@
+import type { Clock } from "@seatd/host/clock.port";
+import type { Logger } from "@seatd/host/logger.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { ProcessStart } from "@seatd/host/process-start";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import type { Result } from "#kernel/result.ts";
 import type {
   CheckpointOrder,

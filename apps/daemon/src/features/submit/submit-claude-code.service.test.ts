@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { InputBox } from "#kernel/input-box.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { ENTER, limits, PASTE_END, PASTE_START, type Rig, START_MS, seat, settle } from "./_submit-world.ts";
@@ -121,7 +121,7 @@ function claudeRig(
     readonly isScrollCounted?: boolean;
   } = {},
 ): Rig {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   let buffer = options.draft ?? "";
@@ -216,7 +216,7 @@ describe("a draft in a Claude Code box", () => {
 
 describe("permission dialog safety in a Claude Code screen", () => {
   test("a permission dialog hiding the box never gets a paste or Enter even when the message is 'Yes' or '1'", async () => {
-    const clock = createManualClock({ startMs: START_MS });
+    const clock = createManualClock(START_MS);
     const keyboard = createSeatKeyboardMemory();
     const screen = createScreenObserverMemory();
     const dialogFrame = [...BANNER, RULE, " Allow Bash tool?", " ❯ 1. Yes", "   2. No"];

@@ -1,4 +1,4 @@
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { Clock, TimerId } from "./clock.port.ts";
 
 /** What `setTimeout` returns on Bun. The clock hands it out as the opaque `TimerId` and reads it back. */
 type RuntimeTimer = ReturnType<typeof setTimeout>;

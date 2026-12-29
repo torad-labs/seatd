@@ -1,4 +1,4 @@
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { Result } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createStatusService, type StatusService } from "./status.service.ts";

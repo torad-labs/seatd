@@ -1,5 +1,5 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
@@ -250,7 +250,7 @@ function verbsOf(
 }
 
 function draftWorld(options: DraftWorldOptions = {}): DraftWorld {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   const gate = createSeatInputGate();

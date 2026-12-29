@@ -1,4 +1,6 @@
+import type { Clock } from "@seatd/host/clock.port";
 import { killProcessExactly } from "@seatd/host/exact-stop";
+import type { Logger } from "@seatd/host/logger.port";
 import type {
   GridSize,
   TerminalExit,
@@ -17,8 +19,6 @@ import type {
   TerminalLauncher,
   TerminalOutput,
 } from "#features/terminals/terminal-launcher.port.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
 /*

@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
 import { loadDaemonConfig } from "#composition/daemon-config.ts";
 import { loadLiveHarnesses } from "#composition/harness-profiles.ts";
 import { createTestRoot } from "#composition/test-root.ts";
-import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "#kernel/logger.memory.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
   type BootedDaemon,

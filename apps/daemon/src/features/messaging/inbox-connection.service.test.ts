@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { INBOX_MAX_LINE_BYTES } from "@seatd/protocol/inbox";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { type QueueWorld, queueWorld } from "./_turn-queue-world.ts";
 import { createInboxConnection, type InboxConnection } from "./inbox-connection.service.ts";
 import { createInboxTransportMemory, type InboxTransportMemory } from "./inbox-transport.memory.ts";

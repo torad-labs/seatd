@@ -1,6 +1,8 @@
 import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
 import type { WelcomeFields } from "@seatd/holder-protocol/holder-messages.types";
 import { EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type {
   HolderConnection,
   HolderDisconnect,
@@ -9,8 +11,6 @@ import type {
 } from "#features/seats/terminal-holder.port.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { Result } from "#kernel/result.ts";
 import { createSession, type Session, type SessionSocket } from "./holder-session-state.ts";
 

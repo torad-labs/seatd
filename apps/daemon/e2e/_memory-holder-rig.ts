@@ -1,3 +1,4 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { openStorage } from "#composition/daemon-storage.ts";
 import { createUserManagerMemory } from "#features/daemon/user-manager.memory.ts";
@@ -10,7 +11,6 @@ import {
 import type { HolderConnection, HolderEvents, TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { awaitValue } from "./_awaits.ts";
 import type { Cleanups } from "./_cleanups.ts";

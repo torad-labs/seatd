@@ -1,8 +1,8 @@
 import type { HolderIdentity } from "@seatd/holder-protocol/holder-messages.types";
+import type { Clock } from "@seatd/host/clock.port";
+import type { Logger } from "@seatd/host/logger.port";
 import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { TerminalTable } from "#features/terminals/terminal-table.port.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import type { ServerConnectionHandler } from "./socket-listener.port.ts";
 
 export interface HolderServerDeps {

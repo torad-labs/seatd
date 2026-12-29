@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
 import { createUserManagerMemory, type UserManagerMemory } from "#features/daemon/user-manager.memory.ts";
 import type { MemoryTerminal } from "#features/seats/terminal-holder.memory.ts";
-import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "#kernel/logger.memory.ts";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { type BootedDaemon, drive, unwrap } from "./_harness.ts";

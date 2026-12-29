@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ManualClock } from "#kernel/manual-clock.memory.ts";
+import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import {
   cooperative,
   ENTER,

@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 
-const LOGGER = `${import.meta.dir}/json-logger.adapter.ts`;
-const STOP_SIGNALS = Bun.fileURLToPath(
-  new URL("../process-signals/stop-signals.adapter.ts", import.meta.url),
-);
+const LOGGER = `${import.meta.dir}/../../../../../packages/host/src/json-logger.adapter.ts`;
+const STOP_SIGNALS = `${import.meta.dir}/stop-signals.adapter.ts`;
 /** Past this many failures the fatal handler stops logging, so a loop ends and can be counted. */
 const LOOP_CAP = 50;
 
@@ -41,22 +39,6 @@ async function hungUp(setUp: string, afterHangUp: string): Promise<unknown> {
       .catch((error: unknown): unknown => error);
   }
 }
-
-test("lines logged once the terminal under stderr has closed leave no rejection unhandled, and the observer hears once", async () => {
-  const report = await hungUp(
-    `report.unhandled = [];
-     report.told = [];
-     process.on("unhandledRejection", (error) => report.unhandled.push(String(error)));
-     const logger = createJsonLogger({ sink: Bun.stderr, level: "info", onSinkError: (error) => report.told.push(error.code) });`,
-    `for (const line of ["first", "second", "third"]) {
-       logger.info(line);
-     }
-     while (report.told.length === 0) await Bun.sleep(1);
-     logger.info("later");
-     await Bun.sleep(50);`,
-  );
-  expect(report).toEqual({ unhandled: [], told: ["EIO"] });
-});
 
 test("a holder whose fatal handler logs does not log without end once its terminal has closed", async () => {
   // The handler the holder's root gives its stop signals: each uncaught failure is logged.

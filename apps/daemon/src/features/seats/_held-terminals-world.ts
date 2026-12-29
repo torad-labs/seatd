@@ -1,8 +1,8 @@
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS, type HeldTerminals } from "./held-terminals.service.ts";
 import type { SeatExit } from "./seat.types.ts";

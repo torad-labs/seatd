@@ -1,8 +1,8 @@
 import type { ServiceManager } from "@seatd/host/host-service.port";
+import type { LogLevel } from "@seatd/host/json-logger.adapter";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { longestSeatNameIn } from "#adapters/host-files/inbox-folder.adapter.ts";
-import type { LogLevel } from "#adapters/json-logger/json-logger.adapter.ts";
 import { type AttachTokenLimits, DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
 import { DECLARATIONS_SETTINGS } from "#features/declarations/declarations-settings.policy.ts";
 import { DEFAULT_EVENT_LIMITS, type EventLimits } from "#features/events/event.types.ts";

@@ -1,5 +1,5 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { InputBox } from "#kernel/input-box.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { limits, PASTE_END, PASTE_START, START_MS, seat } from "./_submit-world.ts";
@@ -151,7 +151,7 @@ export function claudeWorld(
     afterKeys?(keys: string): void;
   } = {},
 ): ClaudeWorld {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   const turns: string[] = [];

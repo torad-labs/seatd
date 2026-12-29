@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { ActivityState } from "#kernel/activity-record.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { ok } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { type ActivityHistoryService, createActivityHistoryService } from "./activity-history.service.ts";

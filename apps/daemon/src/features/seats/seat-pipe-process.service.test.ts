@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
 import type { SeatExit } from "./seat.types.ts";

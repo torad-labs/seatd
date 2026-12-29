@@ -1,4 +1,4 @@
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createScreenObserverMemory, type ScreenObserverMemory } from "./screen-observer.memory.ts";
@@ -79,7 +79,7 @@ export const dropsPaste: Tui = (keys: string, line: string): string | undefined 
 };
 
 export function rig(options: RigOptions): Rig {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   keyboard.addSeat(seat);

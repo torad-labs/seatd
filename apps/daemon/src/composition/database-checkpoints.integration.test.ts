@@ -1,4 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { lengthenLog, lengthenToLongest, writeEntry } from "#adapters/sqlite/_long-log.ts";
 import { ownDatabasePath, removeOwnDatabase } from "#adapters/sqlite/_own-database-file.ts";
@@ -10,8 +12,6 @@ import { openSeatdDatabase, type SeatdDatabase } from "#adapters/sqlite/seatd-da
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { ChildLaunch } from "#kernel/child-launch.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { databaseCheckpointLaunch } from "./own-build.ts";
 
 /* The processes that copy the database's log, started as the daemon starts them, from its own build. */

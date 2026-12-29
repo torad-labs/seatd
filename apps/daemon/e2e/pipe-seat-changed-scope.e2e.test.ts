@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "@seatd/host/_linux-tests";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { openStorage } from "#composition/daemon-storage.ts";
 import type { TerminalStamp } from "#features/seats/episode.repository.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { childEnvironment, jsonOf, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";

@@ -1,17 +1,17 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import { createCryptoIdSource } from "@seatd/host/crypto-id-source.adapter";
 import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
+import { createJsonLogger } from "@seatd/host/json-logger.adapter";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
-import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
-import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createDatabaseCheckpoints } from "#adapters/sqlite/database-checkpoints.adapter.ts";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import {
   createProcessObserver,

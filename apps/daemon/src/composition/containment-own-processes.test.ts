@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createSessionTable, type SessionTable } from "@seatd/host/_session-table";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import type { HolderProcess } from "#features/seats/holder-process.types.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { DAEMON_PID, load } from "./_daemon-config-rig.ts";

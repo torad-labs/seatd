@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createMemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
-import { createMemoryLogger, type MemoryLogLine } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createDaemonServerMemory } from "./daemon-server.memory.ts";
 import { createMainLoopWatch, type MainLoopWatch } from "./main-loop-watch.service.ts";
 

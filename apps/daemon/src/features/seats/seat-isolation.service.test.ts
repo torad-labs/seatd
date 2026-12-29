@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { profileSource } from "./isolation-config.service.ts";
 import type { SeatIsolation } from "./seat-isolation.port.ts";

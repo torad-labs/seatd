@@ -1,6 +1,6 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { InboxRequest } from "@seatd/protocol/inbox";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import {
   type BreakableInbox,
@@ -50,7 +50,7 @@ function pipeQueueWorld(options: PipeQueueWorldOptions = {}): PipeQueueWorld {
   if (!parsed.ok) {
     throw new Error("test seat name is not canonical");
   }
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const session = createPipeSessionMemory();
   const inbox = options.inbox ?? breakableInbox();
   let isReady = true;

@@ -1,3 +1,5 @@
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import {
   type ClientTokenRepositoryMemory,
@@ -33,8 +35,6 @@ import {
   type StatusTranscriptMemory,
 } from "#features/status/status-transcript.memory.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { RoleName } from "#kernel/principal.ts";
 import { createMemoryEngines, type MemoryEngines } from "./memory-engines.memory.ts";
 import {

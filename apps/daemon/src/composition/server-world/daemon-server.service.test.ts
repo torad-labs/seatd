@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { AUTH_DEADLINE_MS } from "@seatd/protocol/limits";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createServer, parseSocketPath } from "#server/daemon-server.service.ts";
 import { createMemoryListener } from "#server/socket-listener.memory.ts";
 import {

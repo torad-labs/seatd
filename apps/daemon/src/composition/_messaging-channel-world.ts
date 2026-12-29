@@ -1,3 +1,4 @@
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createChannelPacer } from "#features/messaging/channel-pacing.policy.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
@@ -17,7 +18,6 @@ import type { SubmitPort } from "#features/messaging/submit.port.ts";
 import { createScreenObserverMemory } from "#features/submit/screen-observer.memory.ts";
 import { createSeatKeyboardMemory } from "#features/submit/seat-keyboard.memory.ts";
 import { createSubmitService } from "#features/submit/submit.service.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { seatName } from "./server-world/_messaging-world.ts";
@@ -137,7 +137,7 @@ function channelFor(deps: {
 
 function world(options: ChannelOptions = {}): ChannelWorld {
   const seat = seatName("recipient");
-  const clock = createManualClock({ startMs: options.startMs ?? DEFAULT_START_MS });
+  const clock = createManualClock(options.startMs ?? DEFAULT_START_MS);
   const seatInput = createSeatInputGate();
   const ui = terminal(seat, options.draft ?? "");
   const channelMessages: string[] = [];

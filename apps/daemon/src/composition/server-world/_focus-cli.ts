@@ -1,7 +1,7 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { Terminal } from "@xterm/xterm";
 import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createServer, parseSocketPath } from "#server/daemon-server.service.ts";
 import { createFakeTerminal, type FakeTerminal, until } from "../../../../cli/src/session/_fake-terminal.ts";

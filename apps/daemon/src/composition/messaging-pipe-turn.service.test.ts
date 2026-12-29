@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { INPUT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
@@ -8,7 +9,6 @@ import { createTranscriptEdgeMemory } from "#features/messaging/messaging-edges.
 import { createPipeInputs, PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { PIPE_TAKE_WINDOW_MS } from "#features/seats/seat-pipe-line.service.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { enqueue } from "./_messaging-channel-world.ts";
@@ -47,7 +47,7 @@ function rig(): {
   readonly messaging: ReturnType<typeof createMessagingService>;
 } {
   const seat = seatName("desktop-session");
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const inputs = createPipeInputs({
     clock,
     generation: "turn",

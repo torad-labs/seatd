@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { ExactProcess } from "@seatd/host/process-signals.port";
 import { specFor } from "#features/seats/_held-terminals-world.ts";
@@ -8,8 +10,6 @@ import {
   type TerminalHolderMemory,
 } from "#features/seats/terminal-holder.memory.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
-import { createMemoryLogger, type MemoryLogLine } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { createSeatWorld, type SeatWorld, seatNamed, until } from "./_seat-world.ts";
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
@@ -17,7 +18,6 @@ import { INPUT_UNAVAILABLE, isInputEmpty, readInputLine } from "#features/submit
 import { createScreenObserverMemory } from "#features/submit/screen-observer.memory.ts";
 import { createSeatKeyboardMemory } from "#features/submit/seat-keyboard.memory.ts";
 import { createSubmitService } from "#features/submit/submit.service.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
@@ -190,7 +190,7 @@ function codexRig(
     readonly isPasteDropped?: boolean;
   } = {},
 ): Rig {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   let buffer = options.draft ?? "";

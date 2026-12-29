@@ -22,11 +22,11 @@ const BASE64_PATTERN =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/u;
 const PROCESS_USE_KEYS = 3;
 
-function isWhole(value: JsonValue | undefined): value is number {
+function isWhole(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function isPositive(value: JsonValue | undefined): value is number {
+function isPositive(value: unknown): value is number {
   return isWhole(value) && value > 0;
 }
 

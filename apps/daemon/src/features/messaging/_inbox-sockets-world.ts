@@ -1,5 +1,5 @@
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { digestOf } from "./_turn-queue-world.ts";
 import { createInboxFolderMemory } from "./inbox-folder.memory.ts";
@@ -71,7 +71,7 @@ function world(
       lastId += 1;
       return `uuid-${lastId}`;
     },
-    clock: createManualClock({ startMs: START_MS }),
+    clock: createManualClock(START_MS),
     logger: createMemoryLogger(),
     isReady: options.isReady ?? ((): boolean => true),
   });

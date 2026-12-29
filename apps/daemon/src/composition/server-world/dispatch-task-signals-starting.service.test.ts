@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { TASK_KEYS } from "@seatd/protocol/task-signals";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createTaskSignals } from "../../extensions/task-signals/task-signals.service.ts";
 import {
   type Harness,

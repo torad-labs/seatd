@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { ok } from "#kernel/result.ts";
 import type { SpawnOrder, TerminalExit, TerminalSignal, TerminalSpec } from "./terminal.types.ts";
 import { createMemoryTerminalLauncher, type MemoryTerminal } from "./terminal-launcher.memory.ts";

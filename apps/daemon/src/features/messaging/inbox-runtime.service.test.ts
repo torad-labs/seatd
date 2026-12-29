@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { endedWith, messageFor } from "./_turn-inbox-contract-fixtures.ts";
 import { digestOf } from "./_turn-queue-world.ts";
@@ -35,7 +35,7 @@ function rig(
   readonly runtime: ReturnType<typeof createInboxRuntime>;
   ready(): void;
 } {
-  const clock = createManualClock({ startMs });
+  const clock = createManualClock(startMs);
   const folder = createInboxFolderMemory({ root: "/run/seatd" });
   const listener = createInboxListenerMemory();
   const builder = seatNamed("builder");

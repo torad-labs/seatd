@@ -1,5 +1,7 @@
 import { createHostFactsMemory } from "@seatd/host/host-facts.memory";
 import type { HostFacts } from "@seatd/host/host-facts.port";
+import type { MemoryLogger } from "@seatd/host/logger.memory";
+import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import { groupCapCeilingsOf } from "#composition/cap-ceilings.ts";
@@ -38,8 +40,6 @@ import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.
 import type { WorkspacesService } from "#features/workspaces/workspaces.service.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
-import type { MemoryLogger } from "#kernel/logger.memory.ts";
-import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeaturePorts, VerbExtensionFactory } from "#server/feature-ports.port.ts";
 import { createMemoryCore, type MemoryCore } from "./memory-core.memory.ts";

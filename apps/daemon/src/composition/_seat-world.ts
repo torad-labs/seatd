@@ -1,4 +1,6 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { SeatExitNotice } from "#features/events/event.types.ts";
 import type { MemoryObserver } from "#features/events/seat-observer.memory.ts";
@@ -24,8 +26,6 @@ import type {
   StoredJournalEntry,
 } from "#kernel/journal.repository.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { type Principal, parseRoleName } from "#kernel/principal.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createFaultyEngines, type FaultyEngines } from "./_seat-world-engines.ts";

@@ -1,5 +1,5 @@
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createPipeInputs, PIPE_HOLD_MS } from "./seat-pipe-input.service.ts";

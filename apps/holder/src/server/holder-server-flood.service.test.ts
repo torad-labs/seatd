@@ -7,7 +7,7 @@ import {
 } from "@seatd/holder-protocol/holder-encoders";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
 import { HOLDER_PROTOCOL_VERSION, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
-import type { MemoryLogLine } from "#kernel/logger.memory.ts";
+import type { MemoryLogLine } from "@seatd/host/logger.memory";
 import {
   controller,
   type HolderWorld,

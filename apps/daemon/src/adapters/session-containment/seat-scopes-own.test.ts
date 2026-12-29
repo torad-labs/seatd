@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createSessionTable, type SessionTable } from "@seatd/host/_session-table";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
 import { createSessionGroups } from "./group-containment.adapter.ts";

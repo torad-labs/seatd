@@ -3,6 +3,7 @@ import {
   type HostServiceMemory,
   type ManagerMessage,
 } from "@seatd/host/host-service.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createSocketLeaseMemory, type SocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
 import { createDaemonRunRepositoryMemory } from "#features/daemon/daemon-run.repository.memory.ts";
@@ -15,7 +16,6 @@ import {
 import type { MemoryProcess } from "#features/seats/seat-launcher.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
 
@@ -87,7 +87,7 @@ export function absolutePathOf(raw: string): AbsolutePath {
 export const socketPath: AbsolutePath = absolutePathOf(SOCKET_PATH);
 
 export function createHost(): Host {
-  return { clock: createManualClock({ startMs: START_MS }), runs: createDaemonRunRepositoryMemory() };
+  return { clock: createManualClock(START_MS), runs: createDaemonRunRepositoryMemory() };
 }
 
 /** One daemon process: a fresh world of features over the host's clock and run markers. */

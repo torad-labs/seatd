@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord, SeatState } from "./seat.types.ts";

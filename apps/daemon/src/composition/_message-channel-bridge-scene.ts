@@ -1,3 +1,4 @@
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { hostPidDomain } from "#adapters/transcripts/_message-channel-files.ts";
 import { claudeRecordedStartOf, processScopeFixture } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { writeFile } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
@@ -6,7 +7,6 @@ import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.
 import type { HarnessProfile, TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import { createPipeInputs, type PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { claudeStartForms } from "./_message-channel-fixtures.ts";
 import { episodeId } from "./_seats-fixtures.ts";

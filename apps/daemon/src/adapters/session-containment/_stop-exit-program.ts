@@ -1,8 +1,8 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { TokenBytes } from "#kernel/id-source.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { hostFacts, pidsOver, programArgv, type Started, startIn } from "./_session-worlds.ts";
 import { createSessionScopes } from "./seat-scopes.adapter.ts";

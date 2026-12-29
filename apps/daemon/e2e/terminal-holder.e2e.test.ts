@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import { holderLaunch } from "#composition/own-build.ts";
 import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { LogFields } from "#kernel/logger.port.ts";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";

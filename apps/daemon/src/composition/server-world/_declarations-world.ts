@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { DeclarationRead, StoredDeclaration } from "#features/declarations/declaration.types.ts";
 import type { DeclarationsFailure } from "#features/declarations/declarations.service.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import type { Result } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import {
@@ -68,7 +68,7 @@ export function seatNamed(raw: string): SeatName {
 
 /** A world wired as the daemon root wires it, with its clock starting at `startMs`. */
 export function worldAt(startMs: number, options?: Omit<MemoryFeaturesOptions, "clock">): MemoryFeatures {
-  return createMemoryFeatures({ ...options, clock: createManualClock({ startMs }) });
+  return createMemoryFeatures({ ...options, clock: createManualClock(startMs) });
 }
 
 /** Every process the PTY started for the seat, oldest first. */

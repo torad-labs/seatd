@@ -1,9 +1,9 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { PipeControlCapability, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import type { PipeControlArguments } from "@seatd/protocol/verb-pipe-control";
 import { type PipeControlResult, readPipeControlResult } from "@seatd/protocol/verb-pipe-control-results";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { Result } from "#kernel/result.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";

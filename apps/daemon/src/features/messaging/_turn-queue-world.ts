@@ -1,6 +1,6 @@
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { InboxAnswer, InboxMessageAnswer, InboxRequest } from "@seatd/protocol/inbox";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createTurnEntryMemory, type TurnEntryMemory } from "./turn-entry.memory.ts";
 import { createTurnInboxRepositoryMemory } from "./turn-inbox.repository.memory.ts";
@@ -170,7 +170,7 @@ function queueWorld(options: QueueWorldOptions = {}): QueueWorld {
   if (!parsed.ok) {
     throw new Error("test seat name is not canonical");
   }
-  const clock = options.clock ?? createManualClock({ startMs: START_MS });
+  const clock = options.clock ?? createManualClock(START_MS);
   const inbox = options.inbox ?? breakableInbox();
   const logger = createMemoryLogger();
   const entry = createTurnEntryMemory();

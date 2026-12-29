@@ -10,6 +10,8 @@ import {
   OUTPUT_GAP_CAPABILITY,
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import {
   createMemoryTerminalLauncher,
@@ -18,8 +20,6 @@ import {
   type MemoryTerminalLauncher,
 } from "#features/terminals/terminal-launcher.memory.ts";
 import { createTerminalTable, type TerminalTable } from "#features/terminals/terminal-table.service.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { connectPeer, type MemoryPeer, UNLIMITED_ROOM } from "./_memory-transport.ts";
 import { createHolderServer, type HolderServer } from "./holder-server.service.ts";
 

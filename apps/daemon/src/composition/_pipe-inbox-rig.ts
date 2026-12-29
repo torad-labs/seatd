@@ -1,3 +1,4 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { hostObserver } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { appendLine } from "#adapters/transcripts/_transcript-adapter-fixtures.ts";
 import {
@@ -16,7 +17,6 @@ import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import {
   CALLER_PID,

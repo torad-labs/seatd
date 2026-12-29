@@ -1,4 +1,5 @@
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { findLegacyProof } from "#adapters/host-files/root-folder.adapter.ts";
 import { createSimBackend, type SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { sliceOfGroup } from "#adapters/systemd/group-slice-name.ts";
@@ -12,7 +13,6 @@ import { createGroupContainmentMemory } from "#features/groups/group-containment
 import type { GroupContainment, GroupReading } from "#features/groups/group-containment.port.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatCaps } from "#kernel/seat-caps.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";

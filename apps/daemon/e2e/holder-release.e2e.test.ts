@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { HOLDER_ENDED_CAUSE } from "#features/seats/seat.types.ts";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { awaitAlive, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { drive, unwrap } from "./_harness.ts";

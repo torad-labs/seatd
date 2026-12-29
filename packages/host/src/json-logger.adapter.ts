@@ -1,6 +1,16 @@
-import type { LogFields, Logger } from "#kernel/logger.port.ts";
+import type { LogFields, Logger } from "./logger.port.ts";
+import { hasErrorCode } from "./thrown-error.ts";
 
 const LEVEL_RANK: Readonly<Record<LogLevel, number>> = { info: 0, warn: 1, error: 2 };
+
+const CLOSED_SINK_CODES: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "EBADF",
+  // A terminal whose other end closed, as a seat's does when the seat a daemon was started in ends.
+  "EIO",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+]);
 
 /** The keys every line carries, and the name a field that collides with one is written under. */
 const RESERVED_KEY_RENAMES: ReadonlyMap<string, string> = new Map([
@@ -55,24 +65,6 @@ function serialize(options: {
   }
 }
 
-const EXPECTED_CLOSED_SINK_CODES: ReadonlySet<string> = new Set([
-  "EPIPE",
-  "EBADF",
-  // A terminal whose other end closed, as a seat's does when the seat a daemon was started in ends.
-  "EIO",
-  "ECONNRESET",
-  "ERR_STREAM_DESTROYED",
-]);
-
-function isClosedSinkError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    EXPECTED_CLOSED_SINK_CODES.has(error.code)
-  );
-}
-
 export type LogLevel = "info" | "warn" | "error";
 
 export interface JsonLoggerDeps {
@@ -86,28 +78,28 @@ export interface JsonLoggerDeps {
 
 /**
  * The real `Logger`: one JSON object per line, `{"time","level","message", ...fields}`, flushed
- * as it is written. A write that fails is dropped, because a daemon whose stderr has closed has no
- * other place to say so and must keep running.
+ * as it is written. A write that fails is reported to an optional observer and never throws, because
+ * the daemon and the holder keep running when their stderr closes.
  */
 export function createJsonLogger(deps: JsonLoggerDeps): Logger {
   const writer = deps.sink.writer();
   const threshold = LEVEL_RANK[deps.level];
-  let isSinkClosed = false;
+  let isSinkBroken = false;
 
   function onSinkFailure(error: unknown): void {
     // Lines already on their way when the sink closed each fail with it; the first said so.
-    if (isSinkClosed) {
+    if (isSinkBroken) {
       return;
     }
-    if (isClosedSinkError(error)) {
-      isSinkClosed = true;
+    if (hasErrorCode(error, CLOSED_SINK_CODES)) {
+      isSinkBroken = true;
     }
     deps.onSinkError?.(error);
   }
 
   /**
    * Hears the failure of a write or a flush that answers later. Each has its own promise, and one left unheard is an
-   * unhandled rejection, which the daemon logs: a line that fails would write another, without end.
+   * unhandled rejection, which the app logs: a line that fails would write another, without end.
    */
   function hear(answered: number | Promise<number>): void {
     if (answered instanceof Promise) {
@@ -116,14 +108,13 @@ export function createJsonLogger(deps: JsonLoggerDeps): Logger {
   }
 
   function log(level: LogLevel, message: string, fields: LogFields | undefined): void {
-    if (isSinkClosed || LEVEL_RANK[level] < threshold) {
+    if (LEVEL_RANK[level] < threshold || isSinkBroken) {
       return;
     }
     try {
       hear(writer.write(`${serialize({ level, message, fields })}\n`));
       hear(writer.flush());
-    } catch (error) {
-      // See above: the sink is gone, and there is nowhere to report it unless an observer is attached.
+    } catch (error: unknown) {
       onSinkFailure(error);
     }
   }

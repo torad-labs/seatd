@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { err, ok } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { SessionNameRead } from "./seat-session-names.port.ts";

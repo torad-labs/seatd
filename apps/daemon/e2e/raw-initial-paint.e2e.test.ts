@@ -1,9 +1,9 @@
 // Integration test: a native screen hands raw attach its canonical SGR pen after bounded replay drops the setter.
 import { expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createScreenService, type ScreenService } from "#features/screen/screen.service.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { rawInitialPaint } from "../src/server/raw-initial-paint.service.ts";
 

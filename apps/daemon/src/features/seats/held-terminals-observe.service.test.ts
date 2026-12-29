@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { HOLDER_PID, settle, specFor } from "./_held-terminals-world.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS, type HeldTerminals } from "./held-terminals.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";

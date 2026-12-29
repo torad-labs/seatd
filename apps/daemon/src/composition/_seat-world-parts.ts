@@ -1,3 +1,4 @@
+import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import { nudgingParents } from "#composition/child-seat-nudges.ts";
 import {
   type AccessService,
@@ -39,7 +40,6 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
 import type { JournalRepository, StoredJournalEntry } from "#kernel/journal.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
-import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { seatCapCeilingsOf } from "./cap-ceilings.ts";

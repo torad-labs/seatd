@@ -1,3 +1,4 @@
+import type { LogLevel } from "@seatd/host/json-logger.adapter";
 import {
   chooseRoot,
   describeRootRefusal,
@@ -12,7 +13,6 @@ import {
   type VariableNames,
   type VariableValue,
 } from "@seatd/protocol/variable-names";
-import type { LogLevel } from "#adapters/json-logger/json-logger.adapter.ts";
 import { ACCESS_SETTINGS } from "#features/access/access-settings.policy.ts";
 import { DAEMON_SETTINGS } from "#features/daemon/daemon-settings.policy.ts";
 import type { SeatLimits } from "#features/seats/seat.service.ts";

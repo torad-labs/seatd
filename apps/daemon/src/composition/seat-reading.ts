@@ -1,4 +1,4 @@
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import type { ProcessReads } from "#adapters/transcripts/process-activity.adapter.ts";
 import type {
   ProcessObservation,

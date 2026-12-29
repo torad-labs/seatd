@@ -1,4 +1,4 @@
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { type ManagerState, type UserManagerWorld, userManagerContract } from "./user-manager.contract.ts";
 import { createUserManagerMemory, type UserManagerMemory } from "./user-manager.memory.ts";
 import type { UserManager } from "./user-manager.port.ts";

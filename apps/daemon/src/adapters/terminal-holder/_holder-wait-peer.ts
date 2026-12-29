@@ -7,9 +7,9 @@ import type {
 } from "@seatd/holder-protocol/holder-messages.types";
 import { TERMINAL_WAIT_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
 import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { HolderConnection } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { openSession } from "./holder-session.ts";
 
 const WAIT_MS = 2000;

@@ -1,8 +1,8 @@
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { AttachAck, ResponseFrame } from "@seatd/protocol/messages.types";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createServer, parseSocketPath } from "#server/daemon-server.service.ts";
 import { createMemoryListener, type MemoryListener } from "#server/socket-listener.memory.ts";

@@ -1,4 +1,4 @@
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { Clock, TimerId } from "@seatd/host/clock.port";
 import type { TerminalExit } from "./terminal.types.ts";
 
 /*

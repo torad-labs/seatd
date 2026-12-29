@@ -1,4 +1,4 @@
-import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "#kernel/logger.memory.ts";
+import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
 import { awaitValue } from "./_awaits.ts";
 import type { Cleanups } from "./_cleanups.ts";
 import { absolute } from "./_fleet.ts";

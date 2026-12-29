@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createSessionTable, type SessionTable } from "@seatd/host/_session-table";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import type { StopDeps } from "./scope-stop.ts";
 import { createSessionScopes } from "./seat-scopes.adapter.ts";

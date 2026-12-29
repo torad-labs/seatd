@@ -10,8 +10,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import type { IdSource, TokenBytes } from "@seatd/host/id-source.port";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { writeHolderToken } from "./holder-token.adapter.ts";
 
 /*

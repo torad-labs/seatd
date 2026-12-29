@@ -4,29 +4,29 @@ import {
   OUTPUT_GAP_CAPABILITY,
   PROTECTED_CONTROL,
 } from "@seatd/holder-protocol/holder-protocol";
+import type { Clock } from "@seatd/host/clock.port";
+import { createCryptoIdSource } from "@seatd/host/crypto-id-source.adapter";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
+import type { IdSource } from "@seatd/host/id-source.port";
+import { createJsonLogger } from "@seatd/host/json-logger.adapter";
+import type { Logger } from "@seatd/host/logger.port";
 import type { HeldLease, SocketLease } from "@seatd/host/socket-lease.port";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { createBunTerminalLauncher } from "#adapters/bun-terminal/terminal-launcher.adapter.ts";
-import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
 import { writeHolderToken } from "#adapters/host-files/holder-token.adapter.ts";
 import { findLegacyProof, prepareRootFolder } from "#adapters/host-files/root-folder.adapter.ts";
 import { sealSocketFile } from "#adapters/host-files/socket-file.adapter.ts";
-import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import {
   createStopSignals,
   type StopSignal,
   type StopSignals,
 } from "#adapters/process-signals/stop-signals.adapter.ts";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
 import type { TerminalEvidence } from "#features/terminals/terminal-evidence.port.ts";
 import { createTerminalTable, type TerminalTable } from "#features/terminals/terminal-table.service.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { IdSource } from "#kernel/id-source.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { createHolderServer, type HolderServer } from "#server/holder-server.service.ts";
 import { stopHolder } from "#server/holder-stop.service.ts";

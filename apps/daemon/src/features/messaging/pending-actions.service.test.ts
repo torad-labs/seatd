@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { InboxActionAnswer } from "@seatd/protocol/inbox";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { digestOf, listenerOf } from "./_turn-queue-world.ts";
 import { createPendingActions } from "./pending-actions.service.ts";
@@ -23,7 +23,7 @@ function stateOf(): {
   let seq = 0;
   const state: AnsweringState = {
     seat: parsed.value,
-    clock: createManualClock({ startMs: 1000 }),
+    clock: createManualClock(),
     logger,
     inbox: createTurnInboxRepositoryMemory(),
     run: 1000,

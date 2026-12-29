@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
@@ -16,7 +17,6 @@ import { isInputEmpty, readInputLine, showsInputBox } from "#features/submit/inp
 import { createScreenObserverMemory } from "#features/submit/screen-observer.memory.ts";
 import { createSeatKeyboardMemory } from "#features/submit/seat-keyboard.memory.ts";
 import { createSubmitService } from "#features/submit/submit.service.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
@@ -182,7 +182,7 @@ describe("an idle composer under ordinary history, on live seats' screens", () =
  * drawn on the real screen engine and read through the shipped profile.
  */
 function capturedRig(frame: Frame, options: { readonly draft?: string } = {}): Rig {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   let buffer = options.draft ?? "";

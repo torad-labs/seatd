@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { StoredEpisode } from "#features/seats/episode.repository.ts";
@@ -6,7 +7,6 @@ import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { createSeatStorageMemory } from "#features/seats/seat-storage.memory.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
-import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   createSeatWorld,

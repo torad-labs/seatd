@@ -1,8 +1,6 @@
-declare const timerIdBrand: unique symbol;
-
 /** An opaque handle to a timer the clock set. Only the clock that made it can read it. */
 export interface TimerId {
-  readonly [timerIdBrand]: "TimerId";
+  readonly timerId: "TimerId";
 }
 
 /**

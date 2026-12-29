@@ -1,3 +1,4 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createSimBackend, type SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
@@ -16,7 +17,6 @@ import type { ProcessSpec, SeatLauncher } from "#features/seats/seat-launcher.po
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { Logger } from "#kernel/logger.port.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseRoleName, type RoleName } from "#kernel/principal.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import type { EndingRoot } from "./daemon-finish.ts";

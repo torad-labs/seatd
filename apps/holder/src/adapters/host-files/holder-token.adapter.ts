@@ -1,6 +1,6 @@
 import { replacePrivateFile } from "@seatd/host/files/private-file";
-import type { IdSource } from "#kernel/id-source.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
+import type { IdSource } from "@seatd/host/id-source.port";
+import type { Logger } from "@seatd/host/logger.port";
 import { err, ok, type Result } from "#kernel/result.ts";
 
 /*

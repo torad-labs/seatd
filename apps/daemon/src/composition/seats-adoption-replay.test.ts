@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { specFor } from "#features/seats/_held-terminals-world.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
 import { createTerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatWorld, seatNamed } from "./_seat-world.ts";
 import { bytes, frameOf } from "./_seats-fixtures.ts";
 

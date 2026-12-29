@@ -1,7 +1,7 @@
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
 import type { ProcessFact } from "@seatd/host/process-facts.port";
 import { parseProcessStart } from "@seatd/host/process-start";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import {
   type EvidenceWorld,
   type ProgramKind,

@@ -1,6 +1,6 @@
+import type { Clock } from "@seatd/host/clock.port";
+import type { Logger } from "@seatd/host/logger.port";
 import type { TerminalTable } from "#features/terminals/terminal-table.service.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import type { HolderServer } from "./holder-server.service.ts";
 
 /*

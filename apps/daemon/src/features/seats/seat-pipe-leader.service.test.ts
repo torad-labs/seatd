@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
 import type { SeatSignal } from "./seat.types.ts";

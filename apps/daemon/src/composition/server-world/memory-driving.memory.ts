@@ -1,3 +1,4 @@
+import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import { seatOf } from "@seatd/protocol/seatd-environment";
 import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
@@ -5,7 +6,6 @@ import type { SpawnedSeat } from "#features/seats/seat.service.ts";
 import type { MemoryProcess } from "#features/seats/seat-launcher.memory.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
-import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { MemoryCore } from "./memory-core.memory.ts";

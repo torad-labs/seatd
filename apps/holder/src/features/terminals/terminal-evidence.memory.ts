@@ -1,6 +1,6 @@
 import { TERMINAL_WAIT_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import type { Clock } from "@seatd/host/clock.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import type { Clock } from "#kernel/clock.port.ts";
 import type {
   LaunchBracket,
   LaunchedProcess,

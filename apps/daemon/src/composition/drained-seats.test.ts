@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createSeatRecoveryRepositoryMemory } from "#features/daemon/seat-recovery.repository.memory.ts";
 import { createDoneRepositoryMemory } from "#features/done/done.repository.memory.ts";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createDrainedSeatsResume } from "./drained-seats.ts";
 import { hasRecordedDone } from "./seat-done.ts";

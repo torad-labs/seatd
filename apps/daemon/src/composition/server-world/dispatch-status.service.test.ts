@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { jsonStringBytes } from "#kernel/json-string-bytes.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import {
   builder,
   DECLARE_ARGS,

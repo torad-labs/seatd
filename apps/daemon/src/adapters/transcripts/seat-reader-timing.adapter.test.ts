@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { memoryReaders } from "./_seat-reader-channels.ts";
 import type { ProcessObservation, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";

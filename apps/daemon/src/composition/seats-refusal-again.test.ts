@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import type { MemoryLogLine } from "@seatd/host/logger.memory";
 import { launchOf } from "#features/seats/seat-pipe-launch.handler.ts";
 import { REFUSAL_LOG_WINDOW_MS } from "#features/seats/seat-refusal-log.service.ts";
-import type { MemoryLogLine } from "#kernel/logger.memory.ts";
 import { CALLER_PID, SEAT, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 

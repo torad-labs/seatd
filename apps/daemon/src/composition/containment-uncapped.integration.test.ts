@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
+import { createCryptoIdSource } from "@seatd/host/crypto-id-source.adapter";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { installScript, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import {
   type ContainmentPlan,
   containmentOf,

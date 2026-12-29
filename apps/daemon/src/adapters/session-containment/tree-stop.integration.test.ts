@@ -1,11 +1,11 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { STRAY_PROGRAM } from "@seatd/host/_stray-world";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import type { ExactProcess } from "@seatd/host/process-signals.port";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidIdentity, TreeStop } from "#features/seats/seat-pipe.port.ts";
 import type { ScopeLaunch } from "#features/seats/seat-scopes.port.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import {
   endAll,

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { Following, ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { PROCESS_EVENTS_VERB, readProcessEventsReply } from "@seatd/protocol/process-events";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import type { ExtensionWaits } from "#server/verb-extension.port.ts";
 import { createProcessEvents } from "./process-events.service.ts";
 

@@ -1,8 +1,8 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import type { ScopeLaunch, ScopeLimits, SeatScopes, SurvivorScan } from "#features/seats/seat-scopes.port.ts";
 import type { TerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
 import type { HolderConnection, HolderEvents, TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { awaitValue } from "./_awaits.ts";
 import type { BootedDaemon, DaemonHome } from "./_harness.ts";

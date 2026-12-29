@@ -1,5 +1,5 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { LogFields } from "#kernel/logger.port.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createScreenService, type ScreenService } from "./screen.service.ts";
 import type { ScreenHash } from "./screen.types.ts";

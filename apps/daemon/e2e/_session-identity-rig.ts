@@ -1,10 +1,10 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import { codexRoot, writeRollout } from "#adapters/transcripts/_transcript-rollouts.ts";
 import { holderLaunch } from "#composition/own-build.ts";
 import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { awaitValue } from "./_awaits.ts";
 import { type BootedDaemon, bootDaemon, type DaemonHome, makeHome, unwrap } from "./_harness.ts";
 import { argumentsOf } from "./_process-reads.ts";

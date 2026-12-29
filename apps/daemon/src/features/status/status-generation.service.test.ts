@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createHarness, LIVE_PROCESS, seatNamed, statusValue } from "./_status-world.ts";
 import { createStatusService } from "./status.service.ts";

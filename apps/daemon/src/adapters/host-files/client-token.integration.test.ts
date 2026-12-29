@@ -12,9 +12,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { type ClientPrincipal, parseRoleName } from "#kernel/principal.ts";
 import { createClientTokenRepository } from "./client-token.adapter.ts";
 

@@ -1,3 +1,4 @@
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
@@ -8,7 +9,6 @@ import type {
   StoredJournalEntry,
 } from "#kernel/journal.repository.ts";
 import type { LogFields, Logger } from "#kernel/logger.port.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { type ClientPrincipal, parseRoleName, type RoleName } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
@@ -101,7 +101,7 @@ function createSteppableClock(startMs: number): SteppableClock {
   }
 
   function advanceBy(ms: number): void {
-    manual.advanceBy(ms);
+    manual.advance(ms);
   }
 
   function stepWall(ms: number): void {

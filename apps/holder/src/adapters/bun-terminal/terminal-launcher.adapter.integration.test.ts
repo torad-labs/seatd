@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { TerminalSpec } from "#features/terminals/terminal.types.ts";
 import type { LaunchedTerminal } from "#features/terminals/terminal-launcher.port.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createBunTerminalLauncher } from "./terminal-launcher.adapter.ts";
 
 /*

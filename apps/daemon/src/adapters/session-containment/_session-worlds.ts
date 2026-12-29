@@ -3,6 +3,7 @@ import { linesUntilReady, STRAY_PROGRAM, SYSTEM_SHELL_PROGRAM } from "@seatd/hos
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { parseProcessStart } from "@seatd/host/process-start";
@@ -13,7 +14,6 @@ import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts"
 import type { Program, ScopeWorld, StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { ScopeLaunch, SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { createSessionScopes } from "./seat-scopes.adapter.ts";
 
 /*

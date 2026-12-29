@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { runTurnInboxRepositoryContract } from "#features/messaging/turn-inbox.repository.contract.ts";
 import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";

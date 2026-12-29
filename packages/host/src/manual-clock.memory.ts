@@ -15,11 +15,6 @@ interface ClockState {
   isMicrotaskScheduled: boolean;
 }
 
-interface ManualClockOptions {
-  readonly startMs?: number;
-  readonly startedAt?: number;
-}
-
 const NO_DEADLINE: number = Number.POSITIVE_INFINITY;
 
 const issuedTimerIds = new WeakSet<object>();
@@ -36,22 +31,6 @@ function issueTimerId(): TimerId {
     throw new Error("a timer handle was not recorded as issued");
   }
   return timerId;
-}
-
-function resolveStart(arg: number | ManualClockOptions | undefined): number {
-  if (arg === undefined) {
-    return 0;
-  }
-  if (typeof arg === "number") {
-    return arg;
-  }
-  if (arg.startMs !== undefined) {
-    return arg.startMs;
-  }
-  if (arg.startedAt !== undefined) {
-    return arg.startedAt;
-  }
-  return 0;
 }
 
 function drainDeferred(state: ClockState): void {
@@ -142,16 +121,14 @@ function runNextTimer(state: ClockState): boolean {
 
 export interface ManualClock extends Clock {
   advance(ms: number): void;
-  advanceBy(ms: number): void;
   runNextTimer(): boolean;
   runDeferred(): void;
   readonly pendingTimers: number;
-  readonly pendingDeferred: number;
 }
 
-export function createManualClock(startOrOptions?: number | ManualClockOptions): ManualClock {
+export function createManualClock(startMs = 0): ManualClock {
   const state: ClockState = {
-    nowMs: resolveStart(startOrOptions),
+    nowMs: startMs,
     serial: 0,
     timers: [],
     deferred: [],
@@ -172,18 +149,12 @@ export function createManualClock(startOrOptions?: number | ManualClockOptions):
     advance: (ms: number): void => {
       advance(state, ms);
     },
-    advanceBy: (ms: number): void => {
-      advance(state, ms);
-    },
     runNextTimer: (): boolean => runNextTimer(state),
     runDeferred: (): void => {
       drainDeferred(state);
     },
     get pendingTimers(): number {
       return state.timers.length;
-    },
-    get pendingDeferred(): number {
-      return state.deferred.length;
     },
   };
 }

@@ -1,3 +1,5 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { buildTokenFrame, buildVerbFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
@@ -7,8 +9,6 @@ import type { InboundMessage, ResponseFrame } from "@seatd/protocol/messages.typ
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { VerbName } from "@seatd/protocol/verb-set.types";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { createServer } from "#server/daemon-server.service.ts";
 import {
   createMemoryListener,

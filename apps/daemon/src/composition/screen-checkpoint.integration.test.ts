@@ -1,12 +1,12 @@
 // Integration test: a screen rebuilt from a checkpoint, then fed what follows it, is the screen that kept parsing.
 // It loads the real libseatd_screen.so through bun:ffi, so build it first with `bun scripts/build-native.ts`.
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createScreenService, type ScreenService } from "#features/screen/screen.service.ts";
 import type { SnapshotRow } from "#features/screen/screen.types.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 
 /*

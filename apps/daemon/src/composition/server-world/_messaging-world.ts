@@ -1,3 +1,4 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
@@ -8,7 +9,6 @@ import {
   type TranscriptEdgeMemory,
 } from "#features/messaging/messaging-edges.memory.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { type AgentControls, runAgentProgram } from "./_messaging-agent.ts";
 import { createCountingIds } from "./_messaging-ids.ts";
@@ -160,7 +160,7 @@ async function respawnSeats(spawned: readonly SpawnedSeat[], next: MessagingWorl
 }
 
 async function startDaemon(machine: Machine, startMs: number): Promise<MessagingWorld> {
-  const clock = createManualClock({ startMs });
+  const clock = createManualClock(startMs);
   const features = await bootFeatures(machine, clock);
   const run: DaemonRun = { features, pasted: [], terminals: new Map<SeatName, AgentTerminal>(), spawned: [] };
   return {

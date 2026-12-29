@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createJsonLogger } from "@seatd/host/json-logger.adapter";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
-import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import { pumpFailureFields } from "#features/messaging/messaging-pump.service.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { buildBase } from "./daemon-base.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
 import { reloadWithMaps } from "./model-switch-wiring.ts";

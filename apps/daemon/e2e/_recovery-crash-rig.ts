@@ -1,3 +1,4 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { openStorage } from "#composition/daemon-storage.ts";
 import { createTestRoot, type TestRoot } from "#composition/test-root.ts";
 import type { RecoveryScope } from "#features/daemon/seat-recovery.repository.ts";
@@ -5,7 +6,6 @@ import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import { readSeatTag } from "#features/seats/seat-tag.policy.ts";
 import type { MemoryTerminal, TerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
 import type { HolderConnection, HolderEvents, TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { awaitValue } from "./_awaits.ts";
 import { type DaemonHome, drive, unwrap } from "./_harness.ts";

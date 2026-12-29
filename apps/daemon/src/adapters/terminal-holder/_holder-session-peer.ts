@@ -2,11 +2,11 @@ import { type EncodedFrame, encodeHeldEnd, encodeWelcome } from "@seatd/holder-p
 import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
 import type { ControllerMessage } from "@seatd/holder-protocol/holder-messages.types";
 import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { HolderDisconnect, HolderEvents } from "#features/seats/terminal-holder.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { ChildLaunch } from "#kernel/child-launch.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { waitFor } from "./_holder-wait-peer.ts";
 
 interface ReceivingPeer {

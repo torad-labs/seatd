@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbAccess } from "@seatd/protocol/verb-spec";
@@ -9,7 +10,6 @@ import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.rep
 import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { type Principal, parseRoleName } from "#kernel/principal.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { precheckVerb } from "#server/dispatch.service.ts";

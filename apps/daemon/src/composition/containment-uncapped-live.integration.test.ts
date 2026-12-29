@@ -2,12 +2,12 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { installScript, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
 import { createShutdownSignalsMemory } from "#features/daemon/shutdown-signals.memory.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
 import { createDaemonRoot } from "./daemon-root.ts";
 import { platformHost } from "./platform.ts";

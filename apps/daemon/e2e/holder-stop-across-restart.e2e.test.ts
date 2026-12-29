@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { KILL_EPISODE_VERB } from "@seatd/protocol/verb-kill-episode";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import { holderLaunch } from "#composition/own-build.ts";
 import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { type CliRun, seatdAt } from "./_cli.ts";
 import {

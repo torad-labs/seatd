@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createDeliveryRepositorySqlite } from "#adapters/sqlite/delivery.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { createTurnInboxRepositorySqlite } from "#adapters/sqlite/turn-inbox.sqlite.ts";
 import { breakableInbox, message, queueWorld } from "#features/messaging/_turn-queue-world.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import {
   type DaemonConnection,
   fillDisk,

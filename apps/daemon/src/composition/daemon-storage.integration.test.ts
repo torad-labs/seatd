@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
 

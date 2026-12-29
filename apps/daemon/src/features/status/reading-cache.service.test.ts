@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createReadingCache } from "./reading-cache.service.ts";
 
 /** Enough turns of the microtask queue for a finished read to reach every call waiting on it. */
