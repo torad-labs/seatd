@@ -11,7 +11,7 @@ import { createDraftSubmitService, type DraftSubmitService } from "#features/sub
 import { isInputBoxScrolled } from "#features/submit/input-line.policy.ts";
 import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
 import { createSubmitService, type SubmitService } from "#features/submit/submit.service.ts";
-import type { SubmitLimits } from "#features/submit/submit.types.ts";
+import type { SubmitLimits, SubmitRequest } from "#features/submit/submit.types.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { InputBox, InputComposer } from "#kernel/input-box.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -198,12 +198,13 @@ export function createSeatSubmit(deps: SeatSubmitDeps): SubmitService {
     }),
     clock: deps.clock,
     limits: deps.limits,
-    echoPatternOf: (seat: SeatName): RegExp | undefined => {
+    pasteRulesOf: (seat: SeatName): Pick<SubmitRequest, "echoPattern" | "pasteEnding"> => {
       const profile = deps.harnessOf(seat);
       if (profile?.inputBox === undefined) {
-        return profile?.screenState?.echoPattern;
+        return { echoPattern: profile?.screenState?.echoPattern };
       }
-      return profile.inputBox.echoPattern;
+      const { echoPattern, pasteEnding } = profile.inputBox;
+      return { echoPattern, pasteEnding };
     },
     seatInput: deps.seatInput,
   });

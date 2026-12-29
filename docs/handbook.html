@@ -1908,7 +1908,7 @@ native screen library (<code>libseatd_screen.so</code> / <code>.dylib</code>) th
 and macOS 13+ with launchd. A release also carries an Intel Mac archive, cross-built on Apple silicon and only run
 under Rosetta 2 before release, so that one is built but unproven on real hardware. Windows is not supported.</p>
 <h3 id="FAQ-13">Does it only work with Claude Code?</h3>
-<p>No. Any program runs. seatd ships profiles for <code>claude</code>, <code>codex</code> and <code>openclaw</code> that add program-specific knowledge
+<p>No. Any program runs. seatd ships profiles for <code>claude</code>, <code>codex</code>, <code>openclaw</code> and <code>agy</code> that add program-specific knowledge
 (busy detection, dialogs, resuming sessions, where transcripts are). You can add or override profiles in
 <code>&lt;root&gt;/harness-profiles.json</code> without a new release; see <a href="https://github.com/torad-labs/seatd/blob/main/docs/harness-profiles.md">Harness
 profiles</a>. Unknown programs get a plain

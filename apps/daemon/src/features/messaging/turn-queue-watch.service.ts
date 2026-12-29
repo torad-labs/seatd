@@ -51,9 +51,18 @@ function settleWatch(state: QueueState, message: QueuedMessage): void {
   }
 }
 
-/** The box holds the whole text of a message that was entered: the program moved it back, unsent. */
-function returnIfInBox(state: QueueState, message: QueuedMessage, shown: string): void {
-  if (message.isWatched && message.status === "entered" && shown.includes(message.squeezed)) {
+/** The box holds the whole text of the message, or is scrolled and shows nothing but its end. */
+function holdsMessage(box: TurnBox, message: QueuedMessage): boolean {
+  const shown = squeezed(boxText(box));
+  return (
+    shown.includes(message.squeezed) ||
+    (box.kind === "text" && box.isPartial && message.squeezed.endsWith(shown))
+  );
+}
+
+/** The box holds a message that was entered: the program moved it back, unsent. */
+function returnIfInBox(state: QueueState, message: QueuedMessage, box: TurnBox): void {
+  if (message.isWatched && message.status === "entered" && holdsMessage(box, message)) {
     const previousStatus = message.status;
     const previousWatched = message.isWatched;
     message.status = "returned";
@@ -95,7 +104,7 @@ function judgeAfterEnter(
   if (message.status !== "afterEnter" || seen.activity === "waiting") {
     return;
   }
-  if (seen.box.kind === "text" && squeezed(seen.box.text).includes(message.squeezed)) {
+  if (seen.box.kind === "text" && holdsMessage(seen.box, message)) {
     const previousStatus = message.status;
     message.status = "returned";
     if (!emit(state, message, { id: message.id, receipt: "returned" })) {
@@ -202,9 +211,8 @@ async function watchBox(state: QueueState): Promise<void> {
     judgeAfterEnter(state, message, seen);
   }
   if (seen.box.kind !== "unknown") {
-    const shown = squeezed(boxText(seen.box));
     for (const message of state.messages) {
-      returnIfInBox(state, message, shown);
+      returnIfInBox(state, message, seen.box);
       settleReturned(state, message, seen.box);
     }
   }

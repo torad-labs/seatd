@@ -31,6 +31,8 @@ interface ClaudeBoxOptions {
 interface ClaudeBox {
   /** The bytes the terminal received. */
   input(bytes: Uint8Array): void;
+  /** Draws the program as it stands, once somebody reads its terminal. */
+  begin(): void;
   /** Every string of keys the program was given, in order, whole as it arrived. */
   received(): readonly string[];
   /** What the box holds now. */
@@ -192,6 +194,7 @@ function consume(program: Program): void {
 
 function controlsOf(program: Program): Omit<ClaudeBox, "input"> {
   return {
+    begin: (): void => draw(program),
     received: (): readonly string[] => program.seen,
     box: (): string => program.buffer,
     turns: (): readonly string[] => program.turns,

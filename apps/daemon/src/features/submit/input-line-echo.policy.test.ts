@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { hasEchoed, INPUT_UNAVAILABLE } from "./input-line.policy.ts";
+import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
+import { hasEchoed } from "./paste-echo.policy.ts";
 
 interface Echo {
   readonly line: string;

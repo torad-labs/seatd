@@ -27,12 +27,13 @@ describe("harness profiles", () => {
     const config = load();
     const blank = load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", "  "]);
     expect(blank.harnesses.profiles).toHaveLength(BUILT_IN_PROFILES);
-    expect(config.trustSettings.allowlist).toEqual(["claude", "codex"]);
+    expect(config.trustSettings.allowlist).toEqual(["claude", "codex", "agy"]);
     expect(blank.trustSettings.allowlist).toEqual(config.trustSettings.allowlist);
     expect(config.harnesses.profiles.map((profile) => profile.provider)).toEqual([
       "claude",
       "codex",
       "openclaw",
+      "agy",
     ]);
     expect(config.trustSettings.localHarnessBasename).toBe("openclaw");
   });
@@ -46,7 +47,7 @@ describe("harness profiles", () => {
     const quill = harnesses.profileOf("quill");
     expect(quill?.endpointEnvKey).toBe("QUILL_BASE_URL");
     expect(quill?.warnings).toContain("the profile has an unknown key 'shell'; ignored");
-    expect(trustSettings.allowlist).toEqual(["claude", "codex2", "quill"]);
+    expect(trustSettings.allowlist).toEqual(["claude", "codex2", "agy", "quill"]);
     expect(harnesses.profileOf("codex")?.executable).toEqual({ kind: "bareName", name: "codex2" });
     expect(harnesses.profileOf("codex")?.sessions.resume).toBeDefined();
   });
@@ -107,7 +108,7 @@ test("endpoint validation uses the configured exact and prefix denylist", () => 
     ["SEATD_ENV_DENYLIST", JSON.stringify(["OTHER_*"])],
   );
   expect(allowed.harnesses.profileOf("quill")?.endpointEnvKey).toBe("QUILL_BASE_URL");
-  expect(allowed.trustSettings.allowlist).toEqual(["claude", "codex", "quill"]);
+  expect(allowed.trustSettings.allowlist).toEqual(["claude", "codex", "agy", "quill"]);
 });
 
 describe("an environment denylist the daemon refuses", () => {

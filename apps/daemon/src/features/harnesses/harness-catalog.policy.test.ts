@@ -22,6 +22,7 @@ test("built-in profiles never wake a program without explicit configuration", ()
     ["claude", undefined],
     ["codex", undefined],
     ["openclaw", undefined],
+    ["agy", undefined],
   ]);
 });
 
@@ -48,7 +49,7 @@ describe("configured profiles join the built-in ones", () => {
     expect(
       catalog.profileOfLaunch({ executable: "/opt/harness/openclaw-wrapper", isShell: false }),
     ).toBeUndefined();
-    expect(catalog.allowlist).toEqual(["claude", "codex", "ink-cli"]);
+    expect(catalog.allowlist).toEqual(["claude", "codex", "agy", "ink-cli"]);
     expect(catalog.endpointProviders).toEqual(["openclaw", "ink"]);
   });
 

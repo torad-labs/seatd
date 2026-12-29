@@ -1,4 +1,5 @@
 import { INPUT_UNAVAILABLE, PASTE_END_MARKER } from "./input-line.policy.ts";
+import { hasEchoed } from "./paste-echo.policy.ts";
 import type { InputLine, SubmitLimits } from "./submit.types.ts";
 import type {
   AfterErase,
@@ -70,10 +71,16 @@ function shownOf(request: TurnEnterRequest, piece: number): string {
   return text;
 }
 
-/** The box's visible text ends with the piece: all of the box's text, or its last rows when it scrolled. */
+/**
+ * The box's visible text ends with the piece: all of the box's text, or its last rows when it scrolled. A text that
+ * was not cut may also show by its own last rows alone, or as the program's marker.
+ */
 function endsWithPiece(line: InputLine, request: TurnEnterRequest, piece: number): boolean {
   if (line === INPUT_UNAVAILABLE) {
     return false;
+  }
+  if (request.uncut !== undefined) {
+    return hasEchoed(line, { text: shownOf(request, piece), echoPattern: request.uncut.echoPattern });
   }
   return squeezed(line).endsWith(squeezed(shownOf(request, piece)));
 }

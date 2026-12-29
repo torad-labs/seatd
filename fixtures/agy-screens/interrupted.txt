@@ -1,0 +1,24 @@
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Say only: hello
+
+  hello
+
+> /tasks
+  ⎿  Exited /tasks command
+
+> /agents
+  ⎿  Exited /agents command
+
+────────────────────────────────────────────────────────────
+> Write a story of 900 words about a lamp. Use no tools.
+
+▸ Thought for 4s, 133 tokens
+  Target length sits near 900 words. A brass desk lamp serves as the focal n...
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────
+> Say only: second
+────────────────────────────────────────────────────────────────────────────────
+                                                             Gemini Neon · xhigh

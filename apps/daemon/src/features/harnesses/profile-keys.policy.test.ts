@@ -107,6 +107,10 @@ describe("what Claude Code does to text on the way in is profile data", () => {
     for (const modePrefixes of ["!", ["!!"], [" "], ["!", "!"], [NOT_A_CHARACTER]]) {
       expect(refusalOf({ inputBox: { ...BOX, modePrefixes } })).toContain("inputBox.modePrefixes");
     }
+    // What is pasted after a message adds no words to it.
+    for (const pasteEnding of ["", "ok", " .", 1]) {
+      expect(refusalOf({ inputBox: { ...BOX, pasteEnding } })).toContain("inputBox.pasteEnding");
+    }
   });
 });
 

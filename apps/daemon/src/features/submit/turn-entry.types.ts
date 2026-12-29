@@ -15,6 +15,11 @@ export interface TurnEnterRequest {
   readonly resumeAt: number;
   /** The pieces in order; joined, they are the message exactly (turn-pieces.policy.ts). */
   readonly pieces: readonly string[];
+  /**
+   * Set for a program whose pastes are not cut: the text goes as one piece, which the box may show whole, by its last
+   * rows, or as the marker `echoPattern` names.
+   */
+  readonly uncut?: { readonly echoPattern: RegExp | undefined } | undefined;
   /** How long to wait after a piece that is only whitespace, which no echo can show. */
   readonly settleMs: number;
   /** The closed loop's numbers: each wait's length and poll, and how many times Enter is pressed. */

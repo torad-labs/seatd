@@ -1,0 +1,24 @@
+────────────────────────────────────────────────────────────
+> Run the shell command: sleep 14 && echo one . Then say: first
+
+● Ran (sleep 14 && echo one) (ctrl+o to expand)
+
+▸ Thought for 4s, 248 tokens
+
+  Running sleep 14 && echo one in the background; waiting for it to finish.
+
+  first
+
+────────────────────────────────────────────────────────────
+> Run the shell command: sleep 20 && echo one . Then say: first
+
+● Running (sleep 20 && echo one) (ctrl+o to expand)
+⣾ Running command... 10s
+└ Tip: Press ctrl+o to expand or collapse tool details.
+▸ Say only: second (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+  ● [16:27:36] sleep 20 && echo one running
+────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages      Gemini Neon · xhigh · 1 task(s) · /tasks

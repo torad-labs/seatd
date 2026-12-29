@@ -1,10 +1,10 @@
 import { hasPasteEndMarker as protocolHasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
 import type { InputBox, InputComposer } from "#kernel/input-box.ts";
+import { isInputUnfocused } from "#kernel/input-focus.ts";
 import { readComposer } from "./composer-line.policy.ts";
 import { cellsSpelling, countDimGlyphs } from "./input-cells.policy.ts";
 import type { InputCell, InputCells, InputLine } from "./submit.types.ts";
 
-const WHITESPACE = /\s+/gu;
 /** The spaces a box's prompt is drawn with: a space or a no-break space. */
 const PROMPT_GAPS: readonly string[] = [" ", " "];
 
@@ -20,6 +20,9 @@ interface InputBoxReading {
 }
 
 function withoutPrompt(row: string, prompt: string): string {
+  if (!row.startsWith(prompt)) {
+    return row;
+  }
   const rest = row.slice(prompt.length);
   if (PROMPT_GAPS.some((gap) => rest.startsWith(gap))) {
     return rest.slice(1);
@@ -108,25 +111,26 @@ function isDrawnDim(
 }
 
 /**
- * Reads the box whose top rule is row `top`: undefined when its bottom rule is not drawn. A scrolled box
+ * Reads the box that stands at `live`: undefined when its bottom rule is not drawn. A scrolled box
  * holds more text than it shows, so it is never the empty box's placeholder or a suggestion.
  */
 function readBoxFrom(
   rows: readonly string[],
-  top: number,
-  reading: InputBoxReading & { readonly isScrolled: boolean },
+  live: LiveBox,
+  reading: InputBoxReading,
 ): InputLine | undefined {
   const { box, readCells } = reading;
+  const { top, first, isScrolled } = live;
   const bottom = bottomRuleOf(rows, top, box);
   if (bottom === -1) {
     return undefined;
   }
   const content = rows
-    .slice(top + 1, bottom)
-    .map((row, index) => withoutLeader(row, index, reading))
+    .slice(first, bottom)
+    .map((row, index) => withoutLeader(row, index, { box, isScrolled }))
     .join("\n")
     .trim();
-  if (reading.isScrolled) {
+  if (isScrolled) {
     return content;
   }
   const isPlaceholder =
@@ -164,17 +168,46 @@ function bottomRuleOf(rows: readonly string[], top: number, box: InputBox): numb
   return rows.findIndex((row, index) => index > top + 1 && isRule(row, box));
 }
 
-/** The top rule of the live input box, the lowest one on the screen, and whether it is scrolled; undefined when none is. */
-function liveBoxTopOf(
-  rows: readonly string[],
-  box: InputBox,
-): { readonly top: number; readonly isScrolled: boolean } | undefined {
+/**
+ * Whether the row under the rule `top` counts, after the prompt, the rows hidden above it. Rows with words must stand
+ * under it: a box that shows only that row's words, or blank lines under them, is read with it, never as empty.
+ */
+function hasScrolledRow(rows: readonly string[], top: number, box: InputBox): boolean {
+  const { scrolledRow } = box;
+  if (scrolledRow === undefined) {
+    return false;
+  }
+  scrolledRow.lastIndex = 0;
+  if (!scrolledRow.test(withoutPrompt(rows[top + 1] ?? "", box.prompt))) {
+    return false;
+  }
+  const next = rows.slice(top + 2).find((row) => row.trim().length > 0);
+  return next !== undefined && !isRule(next, box);
+}
+
+/** The box's first row starts with its prompt, or with what stands in place of it in another mode. */
+function startsWithPrompt(row: string | undefined, box: InputBox): boolean {
+  return [box.prompt, ...(box.modePrompts ?? [])].some((prompt) => row?.startsWith(prompt) === true);
+}
+
+/** Where the live box stands: its top rule, the first row of its text, and whether rows of the text are hidden above. */
+interface LiveBox {
+  readonly top: number;
+  readonly first: number;
+  readonly isScrolled: boolean;
+}
+
+/** The live input box, the lowest one on the screen; undefined when none is drawn. */
+function liveBoxOf(rows: readonly string[], box: InputBox): LiveBox | undefined {
   for (let top = rows.length - 2; top >= 0; top -= 1) {
-    if (isRule(rows[top], box) && rows[top + 1]?.startsWith(box.prompt) === true) {
-      return { top, isScrolled: false };
+    if (isRule(rows[top], box) && startsWithPrompt(rows[top + 1], box)) {
+      if (hasScrolledRow(rows, top, box)) {
+        return { top, first: top + 2, isScrolled: true };
+      }
+      return { top, first: top + 1, isScrolled: false };
     }
     if (isScrolledTop(rows, top, box)) {
-      return { top, isScrolled: true };
+      return { top, first: top + 1, isScrolled: true };
     }
   }
   return undefined;
@@ -182,37 +215,11 @@ function liveBoxTopOf(
 
 /** The live input box is the lowest one on the screen; undefined when no whole box is drawn. */
 function readInputBox(rows: readonly string[], reading: InputBoxReading): InputLine | undefined {
-  const live = liveBoxTopOf(rows, reading.box);
+  const live = liveBoxOf(rows, reading.box);
   if (live === undefined) {
     return undefined;
   }
-  return readBoxFrom(rows, live.top, { ...reading, isScrolled: live.isScrolled });
-}
-
-function withoutWhitespace(text: string): string {
-  return text.replaceAll(WHITESPACE, "");
-}
-
-/**
- * The input region shows the text's last rows and nothing else. An input box holds only so many rows,
- * and text longer than that is drawn scrolled to its end, where a paste leaves the cursor: Claude Code
- * 2.1.323 at 80 columns draws seven rows, so of a 620-character paste it shows the last seven and never
- * the start (measured November 13, 2026). 2.1.326 draws them without the prompt, under a top rule that
- * counts the rows above, which the profile's `scrolledRule` names (seen November 16, 2026).
- *
- * What is shown must stand in the text once, at its end. A paste the seat took only the start of shows
- * the end of that start, and where the text says the same thing again later, as lines alike do, those
- * rows are an end of the whole text too. Rows that stand earlier in the text as well cannot tell the
- * two apart, so they are no echo, and such a text stays unsent rather than counted sent when part of
- * it never arrived. The region must also show several rows: a box that scrolled past its text's start
- * is full, and one row that happens to end the text is not the paste seen.
- */
-function showsTextEnd(line: InputLine, wanted: string): boolean {
-  if (!line.includes("\n")) {
-    return false;
-  }
-  const shown = withoutWhitespace(line);
-  return shown.length > 0 && wanted.endsWith(shown) && wanted.indexOf(shown) === wanted.length - shown.length;
+  return readBoxFrom(rows, live, reading);
 }
 
 /** The canonical 7-bit bracketed-paste end marker. Text holding 7-bit/8-bit CSI 0*201~ would leave paste mode early. */
@@ -232,25 +239,39 @@ export const INPUT_UNAVAILABLE: InputLine = "\u0000";
  */
 export function showsInputBox(frame: string, box: InputBox): boolean {
   const rows = frame.split("\n").map((row) => row.trimEnd());
-  const live = liveBoxTopOf(rows, box);
+  const live = liveBoxOf(rows, box);
   return live !== undefined && bottomRuleOf(rows, live.top, box) !== -1;
+}
+
+/** The rows under the lowest box, where a question stands when that box is only a past message drawn like one. */
+export function rowsUnderInputBox(frame: string, box: InputBox): string {
+  const rows = frame.split("\n").map((row) => row.trimEnd());
+  const live = liveBoxOf(rows, box);
+  if (live === undefined) {
+    return "";
+  }
+  return rows.slice(bottomRuleOf(rows, live.top, box) + 1).join("\n");
 }
 
 /** Whether the live input box is drawn scrolled past the start of its text, so what it shows is only the end. */
 export function isInputBoxScrolled(frame: string, box: InputBox): boolean {
   const rows = frame.split("\n").map((row) => row.trimEnd());
-  return liveBoxTopOf(rows, box)?.isScrolled === true;
+  return liveBoxOf(rows, box)?.isScrolled === true;
 }
 
 /**
  * The input region of a frame. When the seat's harness specifies an input box or composer, only that
- * region is read; if neither is currently drawn (for example, a permission dialog is hiding the box),
+ * region is read; if neither is currently drawn (for example, a permission dialog is hiding the box), or the
+ * keyboard is elsewhere,
  * returns `INPUT_UNAVAILABLE` rather than falling back to the whole screen. Only a seat whose harness
  * defines neither box nor composer is read whole, right-trimmed with blank rows dropped.
  */
 export function readInputLine(frame: string, options: InputLineOptions): InputLine {
   const rows = frame.split("\n").map((row) => row.trimEnd());
   const { box, composer } = options;
+  if (isInputUnfocused(frame, box)) {
+    return INPUT_UNAVAILABLE;
+  }
   if (box !== undefined) {
     const boxed = readInputBox(rows, { box, readCells: options.readCells });
     if (boxed !== undefined) {
@@ -271,33 +292,6 @@ export function readInputLine(frame: string, options: InputLineOptions): InputLi
 
 export function isInputEmpty(line: InputLine): boolean {
   return line.length === 0;
-}
-
-/**
- * The pasted text shows at the end of the input region: all of it, or its last rows alone when the region
- * holds fewer rows than the text takes. Whitespace is left out on both sides so line wraps still match.
- * `INPUT_UNAVAILABLE` never echoes any text or pattern.
- */
-export function hasEchoed(
-  line: InputLine,
-  options: { readonly text: string; readonly echoPattern?: RegExp | undefined },
-): boolean {
-  if (line === INPUT_UNAVAILABLE) {
-    return false;
-  }
-  const wanted = withoutWhitespace(options.text);
-  if (wanted.length === 0) {
-    return false;
-  }
-  if (withoutWhitespace(line).endsWith(wanted) || showsTextEnd(line, wanted)) {
-    return true;
-  }
-  const { echoPattern } = options;
-  if (echoPattern === undefined) {
-    return false;
-  }
-  echoPattern.lastIndex = 0;
-  return echoPattern.test(line);
 }
 
 export function hasPasteEndMarker(text: string): boolean {

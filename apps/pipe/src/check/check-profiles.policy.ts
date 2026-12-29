@@ -16,7 +16,7 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
  */
 
 /** The profiles the daemon ships, each patchable by its provider or its executable's name. */
-const BUILT_IN_PROFILES: readonly string[] = ["claude", "codex", "openclaw"];
+const BUILT_IN_PROFILES: readonly string[] = ["claude", "codex", "openclaw", "agy"];
 
 /** Why the daemon refuses an entry, in the daemon's own words. */
 const REFUSALS: Readonly<Record<"notObject" | "noName" | "noProvider", string>> = {

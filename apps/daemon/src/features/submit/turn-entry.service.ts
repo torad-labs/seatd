@@ -11,6 +11,7 @@ import type { SeatKeyboard } from "./seat-keyboard.port.ts";
 import type { ScreenHash, SubmitLimits } from "./submit.types.ts";
 import { transitionTurnEntry } from "./turn-entry.machine.ts";
 import type {
+  TurnEnterRequest,
   TurnEntryEffect,
   TurnEntryInput,
   TurnEntryMachineOutcome,
@@ -132,8 +133,10 @@ async function enter(
   entry: TurnEntryText,
 ): Promise<TurnEntryOutcome> {
   let pieces: readonly string[] | undefined = [entry.text];
+  let uncut: TurnEnterRequest["uncut"] = { echoPattern: entry.echoPattern };
   if (entry.fold !== undefined) {
     pieces = splitTurnText(entry.text, entry.fold);
+    uncut = undefined;
   }
   if (pieces === undefined) {
     return { kind: "screenTooSmall", enterPresses: 0, screenHash: hashAtEnd(deps, seat), pieceCount: 0 };
@@ -141,6 +144,7 @@ async function enter(
   const request: TurnEntryRequest = {
     kind: "enter",
     pieces,
+    uncut,
     settleMs: entry.settleMs,
     limits: deps.limits,
     hiddenPrefix: entry.hiddenPrefix,
@@ -180,8 +184,10 @@ export interface TurnEntryServiceDeps extends InputWatchDeps {
 /** One message to enter, with the fold rule it is cut by, already made effective for the screen's rows. */
 export interface TurnEntryText {
   readonly text: string;
-  /** Undefined for a program that folds no paste: the text goes as one piece. */
+  /** Undefined for a program whose pastes are not cut: the text goes as one piece. */
   readonly fold: TurnPieceRule | undefined;
+  /** The marker such a program may show in place of a long piece. */
+  readonly echoPattern?: RegExp | undefined;
   readonly settleMs: number;
   /** Runs right before the first key of this attempt goes to the seat, a resumed attempt's too. */
   onTyping(): void;

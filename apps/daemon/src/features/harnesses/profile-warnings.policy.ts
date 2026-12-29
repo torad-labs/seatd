@@ -89,6 +89,8 @@ function visitSections(raw: Readonly<Record<string, unknown>>, warnings: string[
     visit(raw.inputBox.suggestion, warnings, { at: "inputBox.suggestion", keys: PATTERN_KEYS });
     visit(raw.inputBox.rulePattern, warnings, { at: "inputBox.rulePattern", keys: PATTERN_KEYS });
     visit(raw.inputBox.scrolledRule, warnings, { at: "inputBox.scrolledRule", keys: PATTERN_KEYS });
+    visit(raw.inputBox.scrolledRow, warnings, { at: "inputBox.scrolledRow", keys: PATTERN_KEYS });
+    visit(raw.inputBox.unfocused, warnings, { at: "inputBox.unfocused", keys: PATTERN_KEYS });
     visit(raw.inputBox.echoPattern, warnings, { at: "inputBox.echoPattern", keys: PATTERN_KEYS });
     visit(raw.inputBox.pasteFold, warnings, { at: "inputBox.pasteFold", keys: PASTE_FOLD_KEYS });
     visit(raw.inputBox.visibleRows, warnings, { at: "inputBox.visibleRows", keys: VISIBLE_ROWS_KEYS });

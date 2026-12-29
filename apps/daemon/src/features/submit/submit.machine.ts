@@ -1,10 +1,5 @@
-import {
-  hasEchoed,
-  hasPasteEndMarker,
-  INPUT_UNAVAILABLE,
-  isInputEmpty,
-  PASTE_END_MARKER,
-} from "./input-line.policy.ts";
+import { hasPasteEndMarker, INPUT_UNAVAILABLE, isInputEmpty, PASTE_END_MARKER } from "./input-line.policy.ts";
+import { hasEchoed } from "./paste-echo.policy.ts";
 import type {
   InputLine,
   SubmitEffect,
@@ -17,6 +12,11 @@ import type {
 
 const PASTE_START_MARKER = "\u001b[200~";
 const ENTER = "\r";
+
+/** What is pasted: the text, and what the program needs after it. */
+function pastedOf(request: SubmitRequest): string {
+  return `${request.text}${request.pasteEnding ?? ""}`;
+}
 
 function start(request: SubmitRequest): SubmitTransition {
   if (hasPasteEndMarker(request.text)) {
@@ -85,7 +85,7 @@ function awaitingEmpty(
     return unread(state, event, 0);
   }
   if (isInputEmpty(reading)) {
-    const keys = `${PASTE_START_MARKER}${state.request.text}${PASTE_END_MARKER}`;
+    const keys = `${PASTE_START_MARKER}${pastedOf(state.request)}${PASTE_END_MARKER}`;
     return { state: { kind: "pasting", request: state.request }, effects: [{ kind: "sendKeys", keys }] };
   }
   // Still not empty at the deadline: no key was sent, so what the input holds is exactly as it was found.
@@ -103,7 +103,7 @@ function awaitingEcho(
   if (reading === undefined) {
     return unread(state, event, 0);
   }
-  if (hasEchoed(reading, state.request)) {
+  if (hasEchoed(reading, { ...state.request, text: pastedOf(state.request) })) {
     return enter(state.request, 1);
   }
   // Enter is never pressed when the paste was not seen: that is the false-receipt path.

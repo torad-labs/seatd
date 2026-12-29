@@ -1,0 +1,24 @@
+
+────────────────────────────────────────────────────────────
+> Say only: hello
+
+  hello
+
+> /tasks
+  ⎿  Exited /tasks command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+Create New Agents
+  Workspace: /home/person/projects/lamp/.agents/agents/{agent_name}/agent.md
+  Global: /home/person/.gemini/config/agents/{agent_name}/agent.md
+
+
+Available Agents
+> ● default  Default agent
+
+Keyboard: ↑/↓ Navigate  enter Select / Toggle  k Kill Active Subagent  esc Go
+Back
+
+                                                             Gemini Neon · xhigh

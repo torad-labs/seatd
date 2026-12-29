@@ -1,0 +1,24 @@
+ ◆ Agent View
+  ● A talk about lamps and how they shine.                                    8d
+
+  ▾ Recent  548
+›   Say only: hello                                                          now
+    Say only: hello one                                                      now
+  ○ carry on with the lamp work…  open in another terminal
+  ○ New conversation             open in another terminal
+    Make a note of the lamp                                                  32m
+    What the lamp in the hall needs before it is switched on again, and …     1h
+  ○ The first look at the lamp   open in another terminal
+ ? all keys · alt+] chat
+────────────────────────────────────────────────────────────────────────────────
+ ◆ Say only: hello
+> /tasks
+  ⎿  Exited /tasks command
+
+> /agents
+  ⎿  Exited /agents command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                              Gemini Neon · xhigh

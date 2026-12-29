@@ -1,11 +1,12 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
-import { isDialogHolding, isWorkingShown } from "#features/harnesses/pane-dialog.policy.ts";
+import { isDialogHolding, isDialogShowing, isWorkingShown } from "#features/harnesses/pane-dialog.policy.ts";
 import type { TurnActivity, TurnBox } from "#features/messaging/turn-entry.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import {
   isInputBoxScrolled,
   isInputEmpty,
   readInputLine,
+  rowsUnderInputBox,
   showsInputBox,
 } from "#features/submit/input-line.policy.ts";
 import type { InputCells } from "#features/submit/submit.types.ts";
@@ -88,9 +89,15 @@ function boxTextOf(screens: Screens, seat: SeatName, turn: TurnFrame): string {
   return readInputLine(turn.frame, { readCells, box: turn.box, composer: undefined });
 }
 
-/** What the box shows: nothing, text (partial when it scrolled), or no box drawn. */
+/**
+ * What the box shows: nothing, text (partial when it scrolled), or no box drawn. A box with a dialog under it is not
+ * the input: the dialog has its place, and what looks like a box is a past message drawn like one.
+ */
 function boxOf(screens: Screens, seat: SeatName, turn: TurnFrame): TurnBox {
-  if (!showsInputBox(turn.frame, turn.box)) {
+  if (
+    !showsInputBox(turn.frame, turn.box) ||
+    isDialogShowing(rowsUnderInputBox(turn.frame, turn.box), turn.profile.heldPasteDialogs)
+  ) {
     return { kind: "unknown" };
   }
   const text = boxTextOf(screens, seat, turn);
@@ -118,10 +125,15 @@ function ruleOf(turn: TurnFrame): TurnPieceRule | undefined {
   return { maxChars, maxNewlines };
 }
 
+/** What is pasted for a message: its text, and what the program needs after it. */
+function pastedTextOf(turn: TurnFrame, text: string): string {
+  return `${text}${turn.box.pasteEnding ?? ""}`;
+}
+
 /** What a text with a newline needs of the screen when it cannot be cut, for the refusal's detail. */
 function rowsNeededOf(box: InputBox): number {
   return (box.pasteFold?.reservedRows ?? 0) + 1;
 }
 
 export type { TurnFrame };
-export { activityOf, boxOf, frameOf, isWorking, rowsNeededOf, ruleOf, viewOf };
+export { activityOf, boxOf, frameOf, isWorking, pastedTextOf, rowsNeededOf, ruleOf, viewOf };

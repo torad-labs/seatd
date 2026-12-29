@@ -1,0 +1,12 @@
+  ⎿  Exited /agents command
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+└ Models & Quota
+
+  Account: person@example.com
+
+GEMINI MODELS
+  Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium, Gemini
+  Hydrogen, Orchestrator (Neon), Orchestrator (Carbon)
