@@ -10,6 +10,7 @@ import { isHeldInPlace } from "./acp-scheduler.service.ts";
 import { holdUntilMade, releaseServedChange } from "./acp-served-change.service.ts";
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { answerAsTypedChoice, isPersonsMessage } from "./acp-stop-unsent.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import type { AgyWork } from "./agy-connection.types.ts";
 
@@ -191,9 +192,10 @@ function ask(state: AcpSessionState, live: LiveSession, batch: Batch): void {
 }
 
 /**
- * A message joined the wait. One that names a choice is the person's answer, typed: it does what the button does and
- * is no message for Gemini, so it is answered as a stopped one is. Any other is held behind the changes, and the card
- * says so, unless the one open already does.
+ * A message joined the wait. One the person typed that names a choice is their answer: it does what the button does
+ * and is no message for Gemini, so it is answered as a stopped one is, and shown as their own words
+ * (`answerAsTypedChoice`). A peer's or a program's message names no choice. Any other is held behind the changes, and the
+ * card says so, unless the one open already does.
  */
 function remindOfChanges(state: AcpSessionState, live: LiveSession, message: QueuedUserAction): void {
   const batch = pending.get(live);
@@ -202,10 +204,12 @@ function remindOfChanges(state: AcpSessionState, live: LiveSession, message: Que
   }
   const before = live.connection.workAtRisk?.();
   const card = cardOf(state, live, before);
-  const kind = card.kindOf(textOf(recordField(message.line, "message")?.content));
+  let kind: ChoiceKind | undefined;
+  if (isPersonsMessage(message)) {
+    kind = card.kindOf(textOf(recordField(message.line, "message")?.content));
+  }
   if (kind !== undefined) {
-    state.stoppedMessages ??= new Set();
-    state.stoppedMessages.add(message.uuid);
+    answerAsTypedChoice(state, message);
     state.kickActions();
     batch.putAside = 0;
     batch.question.abort();

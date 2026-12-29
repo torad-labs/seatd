@@ -21,6 +21,8 @@ const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker
 const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
 const BEFORE = "claude-antigravity--gem-4-carbon";
 const PICKED = "claude-antigravity--gem-4-neon";
+/** That model by the name the person's picker shows it under, which is what a card says of it. */
+const PICKED_SHOWN = "Gemini Neon";
 /** The model in force, by the name the picker shows. */
 const BEFORE_LABEL = "Gem 4 Carbon";
 const TASK = "task-1";
@@ -68,7 +70,10 @@ function answered(at: number, request: SentRequest, refusal?: string): Observati
 
 /** The models Desktop is offered as the session opens. */
 function offered(): Observation {
-  const models = [BEFORE, PICKED].map((value) => ({ value, supportedEffortLevels: ["low", "high"] }));
+  const models = [
+    { value: BEFORE, displayName: "Gemini Carbon", supportedEffortLevels: ["low", "high"] },
+    { value: PICKED, displayName: PICKED_SHOWN, supportedEffortLevels: ["low", "high"] },
+  ];
   return seen(OPENED_AT, "desktopOut", {
     type: "control_response",
     response: { subtype: "success", response: { models } },
@@ -234,6 +239,7 @@ export {
   notesOf,
   offered,
   PICKED,
+  PICKED_SHOWN,
   readAndAnswered,
   STEP,
   seen,

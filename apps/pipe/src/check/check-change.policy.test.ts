@@ -5,6 +5,7 @@ import {
   answered,
   asked,
   BEFORE,
+  carded,
   FIRST,
   failuresOf,
   LATER,
@@ -60,6 +61,10 @@ test("a change that waits for the work, is made at its end, and whose held messa
     expect(answer.verdict, name).toBe("passed");
   }
   expect(answerOf("changeMidTurn", OWN_TURNS).verdict).toBe("passed");
+  // Its card names the model as the picker shows it: one that names it by its picker value is not the change's.
+  const byValue = carded(AT.card, { id: "c", changes: [`model ${PICKED}`], held: 0, isWaiting: false });
+  const failed = namesOf(answerOf("changeMidTurn", { card: [byValue], stays: [] }));
+  expect(failed).toContain("the change shown as waiting");
 });
 
 test("a refused change fails however soon it came, and the report's line holds the refusal's words", () => {

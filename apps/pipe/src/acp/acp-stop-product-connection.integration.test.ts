@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { agyLogIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
-import { asideAnswerTo, standingCardsIn } from "./_acp-stop-cards.ts";
+import { putAsideUntilTold, SHOWN_AGAIN } from "./_acp-stop-cards.ts";
 import { accountCarried, falseEnds, runningRowFaults, toldOf, unaskedFaults } from "./_acp-stop-claims.ts";
 import { gone, startJob } from "./_acp-stop-commands.ts";
 import { isSuccess, replyTo, unmadeIn } from "./_acp-stop-frames.ts";
@@ -26,8 +26,9 @@ import {
   userLine,
 } from "./_acp-stop-scene.ts";
 import { agyDies, behindLauncher, clear, outliving } from "./_acp-stop-session-scene.ts";
+import { queueMarksOf, timesSaid, transcriptOf } from "./_acp-stop-transcript.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The product check for Stop on a Gemini session in Claude Desktop (`acp-stop-product.integration.test.ts`), here
@@ -151,32 +152,6 @@ async function lastStartedWith(session: Session): Promise<string> {
   return JSON.stringify(started?.args ?? []);
 }
 
-/** The times a card that was put aside is shown once more by itself. */
-const SHOWN_AGAIN = 3;
-
-/**
- * The person puts the card that stays aside until it is no longer shown by itself, as Desktop does for them with
- * their words when they write on: each time before, it came back, so the ways past the wait stayed within reach, and
- * then a line says what waits and how to go on. How many times it came back.
- */
-async function putAsideUntilTold(session: Session): Promise<number> {
-  const shown = (): JsonRecord[] => standingCardsIn(session.world.frames);
-  await session.world.until({ what: "the card for the held message", settled: () => shown().length > 1 });
-  const before = shown().length;
-  for (const again of Array.from({ length: SHOWN_AGAIN }, (_, at) => at + 1)) {
-    session.world.send(asideAnswerTo(shown().at(-1) ?? {}));
-    await session.world.until({
-      what: `the card shown again (${again})`,
-      settled: () => shown().length === before + again,
-    });
-  }
-  session.world.send(asideAnswerTo(shown().at(-1) ?? {}));
-  const isToldTheWay = (): boolean =>
-    session.world.frames.some((frame) => JSON.stringify(frame).includes('To go on, send \\"switch now\\"'));
-  await session.world.until({ what: "the line that says how to go on", settled: isToldTheWay });
-  return shown().length - before;
-}
-
 test("Wait preserves work, and a message sent after a model and effort change waits until agy takes them at idle", async () => {
   await inSession(async (session) => {
     const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
@@ -200,7 +175,7 @@ test("Wait preserves work, and a message sent after a model and effort change wa
     expect(runningRowFaults(session, left)).toEqual([]);
 
     // Put aside, the card that stays comes back, and past the limit a line says what waits and how to go on.
-    expect(await putAsideUntilTold(session)).toBe(SHOWN_AGAIN);
+    expect(await putAsideUntilTold(session.world)).toBe(SHOWN_AGAIN);
     expect(await givenTexts(session)).not.toContain(QUESTION);
 
     // The person ends the work themself. agy is idle, takes both changes, and the message starts the next agy on them.
@@ -237,7 +212,8 @@ test("dropping the change sends a message that waited for the model on at once, 
     // Picked again, the card comes back. Typed, its choice does what the button does: the change is dropped, and the
     // words are the person's answer, never a message for Gemini.
     const again = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
-    session.world.send(userLine("Keep current settings"));
+    const typed = userLine("Keep current settings");
+    session.world.send(typed);
     expect(isSuccess(await controlReply(session, modelRequest))).toBe(false);
     expect(isSuccess(await controlReply(session, again))).toBe(false);
     await held(session, QUESTION);
@@ -247,6 +223,16 @@ test("dropping the change sends a message that waited for the model on at once, 
     expect(await lastStartedWith(session)).not.toContain("argon");
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     await answer(session, "Yes, it is.");
+
+    // Opened again, the session shows the typed words once, as the person's own, and Desktop's queue holds nothing
+    // of them to send later: they were said and done, never withdrawn.
+    await session.world.until({
+      what: "the typed choice in the transcript",
+      settled: async () => timesSaid(await transcriptOf(session), "Keep current settings") > 0,
+    });
+    const reopened = await transcriptOf(session);
+    expect(timesSaid(reopened, "Keep current settings")).toBe(1);
+    expect(queueMarksOf(reopened, stringField(typed, "uuid") ?? "")).not.toContain("remove");
     expect(unmadeIn(await stop(session, left.row))).toBe("");
     await gone(session, left.job);
     expect(await closeSession(session)).toBe(0);
@@ -259,10 +245,13 @@ test("a Stop reaches a message that waits for the model: it is answered as stopp
     const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
     await answer(session, "It is running.");
 
+    const agys = session.world.agyCount();
     session.changePick = "Wait";
     const modelRequest = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
     expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
     session.world.send(userLine(QUESTION));
+    // Words nobody typed name no choice on the card, whatever they say: a program's message waits like any other.
+    session.world.send({ ...userLine("Switch now"), origin: { kind: "task-notification" } });
     expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
 
     await control(session, { subtype: "interrupt" });
@@ -273,12 +262,19 @@ test("a Stop reaches a message that waits for the model: it is answered as stopp
     expect(result.duration_ms).toBe(0);
     // The message is the person's again: agy was never given it, and the model still waits for the work.
     expect(await givenTexts(session)).not.toContain(QUESTION);
+    expect(await givenTexts(session)).not.toContain("Switch now");
+    expect(session.world.agyCount()).toBe(agys);
     expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
     expect(replyTo(session.world.frames, modelRequest)).toBeUndefined();
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     // A second Stop finds nothing more to stop.
     await control(session, { subtype: "interrupt" });
     expect(await unaskedFaults(session, left.job)).toEqual([]);
+    // No Stop reached the program's message either: once the person drops the change, agy is given it.
+    session.world.send(userLine("Keep current settings"));
+    await held(session, "Switch now");
+    expect(isSuccess(await controlReply(session, modelRequest))).toBe(false);
+    await answer(session, "Noted.");
     expect(unmadeIn(await stop(session, left.row))).toBe("");
     await gone(session, left.job);
     expect(await closeSession(session)).toBe(0);

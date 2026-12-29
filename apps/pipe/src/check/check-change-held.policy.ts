@@ -2,6 +2,7 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { shownCards } from "./check-card.policy.ts";
 import { answeredAt, answerSeen, givenAt, readAt, requestSent, seenAfter } from "./check-events.policy.ts";
 import { counted, type Judging, measured, sentOf, unanswered } from "./check-measure.policy.ts";
+import { shownModel } from "./check-model.policy.ts";
 import type { Measure, SentChange } from "./check-result.types.ts";
 import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 import { seconds } from "./check-waiting.policy.ts";
@@ -9,8 +10,8 @@ import { seconds } from "./check-waiting.policy.ts";
 /*
  * What a change of model is held to when the agent has work running. An agent such as `agy` takes its model only as it
  * starts, and one conversation has one of it, so the change is made once that work has ended:
- * - Desktop is sent the card of the change (`check-card.policy.ts`), naming the model picked, within the person's
- *   "promptly" of the request, so the wait is never silent;
+ * - Desktop is sent the card of the change (`check-card.policy.ts`), naming the model picked as the person's picker
+ *   shows it, within the person's "promptly" of the request, so the wait is never silent;
  * - each request is answered with success no sooner than the work ended, and promptly after it: after the turn the
  *   agent still ran then, where the timeline shows one, since the agent is not at rest until that ends, or after the
  *   moment the question itself names as the agent's rest. A refusal fails, with its words;
@@ -44,7 +45,7 @@ function shownWaiting(judging: Judging, change: SentChange): Measure {
   if (asked === undefined) {
     return unanswered(SHOWN, { boundMs, note: run.stopped ?? UNSENT });
   }
-  const named = `model ${change.model}`;
+  const named = `model ${shownModel(timeline, change.model)}`;
   const card = shownCards(seenAfter(timeline, asked)).find(({ question }) => question.includes(named));
   return measured(judging, { name: SHOWN, start: asked.at, end: card?.shown.at, boundMs });
 }

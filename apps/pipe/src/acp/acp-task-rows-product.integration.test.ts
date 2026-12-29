@@ -26,8 +26,9 @@ import {
   turn,
 } from "./_acp-stop-scene.ts";
 import { agyDies } from "./_acp-stop-session-scene.ts";
+import { transcriptOf } from "./_acp-stop-transcript.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, parseJsonRecordLine, recordField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * The product check for the rows Claude Desktop draws for a command of a Gemini session, through the real launcher,
@@ -40,25 +41,8 @@ import { arrayField, isJsonRecord, parseJsonRecordLine, recordField, wireObject 
  */
 
 const TEST_TIMEOUT_MS: number = 180_000;
-const TRANSCRIPTS: Bun.Glob = new Bun.Glob("**/projects/*/*.jsonl");
-
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
-
-/** Every line of the Claude transcripts under the session's tree. */
-async function transcriptOf(session: Session): Promise<readonly JsonRecord[]> {
-  const lines: JsonRecord[] = [];
-  for await (const path of TRANSCRIPTS.scan({ cwd: session.world.root, dot: true, absolute: true })) {
-    const text = await Bun.file(path).text();
-    for (const raw of text.split("\n")) {
-      const line = parseJsonRecordLine(raw);
-      if (line !== undefined) {
-        lines.push(line);
-      }
-    }
-  }
-  return lines;
-}
 
 /** The blocks of the line's message, when it has any. */
 function blocksOf(line: JsonRecord): readonly JsonRecord[] {
