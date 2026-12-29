@@ -8,13 +8,20 @@ const ENDS: ReadonlyMap<string, string> = new Map([
   ["stop_task", "task"],
 ]);
 
+/** The program's own setup request, as an action, and the fact that says what the program answered. */
+const SETUP = "initialize";
+const SETUP_FACT = "setup";
+
 /** What came of a request: it did what it asked, or it will not. */
 interface Settled {
   readonly outcome: "applied" | "refused";
   readonly detail?: string;
 }
 
-/** Requests to end a turn or a task, each settled by the end of what it names and never by the program's yes. */
+/**
+ * Requests to end a turn or a task, each settled by the end of what it names and never by the program's yes, and
+ * requests to set the program up, each settled by the program's own answer to it.
+ */
 class DriverControls {
   readonly settle: (action: PipeAction, settled: Settled) => void;
   readonly waiting = new Map<string, PipeAction[]>();
@@ -23,6 +30,10 @@ class DriverControls {
   }
   track(action: PipeAction): boolean {
     const { kind, payload } = action;
+    if (kind === SETUP) {
+      this.waiting.set(`${SETUP_FACT}:${action.id}`, [action]);
+      return true;
+    }
     const named = ENDS.get(kind);
     if (named === undefined || !isJsonObjectValue(payload)) {
       return false;
@@ -69,6 +80,21 @@ class DriverControls {
       this.settle(action, { outcome: "refused", detail: String(detail) });
     }
   }
+  /** Whether a setup request still waits for the program's answer. */
+  get awaitsSetup(): boolean {
+    return [...this.waiting.keys()].some((key) => key.startsWith(`${SETUP_FACT}:`));
+  }
+  /** The program's word on a setup request: its yes, or its no in its own words. */
+  setupAnswered({ payload }: AdapterFact): void {
+    const { action: id, status, detail } = payload;
+    for (const action of this.#take(`${SETUP_FACT}:${String(id)}`)) {
+      if (status === "ready") {
+        this.settle(action, { outcome: "applied" });
+      } else {
+        this.settle(action, { outcome: "refused", detail: String(detail) });
+      }
+    }
+  }
   #take(key: string): PipeAction[] {
     const actions = this.waiting.get(key) ?? [];
     this.waiting.delete(key);
@@ -76,4 +102,4 @@ class DriverControls {
   }
 }
 
-export { DriverControls };
+export { DriverControls, SETUP_FACT };

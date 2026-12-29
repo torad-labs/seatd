@@ -53,6 +53,25 @@ function reserveLaunch(
   store.saveLaunch(record);
   return record;
 }
+/**
+ * Why `reserveLaunch` gave a launch nothing: who has the session or the seat it names, and what its caller can do.
+ * The key of a launch is told to its own owner alone.
+ */
+function whyTaken(open: readonly Registration[], request: Launch, caller: ClientPrincipal): string {
+  const { session, seat } = request;
+  const holder = open.find((row) => row.request.session === session) ?? open.find((row) => row.seat === seat);
+  if (holder === undefined) {
+    return `seat ${seat} is running already, or is no name a managed seat can take: name another seat`;
+  }
+  let held = `seat ${seat}`;
+  if (holder.request.session === session) {
+    held = `session ${session}`;
+  }
+  if (formatPrincipal(holder.owner) !== formatPrincipal(caller)) {
+    return `${held} is held by another owner's launch`;
+  }
+  return `${held} is held by launch ${holder.request.launchKey}: inspect that launch, send to it, or retire it first`;
+}
 function sameLaunch(left: Launch, right: Launch): boolean {
   const a = left.template;
   const b = right.template;
@@ -112,4 +131,4 @@ function spawnRequest(record: Registration, deps: ManagedDeps): SpawnRequest {
   };
 }
 
-export { launchDirectory, managedRecord, reserveLaunch, sameLaunch, spawnRequest };
+export { launchDirectory, managedRecord, reserveLaunch, sameLaunch, spawnRequest, whyTaken };

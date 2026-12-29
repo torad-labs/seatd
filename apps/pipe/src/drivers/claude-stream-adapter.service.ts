@@ -3,12 +3,13 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { isOwnFrame, resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts";
 import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { ClaudeCaller } from "./claude-caller.service.ts";
-import { CATALOG, catalogOf } from "./claude-catalog.policy.ts";
+import { CATALOG, catalogOf, SETUP_ACTION } from "./claude-catalog.policy.ts";
 import { ClaudeInterrupts } from "./claude-interrupts.service.ts";
 import { answeredBy, assistantText, isAnothersResult, streamText } from "./claude-observations.policy.ts";
 import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
 import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
 import { ClaudeSettings, SETTING_OF } from "./claude-settings.service.ts";
+import { ClaudeSetup } from "./claude-setup.service.ts";
 import { ClaudeTasks } from "./claude-tasks.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
 import type { ActiveTurn, Unbound } from "./claude-turn.types.ts";
@@ -28,6 +29,7 @@ class ClaudeStream implements Protocol {
   readonly tasks: ClaudeTasks;
   readonly session: ClaudeSessionFacts;
   readonly settings: ClaudeSettings;
+  readonly setup: ClaudeSetup;
   readonly usage: ClaudeUsage;
   readonly caller: ClaudeCaller;
   readonly pending = new Map<string, string>();
@@ -46,6 +48,7 @@ class ClaudeStream implements Protocol {
     this.tasks = new ClaudeTasks(source, owner);
     this.session = new ClaudeSessionFacts(source);
     this.settings = new ClaudeSettings(source, this.session);
+    this.setup = new ClaudeSetup(source);
     this.results = results;
     this.usage = new ClaudeUsage(source);
     this.interrupts = new ClaudeInterrupts(source);
@@ -77,6 +80,9 @@ class ClaudeStream implements Protocol {
     }
     if (name === "stop_task") {
       return this.tasks.stop(action);
+    }
+    if (name === SETUP_ACTION) {
+      return this.setup.open(action);
     }
     const setting = SETTING_OF.get(name);
     if (setting !== undefined) {
@@ -222,6 +228,7 @@ class ClaudeStream implements Protocol {
         return [
           ...this.tasks.answered(frame.response),
           ...this.settings.answered(frame.response),
+          ...this.setup.answered(frame.response),
           ...this.interrupts.answered(frame.response, active),
           ...this.caller.replied(frame.response, active),
         ];
@@ -244,7 +251,7 @@ class ClaudeStream implements Protocol {
     if (this.active !== undefined) {
       facts.push(this.finish(this.active, { status: "replaced", reply: null }));
     }
-    facts.push(...this.tasks.lost(), ...this.settings.lost());
+    facts.push(...this.tasks.lost(), ...this.settings.lost(), ...this.setup.lost());
     return facts;
   }
 }

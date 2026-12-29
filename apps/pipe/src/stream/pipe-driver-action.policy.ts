@@ -79,6 +79,10 @@ function canJoin({ name, payload }: DriverAction, { actions }: AdapterCatalog): 
 // Executable adapters may return entry evidence in the action reply itself,
 // or leave an uncertain write for a later observation to confirm.
 function trackable(action: PipeAction, result: DriverResult): boolean {
+  // A reply that already holds the program's word on its setup settles the action, and nothing more is waited for.
+  if (result.facts.some((fact) => fact.name === "setup" && fact.payload.action === action.id)) {
+    return false;
+  }
   if (result.outcome === "accepted") {
     return true;
   }
