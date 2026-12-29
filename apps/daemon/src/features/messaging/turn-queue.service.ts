@@ -190,6 +190,10 @@ function seedWaiting(state: QueueState, rows: readonly StoredTurnMessage[]): voi
 /** Coalesce a redraw burst outside the renderer. Socket actions already arriving in this turn
  * can take back a partial paste before its newly clear box causes entry to resume. */
 function inputReady(state: QueueState): () => void {
+  const needsInput = (): boolean =>
+    state.messages.some(
+      (m) => m.status === "waiting" || m.status === "entering" || m.status === "afterEnter",
+    );
   let timer: TimerId | undefined;
   state.lifetime.signal.addEventListener(
     "abort",
@@ -201,18 +205,13 @@ function inputReady(state: QueueState): () => void {
     { once: true },
   );
   return (): void => {
-    if (
-      state.isEnded ||
-      timer !== undefined ||
-      !state.messages.some(
-        (m) => m.status === "waiting" || m.status === "entering" || m.status === "afterEnter",
-      )
-    ) {
+    if (state.isEnded || timer !== undefined || !needsInput()) {
       return;
     }
     timer = state.clock.setTimer(0, (): void => {
       timer = undefined;
-      if (state.isReady()) {
+      // A redraw from our own paste is not a later observation of an idle, cleared turn.
+      if (state.isReady() && needsInput()) {
         kick(state);
       }
     });
