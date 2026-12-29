@@ -183,7 +183,7 @@ function createDrawerState(
     isSilent: false,
     isTurnActive: false,
     isCompactingShown: false,
-    currentModel: "",
+    currentModel: deps.model ?? "",
     afterTurn: [],
     messageId: undefined,
     writtenMessageId: undefined,

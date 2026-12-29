@@ -30,6 +30,8 @@ interface TurnDrawerDeps {
   uuid(): string;
   /** The driver can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */
   newTaskRowId?(): string;
+  /** The model the `agy` this drawer draws was started with: what a line names until a turn or a change says another. */
+  readonly model?: string | undefined;
   /** Which `agy` connection the drawer draws (`AgyConnection.generation`), for its log lines. */
   readonly generation?: string | undefined;
   /** The rows Desktop is still shown for commands of earlier connections, listed with this connection's own. */

@@ -69,6 +69,8 @@ function drawerOf(
     readonly transcript: TranscriptStore;
     readonly parentSessionId: string;
     readonly isResumedConversation: boolean;
+    /** The model the connection's `agy` was started with. */
+    readonly model: string;
     /**
      * The connection the drawer draws: its number names it in the log, its launch witness's bindings tie a task to
      * its call, and its launches are watched, never signalled, for a command whose turn was interrupted.
@@ -93,6 +95,7 @@ function drawerOf(
     },
     transcript: options.transcript,
     newTaskRowId: () => `acp-task-${deps.uuid()}`,
+    model: options.model,
     generation: connection.generation,
     carriedRows: () => deps.carriedLaunches?.listed() ?? [],
     carriedCalls: () => carriedCallsOf(deps.carriedLaunches?.rows() ?? []),
