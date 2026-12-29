@@ -18,7 +18,6 @@ function isSeatName(raw: string): raw is SeatName {
   return raw.length > 0 && !FORBIDDEN_PATTERN.test(raw);
 }
 
-/** A count of bytes as a person reads it. */
 function byteCount(count: number): string {
   if (count === 1) {
     return "1 byte";
@@ -130,7 +129,8 @@ export function newSeatNameRefusalReason(refusal: NewSeatNameRefusal): string {
       return `seat name is ${refusal.bytes} bytes, longer than the ${SEAT_NAME_MAX_BYTES} a seat may have`;
     case "pastInboxSocket":
       if (refusal.longest < 1) {
-        return `the daemon's root is too long for any seat name: the inbox socket of a one-byte name would pass this host's socket path limit by ${byteCount(1 - refusal.longest)}. A root ${byteCount(1 - refusal.longest)} shorter takes a one-byte name, and one ${byteCount(SEAT_NAME_MAX_BYTES - refusal.longest)} shorter takes any`;
+        const excess = byteCount(1 - refusal.longest);
+        return `the daemon's root is too long for any seat name: the inbox socket of a one-byte name would pass this host's socket path limit by ${excess}. A root ${excess} shorter takes a one-byte name, and one ${byteCount(SEAT_NAME_MAX_BYTES - refusal.longest)} shorter takes any`;
       }
       return `seat name is ${refusal.bytes} bytes, and its inbox socket would pass this host's socket path limit under this root: the longest name that fits is ${refusal.longest} bytes`;
     case "loneSurrogate":
@@ -146,11 +146,7 @@ export function newSeatNameRefusalReason(refusal: NewSeatNameRefusal): string {
   }
 }
 
-/**
- * What a daemon says at its start about a root that leaves seat names less than `SEAT_NAME_MAX_BYTES`: how long the
- * root is, what that leaves a name, and by how much a shorter root would lift it. Nothing for a root that leaves a
- * name its whole length. `longest` is what `newSeatNameRefusal` is given: zero or less when no name fits at all.
- */
+/** Warn at startup if the root limits inbox socket names. With zero bytes or less, no seat fits. */
 export function seatNameRoomNotice(rootBytes: number, longest: number | undefined): string | undefined {
   if (longest === undefined || longest >= SEAT_NAME_MAX_BYTES) {
     return undefined;

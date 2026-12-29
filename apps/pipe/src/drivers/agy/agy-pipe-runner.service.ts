@@ -50,7 +50,6 @@ class AgyRunner {
     this.settings = settings;
     this.started = settings;
     this.canRetry = false;
-    this.terminal = undefined;
     this.hasGaveUpTurn = false;
     this.isClosed = false;
   }
@@ -82,10 +81,7 @@ class AgyRunner {
     }
     const starting = Promise.withResolvers<void>();
     this.starting = starting;
-    this.refusal = undefined;
-    this.canRetry = false;
-    this.terminal = undefined;
-    this.hasGaveUpTurn = false;
+    this.clearRefusal(false);
     this.started = this.settings;
     const program = this.deps.start({
       conversation: this.conversation,
@@ -134,11 +130,11 @@ class AgyRunner {
     }
   }
 
-  clearRefusal(hasTurn: boolean): void {
+  clearRefusal(hasSettledTurn: boolean): void {
     this.refusal = undefined;
     this.canRetry = false;
     this.terminal = undefined;
-    this.hasGaveUpTurn = hasTurn;
+    this.hasGaveUpTurn = hasSettledTurn;
   }
 
   /**

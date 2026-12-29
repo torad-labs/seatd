@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
 import { absolute } from "#kernel/_seat-names.ts";
-import { findLegacyProof, prepareRootFolder } from "./root-folder.adapter.ts";
+import { ensureRootFolder, findLegacyProof, prepareRootFolder } from "./root-folder.adapter.ts";
 
 const OWNER_ONLY_DIRECTORY_MODE = 0o700;
 const READABLE_DIRECTORY_MODE = 0o755;
@@ -46,6 +46,11 @@ describe("the daemon root folder", () => {
       expect(modeOf(root)).toBe(OWNER_ONLY_DIRECTORY_MODE);
 
       chmodSync(root, READABLE_DIRECTORY_MODE);
+      ensureRootFolder(root);
+      expect(modeOf(root)).toBe(READABLE_DIRECTORY_MODE);
+      const alias = absolute(`${base}/alias`);
+      symlinkSync(root, alias);
+      expect(() => prepareRootFolder(alias)).toThrow("not a symlink");
       expect(modeOf(root)).toBe(READABLE_DIRECTORY_MODE);
       prepareRootFolder(root);
       expect(modeOf(root)).toBe(OWNER_ONLY_DIRECTORY_MODE);

@@ -15,6 +15,7 @@ import {
   type BatchRecord,
   grade,
   type Item,
+  isAtWork,
   type Place,
   type Replacement,
   type Row,
@@ -164,9 +165,7 @@ class Batches {
         while (granted > 0) {
           granted = next.run(kept).changes;
         }
-        return this.open().filter(({ slots }) =>
-          slots.some(({ state }) => state === "active" || state === "withdrawing"),
-        );
+        return this.open().filter(({ slots }) => slots.some(isAtWork));
       })
       .immediate();
   }

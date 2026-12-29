@@ -59,18 +59,16 @@ async function interruptQueued(state: PipeState, message: PipeMessage): Promise<
 
 /** An outstanding interrupt never writes the user's words again. */
 async function advanceQueuedNow(state: PipeState): Promise<void> {
-  if (!state.messages.some((message) => message.shouldInterrupt && message.phase === "inSession")) {
+  const shouldInterrupt = (message: PipeMessage): boolean =>
+    message.shouldInterrupt && message.phase === "inSession";
+  if (!state.messages.some(shouldInterrupt)) {
     return;
   }
   look(state);
-  const next = state.messages.filter((message) => message.phase === "inSession" && message.shouldInterrupt);
+  const next = state.messages.filter(shouldInterrupt);
   await Promise.all(
     next.map(async (message: PipeMessage): Promise<void> => {
-      if (
-        !isQueueActive(state) ||
-        message.phase !== "inSession" ||
-        !samePipeTarget(state.session.target?.(state.seat), message.target)
-      ) {
+      if (!(isQueueActive(state) && samePipeTarget(state.session.target?.(state.seat), message.target))) {
         return;
       }
       await detachRunning(state, message.target);

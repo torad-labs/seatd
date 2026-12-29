@@ -8,7 +8,6 @@ type Cell = string | number | null;
  * dumped table by table. The run is a made-up check with one tool in `/made-up/workspace`.
  */
 interface StoredRun {
-  readonly release: string;
   readonly kind: "proven" | "failed";
   readonly run: string;
   readonly cut: Pick<Cut, "phase" | "disposition" | "cleanup">;
@@ -38,5 +37,4 @@ function restoreStore(path: string, stored: StoredRun): void {
   db.run(`PRAGMA user_version = ${stored.userVersion}`);
 }
 
-export type { StoredRun };
 export { restoreStore, storedRun };

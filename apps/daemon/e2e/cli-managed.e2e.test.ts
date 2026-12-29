@@ -6,6 +6,7 @@ import { type Cleanups, createCleanups } from "./_cleanups.ts";
 import { type CliRun, EXIT_BAD_INVOCATION, EXIT_FAILED, jsonOf, seatdAt } from "./_cli.ts";
 import { objectOf } from "./_json-reading.ts";
 import { DEADLINE, managedFixture } from "./_managed-pipe.ts";
+import { catLaunch } from "./_own-session.ts";
 import type { PlainDaemon } from "./_plain-daemon.ts";
 
 /*
@@ -17,7 +18,7 @@ const cleanups: Cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const fixture: ReturnType<typeof managedFixture> = managedFixture(cleanups);
 const KEY = "claude:one";
-type Launch = Extract<ManagedRequest, { op: "launch" }>;
+const CLI: Parameters<typeof catLaunch>[1] = { launchKey: KEY, session: KEY, seat: "cli" };
 
 /** A daemon whose managed launcher is the real one, or the file `launcher` names. */
 async function booted(launcher?: (home: string) => string): Promise<PlainDaemon> {
@@ -26,16 +27,6 @@ async function booted(launcher?: (home: string) => string): Promise<PlainDaemon>
     return fixture.boot(place);
   }
   return fixture.boot(place, { [SEATD_VARIABLE.managedLauncher.current]: launcher(place.home) });
-}
-function launchOf(daemon: PlainDaemon): Launch {
-  const template = {
-    id: "cat",
-    workspace: "shared",
-    cwd: daemon.place.home,
-    argv: ["/bin/cat"],
-    adapter: "raw",
-  } as const;
-  return { op: "launch", launchKey: KEY, session: KEY, seat: "cli", template };
 }
 /** `seatd managed` as its own process against the daemon, with `stdin` as its standard input. */
 function managedCli(daemon: PlainDaemon, stdin: string, flags: readonly string[] = []): Promise<CliRun> {
@@ -57,7 +48,7 @@ test(
   "one run launches a session and prints it ready, and one run retires it and prints it settled",
   async () => {
     const daemon = await booted();
-    const launched = await sent(daemon, launchOf(daemon), ["--wait-ready"]);
+    const launched = await sent(daemon, catLaunch(daemon, CLI), ["--wait-ready"]);
     expect(launched.exitCode).toBe(0);
     const receipt = printed(launched);
     // Read before the receipt is matched: a matcher that stands for any value takes that value's place in it.
@@ -93,21 +84,18 @@ test(
 );
 
 test(
-  "words for a held session are passed to its holder, and a launch that names the holder prints what it ended",
+  "send reaches the holder and --wait-ready prints which launch a takeover ended",
   async () => {
     const daemon = await booted();
-    const { episode } = printed(await sent(daemon, launchOf(daemon), ["--wait-ready"]));
-    // `send` names the session alone, and its reply names the launch the words went to.
+    const { episode } = printed(await sent(daemon, catLaunch(daemon, CLI), ["--wait-ready"]));
     const words = { op: "send", session: KEY, id: "m1", text: "hello" } as const;
     const passed = await sent(daemon, words);
     expect(passed.exitCode).toBe(0);
     expect(printed(passed)).toMatchObject({ launchKey: KEY, episode, receipt: { id: "m1" } });
-    // Neither wait goes with it, and nothing is sent.
     const waited = await sent(daemon, { ...words, id: "m2" }, ["--wait-ready"]);
     expect(waited.exitCode).toBe(EXIT_BAD_INVOCATION);
     expect(waited.stderr).toContain("--wait-ready goes with a launch or an inspect request, not send");
-    // A launch under another key is refused with the field that takes the session over, written as it is sent.
-    const other = { ...launchOf(daemon), launchKey: "claude:two", seat: "cli-two" } as const;
+    const other = catLaunch(daemon, { ...CLI, launchKey: "claude:two", seat: "cli-two" });
     const refused = await sent(daemon, other, ["--json"]);
     expect(refused.exitCode).toBe(EXIT_FAILED);
     expect(jsonOf(refused)).toMatchObject({
@@ -115,7 +103,6 @@ test(
       error: "BACKEND_DENIED",
       reason: expect.stringContaining(`launch with "takeOver": "${KEY}" to end it and start this one`),
     });
-    // The same launch with that field waits like any other, and the receipt printed last still says what it ended.
     const taken = await sent(daemon, { ...other, takeOver: KEY }, ["--wait-ready"]);
     expect(taken.exitCode).toBe(0);
     const receipt = printed(taken);
@@ -165,7 +152,7 @@ test(
   "a launch that cannot start ends the wait with its receipt printed and a refusal that says why",
   async () => {
     const daemon = await booted((home: string) => `${home}/no-such-seatd-pipe`);
-    const failed = await sent(daemon, launchOf(daemon), ["--wait-ready"]);
+    const failed = await sent(daemon, catLaunch(daemon, CLI), ["--wait-ready"]);
     expect(failed.exitCode).toBe(EXIT_FAILED);
     expect(printed(failed)).toMatchObject({
       launchKey: KEY,
@@ -200,7 +187,7 @@ test(
     };
     expect(await usage("launch it", [])).toContain("standard input must contain a JSON object");
     expect(await usage(JSON.stringify({ op: "inspect" }), [])).toContain("invalid managed pipe request");
-    const launch = JSON.stringify(launchOf(daemon));
+    const launch = JSON.stringify(catLaunch(daemon, CLI));
     const lookup = JSON.stringify({ op: "lookup", launchKey: KEY, id: "one" });
     expect(await usage(lookup, ["--wait-ready"])).toContain(
       "--wait-ready goes with a launch or an inspect request, not lookup",

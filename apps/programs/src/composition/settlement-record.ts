@@ -1,7 +1,7 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { CleanupFault, ExitFault, HeldTool } from "../run/lifetime.types.ts";
-import type { Cut } from "../run/reactions.types.ts";
+import type { CleanupInput, Cut } from "../run/reactions.types.ts";
 import { canonicalWorkspace, resolveCapWorkspace } from "../run/workspace-target.service.ts";
 import { isExclusiveSharedSingle } from "./run-single.ts";
 
@@ -125,15 +125,9 @@ function cleanupFaultOf(error: unknown, held: readonly HeldTool[]): CleanupFault
 
 interface SettlementOutcome {
   readonly isRetired: boolean;
-  readonly cleanupError?: unknown;
+  readonly cleanupError: unknown;
   readonly isDeferred?: true;
   readonly held?: readonly HeldTool[];
-}
-
-interface CleanupInput {
-  readonly kind: "settleCleanup";
-  readonly result: "proven" | "failed";
-  readonly isResultKept?: true;
 }
 
 function cleanupInput(fault: string | undefined, isResultKept: boolean): CleanupInput {
@@ -175,4 +169,4 @@ function persistLiveSettlement(ctx: RecordContext, finalRow: Lifetime, options: 
 }
 
 export type { SettlementOutcome };
-export { cleanupFaultOf, closingError, exclusiveTargets, heldTools, persistLiveSettlement };
+export { cleanupFaultOf, cleanupInput, closingError, exclusiveTargets, heldTools, persistLiveSettlement };

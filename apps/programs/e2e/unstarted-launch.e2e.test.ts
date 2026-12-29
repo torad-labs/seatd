@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProgramJsonObject } from "@seatd/client/program-types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { PlainPlace } from "../../daemon/e2e/_plain-daemon.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { finished, isolated, LIMIT_MS, snapshot, waitUntil } from "./_program-session.ts";
@@ -95,15 +96,44 @@ function endedSlots(root: string): Slots | undefined {
   }
 }
 
+async function startBatch(
+  resources: AsyncDisposableStack,
+): Promise<{ launcher: HeldLauncher; session: Awaited<ReturnType<typeof isolated>>; cut: Promise<unknown> }> {
+  const launcher = await heldLauncher(resources);
+  const session = await isolated(resources, { [SEATD_VARIABLE.managedLauncher.current]: launcher.path });
+  const { home } = session.daemon.place;
+  const plan = JSON.parse(JSON.stringify(setup(home, "none")));
+  const cut = Promise.allSettled([session.daemon.host.programs.batch({ id: "cut", plan, batch: WORK })]);
+  return { launcher, session, cut };
+}
+
+const SUCCESS: {
+  slots: { id: string; state: string; disposition: string }[];
+  starts: number;
+  measurements: number;
+} = {
+  slots: SLOTS.map(({ id }) => ({ id, state: "settled", disposition: "success" })),
+  starts: SLOTS.length,
+  measurements: SLOTS.length,
+};
+
+async function batchResult(
+  launcher: HeldLauncher,
+  { home, root }: PlainPlace,
+): Promise<{ slots: Slots; starts: number; measurements: number }> {
+  const slots = await waitUntil("the slots to end", () => endedSlots(root));
+  return {
+    slots,
+    starts: await launcher.started(),
+    measurements: (await applications(home, "measure")).length,
+  };
+}
+
 test(
   "a daemon killed again and again while it asks the launcher what it takes starts each slot's tool exactly once",
   async () => {
     await using resources = new AsyncDisposableStack();
-    const launcher = await heldLauncher(resources);
-    const session = await isolated(resources, { [SEATD_VARIABLE.managedLauncher.current]: launcher.path });
-    const { home, root } = session.daemon.place;
-    const plan = JSON.parse(JSON.stringify(setup(home, "none")));
-    const cut = Promise.allSettled([session.daemon.host.programs.batch({ id: "cut", plan, batch: WORK })]);
+    const { launcher, session, cut } = await startBatch(resources);
     for (let kill = 1; kill <= KILLS; kill += 1) {
       // Each daemon asks once for each slot before it starts anything, and is killed while it waits.
       await askedTimes(launcher, kill * SLOTS.length);
@@ -114,10 +144,7 @@ test(
 
     launcher.release();
     // Nobody asks the last daemon for anything: it starts the slots again by itself.
-    const slots = await waitUntil("the slots to end", () => Promise.resolve(endedSlots(root)));
-    expect(slots).toMatchObject(SLOTS.map(({ id }) => ({ id, state: "settled", disposition: "success" })));
-    expect(await launcher.started()).toBe(SLOTS.length);
-    expect(await applications(home, "measure")).toHaveLength(SLOTS.length);
+    expect(await batchResult(launcher, session.daemon.place)).toMatchObject(SUCCESS);
   },
   LIMIT_MS,
 );
@@ -126,11 +153,7 @@ test(
   "a daemon stopped the ordinary way while it begins a launch, with its launcher and then alone, starts each tool once",
   async () => {
     await using resources = new AsyncDisposableStack();
-    const launcher = await heldLauncher(resources);
-    const session = await isolated(resources, { [SEATD_VARIABLE.managedLauncher.current]: launcher.path });
-    const { home, root } = session.daemon.place;
-    const plan = JSON.parse(JSON.stringify(setup(home, "none")));
-    const cut = Promise.allSettled([session.daemon.host.programs.batch({ id: "cut", plan, batch: WORK })]);
+    const { launcher, session, cut } = await startBatch(resources);
     // A service manager stops the daemon and the launchers it is asking at once.
     const asked = await askedTimes(launcher, SLOTS.length);
     const stopped = session.restart("stop");
@@ -145,10 +168,7 @@ test(
     launcher.release();
     await again;
 
-    const slots = await waitUntil("the slots to end", () => Promise.resolve(endedSlots(root)));
-    expect(slots).toMatchObject(SLOTS.map(({ id }) => ({ id, state: "settled", disposition: "success" })));
-    expect(await launcher.started()).toBe(SLOTS.length);
-    expect(await applications(home, "measure")).toHaveLength(SLOTS.length);
+    expect(await batchResult(launcher, session.daemon.place)).toMatchObject(SUCCESS);
   },
   LIMIT_MS,
 );

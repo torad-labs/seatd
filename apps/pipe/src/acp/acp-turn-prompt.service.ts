@@ -2,7 +2,7 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { takeHookContext } from "./acp-hook-admission.policy.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { markPeersTold } from "./acp-peer-marks.service.ts";
 import { warnPerson } from "./acp-person-notice.service.ts";
@@ -16,7 +16,7 @@ import { expandedContentOf } from "./acp-skill-invocation.policy.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
-import { isTypedTurn } from "./acp-typed-turn.policy.ts";
+import { isPriorityNow, isTypedTurn } from "./acp-typed-turn.policy.ts";
 import {
   inboxAuthorOf,
   inboxQueuedOrigin,
@@ -155,8 +155,7 @@ function sendUserPrompt(
     isPlanMode: isPlan,
   });
   state.interaction.dispatch(live.connection, [entry.uuid, ...others]);
-  const isNow = entry.origin?.kind !== "peer" && stringField(entry.line, "priority") === "now";
-  return live.connection.prompt({ uuid: entry.uuid, blocks, context, isPlan, ...(isNow && { isNow }) });
+  return live.connection.prompt({ uuid: entry.uuid, blocks, context, isPlan, isNow: isPriorityNow(entry) });
 }
 
 /** A peer is given its prompt only after its user line is written; the returned answer may still be pending. */

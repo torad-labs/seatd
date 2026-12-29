@@ -269,14 +269,17 @@ function pendingChange(state: SwitchState): string | undefined {
   if (work !== undefined) {
     return work;
   }
-  const line = state.unanswered?.line ?? state.waitingSwap?.line;
-  if (line === undefined || modelOfControlLine(line) === undefined) {
-    return undefined;
+  const { unanswered, waitingSwap, isSwitching } = state;
+  if (unanswered === undefined) {
+    // A clear also waits for a swap, but never for a model confirmation.
+    if (waitingSwap === undefined || modelOfControlLine(waitingSwap.line) === undefined) {
+      return undefined;
+    }
+    if (!isSwitching) {
+      return "the previous program is finishing its accepted messages";
+    }
   }
-  if (state.isSwitching || state.unanswered !== undefined) {
-    return "the new program has yet to confirm the switch";
-  }
-  return "the previous program is finishing its accepted messages";
+  return "the new program has yet to confirm the switch";
 }
 
 export { createModelSwitchController };

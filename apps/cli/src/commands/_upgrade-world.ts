@@ -53,7 +53,6 @@ const UNIT_FILE = ["[Unit]", "Description=seatd", ""].join("\n");
 /** A build that cannot run on this host, as one built for a newer C library than it has. */
 const BROKEN_BUILD = "#!/bin/sh\necho 'version GLIBC_2.99 not found' >&2\nexit 1\n";
 
-/** How a test's release is made: what its build says, whether it runs at all, and any applets beyond today's. */
 interface ReleaseShape {
   readonly says?: BuildSays | undefined;
   readonly isBroken?: boolean | undefined;
@@ -69,14 +68,14 @@ async function releaseArchive(home: string, version: string, shape: ReleaseShape
   if (shape.isBroken === true) {
     executable = BROKEN_BUILD;
   }
-  await Bun.write(`${tree}/${name}/seatd`, executable);
-  await Bun.write(`${tree}/${name}/libseatd_screen.so`, `library ${version}`);
+  makeInstalled(`${tree}/${name}`, {
+    executable,
+    library: `library ${version}`,
+    extraApplets: shape.extraApplets,
+    linkTarget: shape.linkTarget,
+  });
   await Bun.write(`${tree}/${name}/seatd.service`, UNIT_FILE);
   await Bun.write(`${tree}/${name}/LICENSE`, "MIT\n");
-  await run(["chmod", "755", `${tree}/${name}/seatd`]);
-  const applets = [...APPLETS, ...(shape.extraApplets ?? [])];
-  const target = shape.linkTarget ?? "seatd";
-  await Promise.all(applets.map((applet) => run(["ln", "-s", target, `${tree}/${name}/${applet}`])));
   await run(["tar", "-czf", `${tree}/${name}.tar.gz`, name], tree);
   return await Bun.file(`${tree}/${name}.tar.gz`).bytes();
 }
@@ -277,7 +276,6 @@ export {
   newHome,
   OLD_BUILD,
   PLATFORM,
-  RELEASE_SAYS,
   releaseServer,
   run,
   upgrade,

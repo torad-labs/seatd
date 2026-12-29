@@ -29,13 +29,13 @@ class AgyPipeHooks {
   }
 
   async run(run: AgyHookRun): Promise<void> {
-    const { intake } = this.edges;
+    const { intake, turn } = this.edges;
+    if (run.event === "PreInvocation" && intake.messages.length > 0) {
+      turn.isStopping = false;
+    }
     if (run.event === "Stop") {
       await this.stopped(run);
-    } else if (run.event === "PreInvocation" && intake.messages.length > 0) {
-      this.edges.turn.isStopping = false;
-      run.answer(intake.take());
-    } else if (this.edges.turn.isStopping) {
+    } else if (turn.isStopping) {
       run.answer(stoppedAnswerOf(run.event));
     } else if (run.event === "PreToolUse") {
       await this.asked(run);
@@ -45,9 +45,9 @@ class AgyPipeHooks {
   }
 
   async asked(run: AgyHookRun): Promise<void> {
-    const { asks, handOver, output } = this.edges;
+    const { asks, handOver, output, turn } = this.edges;
     // The reply that made the call is in the transcript by now, with the thinking that is shown before it.
-    if (!(await this.edges.readOn()) || this.edges.turn.isStopping) {
+    if (!(await this.edges.readOn()) || turn.isStopping) {
       run.answer(stoppedAnswerOf(run.event));
       return;
     }
@@ -65,10 +65,9 @@ class AgyPipeHooks {
       return;
     }
     if (!run.isIdle) {
-      this.edges.turn.isStopping = false;
+      turn.isStopping = false;
     }
-    const isMessageWaiting = intake.messages.length > 0;
-    if (isMessageWaiting && !(run.isIdle && turn.runner.isOutdated())) {
+    if (intake.messages.length > 0 && !(run.isIdle && turn.runner.isOutdated())) {
       run.answer(GOES_ON);
     } else if (run.isIdle) {
       // What a subagent that was killed had started ended with it, and ran no hook of its end either.
@@ -76,9 +75,7 @@ class AgyPipeHooks {
       // The pipe's own result follows. It ends the turn, or has the message that waits given to the next process.
       run.answer(LETS_END);
     } else {
-      if (!isMessageWaiting) {
-        turn.finish({ kind: "done", usage: output.takeSpent() });
-      }
+      turn.finish({ kind: "done", usage: output.takeSpent() });
       handOver.current.hold(run);
     }
   }

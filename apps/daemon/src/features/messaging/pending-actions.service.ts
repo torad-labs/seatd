@@ -15,7 +15,6 @@ interface PendingAction {
   readonly asked: AskedAction;
 }
 
-/** One action taken: who asked, what, the answer it will come to, and what runs once that answer is written. */
 interface ActionTaken {
   readonly follower: InboxFollower;
   readonly asked: AskedAction;
@@ -55,16 +54,9 @@ const NOW_REPLY_MS = 5000;
 
 function followPromotion(
   state: AnsweringState,
-  pending: Set<PendingAction>,
-  action: PendingAction,
   message: AnsweredMessage,
-): void {
-  const finish = (answer: InboxActionAnswer): void => {
-    if (pending.delete(action)) {
-      action.cleanup?.();
-      deliver(state, action.follower, answer);
-    }
-  };
+  finish: (answer: InboxActionAnswer) => void,
+): () => void {
   const now = message.id;
   const watcher: InboxFollower = {
     write(answer: InboxAnswer): void {
@@ -79,7 +71,7 @@ function followPromotion(
   };
   message.followers.add(watcher);
   const timer = state.clock.setTimer(NOW_REPLY_MS, () => finish({ now, receipt: "queued" }));
-  action.cleanup = (): void => {
+  return (): void => {
     message.followers.delete(watcher);
     state.clock.clearTimer(timer);
   };
@@ -92,8 +84,15 @@ async function answerWhenDecided(
 ): Promise<void> {
   const action: PendingAction = { follower: taken.follower, asked: taken.asked };
   pending.add(action);
+  // Intake, timeout and the action itself can race. Only the first answer owns the subscription.
+  const finish = (answer: InboxActionAnswer): void => {
+    if (pending.delete(action)) {
+      action.cleanup?.();
+      deliver(state, action.follower, answer);
+    }
+  };
   if (taken.promoted !== undefined && taken.promoted.status !== "entered") {
-    followPromotion(state, pending, action, taken.promoted);
+    action.cleanup = followPromotion(state, taken.promoted, finish);
   }
   try {
     const answer = await taken.answer;
@@ -107,16 +106,10 @@ async function answerWhenDecided(
     ) {
       return;
     }
-    if (pending.delete(action)) {
-      action.cleanup?.();
-      deliver(state, action.follower, answer);
-    }
+    finish(answer);
   } catch (error) {
     state.logger.error("the inbox queue could not answer an action", { seat: state.seat, error });
-    if (pending.delete(action)) {
-      action.cleanup?.();
-      deliver(state, action.follower, refusalOf(action.asked, ACTION_FAILED_REASON, errorDetailOf(error)));
-    }
+    finish(refusalOf(action.asked, ACTION_FAILED_REASON, errorDetailOf(error)));
   }
 }
 

@@ -43,18 +43,11 @@ async function readToken(source: TokenSource): Promise<Result<string | undefined
   return ok(token);
 }
 
-/** The names a seat's own token has in its environment. */
 const SEAT_TOKEN_NAMES: ReadonlySet<string> = new Set([
   SEATD_VARIABLE.seatToken.current,
   ...SEATD_VARIABLE.seatToken.former,
 ]);
 
-/** Whether the token is a seat's own, from the variable every seat has, and not an attach grant or a file's. */
-function isSeatsOwnToken(source: TokenSource): source is TokenSource & { readonly kind: "env" } {
-  return source.kind === "env" && SEAT_TOKEN_NAMES.has(source.variable);
-}
-
-/** Whether a daemon refused a token as one it does not know, as another root's daemon answers a seat's token. */
 function isUnknownToken(failure: ClientFailure): boolean {
   return (
     failure.kind === "refused" &&
@@ -64,18 +57,15 @@ function isUnknownToken(failure: ClientFailure): boolean {
 }
 
 /**
- * The host token of `root` for a seat of another daemon. A seat's token is minted by its own daemon, so a command the
- * seat sends to another root (`--root`) carries a token that root's daemon does not know. That root's own
- * credential is the host token beside its socket, which whoever may read it may use. It is given only to a caller
- * that is what it says: the token is the seat's own variable, the environment by itself points at another root than
- * `root`, and that root's daemon takes the token. A token no daemon knows is given nothing, on any root.
+ * Use another root's host token only after the seat's own daemon accepts its seat token.
+ * An attach grant, a host file or an unrecognized token never qualifies.
  */
 async function rootsOwnToken(
   root: string,
   source: TokenSource,
   env: Environment,
 ): Promise<string | undefined> {
-  if (!isSeatsOwnToken(source)) {
+  if (source.kind !== "env" || !SEAT_TOKEN_NAMES.has(source.variable)) {
     return undefined;
   }
   const own = await resolveRuntimeRoot({ rootFlag: undefined, env });
@@ -148,7 +138,7 @@ async function connectToDaemon(input: {
   const options = { socketPath, handshakeTimeoutMs, launcherKey: input.launcherKey };
   const connected = await createSeatdClient({ ...options, token });
   if (connected.ok) {
-    return ok(connected.value);
+    return connected;
   }
   let own: string | undefined;
   if (isUnknownToken(connected.error)) {
@@ -157,7 +147,7 @@ async function connectToDaemon(input: {
   if (own !== undefined) {
     const asHost = await createSeatdClient({ ...options, token: own });
     if (asHost.ok) {
-      return ok(asHost.value);
+      return asHost;
     }
   }
   return err({ kind: "client", failure: connected.error });

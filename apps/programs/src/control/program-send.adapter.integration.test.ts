@@ -73,12 +73,12 @@ test("a run that stands behind a failed cleanup is told what holds it and what c
   expect(programs.asked.at(0)).not.toHaveProperty("onHeld");
 });
 
-test("a run that stands behind nothing is asked once and told nothing", async () => {
+test("an unblocked run needs no follow-up and prints no notice", async () => {
   using dir = replayDirectory();
   using programs = service(dir.path, () => ({ cut: { disposition: "success" } }));
   const said = await seatd(dir.path, ["reconcile", "second"]);
   expect(said).toMatchObject({ exitCode: 0, stderr: "" });
-  expect(programs.asked).toHaveLength(1);
+  expect(programs.asked).toMatchObject([{ action: "reconcile", id: "second" }]);
 });
 
 test("a take that could not stop the tools fails, and says what still holds and the way that is left", async () => {
@@ -116,7 +116,7 @@ test("what only an answer frees is said at once, with every way out, and the com
       `To give up: seatd cancel pages${root}\n`,
   );
   expect(said.exitCode).toBe(0);
-  expect(programs.asked).toHaveLength(1);
+  expect(programs.asked).toMatchObject([{ action: "recover", id: "pages" }]);
 });
 
 test("a finished answer says what its cleanup left, what runs under it left, and which places stay charged", async () => {

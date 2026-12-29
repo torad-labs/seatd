@@ -1,10 +1,9 @@
-import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { isRetryableRetirementError } from "../run/late-cleanup.policy.ts";
 import type { HeldTool } from "../run/lifetime.types.ts";
 import { outcome } from "./causal-inspection.ts";
 import { currentRow, retireRun, type SettlementContext } from "./run-settlement.ts";
-import { cleanupFaultOf, heldTools } from "./settlement-record.ts";
+import { cleanupFaultOf, cleanupInput, heldTools } from "./settlement-record.ts";
 
 const RETIRE_STEP_MIN_MS = 12_000;
 const RETIRE_RETRY_BACKOFF_MS = 50;
@@ -38,13 +37,7 @@ function finishDeferredRetirement(ctx: SettlementContext, run: string, failure?:
       if (latest.live !== undefined) {
         const { cut, revision } = ctx.journal.read(run);
         if (cut.cleanup === "pending") {
-          let input: { kind: "settleCleanup"; result: "proven" | "failed"; isResultKept?: true } = {
-            kind: "settleCleanup",
-            result: "proven",
-          };
-          if (failure !== undefined) {
-            input = { kind: "settleCleanup", result: "failed", isResultKept: true };
-          }
+          const input = cleanupInput(undefined, failure !== undefined);
           ctx.journal.commit(run, revision, { input, at: Date.now() });
         }
       }
@@ -204,11 +197,12 @@ function isInternalSubrun(id: string): boolean {
   return id.startsWith("child:") || id.startsWith("batch:");
 }
 
-async function awaitDeferredCallerRow(
+/** Only external callers wait for deferred cleanup before reading the outcome. */
+async function awaitFinalCallerOutcome(
   ctx: SettlementContext,
   waitDeferred: (id: string, signal: AbortSignal) => Promise<void>,
   options: { readonly id: string; readonly signal: AbortSignal; readonly isBackground: boolean },
-): Promise<Lifetime> {
+): Promise<unknown> {
   const { id, isBackground, signal } = options;
   let latest = currentRow(ctx, id);
   if (!isInternalSubrun(id) && latest.isRetiring === true) {
@@ -218,16 +212,7 @@ async function awaitDeferredCallerRow(
       throw new Error(latest.fault);
     }
   }
-  return latest;
-}
-
-/** What the caller of a run is answered once its deferred cleanup, if any, has ended. */
-async function awaitFinalCallerOutcome(
-  ctx: SettlementContext,
-  waitDeferred: (id: string, signal: AbortSignal) => Promise<void>,
-  options: { readonly id: string; readonly signal: AbortSignal; readonly isBackground: boolean },
-): Promise<unknown> {
-  return outcome(ctx, await awaitDeferredCallerRow(ctx, waitDeferred, options));
+  return outcome(ctx, latest);
 }
 
 export type { DeferredRetirements };

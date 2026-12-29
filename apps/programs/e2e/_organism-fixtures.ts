@@ -1,43 +1,13 @@
 import { cap, on, program, reduce, spec } from "@seatd/program";
 import { type CheckObjective, compileProgram, type ProgramPlan, verifyBatch } from "@seatd/program/reactions";
-import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { snapshot } from "./_program-session.ts";
 
 const TIMEOUT_MS = 30_000;
 const CHILD_TIMEOUT_MS = 12_000;
 const RESERVE_MS = 300;
-const POLL_MS = 25;
 const RACE_SLOTS = 3;
 const RACE_CAPACITY = 2;
 const EXTENSION_LIMIT = 8;
 const MAX_WINNING_SLOTS = 256;
-
-async function waitFor<T>(check: () => Promise<T | undefined> | T | undefined, label: string): Promise<T> {
-  const deadline = Date.now() + TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const value = await check();
-    if (value !== undefined) {
-      return value;
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-async function waitClosed(daemon: PlainDaemon, runId: string): Promise<Awaited<ReturnType<typeof snapshot>>> {
-  return await waitFor(async () => {
-    const snap = await snapshot(daemon, runId);
-    if (
-      snap.endpoint.settled === true &&
-      snap.endpoint.isRetiring !== true &&
-      snap.cut.phase === "closed" &&
-      snap.cut.cleanup !== "pending" &&
-      snap.cut.disposition !== "settling"
-    ) {
-      return snap;
-    }
-  }, `close:${runId}`);
-}
 
 async function writeRacePeer(home: string): Promise<string> {
   const peerPath = `${home}/organism-peer.js`;
@@ -207,4 +177,4 @@ function buildSubjectAndRaceParent(home: string, peerPath: string): ProgramPlan 
   );
 }
 
-export { buildEchoChild, buildSubjectAndRaceParent, waitClosed, waitFor, writeRacePeer };
+export { buildEchoChild, buildSubjectAndRaceParent, TIMEOUT_MS, writeRacePeer };

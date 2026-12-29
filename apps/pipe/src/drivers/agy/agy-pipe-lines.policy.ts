@@ -131,7 +131,7 @@ function brokenLinesOf(line: string): readonly AgyLine[] {
 }
 
 function readLine(line: string): readonly AgyLine[] {
-  if (line.startsWith(GAVE_UP)) {
+  if (isGiveUpLine(line)) {
     const error: unknown = JSON.parse(line.slice(GAVE_UP.length));
     let record: JsonRecord | undefined;
     if (isJsonRecord(error)) {

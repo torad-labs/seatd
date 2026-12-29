@@ -1,41 +1,27 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { sealSocketFile } from "./socket-file.adapter.ts";
+import { prepareRootFolder, sealSocketFile } from "./root-folder.adapter.ts";
 
+const OWNER_ONLY_DIRECTORY_MODE = 0o700;
 const OWNER_ONLY_SOCKET_MODE = 0o600;
 /** The permission bits of a mode, without its file-type bits. */
 const PERMISSION_BITS = 0o777;
 
-const folders: string[] = [];
-
-// The tests of an integration file run at once (bunfig.toml, concurrentTestGlob), so the folders go when all of them
-// are done.
-afterAll(() => {
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
-
-function socketPathInNewFolder(): string {
+test("the holder seals its root and bound socket, and names a missing socket", () => {
   const folder = mkdtempSync("/tmp/seatd-holder-socket-file-");
-  folders.push(folder);
-  return `${folder}/holder.sock`;
-}
-
-describe("sealing the holder's bound socket file", () => {
-  test("a missing path is named on refusal and sealed owner-only as soon as it is bound", () => {
-    const path = socketPathInNewFolder();
+  const root = `${folder}/root`;
+  const path = `${root}/holder.sock`;
+  try {
+    prepareRootFolder(root);
+    expect(statSync(root).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY_DIRECTORY_MODE);
     expect(sealSocketFile(path)).toMatchObject({
       ok: false,
       error: { reason: expect.stringContaining("holder.sock") },
     });
-    const bound = Bun.listen({ unix: path, socket: { data: (): void => undefined } });
-    try {
-      expect(sealSocketFile(path).ok).toBe(true);
-      // Distinct bits make the low three octal digits the remainder; the rules refuse bitwise operators.
-      expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY_SOCKET_MODE);
-    } finally {
-      bound.stop();
-    }
-  });
+    using bound = Bun.listen({ unix: path, socket: { data: (): void => undefined } });
+    expect(sealSocketFile(bound.unix).ok).toBe(true);
+    expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY_SOCKET_MODE);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

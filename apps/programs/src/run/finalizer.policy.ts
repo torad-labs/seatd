@@ -1,6 +1,12 @@
 import { evalExpr } from "@seatd/program/expr-eval";
 import type { CleanupIntent, Fields } from "@seatd/program/reactions";
-import type { AwakeableRecord, Cut, FinalizerRecord, KeyedScopeState } from "./reactions.types.ts";
+import type {
+  AwakeableRecord,
+  CleanupInput,
+  Cut,
+  FinalizerRecord,
+  KeyedScopeState,
+} from "./reactions.types.ts";
 
 function activeScopeOf(cut: Cut): { readonly id?: string; readonly state?: KeyedScopeState } {
   const { keyedScopes, activeScopeId } = cut;
@@ -129,14 +135,7 @@ function beginCleanup(cut: Cut): Cut {
   return pending;
 }
 
-/**
- * A failed cleanup used to turn a pending success into `failure`, and entries written that way
- * still replay so. With `isResultKept` the run keeps its result and `cleanup: "failed"` stands beside it.
- */
-function finishCleanup(
-  before: Cut,
-  { result, isResultKept }: { readonly result: "proven" | "failed"; readonly isResultKept?: true },
-): Cut {
+function finishCleanup(before: Cut, { result, isResultKept }: Omit<CleanupInput, "kind">): Cut {
   if (before.phase !== "closed" || before.cleanup !== "pending") {
     throw new Error("No pending endpoint cleanup");
   }

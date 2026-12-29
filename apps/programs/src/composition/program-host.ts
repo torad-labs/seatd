@@ -1,6 +1,7 @@
 /** Authenticated program control host multiplexed onto the daemon's Unix socket (`seatd.sock`). */
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { fenceDrainedInPlace, fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
@@ -50,18 +51,6 @@ type Authorized = (
   | { link: LinkCommand; actor: string }
 ) & { seat?: Starter; heldBy?: string };
 
-function principal(
-  root: string,
-  token: string,
-  options: { readonly role: JsonValue | undefined; readonly matches: OwnerMatch },
-): Promise<Principal> {
-  const { matches, role } = options;
-  if (role !== undefined && typeof role !== "string") {
-    throw new Error("Invalid program role");
-  }
-  return authenticate(root, { token, ...(role !== undefined && { role }) }, matches);
-}
-
 /** The requests a role's token may send without naming its role: it lists, cancels and starts a plain command. */
 function isLifecycle(payload: JsonObject): boolean {
   return (
@@ -82,7 +71,10 @@ async function callerOf(
 ): Promise<Principal | "lifecycle"> {
   const { token, role } = payload;
   if (role !== undefined || matches.accepts(token) || !isLifecycle(payload)) {
-    return principal(root, token, { role, matches });
+    if (role !== undefined && typeof role !== "string") {
+      throw new Error("Invalid program role");
+    }
+    return authenticate(root, { token, ...(role !== undefined && { role }) }, matches);
   }
   const caller = await lifecycleCaller(root, token);
   if (caller.kind === "role") {
@@ -95,11 +87,7 @@ function hasToken(payload: JsonValue): payload is JsonObject & { token: string }
   return isJsonObjectValue(payload) && typeof payload.token === "string";
 }
 
-/**
- * The seat a request came from, and the run that started it when it is a program's own. Such a seat's lifecycle
- * requests are answered as they always were. It starts a program, and sends anything on a run it started, as any
- * seat does. The rest is refused with whose run it is (`RunStarters`).
- */
+/** A program's own seat gets lifecycle access and may drive runs it started. */
 function seatOf(
   caller: Principal,
   payload: JsonObject,
@@ -162,12 +150,7 @@ async function authorized(
 
 /** What `inspect` says of a run seats started or changed: the same, with who started it and what they did. */
 function withSeats(starters: RunStarters, command: Command, result: unknown): unknown {
-  if (
-    command.action !== "inspect" ||
-    typeof result !== "object" ||
-    result === null ||
-    Array.isArray(result)
-  ) {
+  if (command.action !== "inspect" || !isObject(result)) {
     return result;
   }
   return { ...result, ...starters.of(command.id) };

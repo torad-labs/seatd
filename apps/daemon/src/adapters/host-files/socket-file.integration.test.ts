@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
-import { sealSocketFile } from "./socket-file.adapter.ts";
+import { sealSocketFile } from "./root-folder.adapter.ts";
 
 const OWNER_ONLY_SOCKET_MODE = 0o600;
 /** The permission bits of a mode, without its file-type bits. */

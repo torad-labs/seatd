@@ -71,9 +71,8 @@ async function waitForDeferredSettlingStatus(daemon: PlainDaemon, runId: string)
     using store = new WorkflowStore(`${daemon.place.root}/workflows.sqlite`);
     const row = new Endpoints(store).read(runId);
     if (row?.settled === true && row.isRetiring === true) {
-      return Promise.resolve(true);
+      return true;
     }
-    return Promise.resolve(undefined);
   });
   return await cli(daemon.place, "inspect", runId);
 }

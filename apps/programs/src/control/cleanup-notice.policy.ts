@@ -1,10 +1,9 @@
-/** The words a person reads on stderr about failed cleanups: what they hold, and what can be done about it. */
-
-type Fields = Readonly<Record<string, unknown>>;
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 
 function recordOf(value: unknown): Fields | undefined {
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-    return Object.fromEntries(Object.entries(value));
+  if (isObject(value)) {
+    return value;
   }
 }
 
@@ -12,13 +11,7 @@ function recordsOf(value: unknown): Fields[] {
   if (!Array.isArray(value)) {
     return [];
   }
-  return value.flatMap((entry: unknown): Fields[] => {
-    const fields = recordOf(entry);
-    if (fields) {
-      return [fields];
-    }
-    return [];
-  });
+  return value.filter(isObject);
 }
 
 function textOf(value: unknown): string {
@@ -34,7 +27,6 @@ const STATE_WORDS: Readonly<Record<string, string>> = {
   unknown: "state not known",
 };
 
-/** One tool as a person reads it: its name, where it runs, what it holds and what is known of it. */
 function toolLine(tool: Fields, indent: string): string {
   const places: string[] = [];
   if (typeof tool.seat === "string") {
@@ -52,40 +44,33 @@ function toolLine(tool: Fields, indent: string): string {
     state = `: ${STATE_WORDS[tool.state]}`;
   }
   if (typeof tool.detail === "string") {
-    state = `${state} (${tool.detail})`;
+    state += ` (${tool.detail})`;
   }
   return `${indent}${textOf(tool.tool)}${where}${state}\n`;
 }
 
-/**
- * One thing in the way, by what it is: a batch slot that waits for a workspace, a slot that ended
- * uncertain, a slot whose cleanup failed, a workspace an earlier run holds, or a run whose tools
- * could not be stopped.
- */
 function holderLines(entry: Fields): string {
+  const run = `run ${textOf(entry.run)}`;
   const slot = `slot ${textOf(entry.slot)} of batch ${textOf(entry.batch)}`;
-  let what = `run ${textOf(entry.run)}`;
-  if (typeof entry.slot === "string" && typeof entry.workspace === "string") {
-    what = `${slot} waits for workspace ${entry.workspace}, held by run ${textOf(entry.run)}`;
-  } else if (typeof entry.slot === "string" && entry.isAnswerNeeded === true) {
-    what = `${slot} (run ${textOf(entry.run)}) ended uncertain`;
+  let what = run;
+  if (typeof entry.workspace === "string") {
+    what = `workspace ${entry.workspace}, held by ${run}`;
+    if (typeof entry.slot === "string") {
+      what = `${slot} waits for ${what}`;
+    }
   } else if (typeof entry.slot === "string") {
-    what = `${slot} (run ${textOf(entry.run)})`;
-  } else if (typeof entry.workspace === "string") {
-    what = `workspace ${entry.workspace}, held by run ${textOf(entry.run)}`;
+    what = `${slot} (${run})`;
+    if (entry.isAnswerNeeded === true) {
+      what += " ended uncertain";
+    }
   }
   const tools = recordsOf(entry.tools).map((tool) => toolLine(tool, "    "));
   return `  ${what}: ${textOf(entry.reason)}\n${tools.join("")}`;
 }
 
-/**
- * A run returned with a failed cleanup: the run keeps its result, why its tools could not be
- * stopped, which may still hold something, and the command that stops them. Empty when the cleanup
- * did not fail.
- */
 function cleanupNotice(id: string, reply: Fields, suffix: string): string {
-  const fault = recordOf(reply.cleanupFault);
-  if (!fault) {
+  const fault = reply.cleanupFault;
+  if (!isObject(fault)) {
     return "";
   }
   const failed = `Cleanup failed after run ${id} closed: ${textOf(fault.reason)}\n`;
@@ -100,21 +85,18 @@ function cleanupNotice(id: string, reply: Fields, suffix: string): string {
   return `${failed}The run's result stands.${stillHeld}To stop them and free what they hold: seatd take ${id}${suffix}\n`;
 }
 
-/** Runs started under this one closed with a failed cleanup: which, why, and the command that stops their tools. */
 function belowNotice(id: string, reply: Fields, suffix: string): string {
   const below = recordsOf(reply.heldBelow);
   if (below.length === 0) {
     return "";
   }
   const lines = below.map((entry) => {
-    const fault = recordOf(entry.cleanupFault) ?? {};
-    const tools = recordsOf(fault.held).map((tool) => toolLine(tool, "    "));
-    return `  run ${textOf(entry.run)}: ${textOf(fault.reason)}\n${tools.join("")}`;
+    const fault = recordOf(entry.cleanupFault);
+    return holderLines({ run: entry.run, reason: fault?.reason, tools: fault?.held });
   });
   return `Runs that ${id} started closed with a failed cleanup, and their tools may still be running:\n${lines.join("")}To stop them and free what they hold: seatd take ${id}${suffix}\n`;
 }
 
-/** A workspace was taken over from an earlier run: one line saying which run left it and why. */
 function tookNotice(reply: Fields): string {
   return recordsOf(reply.took)
     .map(
@@ -124,7 +106,6 @@ function tookNotice(reply: Fields): string {
     .join("");
 }
 
-/** A batch answered while slots whose cleanup failed still hold places. */
 function placesNotice(id: string, reply: Fields, suffix: string): string {
   const held = recordsOf(reply.held);
   if (held.length === 0) {
@@ -138,15 +119,14 @@ function placesNotice(id: string, reply: Fields, suffix: string): string {
  * needs after it to reach the same store.
  */
 function heldNotices(id: string, reply: unknown, suffix: string): string {
-  const fields = recordOf(reply);
-  if (!fields) {
+  if (!isObject(reply)) {
     return "";
   }
   return [
-    tookNotice(fields),
-    cleanupNotice(id, fields, suffix),
-    belowNotice(id, fields, suffix),
-    placesNotice(id, fields, suffix),
+    tookNotice(reply),
+    cleanupNotice(id, reply, suffix),
+    belowNotice(id, reply, suffix),
+    placesNotice(id, reply, suffix),
   ].join("");
 }
 
@@ -154,9 +134,8 @@ function waitingOn(reply: unknown): Fields[] {
   return recordsOf(recordOf(reply)?.waitingOn);
 }
 
-/** Whether something `reply` waits on comes free without an answer, so that waiting can end by itself. */
-function freesItself(reply: unknown): boolean {
-  return waitingOn(reply).some((entry) => entry.isAnswerNeeded !== true);
+function freesItself(holders: readonly Fields[]): boolean {
+  return holders.some((entry) => entry.isAnswerNeeded !== true);
 }
 
 /** The command that closes one uncertain slot, for each such slot in the way. */
@@ -176,17 +155,16 @@ function abandonLines(holders: readonly Fields[], suffix: string): string {
  */
 function waitingNotice(
   id: string,
-  reply: unknown,
+  holders: readonly Fields[],
   { suffix, isWaiting }: { readonly suffix: string; readonly isWaiting: boolean },
 ): string {
-  const holders = waitingOn(reply);
   if (holders.length === 0) {
     return "";
   }
   let state = "It is not waiting: nothing here comes free by itself.\n";
   if (isWaiting) {
     state = "It is waiting and goes on by itself as soon as that is free.\n";
-  } else if (freesItself(reply)) {
+  } else if (freesItself(holders)) {
     state = "";
   }
   return [
@@ -199,12 +177,8 @@ function waitingNotice(
 }
 
 /** `seatd take` could not free everything: what still holds, and the way that is left. */
-function stillHeldMessage(id: string, reply: unknown): string {
-  const holders = waitingOn(reply);
-  if (holders.length === 0) {
-    return "";
-  }
+function stillHeldMessage(id: string, holders: readonly Fields[]): string {
   return `${id} is still held. These tools could not be stopped:\n${holders.map(holderLines).join("")}End a tool's seat with: seatd kill SEAT. Then free its workspace with: seatd reset-workspace ABSOLUTE_PATH`;
 }
 
-export { freesItself, heldNotices, stillHeldMessage, waitingNotice };
+export { freesItself, heldNotices, stillHeldMessage, waitingNotice, waitingOn };

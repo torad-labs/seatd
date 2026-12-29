@@ -21,25 +21,15 @@ function observe(state: DrainState, edge: ActivityEdge): DrainState {
   }
   return { ...state, active: remaining };
 }
-/**
- * Whether a turn is open, when that can be told: an open turn is one; with nothing deferred and nothing in transport
- * there is none. Otherwise a turn may be about to open, or the adapter follows no turns, and nothing is said.
- */
-function openTurn(state: DrainState, isClear: boolean): Pick<DrainReport, "isTurnOpen"> {
-  if (state.active.some((row) => row.kind === "turn")) {
-    return { isTurnOpen: true };
-  }
-  if (isClear && !state.active.some((row) => row.kind === "deferred")) {
-    return { isTurnOpen: false };
-  }
-  return {};
-}
-function barriers(state: DrainState, hasPending: boolean): DrainReport {
+
+function barriers({ active }: DrainState, hasPending: boolean): DrainReport {
   const transport = !hasPending;
-  const settlement =
-    transport && !state.active.some((row) => ["turn", "prompt", "deferred"].includes(row.kind));
-  const handover = settlement && state.active.length === 0;
-  return { transport, settlement, handover, ...openTurn(state, transport) };
+  const isTurnOpen = active.some((row) => row.kind === "turn");
+  // Pending or deferred input can still open a turn. Only report a closed turn once both are clear.
+  const isClear = transport && !active.some((row) => row.kind === "deferred");
+  const settlement = isClear && !isTurnOpen && !active.some((row) => row.kind === "prompt");
+  const handover = settlement && active.length === 0;
+  return { transport, settlement, handover, ...((isTurnOpen || isClear) && { isTurnOpen }) };
 }
 
 export type { ActivityEdge, DrainState };

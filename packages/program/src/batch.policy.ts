@@ -14,10 +14,7 @@ interface Service {
   readonly revision: string;
   /** How many slots the service works on at once. */
   readonly capacity: number;
-  /**
-   * How many more the service is handed at once. It bounds no batch: slots beyond it wait in the stored
-   * batch and take a place as one comes free.
-   */
+  /** Extra slots the service can queue. The rest wait in the stored batch. */
   readonly queue: number;
 }
 

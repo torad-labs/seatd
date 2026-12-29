@@ -1,4 +1,3 @@
-import { isActionReceipt } from "@seatd/protocol/action-receipt";
 import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
 import { formatPrincipal, type Principal } from "#kernel/principal.ts";
@@ -18,6 +17,7 @@ import {
 } from "./managed-delivery.service.ts";
 import { failureName } from "./managed-launcher.service.ts";
 import { observe } from "./managed-observation.service.ts";
+import { isOwn } from "./managed-reservation.service.ts";
 import {
   byEpisode,
   type Context,
@@ -52,7 +52,7 @@ function message(deps: ManagedDeps, input: ManagedMessage): Promise<Reply> | und
   if (record === undefined) {
     return;
   }
-  if (!isManager(caller) || formatPrincipal(record.owner) !== formatPrincipal(caller)) {
+  if (!(isManager(caller) && isOwn(record, caller))) {
     return Promise.resolve(DENIED);
   }
   const active = store.active(episode);
@@ -143,7 +143,7 @@ function intercept(deps: ManagedDeps, request: FleetRequest, caller: Principal):
   if (record === undefined) {
     return;
   }
-  if (!isManager(caller) || formatPrincipal(caller) !== formatPrincipal(record.owner)) {
+  if (!(isManager(caller) && isOwn(record, caller))) {
     return Promise.resolve(DENIED);
   }
   if (request.action === "assign") {
@@ -268,9 +268,6 @@ async function submit(
     return result;
   }
   const { receipt } = result.value;
-  if (!isActionReceipt(receipt)) {
-    return refuse("missing managed receipt");
-  }
   const response = accepted(ctx, intent, receipt);
   if (receipt.outcome === "refused") {
     return refuse("managed input refused");

@@ -94,7 +94,7 @@ describe("now while held or over", () => {
     world.entry.setBox("a draft");
     await world.tick();
 
-    expect(caller.heard.some((answer) => "now" in answer)).toBe(false);
+    expect(caller.actionAnswer("now")).toBeUndefined();
     world.clock.advance(NOW_REPLY_MS);
     await world.settle();
     expect(caller.actionAnswer("now")).toEqual({ now: "m1", receipt: "queued" });

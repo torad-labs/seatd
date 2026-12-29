@@ -80,7 +80,6 @@ test("an inbox steer can be taken back before the next model call and sent now e
 
 test("Send Now reclaims an unsent steer once in the same conversation without waiting for a tool", async () => {
   await inSession(async (session) => {
-    const [first] = await messagesGivenIn(session.world.root);
     await toolInFlight(session, "before-change");
     const urgent = crypto.randomUUID();
     steer(session, urgent, "Change course");
@@ -88,9 +87,9 @@ test("Send Now reclaims an unsent steer once in the same conversation without wa
     expect(await action(session, urgent, "update_queued_message")).toMatchObject({ outcome: "applied" });
     await held(session, "Change course");
     expect(await action(session, urgent, "update_queued_message")).toMatchObject({ outcome: "too_late" });
-    expect((await promptsOf(session)).filter((prompt) => prompt.includes("Change course"))).toHaveLength(1);
     const given = await messagesGivenIn(session.world.root);
-    expect(given.at(-1)?.conversation).toBe(first?.conversation);
+    const delivered = given.filter(({ text }) => text.includes("Change course"));
+    expect(delivered.map(({ conversation }) => conversation)).toEqual([session.conversationId]);
     await answer(session, "Changed course");
     expect(await session.world.close()).toBe(0);
   });

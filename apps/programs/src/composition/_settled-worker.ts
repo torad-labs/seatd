@@ -1,4 +1,3 @@
-import { compileReactions } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
@@ -8,10 +7,11 @@ import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
 import { ServicePool } from "../run/service-pool.service.ts";
 import { canonicalWorkspace } from "../run/workspace-target.service.ts";
-import { binding, objective, rules, run } from "./_inspection.ts";
+import { binding, run, workerPlan } from "./_inspection.ts";
 import type { SettlementContext } from "./run-settlement.ts";
 
 const CLEANUP_MS = 1000;
+const CLEANUP_BY_WORKSPACE: Record<"shared" | "isolated", number> = { shared: CLEANUP_MS, isolated: 80 };
 
 function settlementContext(store: WorkflowStore, root: string): SettlementContext {
   const rows = new Endpoints(store);
@@ -26,37 +26,71 @@ function settlementContext(store: WorkflowStore, root: string): SettlementContex
   };
 }
 
-/** One worker that takes the shared workspace `root` for itself. */
-function workerIn(root: string): Lifetime["plan"] {
-  return compileReactions("inspection", rules, {
-    objective: {
-      ...objective,
-      endpoint: {
-        template: { id: "worker", adapter: "test", argv: ["worker"], cwd: root, workspace: "shared" },
-        catalog: { adapter: "test", revision: "v1" },
-        actions: ["inspect"],
-        cleanupMs: CLEANUP_MS,
-      },
-    },
-  });
+function bindWorker(ctx: SettlementContext, workspace: "shared" | "isolated" = "shared"): Lifetime {
+  const { root, rows, journal } = ctx;
+  const plan = workerPlan(workspace, root, CLEANUP_BY_WORKSPACE[workspace]);
+  const row: Lifetime = { run, key: "worker", subject: "record", started: 1, plan };
+  const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
+  if (workspace === "shared") {
+    rows.acquireWorkspaceLock(canonicalWorkspace(root).environmentId, root, run, "worker");
+  }
+  rows.bind(row, live, journal);
+  return row;
 }
 
-/** The run `run`, opened in `root` with its worker's lock taken, then closed by a passed inspection. */
-function closedWorker(ctx: SettlementContext, root: string): Lifetime {
-  const { rows, journal } = ctx;
-  const row: Lifetime = { run, key: "worker", subject: "record", started: 1, plan: workerIn(root) };
-  const live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
-  rows.acquireWorkspaceLock(canonicalWorkspace(root).environmentId, root, run, "worker");
-  rows.bind(row, live, journal);
+function closedWorker(ctx: SettlementContext, workspace: "shared" | "isolated" = "shared"): Lifetime {
+  const row = bindWorker(ctx, workspace);
+  passInspection(ctx);
+  return row;
+}
+
+function secondWorker(ctx: SettlementContext): Lifetime {
+  const plan = workerPlan("shared", ctx.root, CLEANUP_MS);
+  const second: Lifetime = { run: "second", key: "second", subject: "record", started: 1, plan };
+  ctx.rows.save(second);
+  return second;
+}
+
+function passInspection({ journal }: SettlementContext, result = "check.passed"): void {
   journal.commit(run, 0, { at: 1, input: { kind: "reduce" } });
   const request = journal.commit(run, 1, { at: 1, input: { kind: "dispatch", binding } })?.request;
   if (!request) {
     throw new Error("Missing inspection request");
   }
-  const receipt = { request, application: "proof", outcome: "check.passed" };
+  const receipt = {
+    request,
+    application: "proof",
+    outcome: result,
+    ...(result !== "check.passed" && { fields: {} }),
+  };
   journal.commit(run, 2, { at: 1, input: { kind: "receipt", receipt } });
   journal.commit(run, journal.read(run).revision, { at: 1, input: { kind: "reduce" } });
-  return row;
+}
+
+function controlledRetireLaunch(dirPath: string): {
+  markSettled(): void;
+  reply(): { readonly ok: true; readonly result: Record<string, string | boolean> };
+} {
+  let status = "retiring";
+  return {
+    markSettled(): void {
+      status = "settled";
+    },
+    reply: () => ({
+      ok: true,
+      result: {
+        launchKey: "worker",
+        scoped: true,
+        declaration: "worker",
+        status,
+        cwd: dirPath,
+        directory: dirPath,
+        session: `${run}:worker`,
+        seat: "worker",
+        episode: "seat_1",
+      },
+    }),
+  };
 }
 
 interface Seat {
@@ -93,4 +127,14 @@ function heldDaemon(root: string, seat: () => Seat): Disposable & { free(): void
   );
 }
 
-export { closedWorker, heldDaemon, SEEN, settlementContext, workerIn };
+export type { Seat };
+export {
+  bindWorker,
+  closedWorker,
+  controlledRetireLaunch,
+  heldDaemon,
+  passInspection,
+  SEEN,
+  secondWorker,
+  settlementContext,
+};

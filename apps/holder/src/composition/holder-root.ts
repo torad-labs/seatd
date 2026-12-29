@@ -19,8 +19,11 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { createBunTerminalLauncher } from "#adapters/bun-terminal/terminal-launcher.adapter.ts";
 import { writeHolderToken } from "#adapters/host-files/holder-token.adapter.ts";
-import { findLegacyProof, prepareRootFolder } from "#adapters/host-files/root-folder.adapter.ts";
-import { sealSocketFile } from "#adapters/host-files/socket-file.adapter.ts";
+import {
+  findLegacyProof,
+  prepareRootFolder,
+  sealSocketFile,
+} from "#adapters/host-files/root-folder.adapter.ts";
 import {
   createStopSignals,
   type StopSignal,

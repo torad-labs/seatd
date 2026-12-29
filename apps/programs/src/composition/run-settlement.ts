@@ -10,7 +10,6 @@ import { pollClusterStreams } from "../run/cluster-streams.service.ts";
 import { exitedTerminals, terminalRecovery } from "../run/finalizer-terminal.service.ts";
 import { canDeferRetirement } from "../run/late-cleanup.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
-import type { HeldTool } from "../run/lifetime.types.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
 import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
@@ -134,19 +133,11 @@ async function retireRun(ctx: SettlementContext, row: Lifetime, options: RetireO
   return finalizerError;
 }
 
-interface Retirement {
-  readonly isRetired: boolean;
-  readonly isDeferred?: true;
-  readonly cleanupError: unknown;
-  /** With a failed retirement: the tools whose stop was not confirmed. */
-  readonly held?: readonly HeldTool[];
-}
-
 async function attemptRunRetirement(
   ctx: SettlementContext,
   run: string,
   options: { readonly latest: Lifetime; readonly deadline: number },
-): Promise<Retirement> {
+): Promise<SettlementOutcome> {
   const beforeRetire = currentRow(ctx, run);
   const unstopped: string[] = [];
   const isClosedBeforeRetire =
@@ -197,16 +188,9 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     const current = currentRow(ctx, run);
     ctx.rows.save({ ...current, fault: current.fault ?? String(error) });
   }
-  const { cleanupError, isDeferred, isRetired, held } = await attemptRunRetirement(ctx, run, {
-    latest,
-    deadline,
-  });
-  const isResultKept = persistSettlement(ctx, run, {
-    isRetired,
-    cleanupError,
-    ...(isDeferred && { isDeferred }),
-    ...(held && { held }),
-  });
+  const retirement = await attemptRunRetirement(ctx, run, { latest, deadline });
+  const isResultKept = persistSettlement(ctx, run, retirement);
+  const { cleanupError, isDeferred } = retirement;
   releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);

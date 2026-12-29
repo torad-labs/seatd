@@ -85,9 +85,12 @@ function sameLaunch(left: Launch, right: Launch): boolean {
     JSON.stringify(a.argv) === JSON.stringify(b.argv)
   );
 }
+function isOwn(record: Registration, caller: ClientPrincipal): boolean {
+  return formatPrincipal(record.owner) === formatPrincipal(caller);
+}
 function managedRecord(store: TaskStore, key: string, caller: ClientPrincipal): Registration | undefined {
   const record = store.launch(key);
-  if (record !== undefined && formatPrincipal(record.owner) === formatPrincipal(caller)) {
+  if (record !== undefined && isOwn(record, caller)) {
     return record;
   }
 }
@@ -126,4 +129,13 @@ function spawnRequest(record: Registration, deps: ManagedDeps): SpawnRequest {
   };
 }
 
-export { freeSeat, launchDirectory, managedRecord, reserveLaunch, sameLaunch, scopeProblem, spawnRequest };
+export {
+  freeSeat,
+  isOwn,
+  launchDirectory,
+  managedRecord,
+  reserveLaunch,
+  sameLaunch,
+  scopeProblem,
+  spawnRequest,
+};

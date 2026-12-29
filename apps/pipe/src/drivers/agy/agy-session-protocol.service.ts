@@ -6,8 +6,9 @@ import { Conversation } from "../acp/rpc-turns.service.ts";
 import { accepted, type Protocol, refused } from "../pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "../pipe-adapter.types.ts";
 import type { Evidence } from "../pipe-evidence.service.ts";
+import { recordOf } from "../pipe-lines.policy.ts";
 import { AgyCards } from "./agy-cards.service.ts";
-import { actionLineOf, bridgeRecordOf, type RecordAnswer } from "./agy-record.policy.ts";
+import { actionLineOf, answerIn, isSessionFact, type RecordAnswer } from "./agy-record.policy.ts";
 import { AgyRequests } from "./agy-requests.service.ts";
 import { endDetailOf, isUsageDue } from "./agy-turn-ending.policy.ts";
 import { AgyWork } from "./agy-work.service.ts";
@@ -91,15 +92,19 @@ class AgySessionProtocol implements Protocol {
 
   line(line: string): readonly AdapterFact[] {
     this.turns.facts.length = 0;
-    const record = bridgeRecordOf(line);
+    const record = recordOf(line);
     if (record === undefined) {
+      if (line.trim().length > 0) {
+        throw new Error("the bridge wrote a line that is no record");
+      }
       return [];
     }
-    if (record.kind === "answer") {
-      this.answered(record.value);
-    } else if (record.kind === "fact") {
-      this.observe(record.value);
-    } else if (!(this.requests.receive(record.value) || this.work.display(record.value))) {
+    const answer = answerIn(record);
+    if (answer !== undefined) {
+      this.answered(answer);
+    } else if (isSessionFact(record)) {
+      this.observe(record);
+    } else if (!(this.requests.receive(record) || this.work.display(record))) {
       throw new Error("the bridge told a fact this adapter does not know");
     }
     return this.turns.facts.splice(0);
@@ -125,7 +130,7 @@ class AgySessionProtocol implements Protocol {
     switch (fact.kind) {
       case "generation":
         if (fact.status === "bound") {
-          this.finish(undefined);
+          this.finish();
         }
         break;
       case "input":
@@ -133,7 +138,7 @@ class AgySessionProtocol implements Protocol {
         break;
       case "turn":
         if (fact.status === "opened") {
-          this.finish(undefined);
+          this.finish();
           this.said = "";
           this.turns.observe(fact);
         } else {
@@ -178,9 +183,9 @@ class AgySessionProtocol implements Protocol {
   }
 
   input(fact: InputFact): void {
-    // The bridge gives the next message only once it told what the last turn used. What it never told is not coming.
+    // Usage for the previous turn cannot arrive after the next dispatch.
     if (fact.status === "dispatched") {
-      this.finish(undefined);
+      this.finish();
     }
     this.turns.observe(fact);
     this.requests.releaseUnsent(this.owner, fact);
@@ -207,7 +212,7 @@ class AgySessionProtocol implements Protocol {
     }
     this.ended = fact;
     if (!isUsageDue(fact)) {
-      this.finish(undefined);
+      this.finish();
     }
   }
 
@@ -218,8 +223,7 @@ class AgySessionProtocol implements Protocol {
     }
   }
 
-  /** Tells the end that was held back, if one was. */
-  finish(error: string | undefined): void {
+  finish(error?: string): void {
     const { ended, said } = this;
     if (ended === undefined) {
       return;
@@ -229,27 +233,31 @@ class AgySessionProtocol implements Protocol {
     this.turns.end(ended, endDetailOf({ error, said }));
   }
 
-  /** An input given that nothing was heard of since is uncertain. One not given yet will never be. */
-  abandon({ input, status, turn, ...rest }: InputFact): void {
-    const { active } = this.turns;
-    if (status !== "dispatched") {
-      this.input({ ...rest, input, status: "dropped", turn: undefined, evidence: undefined });
-    } else if (active?.opener === input) {
-      this.input({ ...rest, input, status: "uncertain", turn: active.turn, evidence: undefined });
-    } else {
-      this.input({ ...rest, input, status: "uncertain", turn, evidence: undefined });
+  /** A dispatched input may have run. Anything still queued was dropped. */
+  abandon(fact: InputFact): void {
+    if (fact.status !== "dispatched") {
+      this.input({ ...fact, status: "dropped", turn: undefined, evidence: undefined });
+      return;
     }
+    const { active } = this.turns;
+    let { turn } = fact;
+    if (active?.opener === fact.input) {
+      ({ turn } = active);
+    }
+    this.input({ ...fact, status: "uncertain", turn, evidence: undefined });
   }
 
   /** The bridge is gone: whatever is still open ends here, and nobody will say how it went. */
   retire(): readonly AdapterFact[] {
     const { turns } = this;
     turns.facts.length = 0;
-    this.finish(undefined);
+    this.finish();
     this.cards.lose();
     this.work.lose();
-    for (const input of [...turns.pendingInputs()]) {
-      this.abandon(input);
+    for (const { pending } of turns.inputs.values()) {
+      if (pending !== undefined) {
+        this.abandon(pending);
+      }
     }
     turns.end({ outcome: "replaced", reply: undefined }, this.said);
     return turns.facts.splice(0);

@@ -49,7 +49,7 @@ import {
 } from "./acp-turn-prompt.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
-import { queuedOriginOf } from "./acp-typed-turn.policy.ts";
+import { isPriorityNow, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /* User turn execution, including intake verdict and independent Desktop turn end. */
 
@@ -140,9 +140,8 @@ async function dispatchTurnPrompt(
 }
 
 function interruptBackgroundForNow(state: AcpSessionState, entry: QueuedUserAction): void {
-  const isNow = stringField(entry.line, "priority") === "now" && entry.origin?.kind !== "peer";
   const isBackgroundBusy = state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  if (isNow && state.steer.cancellingPrompt === undefined && isBackgroundBusy) {
+  if (isPriorityNow(entry) && state.steer.cancellingPrompt === undefined && isBackgroundBusy) {
     interruptAgyTurn(state);
   }
 }
@@ -259,8 +258,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   if (state.hookState.admissions.get(parsed)?.hasPromptHooks !== true) {
     closeOpenCardsForHuman(state, parsed);
   }
-  const isPeerOrigin = origin !== undefined && origin.kind === "peer";
-  if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
+  if (isPriorityNow({ line: parsed, origin })) {
     const stop = arrivalStopOf(state.hookState, parsed, isBusy);
     enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { stop });
     state.kickActions();

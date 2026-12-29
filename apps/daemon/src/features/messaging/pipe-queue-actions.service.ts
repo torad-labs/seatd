@@ -139,11 +139,7 @@ async function takeBack(
   return answerAs(intent, message, await message.takenBack);
 }
 
-/**
- * Writes the program's cancel for a message in its queue. The answer waits until the transcript is judged: a message
- * the program shows taken is refused `already-entered`; one it shows leave its queue, or never shows taken within the
- * settle time, was taken back, which a cancel answers `done` and a Send now follows with the message again.
- */
+/** A native cancel can settle by timeout. Only confirmed withdrawal permits Send now to resend. */
 async function writeCancel(
   state: PipeState,
   message: PipeMessage,
@@ -181,7 +177,7 @@ async function writeCancel(
   const judgeAt = state.clock.now() + settleMs;
   return await new Promise((answer: (answered: InboxActionAnswer) => void) => {
     message.cancel = { judgeAt, answer };
-    // Preserve that the cancel may have reached the program; recovery never resends a cancelling row.
+    // Recovery must check the transcript before retrying a promotion.
     keepOrLog(state, message);
     state.lookSoon();
   });
@@ -228,10 +224,7 @@ async function cancelOf(state: PipeState, id: string): Promise<InboxActionAnswer
   }
 }
 
-/**
- * `now`, as Claude Desktop's Send now: a message not yet written goes ahead of the running turn when it goes; one in
- * the program's queue is taken back and sent again ahead of it, and answered once that line is written.
- */
+/** Promote a waiting message or withdraw it from the program first. Pending actions track actual intake. */
 async function nowOf(state: PipeState, id: string): Promise<InboxActionAnswer> {
   await afterPass(state);
   if (!isQueueActive(state)) {

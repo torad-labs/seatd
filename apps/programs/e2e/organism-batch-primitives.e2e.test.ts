@@ -5,26 +5,44 @@ import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
 import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { ancestorCeilingOf } from "../src/adapters/sqlite/subprogram-schema.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import { buildSubjectAndRaceParent, waitClosed, waitFor, writeRacePeer } from "./_organism-fixtures.ts";
+import { buildSubjectAndRaceParent, TIMEOUT_MS, writeRacePeer } from "./_organism-fixtures.ts";
 import {
   buildKeyedKeyToKeyReplaceParent,
   buildKeyedReplaceParent,
   buildNestedBatchParent,
 } from "./_organism-nested-fixtures.ts";
-import { isolated, LIMIT_MS } from "./_program-session.ts";
+import { isolated, LIMIT_MS, snapshot, waitSettledEndpoint, waitUntil } from "./_program-session.ts";
 
 const FAST_RACE_CEILING_MS = 10_000;
 const EAGER_CANCEL_CEILING_MS = 5000;
 
+function runningChild(root: string, id: string): Promise<string> {
+  return waitUntil(
+    `${id} child running`,
+    () => {
+      using store = new WorkflowStore(`${root}/workflows.sqlite`);
+      const [link] = new Links(store).list(id);
+      if (link?.state === "running") {
+        return link.child;
+      }
+    },
+    { timeoutMs: TIMEOUT_MS },
+  );
+}
+
 function waitChildCancelled(root: string, childId: string): Promise<boolean> {
-  return waitFor(() => {
-    using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const link = new Links(store).parent(childId);
-    const row = new Endpoints(store).read(childId);
-    if (link?.state === "cancelled" && row?.settled === true && row.isRetiring !== true) {
-      return true;
-    }
-  }, "displaced child eagerly cancelled");
+  return waitUntil(
+    "displaced child eagerly cancelled",
+    () => {
+      using store = new WorkflowStore(`${root}/workflows.sqlite`);
+      const link = new Links(store).parent(childId);
+      const row = new Endpoints(store).read(childId);
+      if (link?.state === "cancelled" && row?.settled === true && row.isRetiring !== true) {
+        return true;
+      }
+    },
+    { timeoutMs: TIMEOUT_MS },
+  );
 }
 
 test(
@@ -43,7 +61,7 @@ test(
       plan: JSON.parse(JSON.stringify(parentPlan)),
       subject: "root-subject",
     });
-    const settled = await waitClosed(daemon, "subject-race-run");
+    const settled = await waitSettledEndpoint(daemon, "subject-race-run", TIMEOUT_MS);
     const elapsedMs = Date.now() - startedAt;
 
     expect(settled.cut.disposition).toBe("success");
@@ -77,39 +95,47 @@ test(
       subject: "root",
     });
 
-    const grandChildId = await waitFor(() => {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const links = new Links(store);
-      const batches = new Batches(store);
-      const [outerLink] = links.list("outer-nested-batch");
-      if (!outerLink) {
-        return;
-      }
-      const [slot] = batches.read(outerLink.child)?.slots ?? [];
-      if (!slot) {
-        return;
-      }
-      const [grandLink] = links.list(slot.run);
-      if (!grandLink) {
-        return;
-      }
-      expect(ancestorCeilingOf(store.db, new ReactionStore(store), { run: slot.run })).toBe(
-        outerLink.deadline,
-      );
-      return grandLink.child;
-    }, "grandchild link created");
+    const grandChildId = await waitUntil(
+      "grandchild link created",
+      () => {
+        using store = new WorkflowStore(`${root}/workflows.sqlite`);
+        const links = new Links(store);
+        const batches = new Batches(store);
+        const [outerLink] = links.list("outer-nested-batch");
+        if (!outerLink) {
+          return;
+        }
+        const [slot] = batches.read(outerLink.child)?.slots ?? [];
+        if (!slot) {
+          return;
+        }
+        const [grandLink] = links.list(slot.run);
+        if (!grandLink) {
+          return;
+        }
+        expect(ancestorCeilingOf(store.db, new ReactionStore(store), { run: slot.run })).toBe(
+          outerLink.deadline,
+        );
+        return grandLink.child;
+      },
+      { timeoutMs: TIMEOUT_MS },
+    );
 
     await programs.cancel({ id: "outer-nested-batch" });
-    const [outerOutcome] = await Promise.allSettled([outerRun]);
-    expect(outerOutcome?.status).toBeDefined();
+    await Promise.allSettled([outerRun]);
+    expect((await snapshot(daemon, "outer-nested-batch")).cut.disposition).toBe("invalidated");
 
-    await waitFor(() => {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const row = new Endpoints(store).read(grandChildId);
-      if (row?.settled === true && row.isRetiring !== true) {
-        return row;
-      }
-    }, "grandchild cancelled and retired");
+    await waitUntil(
+      "grandchild cancelled and retired",
+      () => {
+        using store = new WorkflowStore(`${root}/workflows.sqlite`);
+        const row = new Endpoints(store).read(grandChildId);
+        if (row?.settled === true && row.isRetiring !== true) {
+          return row;
+        }
+      },
+      { timeoutMs: TIMEOUT_MS },
+    );
   },
   LIMIT_MS,
 );
@@ -130,13 +156,7 @@ test(
       subject: "fast:replacement",
     });
 
-    const displacedChildId = await waitFor(() => {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const [link] = new Links(store).list("keyed-replace-run");
-      if (link?.state === "running") {
-        return link.child;
-      }
-    }, "displaced child running");
+    const displacedChildId = await runningChild(root, "keyed-replace-run");
 
     const replaceStartedAt = Date.now();
     await programs.keyed({
@@ -149,7 +169,7 @@ test(
     });
     await keyedRun;
 
-    const settledKeyed = await waitClosed(daemon, "keyed-replace-run");
+    const settledKeyed = await waitSettledEndpoint(daemon, "keyed-replace-run", TIMEOUT_MS);
     expect(settledKeyed.cut.disposition).toBe("success");
     await waitChildCancelled(root, displacedChildId);
     expect(Date.now() - replaceStartedAt).toBeLessThan(EAGER_CANCEL_CEILING_MS);
@@ -171,12 +191,16 @@ test(
       plan: JSON.parse(JSON.stringify(buildKeyedKeyToKeyReplaceParent(home, peerPath))),
       subject: "root",
     });
-    await waitFor(() => {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      if (new Endpoints(store).read("keyed-k2k-run")?.live !== undefined) {
-        return true;
-      }
-    }, "keyed parent live");
+    await waitUntil(
+      "keyed parent live",
+      () => {
+        using store = new WorkflowStore(`${root}/workflows.sqlite`);
+        if (new Endpoints(store).read("keyed-k2k-run")?.live !== undefined) {
+          return true;
+        }
+      },
+      { timeoutMs: TIMEOUT_MS },
+    );
 
     const epoch1 = programs.keyed({
       id: "keyed-k2k-run",
@@ -186,13 +210,7 @@ test(
       eventId: "ev-k2k-1",
       payload: { frontierId: "epoch-1" },
     });
-    const displacedChildId = await waitFor(() => {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const [link] = new Links(store).list("keyed-k2k-run");
-      if (link?.state === "running") {
-        return link.child;
-      }
-    }, "epoch-1 child running");
+    const displacedChildId = await runningChild(root, "keyed-k2k-run");
 
     const replaceStartedAt = Date.now();
     await programs.keyed({
@@ -206,7 +224,7 @@ test(
     await epoch1;
     await keyedRun;
 
-    expect((await waitClosed(daemon, "keyed-k2k-run")).cut.disposition).toBe("success");
+    expect((await waitSettledEndpoint(daemon, "keyed-k2k-run", TIMEOUT_MS)).cut.disposition).toBe("success");
     await waitChildCancelled(root, displacedChildId);
     expect(Date.now() - replaceStartedAt).toBeLessThan(EAGER_CANCEL_CEILING_MS);
   },

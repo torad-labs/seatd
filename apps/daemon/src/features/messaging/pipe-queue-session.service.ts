@@ -86,16 +86,15 @@ function judgeCancel(state: PipeState, message: PipeMessage): void {
     cancel.answer({ cancel: message.id, receipt: "done" });
     return;
   }
+  message.nowAsker = cancel;
   if (!isDroppedConfirmed) {
     message.phase = "inSession";
     message.isNow = true;
-    message.nowAsker = cancel;
     message.shouldInterrupt = true;
     keepOrLog(state, message);
     state.isDirty = true;
     return;
   }
-  message.nowAsker = cancel;
   promoteWithdrawn(state, message);
 }
 
@@ -151,12 +150,13 @@ function judgeOutcome(
     return true;
   }
   if (read.dropped.has(message.uuid)) {
-    if (message.shouldRetryPromotion && read.withdrawn?.has(message.uuid) === true) {
+    const isWithdrawn = read.withdrawn?.has(message.uuid) === true;
+    if (message.shouldRetryPromotion && isWithdrawn) {
       message.shouldRetryPromotion = false;
       promoteWithdrawn(state, message);
       return true;
     }
-    if (message.target?.cancelScope !== undefined && read.withdrawn?.has(message.uuid) !== true) {
+    if (message.target?.cancelScope !== undefined && !isWithdrawn) {
       dropped(state, message);
     } else {
       droppedOrTakenBack(state, message);

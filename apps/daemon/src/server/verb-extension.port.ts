@@ -6,9 +6,7 @@ import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /**
- * What the server needs from an extension that serves verbs (docs/architecture.md section 6.3).
- * The core names no extension: the root hands the server the ones it runs, and a daemon with none
- * answers each of their verbs as an unknown one.
+ * The composition root supplies the extensions. The server treats unconfigured verbs as unknown.
  */
 export interface VerbExtension {
   /** Graceful admission close, before seats drain. Never called to reconstruct a crash. */

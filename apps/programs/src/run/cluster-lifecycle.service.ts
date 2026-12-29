@@ -111,17 +111,16 @@ async function retireLeasedEndpoint(
   const cleanupMs = Math.max(cap.endpoint.cleanupMs, options.minCleanupMs ?? 0);
   const lease = row.leaseBindings?.[cap.id];
   const owner = leaseOwner(cap, row.capLives?.[cap.id]);
-  const proof = { hasExitProof: cap.kind === "terminal" && ctx.exited.has(cap.id), ...(owner && { owner }) };
-  const leaseLimit = { deadline: Date.now() + cleanupMs, signal: ctx.signal };
+  const release = {
+    isClean,
+    hasExitProof: cap.kind === "terminal" && ctx.exited.has(cap.id),
+    ...(owner && { owner }),
+    limit: { deadline: Date.now() + cleanupMs, signal: ctx.signal },
+  };
   let retireFailure: unknown;
   if (lease !== undefined) {
     try {
-      const status = await releaseExclusiveLease(ctx.root, lease, {
-        shouldReset: false,
-        isClean,
-        ...proof,
-        limit: leaseLimit,
-      });
+      const status = await releaseExclusiveLease(ctx.root, lease, { ...release, shouldReset: false });
       requireCleanRelease(cap.id, status, isClean);
     } catch (error) {
       retireFailure = error;
@@ -134,12 +133,7 @@ async function retireLeasedEndpoint(
   }
   if (lease !== undefined && isClean && retireFailure === undefined) {
     try {
-      const status = await releaseExclusiveLease(ctx.root, lease, {
-        shouldReset: true,
-        isClean: true,
-        ...proof,
-        limit: leaseLimit,
-      });
+      const status = await releaseExclusiveLease(ctx.root, lease, { ...release, shouldReset: true });
       requireCleanRelease(cap.id, status, isClean);
     } catch (error) {
       retireFailure = error;

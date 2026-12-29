@@ -1,3 +1,4 @@
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { deterministicUuidV4 } from "../run/cluster-order.policy.ts";
 import { resetQuarantinedLease } from "../run/lease-reset.adapter.ts";
@@ -5,6 +6,7 @@ import { abortableSleep } from "./deferred-retirement.ts";
 import { heldBelow } from "./held-below.ts";
 import { createHeldRecovery } from "./held-recovery.ts";
 import type { HeldRecovery, StandsBehind, WaitingOn } from "./held-recovery.types.ts";
+import type { Command } from "./program-router.ts";
 import type { SettlementContext } from "./run-settlement.ts";
 import { exclusiveTargets } from "./settlement-record.ts";
 
@@ -12,7 +14,7 @@ const HOLD_POLL_MS = 1000;
 const RESET_LEASE_MS = 10_000;
 
 /** `take`: stop the tools that hold the workspace and take it. `wait`: go on as soon as it is free. */
-type HeldChoice = "take" | "wait";
+type HeldChoice = Exclude<Command["onHeld"], "ask" | undefined>;
 
 /** A workspace taken over from an earlier run, and why that run had not given it back. */
 interface Took {
@@ -21,14 +23,8 @@ interface Took {
   readonly reason: string;
 }
 
-/**
- * What a command says to do about a held workspace. A request from outside that names no choice is
- * asked. A run started from inside (a batch slot, a child, a spawned program) has nobody at hand to
- * answer, so it waits.
- */
-function heldChoice(command: {
-  readonly onHeld?: HeldChoice | "ask";
-}): Pick<StartOptions, "choice" | "isUnattended"> {
+/** Internal starts have nobody to answer a question, so they wait. */
+function heldChoice(command: Pick<Command, "onHeld">): Pick<StartOptions, "choice" | "isUnattended"> {
   if (command.onHeld === "ask") {
     return { choice: undefined, isUnattended: false };
   }
@@ -80,10 +76,6 @@ function reasonOf(holder: Lifetime | undefined): string {
   return holder.cleanupFault?.reason ?? holder.fault ?? "its cleanup did not finish";
 }
 
-function freesItself(waitingOn: readonly WaitingOn[]): boolean {
-  return waitingOn.some((entry) => entry.isAnswerNeeded !== true);
-}
-
 async function clearHolder(
   ctx: SettlementContext,
   recovery: HeldRecovery,
@@ -119,26 +111,22 @@ function isUnstarted(row: Lifetime): boolean {
   return row.live === undefined && row.settled !== true && row.cancelled !== true;
 }
 
-function isWaitingToStart(ctx: SettlementContext, run: string): boolean {
-  const latest = ctx.rows.read(run);
-  return latest !== undefined && isUnstarted(latest);
-}
-
 async function clearHolds(
   ctx: SettlementContext,
   recovery: HeldRecovery,
   options: { readonly row: Lifetime; readonly choice: HeldChoice | undefined },
 ): Promise<Cleared> {
   const { row, choice } = options;
-  if (!isWaitingToStart(ctx, row.run)) {
+  const latest = ctx.rows.read(row.run);
+  if (!(latest && isUnstarted(latest))) {
     return { took: [], waitingOn: [] };
   }
   const cleared = await Promise.all(
-    holdersOf(ctx, row).map(async (holder) => await clearHolder(ctx, recovery, { holder, choice })),
+    holdersOf(ctx, row).map((holder) => clearHolder(ctx, recovery, { holder, choice })),
   );
   const took = cleared.flatMap((entry) => entry.took);
   const waitingOn = cleared.flatMap((entry) => entry.waitingOn);
-  if (choice !== "wait" || !freesItself(waitingOn)) {
+  if (choice !== "wait" || waitingOn.every((entry) => entry.isAnswerNeeded === true)) {
     return { took, waitingOn };
   }
   await abortableSleep(ctx.host.signal, HOLD_POLL_MS);
@@ -155,7 +143,7 @@ interface StartOptions {
 }
 
 function withFields(result: unknown, fields: Readonly<Record<string, unknown>>): unknown {
-  if (typeof result !== "object" || result === null || Array.isArray(result)) {
+  if (!isObject(result)) {
     return result;
   }
   return { ...result, ...fields };
@@ -180,9 +168,7 @@ async function takeSettled(
   { row, begin }: { readonly row: Lifetime; readonly begin: StartOptions["begin"] },
 ): Promise<unknown> {
   const runs = [row.run, ...heldBelow(ctx, row.run).map((below) => below.run)];
-  const answers = await Promise.all(
-    runs.map(async (run) => await recovery.recover(run, { isStopAllowed: true })),
-  );
+  const answers = await Promise.all(runs.map((run) => recovery.recover(run, { isStopAllowed: true })));
   const waitingOn = answers.filter((answer) => answer !== undefined);
   const result = await begin(ctx.rows.read(row.run) ?? row);
   if (waitingOn.length === 0) {
@@ -234,8 +220,9 @@ function createHolds(ctx: SettlementContext): Holds {
     if (waitingOn.length > 0 && isUnattended !== true) {
       return { id: row.run, waitingOn };
     }
-    let from = ctx.rows.read(row.run) ?? row;
-    if (isWaitingToStart(ctx, row.run)) {
+    const latest = ctx.rows.read(row.run);
+    let from = latest ?? row;
+    if (latest && isUnstarted(latest)) {
       // The run's own time starts when it can, not while it stood behind another run's tools.
       from = { ...from, started: Date.now() };
       ctx.rows.save(from);
@@ -256,8 +243,8 @@ function createHolds(ctx: SettlementContext): Holds {
   }
 
   const waitingOn = (row: Lifetime): readonly StandsBehind[] => standsBehind(ctx, row);
-  return { start, waitingOn, behind, recover: recovery.recover, sweep: recovery.sweep };
+  return { start, waitingOn, behind, ...recovery };
 }
 
-export type { HeldChoice, Holds, Took };
+export type { Holds };
 export { createHolds, heldChoice };

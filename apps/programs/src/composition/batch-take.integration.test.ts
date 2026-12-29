@@ -6,13 +6,12 @@ import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { BatchTakes } from "../adapters/sqlite/batch-takes.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
-import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { firstSlotHeld, id, pages, reason, runnerIn } from "./_held-batch.ts";
 import { run } from "./_inspection.ts";
-import { closedWorker, heldDaemon, SEEN, settlementContext, workerIn } from "./_settled-worker.ts";
+import { closedWorker, heldDaemon, SEEN, secondWorker, settlementContext } from "./_settled-worker.ts";
 import { startProgramCoordinators } from "./program-coordinators.ts";
 import { settleRun } from "./run-settlement.ts";
 
@@ -193,7 +192,7 @@ test("a slot that stands behind an outside run's failed cleanup shows it, and ta
   using tools = heldDaemon(dir.path, alive);
   using db = new WorkflowStore(":memory:");
   const ctx = settlementContext(db, dir.path);
-  await settleRun(ctx, closedWorker(ctx, dir.path), Date.now());
+  await settleRun(ctx, closedWorker(ctx), Date.now());
   new Batches(db).admit(id, aloneIn(dir.path), pages(1));
   const { groups, stop } = runnerIn(db, dir.path);
   const behind = {
@@ -220,18 +219,11 @@ test("inspect says what a batch and a run that has not started stand behind", as
   using db = new WorkflowStore(":memory:");
   const first = firstSlotHeld(db, pages(2));
   const ctx = settlementContext(db, dir.path);
-  await settleRun(ctx, closedWorker(ctx, dir.path), Date.now());
-  const second: Lifetime = {
-    run: "second",
-    key: "second",
-    subject: "record",
-    started: 1,
-    plan: workerIn(dir.path),
-  };
-  ctx.rows.save(second);
+  await settleRun(ctx, closedWorker(ctx), Date.now());
+  secondWorker(ctx);
   using resources = new DisposableStack();
   const { dispatch } = startProgramCoordinators(db, dir.path, {
-    journal: new ReactionStore(db),
+    journal: ctx.journal,
     resources,
     failed: () => undefined,
   });

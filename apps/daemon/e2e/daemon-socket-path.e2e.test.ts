@@ -2,9 +2,8 @@ import { managed } from "@seatd/client/seatd-client";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { expect, test } from "@seatd/host/_seated-tests";
 import { socketPathBytesOf } from "@seatd/host/host-platform";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { PIPE_ENTRY } from "./_cli.ts";
-import { launchKey } from "./_managed-pipe.ts";
+import { launchKey, managedSettings } from "./_managed-pipe.ts";
+import { catLaunch } from "./_own-session.ts";
 import { bootPlainDaemon, type PlainDaemon, refusedStart, removePlace } from "./_plain-daemon.ts";
 
 /*
@@ -27,11 +26,6 @@ const LIMIT_BYTES = ofThisPlatform({
 });
 /** A root whose seatd.sock fits the host's limit and leaves an inbox socket `LONGEST_NAME_BYTES` of name. */
 const ROOT_BYTES: number = LIMIT_BYTES - INBOX_PATH_BYTES - LONGEST_NAME_BYTES;
-/** What lets a daemon start a managed launch here: the pipe launcher from source, and no caps to hold. */
-const MANAGED_SETTINGS: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: PIPE_ENTRY,
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-};
 /** The longest name any seat may have. */
 const NAME_MAX_BYTES = 64;
 /** How many characters of a UUID tell two runs' folders apart. */
@@ -79,7 +73,7 @@ async function underRootLeaving(
   try {
     await Bun.spawn(["mkdir", "-p", place.home]).exited;
     await Bun.spawn(["mkdir", "-m", "700", "-p", root]).exited;
-    daemon = await bootPlainDaemon(place, MANAGED_SETTINGS);
+    daemon = await bootPlainDaemon(place, managedSettings);
     await body(daemon, place.home);
   } finally {
     await daemon?.close();
@@ -119,21 +113,8 @@ test(
       expect(JSON.stringify(refused)).toContain(
         "the daemon's root is too long for any seat name: the inbox socket of a one-byte name would pass this host's socket path limit by 1 byte",
       );
-      // A managed launch, which answered the bare word nameRefused, says the same reason behind the kind.
-      const template = {
-        id: "cat",
-        workspace: "shared",
-        cwd: home,
-        argv: ["/bin/cat"],
-        adapter: "raw",
-      } as const;
-      const launched = await managed(daemon.host, {
-        op: "launch",
-        launchKey,
-        seat: "a",
-        session: "a",
-        template,
-      });
+      const launch = catLaunch(daemon, { launchKey, seat: "a", session: "a" });
+      const launched = await managed(daemon.host, launch);
       expect(launched).toMatchObject({
         ok: true,
         value: {

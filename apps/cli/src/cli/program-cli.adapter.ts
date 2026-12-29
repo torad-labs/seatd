@@ -16,12 +16,12 @@ const PROGRAM_HELP = new Map([
   [
     "run",
     "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--objective FILE] [--take]\n" +
-      "When the failed cleanup of an earlier run still holds the workspace, the run waits and says so. --take stops those tools and takes it.",
+      "If a failed cleanup left tools holding the workspace, the run reports it and waits. --take stops those tools and claims the workspace.",
   ],
   [
     "take",
     "seatd take ID\n" +
-      "Stop the tools a failed cleanup left on what the run or batch ID needs, take it, and go on. Use it for a run or batch that says it is waiting.",
+      "Resume a waiting run or batch by stopping the tools that still hold its resources after a failed cleanup.",
   ],
   ["reset-workspace", "seatd reset-workspace ABSOLUTE_PATH"],
   ["show", "seatd show ID [--slot SLOT]"],

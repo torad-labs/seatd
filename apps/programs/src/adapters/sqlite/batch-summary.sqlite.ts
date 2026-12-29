@@ -41,7 +41,14 @@ interface Waiting {
   ahead: number;
 }
 
-/** One stored slot, as the queue reads it. */
+function isAtWork({ state }: Pick<Item, "state">): boolean {
+  return state === "active" || state === "withdrawing";
+}
+
+function isPending(slot: Item): boolean {
+  return slot.state === "queued" || isAtWork(slot);
+}
+
 interface Row {
   id: string;
   subject: string;
@@ -139,6 +146,8 @@ export {
   type BatchRecord,
   grade,
   type Item,
+  isAtWork,
+  isPending,
   type Place,
   type Replacement,
   type Row,

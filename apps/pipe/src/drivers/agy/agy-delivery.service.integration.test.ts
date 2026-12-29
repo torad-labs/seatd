@@ -20,13 +20,13 @@ interface Scene {
   readonly pipe: AgyPipe;
   readonly timer: ManualPipeTimer;
   readonly first: AgyProgram;
-  readonly input: Promise<string>;
+  readonly input: Promise<void>;
   readonly resumed: Promise<string>;
   readonly notice: Promise<string>;
 }
 
 /** A real child holds the native pipes open. Its successor reports the conversation and the actual first line. */
-async function start(onInput = ""): Promise<Scene> {
+async function start(onInput = ":"): Promise<Scene> {
   const root = `/tmp/agy-delivery-${crypto.randomUUID()}`;
   ownFolder(root);
   const binary = `${root}/agy`;
@@ -37,7 +37,7 @@ echo '{"event":"init","conversation_id":"${CONVERSATION}","init":{"model":"gemin
 read -r line || exit 1
 case "$*" in
   *--conversation*) echo "resume $* $line" >&2; ${DONE} ;;
-  *) echo "start $line" >&2; ${onInput || ":"} ;;
+  *) echo start >&2; ${onInput} ;;
 esac
 read -r next
 `,
@@ -45,15 +45,15 @@ read -r next
   await Bun.$`chmod 700 ${binary}`.quiet();
   const timer = manualPipeTimer();
   const notice = Promise.withResolvers<string>();
-  const input = Promise.withResolvers<string>();
+  const input = Promise.withResolvers<void>();
   const resumed = Promise.withResolvers<string>();
   const children = createAgyChildren((): void => undefined);
   own(() => children.endAll());
   const onWords = (line: string): void => {
     if (line.startsWith("resume ")) {
       resumed.resolve(line);
-    } else if (line.startsWith("start ")) {
-      input.resolve(line);
+    } else if (line === "start") {
+      input.resolve();
     }
   };
   const pipe = new AgyPipe(
@@ -104,7 +104,7 @@ async function hook({ pipe, first }: Scene, event: AgyHookEvent): Promise<JsonRe
   return reply;
 }
 
-async function background(onInput = ""): Promise<Scene> {
+async function background(onInput?: string): Promise<Scene> {
   const scene = await start(onInput);
   const { pipe, input } = scene;
   const opening = pipe.send({ text: "watch this build" });

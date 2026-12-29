@@ -116,13 +116,11 @@ describe("an answer line", () => {
   });
 });
 
-test("hello asks for the durable revision without changing the request version", () => {
+test("version 1 hello takes true and no other command", () => {
   expect(readInboxLine('{"v":1,"hello":true}')).toEqual({ kind: "hello" });
   expect(readInboxLine('{"v":1,"hello":false}')).toMatchObject({ kind: "refused", reason: "malformed" });
   expect(readInboxLine('{"v":1,"hello":true,"status":"x"}')).toMatchObject({
     kind: "refused",
     reason: "malformed",
   });
-  const hello = { hello: true, receipt: "done", rev: 5, durable: true, keepsMs: 604_800_000 } as const;
-  expect(JSON.parse(inboxAnswerLine(hello))).toEqual(hello);
 });

@@ -1,12 +1,14 @@
 import type { FleetTask } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
-import { err, ok, type ParseResult } from "@seatd/protocol/protocol-result";
-import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
+import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
+import { type Err, err, ok, type ParseResult, type WireFailure } from "@seatd/protocol/protocol-result";
+import type { ClientPrincipal } from "#kernel/principal.ts";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
 import type { ManagedDelivery, Registration } from "./managed.port.ts";
 import { cancelInput } from "./managed-cancellation.service.ts";
 import { liveEpisode } from "./managed-observation.service.ts";
+import { isOwn } from "./managed-reservation.service.ts";
 import { createTaskManager, type Mutation } from "./task.service.ts";
 import { BUDGET_EXHAUSTED, isBudgetExhausted } from "./task-accounting.policy.ts";
 import type { ManagedDeps, StoredTask, TaskStore } from "./task-store.port.ts";
@@ -24,7 +26,7 @@ const DENIED = err({
   code: "PRINCIPAL_DENIED",
   reason: "managed operation requires the controlling principal",
 } as const);
-function refuse(reason: string): Reply {
+function refuse(reason: string): Err<WireFailure> {
   return err({ code: "BACKEND_DENIED", reason });
 }
 function isReady(ctx: Context, record: Registration, episode: string): boolean {
@@ -85,7 +87,7 @@ async function send(
   ctx: Context & { delivery?: ManagedDelivery },
   record: Registration,
   request: Action,
-): Promise<Reply> {
+): Promise<ParseResult<{ readonly receipt: ActionReceipt & JsonObject }>> {
   const refusal = fence(ctx, record, request);
   if (refusal !== undefined) {
     return refuse(refusal);
@@ -165,7 +167,7 @@ async function finish(ctx: Context, request: Work): Promise<Reply> {
   }
   const { task } = saved;
   const record = byEpisode(ctx, task.seatId);
-  if (record !== undefined && formatPrincipal(record.owner) !== formatPrincipal(ctx.caller)) {
+  if (record !== undefined && !isOwn(record, ctx.caller)) {
     return DENIED;
   }
   if (saved.isArchived) {

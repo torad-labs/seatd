@@ -11,7 +11,6 @@ import {
   NEWER,
   newHome,
   OLD_BUILD,
-  RELEASE_SAYS,
   releaseServer,
   upgrade,
 } from "./_upgrade-world.ts";
@@ -110,22 +109,33 @@ describe("upgrading to the latest release", () => {
   });
 });
 
+async function prepareRollback(
+  home: string,
+  installed: string,
+  extraApplets?: readonly string[],
+): Promise<Parameters<typeof upgrade>[0]> {
+  const { base } = await releaseServer(home, { latest: NEWER, extraApplets });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  const upgraded = await upgrade({ ...input, mode: { kind: "latest" } });
+  if (upgraded.exitCode !== 0) {
+    throw new Error(`Upgrade before rollback failed: ${JSON.stringify(upgraded.reply)}`);
+  }
+  return { ...input, mode: { kind: "rollback" } };
+}
+
 test("a kept link follows the restored sibling, not its replacement, through both rollbacks", async () => {
   const { home, installed } = newHome();
   linkProgram(installed, "seatd-holder", "seatd.old");
   appletLink(installed, "seatd-retired", "seatd.old");
   appletLink(installed, "seatd-pipe", "./seatd-holder");
   const before = buildPicture(installed);
-  const { base } = await releaseServer(home, { latest: NEWER, extraApplets: ["seatd.old"] });
-  const input = { home, installed, base, systemctl: `${home}/nowhere` };
-  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const rollback = await prepareRollback(home, installed, ["seatd.old"]);
   const upgraded = buildPicture(installed);
   expect(upgraded["/seatd.old"]).toBe("link -> seatd");
-  const rollback = { ...input, mode: { kind: "rollback" } } as const;
   expect((await upgrade(rollback)).exitCode).toBe(0);
   expect(buildPicture(installed)).toEqual({
     ...before,
-    ...keptAs({ ...installedBuild(NEWER, RELEASE_SAYS), "/seatd.old": "link -> seatd" }),
+    ...keptAs({ ...installedBuild(NEWER), "/seatd.old": "link -> seatd" }),
   });
   expect((await upgrade(rollback)).exitCode).toBe(0);
   expect(buildPicture(installed)).toEqual(upgraded);
@@ -140,22 +150,18 @@ test("rollback resolves absolute, nested and hidden targets from the installatio
   appletLink(installed, "seatd-pipe", `${installed}/seatd-holder`);
   appletLink(installed, "seatd-send", ".helper");
   const before = buildPicture(installed);
-  const { base } = await releaseServer(home, { latest: NEWER });
-  const input = { home, installed, base, systemctl: `${home}/nowhere` };
-  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
-  expect((await upgrade({ ...input, mode: { kind: "rollback" } })).exitCode).toBe(0);
-  expect(buildPicture(installed)).toEqual({ ...before, ...keptAs(installedBuild(NEWER, RELEASE_SAYS)) });
+  const rollback = await prepareRollback(home, installed);
+  expect((await upgrade(rollback)).exitCode).toBe(0);
+  expect(buildPicture(installed)).toEqual({ ...before, ...keptAs(installedBuild(NEWER)) });
 });
 
 test("a loop through an absolute link back into the kept build is not rescued by the live release", async () => {
   const { home, installed } = newHome();
   appletLink(installed, "seatd-holder", "seatd-pipe");
   appletLink(installed, "seatd-pipe", `${installed}/seatd-holder`);
-  const { base } = await releaseServer(home, { latest: NEWER });
-  const input = { home, installed, base, systemctl: `${home}/nowhere` };
-  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const rollback = await prepareRollback(home, installed);
   const before = buildPicture(installed);
-  const done = await upgrade({ ...input, mode: { kind: "rollback" } });
+  const done = await upgrade(rollback);
   expect(done.reply).toMatchObject({ error: "INSTALL_FAILED", reason: expect.stringContaining("loop") });
   expect(buildPicture(installed)).toEqual(before);
 });
@@ -163,22 +169,19 @@ test("a loop through an absolute link back into the kept build is not rescued by
 test("a missing or non-executable sibling leaves both builds intact until repaired", async () => {
   const { home, installed } = newHome();
   linkProgram(installed, "seatd-holder", "holder.old");
-  const { base } = await releaseServer(home, { latest: NEWER });
-  const input = { home, installed, base, systemctl: `${home}/nowhere` };
-  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
-  const rollback = { ...input, mode: { kind: "rollback" } } as const;
+  const rollback = await prepareRollback(home, installed);
   const restore = setAside(`${installed}/holder.old`, `${home}/saved`);
-  for (const target of ["missing", "not executable"]) {
-    if (target === "not executable") {
-      await Bun.write(`${installed}/holder.old`, "not a program");
-    }
+  const expectIntact = async (): Promise<void> => {
     const before = buildPicture(installed);
     expect((await upgrade(rollback)).reply).toMatchObject({
       error: "INSTALL_FAILED",
       reason: expect.stringContaining("holder.old"),
     });
     expect(buildPicture(installed)).toEqual(before);
-  }
+  };
+  await expectIntact();
+  await Bun.write(`${installed}/holder.old`, "not a program");
+  await expectIntact();
   restore();
   expect((await upgrade(rollback)).exitCode).toBe(0);
 });
@@ -186,14 +189,11 @@ test("a missing or non-executable sibling leaves both builds intact until repair
 test("a target removed after the rollback trial cannot leave a broken applet installed", async () => {
   const { home, installed } = newHome();
   linkProgram(installed, "seatd-holder", "holder.old");
-  const { base } = await releaseServer(home, { latest: NEWER });
-  const input = { home, installed, base, systemctl: `${home}/nowhere` };
-  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const rollback = await prepareRollback(home, installed);
   const before = buildPicture(installed);
   let restore: (() => void) | undefined;
   const done = await upgrade({
-    ...input,
-    mode: { kind: "rollback" },
+    ...rollback,
     disk: {
       flush(): void {
         restore ??= setAside(`${installed}/holder.old`, `${home}/saved`);
@@ -263,7 +263,7 @@ describe("--rollback after an upgrade", () => {
       ok: true,
       result: { changed: true, action: "rolledBack", to: OLD_BUILD },
     });
-    expect(buildPicture(installed)).toEqual({ ...before, ...keptAs(installedBuild(NEWER, RELEASE_SAYS)) });
+    expect(buildPicture(installed)).toEqual({ ...before, ...keptAs(installedBuild(NEWER)) });
 
     const again = await upgrade({ ...input, mode: { kind: "rollback" } });
     expect(again.exitCode).toBe(0);

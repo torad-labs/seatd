@@ -1,5 +1,5 @@
 /** Bounded multi-slot batch worklist runner (`seatd batch`). */
-import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { type BatchRecord, isAtWork, isPending, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
@@ -15,9 +15,6 @@ import type { Controller } from "./run-host.types.ts";
 
 type Slot = BatchRecord["slots"][number];
 const MAX_DELAY = 2_147_483_647;
-function running(slot: Slot): boolean {
-  return slot.state === "active" || slot.state === "withdrawing";
-}
 
 class BatchRunner {
   private readonly queue: Batches;
@@ -84,7 +81,7 @@ class BatchRunner {
     }
     for (const group of this.queue.claim(this.holds.heldRuns())) {
       for (const slot of group.slots) {
-        if (running(slot)) {
+        if (isAtWork(slot)) {
           this.start(group, slot);
         }
       }
@@ -107,15 +104,15 @@ class BatchRunner {
 
   /** Answers a batch that is finished, or that cannot go on by itself and whose next move is the caller's. */
   private settle(group: BatchRecord, waiter: PromiseWithResolvers<unknown>): void {
-    if (group.slots.some((s) => s.state === "queued" || running(s))) {
+    if (group.slots.some(isPending)) {
       const blocked = this.holds.blocked(group.id);
       if (blocked.length === 0 || this.holds.onBlocked(group.id, blocked) === "wait") {
         return;
       }
+      this.holds.done(group.id);
     } else {
       this.holds.forget(group.id);
     }
-    this.holds.done(group.id);
     this.waiters.delete(group.id);
     waiter.resolve(this.view(group));
   }
@@ -270,7 +267,7 @@ class BatchRunner {
       const { controller, journal } = this;
       const wake = (run: string): void => this.wakeSlot(run);
       const view = (): unknown => this.view(group);
-      return inspectBatch({ controller, journal, wakeSlot: wake, view }, group, command);
+      return Promise.resolve(inspectBatch({ controller, journal, wakeSlot: wake, view }, group, command));
     }
     if (action === "withdraw" && !group.slots.some((s) => s.id === command.slotId)) {
       throw new Error("Unknown slotId");

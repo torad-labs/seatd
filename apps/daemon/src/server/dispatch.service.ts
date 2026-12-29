@@ -45,10 +45,7 @@ interface DispatchRuntime {
 }
 
 /**
- * A running extension's verb takes a core verb's steps in the same order: the class check before
- * the parse, the parse, the quiesce gate, then the call (docs/architecture.md section 6.3). It
- * never launches a seat, so the admission gate does not apply. A verb no extension serves is unknown.
- * A waiting call runs until it answers; any other answers at once.
+ * As for core verbs, check access before parsing and quiescence before dispatch.
  */
 async function executeExtensionVerb(
   runtime: DispatchRuntime,

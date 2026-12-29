@@ -213,6 +213,16 @@ function interrupted(store: TaskStore, record: Registration): Registration {
   const restore = ended(receipt.restore, reason);
   return status(store, { ...record, receipt: { ...receipt, restore } }, "failed", reason);
 }
+/** A seat name can be reused. Wait only for this episode and its scope. */
+function isSeatLeft(deps: ManagedDeps, record: Registration): boolean {
+  const summary = deps.features.seats.summary(record.seat);
+  return (
+    summary !== undefined &&
+    record.receipt.episode !== undefined &&
+    summary.id === record.receipt.episode &&
+    (!summary.hasExited || summary.scope !== undefined)
+  );
+}
 async function retire(deps: ManagedDeps, store: TaskStore, record: Registration): Promise<Registration> {
   if (record.receipt.status === "settled") {
     return record;
@@ -225,16 +235,7 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
   if (liveEpisode(deps, pending)) {
     await seats.kill(record.seat);
   }
-  const summary = seats.summary(record.seat);
-  if (
-    summary !== undefined &&
-    record.receipt.episode !== undefined &&
-    summary.id === record.receipt.episode &&
-    (!summary.hasExited || summary.scope !== undefined)
-  ) {
-    return pending;
-  }
-  if (!hasEnded) {
+  if (isSeatLeft(deps, record) || !hasEnded) {
     return pending;
   }
   if (record.scope !== undefined && (await deps.io.scopes.stop(record.scope)) === "failed") {
@@ -279,4 +280,4 @@ async function current(deps: LaunchDeps, store: TaskStore, record: Registration)
   return seen;
 }
 
-export { current, type LaunchDeps, RUNNING, retire, start };
+export { current, isSeatLeft, type LaunchDeps, RUNNING, retire, start };

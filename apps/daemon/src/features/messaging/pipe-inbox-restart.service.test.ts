@@ -28,7 +28,10 @@ interface Handed {
 }
 
 /** A row the last daemon handed to the launcher: stored `entering`, at `write`, with its mark. */
-function handedRow(write: PipeFacts["write"], handed: Handed = {}): StoredTurnMessage {
+function handedRow(
+  write: PipeFacts["write"],
+  handed: Handed = {},
+): StoredTurnMessage & { readonly seam: PipeFacts } {
   const { target, name = "handed", uuid = UUID, mark = MARK, admitted } = handed;
   const row = messageFor(name, admitted);
   let phase: PipeFacts["phase"] = "inSession";
@@ -63,6 +66,7 @@ async function during(next: World, outage: Outage, text: string): Promise<void> 
 }
 
 interface Restart {
+  readonly isPromoting?: boolean;
   readonly sent?: PipeTarget;
   readonly now?: PipeTarget;
   /** The launcher has not yet asked for input since the restart. */
@@ -74,7 +78,10 @@ async function restarted(
   outage: Outage,
   restart: Restart = {},
 ): Promise<{ next: World; row: StoredTurnMessage }> {
-  const row = handedRow(write, { target: restart.sent });
+  let row = handedRow(write, { target: restart.sent });
+  if (restart.isPromoting === true) {
+    row = { ...row, seam: { ...row.seam, phase: "cancelling", isPromoting: true } };
+  }
   const next = world([{ ...takingTurns(SEAT), run: RUN, isPipe: true }]);
   next.inbox.insert(row);
   await during(next, outage, row.text);
@@ -194,24 +201,7 @@ test("each restored line is read from its own mark, so one begun before another'
 });
 
 test("restart while promoting reads a late intake before trying any control or a second copy", async () => {
-  const row = handedRow("written");
-  const next = world([{ ...takingTurns(SEAT), run: RUN, isPipe: true }]);
-  next.inbox.insert({
-    ...row,
-    seam: {
-      kind: "pipe",
-      phase: "cancelling",
-      isPromoting: true,
-      isNow: false,
-      uuid: UUID,
-      mark: MARK,
-      write: "written",
-    },
-  });
-  await during(next, "taken in", row.text);
-  await next.sockets.reconcile();
-  next.sockets.tick();
-  await next.sockets.settled();
+  const { next, row } = await restarted("written", "taken in", { isPromoting: true });
   expect(receiptsOf(next, row).slice(-2)).toEqual(ENTERED);
   expect(next.pipeSession.written()).toHaveLength(1);
   expect(next.pipeSession.ran()).toEqual([row.text]);

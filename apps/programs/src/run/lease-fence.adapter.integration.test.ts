@@ -18,13 +18,11 @@ function textField(value: unknown): string {
 function leaseHandler(options: {
   readonly producerEpoch: string;
   readonly leaseId: string;
-  readonly actionsSeen: string[];
   shouldFailReset(): boolean;
 }): (args: JsonObject) => JsonObject {
-  const { producerEpoch, leaseId, actionsSeen, shouldFailReset } = options;
+  const { producerEpoch, leaseId, shouldFailReset } = options;
   return (args: JsonObject): JsonObject => {
     const action = textField(args.action);
-    actionsSeen.push(action);
     if (action === "reset" && shouldFailReset()) {
       return { ok: false, error: "BACKEND_DENIED", reason: "dirty reset failed" };
     }
@@ -68,13 +66,11 @@ test("exclusive attempt-leases reserve, reset on clean release, and quarantine o
   const episodeId = crypto.randomUUID();
   const environmentId = crypto.randomUUID();
   let resetShouldFail = false;
-  const actionsSeen: string[] = [];
 
-  using _daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY], {
+  using daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY], {
     undefined: leaseHandler({
       producerEpoch,
       leaseId,
-      actionsSeen,
       shouldFailReset: () => resetShouldFail,
     }),
   });
@@ -102,24 +98,16 @@ test("exclusive attempt-leases reserve, reset on clean release, and quarantine o
   expect(await releaseExclusiveLease(dir.path, lease, { shouldReset: true, isClean: false })).toBe(
     "quarantined",
   );
-  expect(actionsSeen).toContain("revoke");
+  expect(daemon.asked.map(({ action }) => action)).toContain("revoke");
 });
 
-/**
- * A daemon that refuses every release, as it does for a lease that is no longer held, and shows `row`.
- * Asked about a seat's run, it answers `seat`.
- */
-function refusingRelease(
-  row: JsonObject,
-  { actionsSeen, seat }: { readonly actionsSeen: string[]; readonly seat?: JsonObject },
-): (args: JsonObject) => JsonObject {
+/** The daemon refuses release and reports the given lease and seat state. */
+function refusingRelease(row: JsonObject, seat?: JsonObject): (args: JsonObject) => JsonObject {
   return (args: JsonObject): JsonObject => {
-    const action = textField(args.action);
-    if (action === "" && typeof args.seat === "string") {
+    if (args.action === undefined && typeof args.seat === "string") {
       return { ok: true, result: { seat: args.seat, ...seat } };
     }
-    actionsSeen.push(action);
-    if (action === "inspect") {
+    if (args.action === "inspect") {
       return {
         ok: true,
         result: { producerEpoch: crypto.randomUUID(), environments: [row], hasMore: false },
@@ -149,12 +137,9 @@ test("a refused release counts as reset only when the daemon shows this lease wa
   const answers = await Promise.all(
     cases.map(async ({ row }) => {
       using dir = replayDirectory();
-      const actionsSeen: string[] = [];
-      using _daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY], {
-        undefined: refusingRelease(row, { actionsSeen }),
-      });
+      using daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY], { undefined: refusingRelease(row) });
       const status = await releaseExclusiveLease(dir.path, lease, { shouldReset: false, isClean: true });
-      return { status, isRevoked: actionsSeen.includes("revoke") };
+      return { status, isRevoked: daemon.asked.some(({ action }) => action === "revoke") };
     }),
   );
   expect(answers).toEqual(cases.map(({ status }) => ({ status, isRevoked: status === "quarantined" })));
@@ -190,16 +175,15 @@ test("an interrupted lease is given back without its release only when the daemo
   const answers = await Promise.all(
     cases.map(async ({ seat, owner: asked }) => {
       using dir = replayDirectory();
-      const actionsSeen: string[] = [];
-      using _daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY, SEAT_DONE_CAPABILITY], {
-        undefined: refusingRelease(row, { actionsSeen, seat }),
+      using daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY, SEAT_DONE_CAPABILITY], {
+        undefined: refusingRelease(row, seat),
       });
       const status = await releaseExclusiveLease(dir.path, lease, {
         shouldReset: false,
         isClean: true,
         ...(asked && { owner: asked }),
       });
-      return { status, isRevoked: actionsSeen.includes("revoke") };
+      return { status, isRevoked: daemon.asked.some(({ action }) => action === "revoke") };
     }),
   );
   expect(answers).toEqual(cases.map(({ status }) => ({ status, isRevoked: status === "quarantined" })));

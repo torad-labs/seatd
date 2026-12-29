@@ -22,18 +22,17 @@ function parentLookup(store: WorkflowStore): ParentOf {
     links.parent(run)?.id ?? loops.read(run)?.parent ?? batches.clientOf(run);
 }
 
-/** Whether `run` stands under `ancestor`, however many attachments, spawned programs and batches lie between. */
-function isUnder(parentOf: ParentOf, run: string, ancestor: string): boolean {
+/** Walk from the given run (inclusive) without following a cycle in the store. */
+function findAncestor(parentOf: ParentOf, run: string, matches: (id: string) => boolean): string | undefined {
   const seen = new Set<string>();
-  let current = parentOf(run);
+  let current: string | undefined = run;
   while (current !== undefined && !seen.has(current)) {
-    if (current === ancestor) {
-      return true;
+    if (matches(current)) {
+      return current;
     }
     seen.add(current);
     current = parentOf(current);
   }
-  return false;
 }
 
 /**
@@ -54,8 +53,8 @@ function heldBelow(
     return [];
   }
   const parentOf = parentLookup(ctx.store);
-  return held.filter(({ run }) => isUnder(parentOf, run, id));
+  return held.filter(({ run }) => findAncestor(parentOf, run, (ancestor) => ancestor === id) !== undefined);
 }
 
-export type { HeldBelow, ParentOf };
-export { heldBelow, parentLookup };
+export type { ParentOf };
+export { findAncestor, heldBelow, parentLookup };

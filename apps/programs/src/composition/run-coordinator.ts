@@ -245,15 +245,12 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const binding = Promise.withResolvers<ContinueRun>();
   const journal = new ReactionStore(store);
   const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
-  let scheduleDeferred: ((id: string) => void) | undefined;
-  let waitDeferred: ((id: string, signal: AbortSignal) => Promise<void>) | undefined;
   const base: Omit<Context, "holds"> = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
     scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
-    onDeferredRetirement: (id: string) => scheduleDeferred?.(id),
-    waitDeferredRetirement: (id: string, signal: AbortSignal) =>
-      waitDeferred?.(id, signal) ?? Promise.resolve(),
+    onDeferredRetirement: (id: string) => deferred.schedule(id),
+    waitDeferredRetirement: (id: string, signal: AbortSignal) => deferred.wait(id, signal),
     continuation: binding.promise,
     openings: new Map(),
     store,
@@ -268,12 +265,10 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   };
   const ctx: Context = Object.assign(base, { holds: createHolds(base) });
   const deferred = createDeferredRetirements(ctx);
-  scheduleDeferred = (id: string): void => deferred.schedule(id);
-  waitDeferred = (id: string, signal: AbortSignal): Promise<void> => deferred.wait(id, signal);
   registerAbortCleanup(ctx);
   const { restore, restoring } = createCoordinatorRestorer(ctx, pending, {
     ...(host.shouldDeferRestore !== undefined && { shouldDefer: host.shouldDeferRestore }),
-    onRestore: () => deferred.restore(),
+    onRestore: deferred.restore,
   });
   return {
     bindAttachments(continuation: ContinueRun, cancelDisplaced?: CancelDisplacedAttachment): void {
@@ -289,7 +284,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     observe: (run: string, fact: Observation): void => captureObservation(ctx, run, fact),
     submit: (command: Command) =>
       restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
-    wake: (id: string) => wake(ctx, id),
+    wake: ctx.wake,
     recoverHeld: ctx.holds.recover,
     sweepHeld: ctx.holds.sweep,
     standsBehind: ctx.holds.behind,
