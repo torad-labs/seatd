@@ -101,6 +101,7 @@ describe("a running seat renamed while the disk refuses its workspace's panes", 
       expectedRevision: null,
     });
     const renames = createSeatRenames({
+      renamed: (): void => undefined,
       seats: daemon.world.seats,
       declarations: daemon.declarations,
       workspaces,

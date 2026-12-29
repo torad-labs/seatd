@@ -127,7 +127,7 @@ export interface FeaturePortsParts {
     "seats" | "seatInput" | "screens" | "submit" | "draftSubmit" | "events" | "seatChanges" | "harnessOf"
   >;
   readonly harnesses: HarnessCatalog;
-  readonly fleet: FleetGraph;
+  readonly fleet: Omit<FleetGraph, "renamed">;
   /** Seat groups' slices, which `groupSet` and `groupStatus` reach. */
   readonly groups: GroupsService;
   /** The sessions whose first matching launch runs in bypass, which `bypassOnFirstLaunch` records (docs/architecture.md). */

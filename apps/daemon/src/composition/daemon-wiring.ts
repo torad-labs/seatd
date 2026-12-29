@@ -81,7 +81,7 @@ function seatRenamesOf(deps: ServerWiringDeps, stack: AsyncDisposableStack): Sea
   const names = createSeatRenames({
     renamed: (seat: SeatName): void => {
       deps.onRename();
-      fleet.renamed?.(seat);
+      fleet.renamed(seat);
     },
     seats: seatsGraph.seats,
     declarations: base.storage.declarations,
@@ -211,8 +211,8 @@ export interface ServerWiringDeps {
   readonly extensionVerbs: readonly VerbExtensionFactory[];
   /** The daemon's verdict on its profiles file, which `harnessProfilesCheck` answers. */
   readonly harnessProfiles: HarnessProfilesCheck;
-  /** Where a seat's turn-inbox socket is, for `list` and `seatInfo`. */
   onRename(): void;
+  /** Where a seat's turn-inbox socket is, for `list` and `seatInfo`. */
   inboxOf(name: SeatName): string | undefined;
 }
 
