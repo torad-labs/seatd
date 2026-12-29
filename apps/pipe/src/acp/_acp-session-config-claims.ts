@@ -1,7 +1,6 @@
 import { desktopOf } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
-import type { PickerReply } from "./_acp-session-config-ledger.ts";
-import { isReplaced } from "./_acp-session-config-shown.ts";
+import { type PickerReply, pickerOf } from "./_acp-session-config-ledger.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -30,22 +29,65 @@ type UnheldClaim =
   | "a change answered before initialize, which agy then refused"
   | "a change answered while no agy held settings, which agy then refused";
 
+/** Whether an event is `agy` asked for what `reply`'s change names. */
+function askOf(reply: PickerReply): (event: Trace[number]) => boolean {
+  let option = "effort";
+  if (reply.subtype === "set_model") {
+    option = "model";
+  }
+  return (event: Trace[number]): boolean =>
+    event.kind === "config" &&
+    event.option === option &&
+    (reply.value === event.value || reply.value === desktopOf(event.value));
+}
+
 /**
  * `agy` refused the value a change asked for: the last time it was asked for it before the change was answered, or the
  * next time after. An open under way as the change was sent can ask for the same value first, for a choice before it.
  */
 function isRefusedWhenAsked(trace: Trace, reply: PickerReply): boolean {
-  let option = "effort";
-  if (reply.subtype === "set_model") {
-    option = "model";
-  }
-  const isAskedFor = (event: Trace[number]): boolean =>
-    event.kind === "config" &&
-    event.option === option &&
-    (reply.value === event.value || reply.value === desktopOf(event.value));
+  const isAskedFor = askOf(reply);
   const asked =
     trace.slice(reply.sentAt + 1, reply.at).findLast(isAskedFor) ?? trace.slice(reply.at).find(isAskedFor);
   return asked?.kind === "config" && asked.refusal !== undefined;
+}
+
+/** Whether `agy` holds what a later change of the same kind asked for, sent before `reply` was written. */
+function isReplaced(trace: Trace, reply: PickerReply): boolean {
+  const { holding } = reply;
+  if (holding === undefined || reply.subtype === "get_settings") {
+    return false;
+  }
+  let held = holding.effort;
+  if (reply.subtype === "set_model") {
+    held = desktopOf(holding.model);
+  }
+  return trace.slice(reply.sentAt + 1, reply.at).some((event) => {
+    if (event.kind !== "control") {
+      return false;
+    }
+    const later = pickerOf(event.request);
+    return later?.subtype === reply.subtype && later.value === held;
+  });
+}
+
+/**
+ * Whether `reply` is to a request sent again that ran in its first copy's place: `agy` took it after it was sent again,
+ * and then what a change sent between the two copies asked for, which it holds now.
+ */
+function isReplacedAtFirstCopy(trace: Trace, replies: readonly PickerReply[], reply: PickerReply): boolean {
+  const isAskedFor = askOf(reply);
+  const isTaken = trace
+    .slice(reply.sentAt + 1, reply.at)
+    .some((event) => event.kind === "config" && isAskedFor(event) && event.refusal === undefined);
+  const first = replies.find(
+    (other) =>
+      other.id === reply.id &&
+      other.subtype === reply.subtype &&
+      other.value === reply.value &&
+      other.sentAt < reply.sentAt,
+  );
+  return isTaken && first !== undefined && isReplaced(trace, { ...reply, sentAt: first.sentAt });
 }
 
 /** A change answered success with no `agy` holding settings: judged by what `agy` does when next asked. */
@@ -86,7 +128,7 @@ function claimOf(trace: Trace, reply: PickerReply): string | undefined {
 
 /** What `reply`, a success, claims that `agy` refused or does not hold, if anything. */
 function falseClaimOf(trace: Trace, replies: readonly PickerReply[], reply: PickerReply): string | undefined {
-  if (isReplaced(replies, reply)) {
+  if (isReplaced(trace, reply) || isReplacedAtFirstCopy(trace, replies, reply)) {
     return undefined;
   }
   return claimOf(trace, reply);
@@ -108,6 +150,32 @@ function mayAnswerCopyOf(refused: PickerReply, reply: PickerReply): boolean {
   );
 }
 
+/**
+ * The refusals that change places with success `reply` when it answers an earlier copy of its request, for which its
+ * claim is true; none when no copy makes it true. Each refusal passed on the way answers the copy sent after its own.
+ */
+function tradesOf(
+  trace: Trace,
+  refusals: readonly PickerReply[],
+  claim: {
+    readonly replies: readonly PickerReply[];
+    readonly reply: PickerReply;
+    readonly copy: PickerReply;
+  },
+): readonly PickerReply[] | undefined {
+  const { replies, reply, copy } = claim;
+  for (const refused of refusals.filter((other) => mayAnswerCopyOf(other, copy))) {
+    if (falseClaimOf(trace, replies, { ...reply, sentAt: refused.sentAt }) === undefined) {
+      return [refused];
+    }
+    const onward = tradesOf(trace, refusals, { replies, reply, copy: refused });
+    if (onward !== undefined) {
+      return [refused, ...onward];
+    }
+  }
+  return undefined;
+}
+
 /** Successes that claim what `agy` does not hold, whichever copy each answers; a refusal trades places with one. */
 function claimViolations(trace: Trace, replies: readonly PickerReply[]): readonly Violation[] {
   const traded = new Set<PickerReply>();
@@ -118,14 +186,12 @@ function claimViolations(trace: Trace, replies: readonly PickerReply[]): readonl
       if (subject === undefined) {
         return [];
       }
-      const earlier = replies.find(
-        (refused) =>
-          !traded.has(refused) &&
-          mayAnswerCopyOf(refused, reply) &&
-          falseClaimOf(trace, replies, { ...reply, sentAt: refused.sentAt }) === undefined,
-      );
-      if (earlier !== undefined) {
-        traded.add(earlier);
+      const refusals = replies.filter((other) => !traded.has(other));
+      const trades = tradesOf(trace, refusals, { replies, reply, copy: reply });
+      for (const refused of trades ?? []) {
+        traded.add(refused);
+      }
+      if (trades !== undefined) {
         return [];
       }
       return [{ invariant: CLAIM, subject, about: reply.id }];
