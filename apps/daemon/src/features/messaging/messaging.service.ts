@@ -248,6 +248,7 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
   const state: MessagingState = {
     wake: undefined,
     blocked: new Map(),
+    observations: new Map(),
     watchInput: deps.watchInput,
     pasteConfirmWindowMs: deps.pasteConfirmWindowMs ?? PASTE_CONFIRM_WINDOW_MS,
     modalHoldWindowMs: deps.modalHoldWindowMs ?? MODAL_HOLD_WINDOW_MS,

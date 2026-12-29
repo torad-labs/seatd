@@ -67,11 +67,40 @@ function watchHead(state: MessagingState, row: StoredDelivery): void {
   park(state, row, { shouldWatchInput: true, delay });
 }
 
+/** A receipt look already reads every outstanding row of this recipient. If each row had its
+ * own recurring alarm, N staggered writes could make N² reads per second. Share the earliest
+ * observation, dropping the alarm when its last row settles, even during shutdown. */
 function watchReceipt(state: MessagingState, row: StoredDelivery): void {
-  if (row.state === "actuated" && row.actuatedAt !== undefined && !state.blocked.has(row.messageId)) {
-    const remaining = row.actuatedAt + state.pasteConfirmWindowMs - state.clock.now();
-    park(state, row, { shouldWatchInput: false, delay: Math.min(OBSERVE_MS, Math.max(0, remaining)) });
+  const { recipient, messageId, actuatedAt } = row;
+  if (!state.wake || row.state !== "actuated" || actuatedAt === undefined || state.blocked.has(messageId)) {
+    return;
   }
+  const now = state.clock.now();
+  const at = Math.min(now + OBSERVE_MS, actuatedAt + state.pasteConfirmWindowMs);
+  const prior = state.observations.get(recipient);
+  const ids = prior?.ids ?? new Set<string>();
+  ids.add(messageId);
+  if (!prior || at < prior.at) {
+    if (prior) {
+      state.clock.clearTimer(prior.timer);
+    }
+    const timer = state.clock.setTimer(Math.max(0, at - now), (): void => {
+      state.observations.delete(recipient);
+      for (const id of ids) {
+        state.blocked.delete(id);
+      }
+      state.wake?.(recipient);
+    });
+    state.observations.set(recipient, { timer, at, ids });
+  }
+  state.blocked.set(messageId, (): void => {
+    ids.delete(messageId);
+    const active = state.observations.get(recipient);
+    if (ids.size === 0 && active) {
+      state.clock.clearTimer(active.timer);
+      state.observations.delete(recipient);
+    }
+  });
 }
 
 export { OBSERVE_MS, park, release, watchHead, watchReceipt };

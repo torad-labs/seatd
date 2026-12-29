@@ -53,7 +53,7 @@ async function runUntilQuiet<State extends PassingState>(
     await runUntilQuiet(state, pass);
   } else {
     state.busy = undefined;
-    if (!state.isEnded && delay !== undefined) {
+    if (!state.isEnded && state.isReady() && delay !== undefined) {
       state.deadline = state.clock.setTimer(delay, (): void => {
         state.deadline = undefined;
         if (!state.isEnded && state.isReady()) {
