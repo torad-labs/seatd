@@ -21,7 +21,7 @@ function episodeStart(
 ): Pick<NewEpisode, "startedAt" | "pipeOrigin"> {
   const { core, seat, runtime } = generation;
   const { episodes, clock } = core.deps;
-  if (runtime.external?.token === undefined) {
+  if (runtime.external?.token === undefined && runtime.external?.tokenDigest === undefined) {
     return { startedAt: clock.now() };
   }
   // Only a re-registration of the last pid and scope can continue a truncated episode.

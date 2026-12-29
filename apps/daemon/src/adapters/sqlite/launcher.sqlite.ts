@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { LauncherBinding, LauncherRepository } from "#kernel/launcher.repository.ts";
 
 export function sqliteLaunchers(database: Database): LauncherRepository {
+  const all = database.query<{ binding: string }, []>("SELECT binding FROM pipe_launchers");
   const read = database.query<{ binding: string }, [string]>(
     "SELECT binding FROM pipe_launchers WHERE seat = ?",
   );
@@ -20,6 +21,9 @@ export function sqliteLaunchers(database: Database): LauncherRepository {
   );
   const remove = database.query<unknown, [string]>("DELETE FROM pipe_launchers WHERE seat = ?");
   return {
+    list(): readonly LauncherBinding[] {
+      return all.all().map((row) => JSON.parse(row.binding));
+    },
     scoped(): readonly LauncherBinding[] {
       return scoped.all().map((row) => JSON.parse(row.binding));
     },

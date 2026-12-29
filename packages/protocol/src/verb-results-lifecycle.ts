@@ -1,6 +1,7 @@
 import type { JsonValue } from "./json-value.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
 import {
+  booleanOrUndefined,
   eachOf,
   objectOf,
   requireBoolean,
@@ -186,7 +187,11 @@ export function readStopResult(result: JsonValue): ParseResult<KillResult> {
   if (!isKilled.ok) {
     return isKilled;
   }
-  return ok({ isKilled: isKilled.value });
+  const isProcessGone = booleanOrUndefined(shape.value, "processGone");
+  return ok({
+    isKilled: isKilled.value,
+    ...(isProcessGone === true && { isProcessGone: true }),
+  });
 }
 
 export function readRecoverResult(result: JsonValue): ParseResult<RecoverResult> {

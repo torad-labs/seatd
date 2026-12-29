@@ -16,19 +16,16 @@ import type {
   PipeAdoptRefusal,
   PipeLaunch,
   PipePlan,
+  PipeRecovery,
+  PipeRefresh,
   PipeRegistration,
   PipeReport,
 } from "./seat-pipe-launch.port.ts";
 import { isLeaderThere } from "./seat-pipe-leader.service.ts";
 import { type PipeProfileLookups, planOf, switchesOf } from "./seat-pipe-plan.service.ts";
 import { startPipeProcess } from "./seat-pipe-process.service.ts";
-import {
-  type PipeState,
-  type Running,
-  type RunningLeader,
-  reportPipeEvent,
-  reportReplaced,
-} from "./seat-pipe-reports.service.ts";
+import { againHeldPipe, heldFor, recoverRunningPipe } from "./seat-pipe-recovery.service.ts";
+import { type PipeState, type RunningLeader, reportPipeEvent } from "./seat-pipe-reports.service.ts";
 
 /*
  * Pipe seats (docs/architecture.md): seats whose caller starts and holds their process, while the daemon admits the
@@ -53,6 +50,11 @@ interface PipeLaunchesDeps extends PipeProfileLookups, Pick<PipeInputsDeps, "qui
   readonly pids: PidControl & TreeStop;
   readonly credentials: Pick<SeatCredentials, "isFree">;
   readonly killed: KilledLaunches;
+  readonly tokenDigestOf?: ((token: string) => string) | undefined;
+  onTokenRestored?(
+    seat: SeatName,
+    restored: { readonly token: string; readonly refresh?: PipeRefresh | undefined },
+  ): void;
   onProcessReplaced(seat: SeatName, pid: number): void;
   onAdoptRefused(refusal: PipeAdoptRefusal): void;
 }
@@ -61,6 +63,7 @@ interface PipeLaunches {
   switchesOf(executable: AbsolutePath): NonNullable<PipePlan["modelSwitches"]>;
   launch(): PipeLaunch;
   adopt(registration: PipeRegistration): Promise<Result<PipeLaunch, string>>;
+  recover(recovered: PipeRecovery): Promise<Result<PipeLaunch, string>>;
   /** Whether this daemon runs the seat's process in the scope and under the token `adoption` names: no launch. */
   holds(adoption: PipeAdoption): boolean;
   /**
@@ -68,7 +71,7 @@ interface PipeLaunches {
    * caller had no connection, is the program's once found in the seat's scope; refused otherwise, keeping the pid. A
    * killed seat takes it wherever it runs, and ends it.
    */
-  again(registration: PipeRegistration): Promise<Result<PipePlan, string>>;
+  again(registration: PipeRegistration, refresh?: PipeRefresh): Promise<Result<PipePlan, string>>;
   report(seat: SeatName, sent: PipeReport): Result<void, string>;
   readonly inputs: PipeInputs;
 }
@@ -89,18 +92,36 @@ function run(
     isLauncherPresent: pipes.inputs.isLauncherPresent,
     reportConnectionOf: (seat: SeatName): AbortSignal | undefined =>
       pipes.running.get(seat)?.reportConnection,
+    isAwaitingReconnect: (seat: SeatName): boolean => {
+      const current = pipes.running.get(seat);
+      return (
+        current !== undefined &&
+        current.token.length === 0 &&
+        current.tokenDigest !== undefined &&
+        current.reportConnection === undefined
+      );
+    },
   };
   const started = startPipeProcess({ ...pipes.deps, ...timing }, leader, {
     onDisposed: (): void => {
-      if (pipes.running.get(leader.seat)?.started === started) {
+      const current = pipes.running.get(leader.seat);
+      const activeToken = current?.token ?? token;
+      if (current?.started === started) {
         pipes.running.delete(leader.seat);
       }
-      pipes.deps.killed.released(leader.seat, { token, scope: leader.scope });
-      pipes.inputs.onSeatEnded(leader.seat, token);
+      pipes.deps.killed.released(leader.seat, {
+        token: activeToken,
+        tokenDigest: leader.tokenDigest,
+        scope: leader.scope,
+      });
+      if (activeToken.length > 0) {
+        pipes.inputs.onSeatEnded(leader.seat, activeToken);
+      }
     },
   });
   pipes.running.set(leader.seat, {
     token,
+    tokenDigest: leader.tokenDigest,
     scope: leader.scope,
     plan: leader.plan,
     pid: leader.pid,
@@ -154,11 +175,6 @@ function launchNew(pipes: Pipes): PipeLaunch {
   return { external: { launcher }, planned: slot.promise };
 }
 
-/** Whether the process a caller registers again runs as the seat's. */
-function isRegisteredThere(pipes: Pipes, adoption: PipeAdoption): Promise<boolean> {
-  return isLeaderThere(pipes.deps, { ...adoption, leaderStart: pipes.deps.storedStartOf(adoption) });
-}
-
 /** The launch of a process its caller already runs: the spawn takes it at once, in the scope it was started in. */
 async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<PipeLaunch, string>> {
   const { requester } = adoption;
@@ -169,10 +185,10 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
   }
   if (!pipes.deps.credentials.isFree(adoption.seat, adoption.token)) {
     pipes.deps.onAdoptRefused({ requester, kind: "adoptInUse" });
-    // A token the host, a role or another seat holds would be rebound to this seat, and its revoke would lock them out.
     return err("the token is held by another principal of this seatd");
   }
-  if (!(await isRegisteredThere(pipes, adoption))) {
+  const leaderStart = pipes.deps.storedStartOf(adoption);
+  if (!(await isLeaderThere(pipes.deps, { ...adoption, leaderStart }))) {
     pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
     return err(`process ${adoption.pid} does not run in ${adoption.scope ?? "this host"}`);
   }
@@ -181,7 +197,6 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
     spawn: (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
       const plan = planOf(pipes.deps, spec);
       slot.resolve(plan);
-      const leader = { pid: adoption.pid, scope: adoption.scope, plan };
       if (adoption.replacement !== undefined && adoption.replacement > 0) {
         const { replacement, conversationSince } = adoption;
         pipes.inputs.adoptedReplacing(spec.owner.seat, adoption.token, { replacement, conversationSince });
@@ -189,8 +204,10 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       return Promise.resolve(
         ok(
           run(pipes, {
-            ...leader,
-            leaderStart: pipes.deps.storedStartOf(adoption),
+            pid: adoption.pid,
+            scope: adoption.scope,
+            plan,
+            leaderStart,
             seat: spec.owner.seat,
             reportConnection: adoption.connectionLost,
             replacement: adoption.replacement,
@@ -202,52 +219,8 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
   if (adoption.scope === undefined) {
     return ok({ external: { launcher, token: adoption.token }, planned: slot.promise });
   }
-  // It runs already, so nothing wraps it and its scope's variables are the ones it started with.
   const scope = { scope: adoption.scope, argvPrefix: [], env: {} };
   return ok({ external: { launcher, scope, token: adoption.token }, planned: slot.promise });
-}
-
-function heldFor(pipes: Pipes, adoption: PipeAdoption): Running | undefined {
-  const running = pipes.running.get(adoption.seat);
-  if (running === undefined || running.token !== adoption.token || running.scope !== adoption.scope) {
-    return undefined;
-  }
-  return running;
-}
-
-async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<PipePlan, string>> {
-  const { seat, token, pid, requester } = adoption;
-  const running = heldFor(pipes, adoption);
-  if (running === undefined) {
-    return err(`no process of pipe seat ${seat} runs under that token in that scope`);
-  }
-  if (adoption.connectionLost !== undefined) {
-    running.reportConnection = adoption.connectionLost;
-  }
-  if (running.pid !== pid) {
-    // A kill ends the program wherever it runs, so where a killed seat's runs is not asked.
-    if (!(pipes.deps.killed.isKilled(seat) || (await isRegisteredThere(pipes, adoption)))) {
-      pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
-      return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
-    }
-    reportReplaced(
-      pipes,
-      { ...pipes.deps, inputs: pipes.inputs },
-      {
-        seat,
-        token,
-        event: { kind: "replaced", pid, conversationSince: adoption.conversationSince },
-        connectionLost: adoption.connectionLost,
-        ...(adoption.replacement !== undefined && { replacement: adoption.replacement }),
-        isAdoption: true,
-      },
-    );
-  } else if (running.isReplacing) {
-    running.isReplacing = false;
-    running.started.cancelReplace();
-    pipes.inputs.clearedReplacing(seat, token);
-  }
-  return ok(running.plan);
 }
 
 function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): Result<void, string> {
@@ -271,7 +244,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     runningOf: (seat: SeatName) => {
       const token = running.get(seat)?.token;
       const session = deps.sessionOf(seat);
-      if (token !== undefined && session !== undefined) {
+      if (token !== undefined && token.length > 0 && session !== undefined) {
         return { token, session };
       }
     },
@@ -281,8 +254,15 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     switchesOf: (executable: AbsolutePath) => switchesOf(pipes.deps, executable),
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),
-    holds: (adoption: PipeAdoption) => heldFor(pipes, adoption) !== undefined,
-    again: (registration: PipeRegistration) => again(pipes, registration),
+    recover: (recovered: PipeRecovery) =>
+      recoverRunningPipe(pipes.deps, {
+        recovered,
+        startRunning: (leader: RunningLeader & { readonly replacement?: number | undefined }): SeatProcess =>
+          run(pipes, leader),
+      }),
+    holds: (adoption: PipeAdoption) => heldFor(pipes, pipes.deps, adoption) !== undefined,
+    again: (adoption: PipeRegistration, refresh?: PipeRefresh) =>
+      againHeldPipe(pipes, { deps: pipes.deps, inputs: pipes.inputs, adoption, refresh }),
     report: (seat: SeatName, sent: PipeReport) => report(pipes, { ...sent, seat }),
     inputs,
   };

@@ -38,6 +38,8 @@ interface PipeProcessDeps extends LeaderObservationDeps {
   isLauncherPresent(seat: SeatName): boolean;
   /** The connection the seat's launcher last reported its leader on; undefined for a report made off the wire. */
   reportConnectionOf(seat: SeatName): AbortSignal | undefined;
+  /** True while a crash-recovered pipe seat awaits its launcher's first reconnect. */
+  isAwaitingReconnect?(seat: SeatName): boolean;
   /** Whether the daemon is stopping, which waits for the seats it ends. */
   isDraining(): boolean;
 }
@@ -74,14 +76,19 @@ function exitLatch(onFinish: () => void): ExitLatch {
   };
 }
 
+function hasLiveReportConnection(deps: PipeProcessDeps, seat: SeatName): boolean {
+  const connection = deps.reportConnectionOf(seat);
+  return connection !== undefined && (!connection.aborted || connection.reason === CLOSED_AS_IDLE);
+}
+
 /**
  * How long after its leader is found gone the seat's launcher may still report the exit. The host closes a dead
- * launcher's connection, so a launcher whose connection was lost counts as gone. One whose connection is open, or was
- * closed as idle by this daemon, may only be held up; while the daemon is stopping, that buys it one look more.
+ * launcher's connection, so a launcher whose connection was lost counts as gone. One whose connection is open, was
+ * closed as idle by this daemon, or has not reconnected yet after crash recovery may only be held up; while the daemon
+ * is stopping, that buys it one look more.
  */
 function reportGraceMs(deps: PipeProcessDeps, seat: SeatName): number {
-  const connection = deps.reportConnectionOf(seat);
-  if (connection === undefined || (connection.aborted && connection.reason !== CLOSED_AS_IDLE)) {
+  if (!(hasLiveReportConnection(deps, seat) || deps.isAwaitingReconnect?.(seat) === true)) {
     return 0;
   }
   if (deps.isDraining()) {
@@ -211,7 +218,11 @@ async function stopPipeLeader(
   options: { readonly latch: ExitLatch; readonly seat: SeatName; readonly spared: SparedProcesses },
 ): Promise<ScopeStopOutcome> {
   const outcome = await stopLeader(deps, slot.watch, options.spared);
-  if (slot.replaceTimer === undefined && outcome !== "failed" && reportGraceMs(deps, options.seat) === 0) {
+  if (
+    slot.replaceTimer === undefined &&
+    outcome !== "failed" &&
+    !hasLiveReportConnection(deps, options.seat)
+  ) {
     options.latch.finish(VANISHED);
   }
   return outcome;

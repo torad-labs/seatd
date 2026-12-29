@@ -1,9 +1,11 @@
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
+import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SpawnRequest } from "./seat.types.ts";
 import type { PipeAdoption, PipeLaunch, PipePlan } from "./seat-pipe-launch.port.ts";
 import type { PipeLaunches } from "./seat-pipes.service.ts";
 
@@ -64,6 +66,7 @@ async function launchOf(
   args: PipeSpawnArguments,
   caller: {
     readonly seat: SeatName;
+    readonly request?: SpawnRequest | undefined;
     readonly requester: Principal;
     readonly connectionLost?: AbortSignal | undefined;
   },
@@ -81,7 +84,12 @@ async function launchOf(
     connectionLost: caller.connectionLost,
   };
   if (pipes.holds(adoption.value)) {
-    const held = await pipes.again(registration);
+    const workDir = parseAbsolutePath(args.workDir);
+    const held = await pipes.again(registration, {
+      ...(workDir.ok && { workDir: workDir.value }),
+      ...(args.hostSession !== undefined && { hostSession: args.hostSession }),
+      ...(caller.request !== undefined && { request: caller.request }),
+    });
     if (!held.ok) {
       return err(deniedFailure(`pipeSpawn adopt refused: ${held.error}`));
     }

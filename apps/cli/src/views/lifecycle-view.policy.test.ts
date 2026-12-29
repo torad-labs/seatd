@@ -26,11 +26,16 @@ const started: StartResult = {
 test("stop reports an already stopped seat as a success, with killed false on the wire", () => {
   const stopped = { isKilled: true };
   const idle = { isKilled: false };
+  const gone = { isKilled: false, isProcessGone: true };
   const command = { seat: "b", look: PLAIN_LOOK };
   expect(textOf(stoppedBlock({ ...command, result: stopped }))).toEqual(["✓ stopped b"]);
   expect(textOf(stoppedBlock({ ...command, result: idle }))).toEqual(["✓ b is not running"]);
+  expect(textOf(stoppedBlock({ ...command, result: gone }))).toEqual([
+    "✓ b is not running (its process ended while seatd was down)",
+  ]);
   expect(stoppedWire(stopped)).toEqual({ killed: true });
   expect(stoppedWire(idle)).toEqual({ killed: false });
+  expect(stoppedWire(gone)).toEqual({ killed: false, processGone: true });
 });
 
 describe("a seat spawned from its declaration", () => {

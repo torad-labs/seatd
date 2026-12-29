@@ -89,6 +89,9 @@ function memoryStorage(now: () => number): Storage {
   const launchers = new Map<string, LauncherBinding>();
   return {
     launchers: {
+      list(): readonly LauncherBinding[] {
+        return [...launchers.values()];
+      },
       scoped(): readonly LauncherBinding[] {
         return [...launchers.values()].filter(
           (row) => row.managedSource !== undefined || row.realmPolicy !== undefined,

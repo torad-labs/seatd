@@ -133,6 +133,8 @@ function createSeats(parts: SeatServiceParts): SeatService {
       parts.modelSwitches.planSwitchesOf(executable).modelSwitch,
     pipeModelSwitchesOf: (executable: AbsolutePath): readonly PipeModelSwitch[] | undefined =>
       parts.modelSwitches.planSwitchesOf(executable).modelSwitches,
+    tokenDigestOf: (token: string): string =>
+      new Uint8Array(new Bun.CryptoHasher("sha256").update(token).digest()).toBase64(),
     holding: base.holding,
     scopes: parts.scopes,
     membership: parts.membership,

@@ -62,6 +62,7 @@ async function recover(context: RunsContext): Promise<void> {
       isPreviousRunGraceful,
     });
   }
+  await deps.fleet.recoverPipes?.({ bootId: deps.config.bootId });
   core.dispatch({ kind: "recoveryDone" });
 }
 

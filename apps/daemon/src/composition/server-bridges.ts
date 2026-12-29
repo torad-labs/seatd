@@ -232,6 +232,8 @@ export interface DaemonSeatsDeps {
   readonly resumeDrained: ResumeDrained;
   /** Finishes each run taken over whose Done was recorded before its stop was issued. */
   finishDone?(adopted: readonly AdoptedSeat[]): void;
+  /** Re-adopts surviving non-managed pipe seats whose processes outlived a crashed daemon. */
+  recoverPipes?(options: { readonly bootId: string | undefined }): Promise<void>;
 }
 
 /**
@@ -253,6 +255,7 @@ export function daemonSeatsOf(
     },
     recoverOpenEpisodes: (options: { isPreviousRunGraceful: boolean }): number =>
       seats.recoverOpenEpisodes(options),
+    ...(deps.recoverPipes !== undefined && { recoverPipes: deps.recoverPipes }),
     liveCount: (): number => seats.liveCount(),
     drain: (options: {
       deadlineMs: number;

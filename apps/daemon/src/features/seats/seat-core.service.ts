@@ -68,12 +68,12 @@ export interface SeatRuntime {
    * The spawn this generation came from, which `respawn` starts the seat again from. An adopted seat's comes from its
    * terminal's tag, and is undefined for a tag that kept no launch.
    */
-  readonly request: SpawnRequest | undefined;
+  request: SpawnRequest | undefined;
   /**
    * The folder the seat's program was launched in: its spawn's, or the daemon's own when the spawn named none,
    * or, for an adopted seat, the one its terminal's tag says it was launched in. `list` shows it as `workDir`.
    */
-  readonly workDir: AbsolutePath;
+  workDir: AbsolutePath;
   /** The seat stays, its screen readable, once its process exits, until it is killed or respawned. */
   readonly isRetainedOnExit: boolean;
   /** Where every byte the process writes is copied, while a log is set (`logOutput`). */
@@ -82,7 +82,7 @@ export interface SeatRuntime {
    * A pipe seat's launch, whose caller starts and keeps the process with its own input and output
    * (docs/architecture.md). Undefined for a seat on a terminal.
    */
-  readonly external?: ExternalLaunch | undefined;
+  external?: ExternalLaunch | undefined;
   /** What pressure cost this generation since it began: refused input and dropped output (`seat-pressure.service.ts`). */
   readonly pressure: SeatPressureCounts;
 }

@@ -68,6 +68,12 @@ export function stoppedBlock(input: {
   if (result.isKilled) {
     return actionBlock({ look, text: ["stopped ", named(seat)] });
   }
+  if (result.isProcessGone === true) {
+    return actionBlock({
+      look,
+      text: [named(seat), " is not running (its process ended while seatd was down)"],
+    });
+  }
   return actionBlock({ look, text: [named(seat), " is not running"] });
 }
 

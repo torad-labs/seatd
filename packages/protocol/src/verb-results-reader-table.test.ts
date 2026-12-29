@@ -11,6 +11,12 @@ describe("the reader table", () => {
       expect<unknown>(stop.readResult(frame)).toEqual(result);
       expect<unknown>(kill.readResult(frame)).toEqual(result);
     }
+    expect<unknown>(stop.readResult({ killed: false, processGone: true })).toEqual(
+      accepts({ isKilled: false, isProcessGone: true }),
+    );
+    expect<unknown>(kill.readResult({ killed: false, processGone: true })).toEqual(
+      accepts({ isKilled: false, isProcessGone: true }),
+    );
     expect<unknown>(stop.readResult({})).toEqual(refusal("reply has no killed"));
     expect<unknown>(kill.readResult({})).toEqual(accepts({ isKilled: false }));
   });

@@ -23,6 +23,7 @@ export type ResizeResult =
 
 export interface KillResult {
   readonly isKilled: boolean;
+  readonly isProcessGone?: boolean | undefined;
 }
 
 /** `write`, `signal`, and a canonical `resize` all reply with an empty object. */
@@ -93,5 +94,9 @@ export function readKillResult(result: JsonValue): ParseResult<KillResult> {
   if (!shape.ok) {
     return shape;
   }
-  return ok({ isKilled: booleanOrUndefined(shape.value, "killed") ?? false });
+  const isProcessGone = booleanOrUndefined(shape.value, "processGone");
+  return ok({
+    isKilled: booleanOrUndefined(shape.value, "killed") ?? false,
+    ...(isProcessGone === true && { isProcessGone: true }),
+  });
 }

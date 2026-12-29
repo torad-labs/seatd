@@ -42,9 +42,12 @@ export interface LauncherBinding {
   readonly isReplacing?: boolean;
   readonly childPid: number | null;
   readonly childStart: string | null;
+  readonly workDir?: string;
+  readonly hostSession?: string;
 }
 
 export interface LauncherRepository {
+  list(): readonly LauncherBinding[];
   scoped(): readonly LauncherBinding[];
   forPid(pid: number): readonly LauncherBinding[];
   get(seat: string): LauncherBinding | undefined;

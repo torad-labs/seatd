@@ -71,11 +71,14 @@ function restoreToken(generation: SeatGeneration): void {
 function mintedToken(generation: SeatGeneration): string {
   const { core, seat, runtime } = generation;
   const kept = runtime.external?.token;
-  if (kept === undefined) {
-    return core.deps.credentials.mint(seat);
+  if (kept !== undefined) {
+    core.deps.credentials.restore(seat, kept);
+    return kept;
   }
-  core.deps.credentials.restore(seat, kept);
-  return kept;
+  if (runtime.external?.tokenDigest !== undefined) {
+    return "";
+  }
+  return core.deps.credentials.mint(seat);
 }
 
 function dispatchToSeat(generation: SeatGeneration): (event: SeatLifecycleEvent) => void {

@@ -216,7 +216,11 @@ function refused(
  */
 function requesterOf(runtime: SeatRuntime): string | null {
   const requester = runtime.request?.requester;
-  if (requester === undefined || runtime.external?.token !== undefined) {
+  if (
+    requester === undefined ||
+    runtime.external?.token !== undefined ||
+    runtime.external?.tokenDigest !== undefined
+  ) {
     return null;
   }
   return formatPrincipal(requester);

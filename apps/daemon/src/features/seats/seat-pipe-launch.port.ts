@@ -1,8 +1,9 @@
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit } from "./seat.types.ts";
+import type { SeatExit, SpawnRequest } from "./seat.types.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
 
 /*
@@ -83,4 +84,31 @@ interface PipeReport {
   readonly connectionLost?: AbortSignal | undefined;
 }
 
-export type { PipeAdoption, PipeAdoptRefusal, PipeEvent, PipeLaunch, PipePlan, PipeRegistration, PipeReport };
+/** A surviving pipe process recovered at daemon startup before its launcher reconnects. */
+interface PipeRecovery {
+  readonly seat: SeatName;
+  readonly pid: number;
+  readonly leaderStart?: string | undefined;
+  readonly scope: ScopeName | undefined;
+  readonly tokenDigest: string;
+  readonly replacement?: number | undefined;
+}
+
+/** Updated launch metadata carried when a launcher refreshes a held or recovered pipe seat. */
+interface PipeRefresh {
+  readonly workDir?: AbsolutePath | undefined;
+  readonly hostSession?: string | undefined;
+  readonly request?: SpawnRequest | undefined;
+}
+
+export type {
+  PipeAdoption,
+  PipeAdoptRefusal,
+  PipeEvent,
+  PipeLaunch,
+  PipePlan,
+  PipeRecovery,
+  PipeRefresh,
+  PipeRegistration,
+  PipeReport,
+};

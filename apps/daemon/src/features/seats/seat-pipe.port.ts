@@ -17,6 +17,8 @@ export interface ExternalLaunch {
   readonly scope?: ScopeLaunch | undefined;
   /** The token the running process already carries, accepted again in place of a new one. */
   readonly token?: string | undefined;
+  /** The digest of the token a surviving pipe process carries before its launcher reconnects. */
+  readonly tokenDigest?: string | undefined;
   /**
    * Claude Desktop's id for the Code session that started the caller, `local_` and a uuid, as the caller named it on
    * this launch: the seat is listed with it, and a verb that names it reaches the seat while it runs. Undefined for a

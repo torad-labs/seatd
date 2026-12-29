@@ -3,10 +3,11 @@ import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { ProcessSpawnFailure, SeatProcess } from "./seat-launcher.port.ts";
 import type { PipeInputs } from "./seat-pipe-input.types.ts";
 import type { KilledLaunches } from "./seat-pipe-killed.service.ts";
-import type { PipeEvent, PipePlan, PipeReport } from "./seat-pipe-launch.port.ts";
+import type { PipeEvent, PipePlan, PipeRefresh, PipeReport } from "./seat-pipe-launch.port.ts";
 import type { PipeLeader } from "./seat-pipe-leader.service.ts";
 import type { RunningPipe } from "./seat-pipe-process.service.ts";
 
@@ -21,13 +22,14 @@ interface Waiting {
   settle(result: Result<SeatProcess, ProcessSpawnFailure>): void;
 }
 
-/** A process the machine runs, under the token its caller reports with. */
+/** A process the machine runs, under the token its caller reports with (or its token digest before reconnect). */
 interface Running {
-  readonly token: string;
+  token: string;
+  readonly tokenDigest?: string | undefined;
   /** The containment the seat's program runs in, which a replacement keeps. */
   readonly scope: ScopeName | undefined;
   /** The plan its caller was answered with, which a registration again is answered with too. */
-  readonly plan: PipePlan;
+  plan: PipePlan;
   /** The program's pid now, which a replacement moves. */
   pid: number;
   /** The watcher a replacement moves from the old leader to the new one. Each run has its own, which tells it apart. */
@@ -47,6 +49,7 @@ interface PipeState {
 
 type RunningLeader = PipeLeader & {
   readonly plan: PipePlan;
+  readonly tokenDigest?: string | undefined;
   readonly reportConnection?: AbortSignal | undefined;
 };
 
@@ -58,8 +61,42 @@ interface ReportDeps {
     "adoptedReplacing" | "beganReplacing" | "endedReplacing" | "clearedReplacing"
   >;
   readonly killed: KilledLaunches;
+  readonly credentials?: Pick<SeatCredentials, "isFree"> | undefined;
+  readonly tokenDigestOf?: ((token: string) => string) | undefined;
+  onTokenRestored?(
+    seat: SeatName,
+    restored: { readonly token: string; readonly refresh?: PipeRefresh | undefined },
+  ): void;
   onProcessReplaced(seat: SeatName, pid: number): void;
   startRunning(leader: RunningLeader): SeatProcess;
+}
+
+function bindReportedToken(
+  running: Running | undefined,
+  sent: {
+    readonly seat: SeatName;
+    readonly token: string;
+    readonly deps: Pick<ReportDeps, "credentials" | "tokenDigestOf" | "onTokenRestored">;
+  },
+): running is Running {
+  if (running === undefined || sent.token.length === 0) {
+    return false;
+  }
+  if (running.token === sent.token) {
+    return true;
+  }
+  if (
+    running.token.length > 0 ||
+    running.tokenDigest === undefined ||
+    sent.deps.tokenDigestOf?.(sent.token) !== running.tokenDigest ||
+    sent.deps.credentials?.isFree(sent.seat, sent.token) === false
+  ) {
+    return false;
+  }
+  running.token = sent.token;
+  running.plan = { ...running.plan, token: sent.token };
+  sent.deps.onTokenRestored?.(sent.seat, { token: sent.token });
+  return true;
 }
 
 function reportStart(
@@ -125,7 +162,10 @@ function reportReplacing(
 
 function reportReplaced(
   state: PipeState,
-  deps: Pick<ReportDeps, "killed" | "onProcessReplaced" | "inputs">,
+  deps: Pick<
+    ReportDeps,
+    "killed" | "onProcessReplaced" | "inputs" | "credentials" | "tokenDigestOf" | "onTokenRestored"
+  >,
   sent: {
     readonly seat: SeatName;
     readonly token: string;
@@ -138,7 +178,7 @@ function reportReplaced(
 ): Result<void, string> {
   const { seat, token, event, replacement } = sent;
   const running = state.running.get(seat);
-  if (running === undefined || running.token !== token) {
+  if (!bindReportedToken(running, { seat, token, deps })) {
     const unknown = `no process of pipe seat ${seat} runs under that token`;
     if (event.kind === "replacing") {
       return err(unknown);
@@ -195,8 +235,11 @@ function reportPipeEvent(
     return reportStart(state, deps, { seat, token, event, connectionLost });
   }
   const running = state.running.get(seat);
-  if (running === undefined || running.token !== token) {
+  if (!bindReportedToken(running, { seat, token, deps })) {
     return err(`no process of pipe seat ${seat} runs under that token`);
+  }
+  if (connectionLost !== undefined) {
+    running.reportConnection = connectionLost;
   }
   running.started.finish(event.exit);
   return ok();

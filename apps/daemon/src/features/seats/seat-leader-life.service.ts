@@ -97,7 +97,7 @@ function placeOfScopedLeader(core: SeatCore, seat: SeatName): LeaderPlace | unde
   if ((state?.kind !== "live" && state?.kind !== "killing") || runtime === undefined) {
     return undefined;
   }
-  if (state.scope === undefined) {
+  if (state.scope === undefined && runtime.external === undefined) {
     return undefined;
   }
   return placeOfLeader({ core, runtime }, { scope: state.scope, pid: state.pid });

@@ -134,6 +134,9 @@ export function startedWire(result: StartResult): JsonObject {
 }
 
 export function stoppedWire(result: KillResult): JsonObject {
+  if (result.isProcessGone === true) {
+    return { killed: result.isKilled, processGone: true };
+  }
   return { killed: result.isKilled };
 }
 

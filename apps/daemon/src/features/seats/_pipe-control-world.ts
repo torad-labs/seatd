@@ -88,6 +88,7 @@ function createWorld(entries: readonly FakeSeat[]): TestWorld {
         switchesOf: unusedPipe,
         launch: unusedPipe,
         adopt: unusedPipe,
+        recover: unusedPipe,
         holds: unusedPipe,
         again: unusedPipe,
         report: unusedPipe,

@@ -77,7 +77,22 @@ function publicArguments(args: JsonObject | undefined): JsonObject | undefined {
   return rest;
 }
 
-async function withPlan(binding: LauncherBinding, result: JsonValue): Promise<LauncherBinding> {
+function withLaunchMetadata(binding: LauncherBinding, fields: JsonObject): LauncherBinding {
+  let updated = binding;
+  if (typeof fields.workDir === "string") {
+    updated = { ...updated, workDir: fields.workDir };
+  }
+  if (typeof fields.hostSession === "string") {
+    updated = { ...updated, hostSession: fields.hostSession };
+  }
+  return updated;
+}
+
+async function withPlan(
+  binding: LauncherBinding,
+  plan: { readonly result: JsonValue; readonly fields: JsonObject },
+): Promise<LauncherBinding> {
+  const { result, fields } = plan;
   if (!isJsonObjectValue(result) || typeof result.token !== "string" || result.seat !== binding.seat) {
     throw new Error("missing registered launch");
   }
@@ -85,7 +100,7 @@ async function withPlan(binding: LauncherBinding, result: JsonValue): Promise<La
   if (typeof result.scope === "string") {
     ({ scope } = result);
   }
-  return { ...binding, tokenDigest: await tokenDigest(result.token), scope };
+  return withLaunchMetadata({ ...binding, tokenDigest: await tokenDigest(result.token), scope }, fields);
 }
 
 const PROOF_LENGTH = 40;
@@ -263,11 +278,11 @@ async function executeSigned(
     return outcome;
   }
   if (isFresh) {
-    bindings.put(await withPlan(next, outcome.result));
+    bindings.put(await withPlan(next, { result: outcome.result, fields }));
   } else if (!isCurrent(bindings.get(binding.seat), binding)) {
     return GENERATION_CHANGED;
-  } else if (next !== binding) {
-    bindings.put(advanceChild(control, binding, next));
+  } else if (next !== binding || operation === "register") {
+    bindings.put(withLaunchMetadata(advanceChild(control, binding, next), fields));
   }
   return {
     kind: "reply",

@@ -133,16 +133,9 @@ async function runStart(context: DeclarationsContext, args: StartArguments): Pro
 }
 
 /**
- * `stop` is a kill by another name: the same scope stop, the same `{killed}` shape. A seat with no
- * live process is not the same as a seat the daemon never heard of. A name the daemon still tracks or has a
- * declaration for has nothing to stop and answers `{killed: false}`, as `kill` does. Only a name it knows nowhere is
- * `UNKNOWN_SEAT`. The seat that runs this daemon is refused, as `kill` refuses it.
- *
- * A seat whose spawn is still in flight is waited for first, as long as that spawn takes, and then
- * killed: answering `killed: false` while it waits for admission would be followed by the seat
- * coming up. When that spawn fails, `killed: false` is the truth, and the name was known, since
- * something was spawning it. A start that waits for the seat before it to end, or for the host to count
- * what an earlier daemon left running, is not waited for: it is ended, and its caller told the seat was stopped. `kill` keeps the legacy answer, which never waits.
+ * `stop` is a kill by another name: the same scope stop, the same `{killed}` shape. A seat the daemon tracks or has a
+ * declaration for answers `{killed: false}` when nothing runs, and an episode interrupted by a daemon crash whose
+ * process ended while no daemon ran answers `{killed: false, processGone: true}`.
  */
 async function runStop(context: DeclarationsContext, args: SeatArguments): Promise<VerbReply> {
   const { features } = context;
@@ -165,6 +158,10 @@ async function runStop(context: DeclarationsContext, args: SeatArguments): Promi
   }
   if (wasSpawning || features.knownSeats.isKnown(seat.value)) {
     return { kind: "reply", result: { killed: false } };
+  }
+  const ended = features.seats.exitedFacts?.(seat.value);
+  if (ended?.isSeatId === false && ended.endReason === "faultTruncated" && ended.exit === undefined) {
+    return { kind: "reply", result: { killed: false, processGone: true } };
   }
   return { kind: "refused", failure: seatUnknownFailure(args.seat) };
 }
@@ -262,6 +259,15 @@ export interface DeclarationsVerbPorts {
     stopLaunches(seat: SeatName): void;
     awaitSpawns(seat: SeatName): Promise<boolean>;
     kill(seat: SeatName): Promise<Result<void, { readonly kind: "seatGone" | "seatRunsDaemon" }>>;
+    exitedFacts?(target: string):
+      | {
+          readonly isSeatId?: boolean | undefined;
+          readonly endReason: string | undefined;
+          readonly exit:
+            | { readonly code?: number | undefined; readonly signal?: string | undefined }
+            | undefined;
+        }
+      | undefined;
   };
   /** Whether the daemon tracks the seat or holds a declaration for it. */
   readonly knownSeats: { isKnown(seat: SeatName): boolean };

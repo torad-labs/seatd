@@ -33,6 +33,8 @@ export interface SeatFleet {
    * episodes were stamped (`Main.kt:195-238`).
    */
   recoverOpenEpisodes(options: { isPreviousRunGraceful: boolean }): number;
+  /** Re-adopts surviving non-managed pipe seats whose processes outlived a crashed daemon before serving begins. */
+  recoverPipes?(options: { readonly bootId: string | undefined }): Promise<void>;
   liveCount(): number;
   /**
    * Stamps every seat that is not settled `daemonShutdown`, stops every scope, and waits for them

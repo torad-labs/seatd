@@ -152,6 +152,7 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   }
   const launch = await launchOf(seats.pipes, args, {
     seat: seat.value,
+    request: request.value,
     requester: context.principal,
     connectionLost: context.connectionLost,
   });

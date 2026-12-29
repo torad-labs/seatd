@@ -123,6 +123,8 @@ export interface SeatServiceDeps {
   readonly pipeModelSwitchesOf?:
     | ((executable: AbsolutePath) => readonly PipeModelSwitch[] | undefined)
     | undefined;
+  /** Computes the Base64 SHA-256 digest stored in `pipe_launchers` for a pipe seat's token. */
+  tokenDigestOf?(token: string): string;
   /** Bounded scope/tree and terminal evidence for `seatProcessCheck`. Absent fails every query closed. */
   readonly processInspector?: SeatProcessInspector | undefined;
   /**

@@ -74,7 +74,10 @@ export async function forgetEndedPipeSeatNames(core: SeatCore): Promise<void> {
   );
   for (const [index, entry] of stored.entries()) {
     if (runs[index] !== true) {
-      names.remove(entry.seat);
+      core.deps.storage.transaction(() => {
+        names.remove(entry.seat);
+        core.deps.onNameFolded?.({ seat: entry.seat, name: entry.name, episode: entry.episode });
+      });
       logger.info("a pipe seat's rename went with its process", { seat: entry.seat, name: entry.name });
     }
   }

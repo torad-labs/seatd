@@ -21,8 +21,7 @@ import {
   signalSeat,
   signalSeatLeader,
 } from "./seat-control.service.ts";
-import { createSeatCore, type SeatCore } from "./seat-core.service.ts";
-import { dispatch } from "./seat-dispatch.service.ts";
+import { createSeatCore } from "./seat-core.service.ts";
 import { recoverOpenEpisodes } from "./seat-drain.service.ts";
 import { exitedSeatFacts } from "./seat-exited.service.ts";
 import type { HolderReturnListener } from "./seat-handover.service.ts";
@@ -30,7 +29,7 @@ import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.servic
 import { seatWrites } from "./seat-input.service.ts";
 import type { SeatPressure, SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
-import { programPlaces, recordLeader } from "./seat-leader-life.service.ts";
+import { programPlaces } from "./seat-leader-life.service.ts";
 import {
   isNameTaken,
   namesOfSeat,
@@ -40,9 +39,8 @@ import {
   seatKeyOf,
   seatNameOf,
 } from "./seat-names.service.ts";
-import { createKilledLaunches } from "./seat-pipe-killed.service.ts";
-import type { PipeAdoption, PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
-import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
+import { pipeLaunchesOf } from "./seat-pipe-wiring.service.ts";
+import type { PipeLaunches } from "./seat-pipes.service.ts";
 import { seatPressure } from "./seat-pressure.service.ts";
 import { checkSeatProcess, type SeatProcessCheck } from "./seat-process-check.service.ts";
 import {
@@ -55,7 +53,6 @@ import {
   seatOfScope,
   seatSummary,
 } from "./seat-queries.service.ts";
-import { logRefusal } from "./seat-refusal-log.service.ts";
 import type {
   ExitedSeatFacts,
   SeatServiceDeps,
@@ -63,7 +60,7 @@ import type {
   SpawnedSeat,
   SpawnFailure,
 } from "./seat-service-deps.port.ts";
-import { sessionOfEpisode, sessionSentTo } from "./seat-session.service.ts";
+import { sessionSentTo } from "./seat-session.service.ts";
 import { type LaunchOptions, startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
 import { scanSurvivors } from "./seat-survivors.service.ts";
@@ -80,52 +77,6 @@ import { type SeatWaits, seatWaits } from "./seat-waits.service.ts";
 
 interface OutputLogOptions {
   readonly maxBytes?: number | undefined;
-}
-
-function pipeLaunchesOf(core: SeatCore): PipeLaunches {
-  const { deps } = core;
-  return createPipeLaunches({
-    pipeGeneration: deps.pipeGeneration,
-    // Input belongs to the process's session, not to the daemon that most recently adopted it.
-    sessionOf: (seat: SeatName): EpisodeId | undefined => {
-      const episode = deps.registry.get(seat)?.episode;
-      if (episode === undefined) {
-        return undefined;
-      }
-      return sessionOfEpisode(core, episode);
-    },
-    storedStartOf: ({ seat, pid, scope }: PipeAdoption): string | undefined => {
-      const latest = deps.episodes.latestOf(seat);
-      if (latest?.pid !== pid || latest.scope !== scope) {
-        return undefined;
-      }
-      return latest.leaderStart;
-    },
-    isDraining: () => core.isDraining,
-    quiesced: core.quiesced.signal,
-    clock: deps.clock,
-    logger: deps.logger,
-    membership: deps.membership,
-    pids: deps.pids,
-    credentials: deps.credentials,
-    killed: createKilledLaunches(core),
-    usageOf: deps.pipeUsageOf,
-    modelSwitchOf: deps.pipeModelSwitchOf,
-    modelSwitchesOf: deps.pipeModelSwitchesOf,
-    onAdoptRefused: (refusal: PipeAdoptRefusal): void => {
-      logRefusal(core, refusal);
-    },
-    onProcessReplaced: (seat: SeatName, pid: number): void => {
-      const runtime = core.runtimes.get(seat);
-      if (runtime !== undefined) {
-        const generation = { core, seat, runtime };
-        recordLeader(generation, pid);
-        // The replacement is confirmed only now; events stamps pipe output with the live pid, as for a spawn.
-        core.deps.notices.replaced(seat, { pid });
-        dispatch(generation, { kind: "leaderReplaced", pid });
-      }
-    },
-  });
 }
 
 export type { AdoptedSeat } from "./seat-adoption.service.ts";

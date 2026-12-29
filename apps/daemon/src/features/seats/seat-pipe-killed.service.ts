@@ -25,9 +25,10 @@ interface StartedProgram {
   readonly token: string;
 }
 
-/** A killed seat's launch: its token, and the scope its programs run in, which no other launch's do. */
+/** A killed seat's launch: its token (or token digest before reconnect), and the scope its programs run in. */
 interface KilledLaunch {
   readonly token: string;
+  readonly tokenDigest?: string | undefined;
   readonly scope: ScopeName | undefined;
 }
 
@@ -68,8 +69,23 @@ function endLeftover(core: SeatCore, leader: PipeLeader): void {
   );
 }
 
-function createKilledLaunches(core: SeatCore): KilledLaunches {
+function rememberBounded<Value>(
+  map: Map<string, Value>,
+  entry: { readonly key: string; readonly value: Value },
+): void {
+  map.set(entry.key, entry.value);
+  const [oldest] = map.keys();
+  if (map.size > MAX_KILLED_LAUNCHES && oldest !== undefined) {
+    map.delete(oldest);
+  }
+}
+
+function createKilledLaunches(
+  core: SeatCore,
+  tokenDigestOf?: ((token: string) => string) | undefined,
+): KilledLaunches {
   const launches = new Map<string, KilledLaunch>();
+  const digests = new Map<string, KilledLaunch>();
   const isKilled = (seat: SeatName): boolean => core.deps.registry.get(seat)?.isKillRequested === true;
   return {
     isKilled,
@@ -77,14 +93,19 @@ function createKilledLaunches(core: SeatCore): KilledLaunches {
       if (!isKilled(seat)) {
         return;
       }
-      launches.set(launch.token, launch);
-      const [oldest] = launches.keys();
-      if (launches.size > MAX_KILLED_LAUNCHES && oldest !== undefined) {
-        launches.delete(oldest);
+      if (launch.token.length > 0) {
+        rememberBounded(launches, { key: launch.token, value: launch });
+      }
+      const digest = launch.tokenDigest;
+      if (digest !== undefined && digest.length > 0) {
+        rememberBounded(digests, { key: digest, value: launch });
       }
     },
     refusalOf: ({ seat, pid, token }: StartedProgram): string | undefined => {
-      const launch = launches.get(token);
+      let launch = launches.get(token);
+      if (launch === undefined && tokenDigestOf !== undefined && token.length > 0) {
+        launch = digests.get(tokenDigestOf(token));
+      }
       if (launch === undefined) {
         return undefined;
       }

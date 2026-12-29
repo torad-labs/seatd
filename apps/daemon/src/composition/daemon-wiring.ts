@@ -34,6 +34,7 @@ import { adoptStep, deferStep } from "./disposal-steps.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
 import { launchControlOf } from "./launch-control.ts";
 import { DAEMON_BUILD } from "./own-build.ts";
+import { recoverPipesFor } from "./pipe-crash-recovery.ts";
 import { finishRecordedDone } from "./seat-done.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 import { serverAwaitingBlocks } from "./server-awaiting-blocks.ts";
@@ -295,6 +296,11 @@ export function buildDaemon(deps: DaemonWiringDeps): DaemonService {
           { results: base.storage.results, logger: base.logger },
           { seats: seatsGraph.seats, adopted },
         ),
+      recoverPipes: recoverPipesFor({
+        seats: seatsGraph.seats,
+        base,
+        defaultWorkDir: config.seatLimits.defaultWorkDir,
+      }),
     }),
     userManager: deps.userManager,
     hostToken: hostTokenOf(base.access),

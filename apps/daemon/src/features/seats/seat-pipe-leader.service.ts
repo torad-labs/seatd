@@ -54,7 +54,10 @@ const NAMES_LEADER: Readonly<Record<Membership, boolean | "byStart">> = {
 };
 
 function identityOf(pids: PidControl, { pid, leaderStart }: PipeLeader): Promise<PidIdentity | undefined> {
-  return pids.startOf(pid).then((start = leaderStart) => {
+  if (leaderStart !== undefined) {
+    return Promise.resolve({ pid, start: leaderStart });
+  }
+  return pids.startOf(pid).then((start) => {
     if (start === undefined) {
       return;
     }
