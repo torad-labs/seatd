@@ -62,3 +62,18 @@ Use a fallback only when non-execution is known and the alternative preserves th
 ordering and scope. After a disconnect, ask the owner for evidence. Keep any unresolved outcome explicit.
 
 **Review** · What rules out duplicate execution or a broader effect if we try another route?
+
+## 7. Journal every exchange at the shared boundary
+
+Binding any translator and adapter must automatically journal every communication in both directions
+to SQLite. Install the journal once at the shared boundary for all programs. Individual adapters need
+no opt-in or logging calls.
+
+Record the order, direction, operation, correlation IDs and exchanged data needed to reconstruct the
+exchange. Distinguish attempts, observations, failures and verified outcomes. Redact sensitive data
+before writing. Never record credentials or secrets, including in errors.
+
+Use this journal only for diagnosis. A journal write proves only that an entry was recorded.
+Never use it to reconstruct authoritative session state, manage a queue, decide delivery or replay commands.
+
+**Review** · Can we trace both sides of a failed exchange without adding code to either endpoint?
