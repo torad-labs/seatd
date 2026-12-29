@@ -1,7 +1,9 @@
-import { readToken, rootsOwnToken } from "@seatd/client/fleet-connection";
-import { chooseTokenSource } from "@seatd/client/fleet-root";
+import { isSeatsOwnToken, isUnknownToken, readToken, rootsOwnToken } from "@seatd/client/fleet-connection";
+import { chooseTokenSource, type TokenSource } from "@seatd/client/fleet-root";
 import { createSeatdClient, managed } from "@seatd/client/seatd-client";
 import type { ControlPeer } from "@seatd/host/control-peer";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { readVariable } from "@seatd/protocol/variable-names";
 import type { RealmRefusal } from "@seatd/protocol/verb-spec";
 import { readWhoamiResult } from "@seatd/protocol/verb-whoami";
 import { daemonAddress } from "../run/daemon-address.adapter.ts";
@@ -24,18 +26,48 @@ function rolePath(root: string, role: string): string {
   return `${root}/${role}.token`;
 }
 
+function seatEnvironment(): boolean {
+  const seat = readVariable(Bun.env, SEATD_VARIABLE.seat);
+  return !seat.ok || seat.value !== undefined;
+}
+
 /**
- * The credential a program command sends to `root`. A role is its token file in the root, whoever asks. Otherwise it
- * is the seat's token, so a seat acts as itself, or the host token beside the socket; a seat's token the daemon at
- * `root` does not know belongs to another root's daemon, and this root's host token is sent in its place.
+ * The token of a seat of another daemon for `root`: that root's own host token, when the daemon at `root` does not
+ * know the seat's token and the seat is a live one of its own daemon (`rootsOwnToken`).
  */
-async function credential(root: string, role?: string): Promise<Credential> {
-  if (role !== undefined) {
-    return { token: (await Bun.file(rolePath(root, role)).text()).trim(), role };
+async function otherRootsToken(
+  root: string,
+  source: TokenSource,
+  token: string,
+): Promise<string | undefined> {
+  // Only a seat's own token is tried: an attach grant works once, and trying it here would spend it.
+  if (!isSeatsOwnToken(source)) {
+    return undefined;
   }
+  const known = await createSeatdClient({ socketPath: daemonAddress(root), token });
+  if (known.ok) {
+    known.value.close();
+    return undefined;
+  }
+  if (!isUnknownToken(known.error)) {
+    return undefined;
+  }
+  return rootsOwnToken(root, source, Bun.env);
+}
+
+async function credential(root: string, role?: string): Promise<Credential> {
   const source = chooseTokenSource({ root, env: Bun.env, mode: "attach" });
   if (!source.ok) {
     throw new Error("conflicting credential names");
+  }
+  if (source.value.kind === "hostFile" && seatEnvironment()) {
+    throw new Error("Missing seat credential; reconnect the seat or submit from the owner's login session");
+  }
+  if (role !== undefined) {
+    if (source.value.kind !== "hostFile") {
+      throw new Error("explicit seat or attach credentials cannot assume a workflow role");
+    }
+    return { token: (await Bun.file(rolePath(root, role)).text()).trim(), role };
   }
   const found = await readToken(source.value);
   if (!found.ok) {
@@ -44,12 +76,7 @@ async function credential(root: string, role?: string): Promise<Credential> {
   if (found.value === undefined) {
     throw new Error(`No daemon credential in ${root}; start seatd daemon or select its root with --root DIR`);
   }
-  const known = await createSeatdClient({ socketPath: daemonAddress(root), token: found.value });
-  if (known.ok) {
-    known.value.close();
-    return { token: found.value };
-  }
-  return { token: (await rootsOwnToken(root, source.value, known.error)) ?? found.value };
+  return { token: (await otherRootsToken(root, source.value, found.value)) ?? found.value };
 }
 
 interface OwnerMatch {

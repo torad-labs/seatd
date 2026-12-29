@@ -21,6 +21,9 @@ export default program({name:"decision",mode:"attended",limit:2,caps:[echo],rule
 ]});`;
 
 const START = ["run", "--program", "decision.ts", "--id"];
+/** A token of the right shape that no daemon minted. */
+const TOKEN_HEX_LENGTH = 64;
+const UNKNOWN_TOKEN = "0".repeat(TOKEN_HEX_LENGTH);
 
 /** A live seat of `host`: its name, its episode and the environment its own commands run with. */
 async function seatOf(
@@ -112,7 +115,7 @@ test(
 );
 
 test(
-  "a seat reaching another root is sent as that root's host, since its own token belongs to its own daemon",
+  "a live seat of one daemon reaches another root as that root's host; a token no daemon knows is refused there",
   async () => {
     await using resources = new AsyncDisposableStack();
     const own = await isolated(resources);
@@ -120,14 +123,22 @@ test(
     const worker = await seatOf(own.daemon.host, "worker");
     const { place } = other.daemon;
     await Bun.write(`${place.home}/decision.ts`, attended);
+    // A seat's commands find its own daemon by themselves; `invoke` names the other root with --root.
+    const ownRoot = { [SEATD_VARIABLE.root.current]: own.daemon.place.root };
+    const seat = { ...worker.env, ...ownRoot };
 
-    expect(await invoke(place, worker.env, ["whoami"])).toMatchObject({ result: { seat: "host" } });
-    expect(await invoke(place, worker.env, [...START, "there"])).toMatchObject({ status: "parked" });
-    expect(await invoke(place, worker.env, ["inspect", "there"])).not.toHaveProperty("startedBy");
+    expect(await invoke(place, seat, ["whoami"])).toMatchObject({ result: { seat: "host" } });
+    expect(await invoke(place, seat, [...START, "there"])).toMatchObject({ status: "parked" });
+    expect(await invoke(place, seat, ["inspect", "there"])).not.toHaveProperty("startedBy");
     // On its own root the same token is still the seat.
-    expect(await invoke(own.daemon.place, worker.env, ["whoami"])).toMatchObject({
+    expect(await invoke(own.daemon.place, seat, ["whoami"])).toMatchObject({
       result: { seat: "worker" },
     });
+
+    const unknown = { [SEATD_VARIABLE.seatToken.current]: UNKNOWN_TOKEN, ...ownRoot };
+    await expect(invoke(place, unknown, ["whoami"])).rejects.toThrow("PRINCIPAL_DENIED");
+    await expect(invoke(place, unknown, [...START, "never"])).rejects.toThrow("unknown live seat token");
+    expect(await cli(place, "ps")).toMatchObject({ result: { programs: ["there"] } });
   },
   LIMIT_MS,
 );

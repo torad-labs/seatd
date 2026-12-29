@@ -126,7 +126,8 @@ The CLI finds the root folder in this order; the first rule that applies wins:
 
 The socket is `<root>/seatd.sock`. A command authenticates with `SEATD_SEAT_TOKEN` (legacy alias `TORAD_SEAT_TOKEN`)
 when set — it is set inside every seat — otherwise with `<root>/host.token`. A seat's token belongs to its own
-daemon: when the daemon at `--root` does not know it, the command connects with that root's `host.token` instead.
+daemon: when `--root` names another root, whose daemon does not know it, a live seat's command connects with that
+root's `host.token` instead.
 Attach tries `SEATD_ATTACH_TOKEN`
 (legacy alias `TORAD_ATTACH_TOKEN`) first. Conflicting values in a consulted pair are refused. Run `seatd doctor` to
 see which socket was chosen.

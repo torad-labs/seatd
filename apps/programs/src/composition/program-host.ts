@@ -135,7 +135,13 @@ async function authorized(
 /** What `inspect` says of a run a seat started: the same, and the seat that started it. */
 function withStarter(starters: RunStarters, command: Command, result: unknown): unknown {
   const starter = starters.of(command.id);
-  if (command.action !== "inspect" || starter === undefined || !isJsonObjectValue(result)) {
+  if (
+    command.action !== "inspect" ||
+    starter === undefined ||
+    typeof result !== "object" ||
+    result === null ||
+    Array.isArray(result)
+  ) {
     return result;
   }
   return { ...result, startedBy: { seat: starter.seat, episode: starter.episode } };

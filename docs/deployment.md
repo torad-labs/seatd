@@ -1175,7 +1175,9 @@ seconds, and at most 32 connections may be unauthenticated at once. An unknown t
 | attach | single-use, minted on request | Only `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize` and `activityHistory`, and only on **its own seat**. |
 
 A seat's token is minted by its own daemon. A command a seat sends to another root (`--root`) reaches a daemon that
-does not know that token, so the command connects with that root's own `host.token` instead, when the seat can read it.
+does not know that token, so the command connects with that root's own `host.token` instead. That happens only for a
+live seat: the root the command finds without `--root` is another one, and its daemon takes the seat's token. A
+token no daemon knows is refused on every root.
 
 The same holds for the programs under a root (`seatd run`, `inspect`, `choose`, `reconcile` and the rest): the host
 and a seat may drive every run, and a run a seat started names that seat and its episode as `startedBy` in

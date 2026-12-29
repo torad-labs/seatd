@@ -1,6 +1,7 @@
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { ClientFailure } from "./client-failure.ts";
 import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
@@ -42,30 +43,55 @@ async function readToken(source: TokenSource): Promise<Result<string | undefined
   return ok(token);
 }
 
+/** The names a seat's own token has in its environment. */
+const SEAT_TOKEN_NAMES: ReadonlySet<string> = new Set([
+  SEATD_VARIABLE.seatToken.current,
+  ...SEATD_VARIABLE.seatToken.former,
+]);
+
+/** Whether the token is a seat's own, from the variable every seat has, and not an attach grant or a file's. */
+function isSeatsOwnToken(source: TokenSource): source is TokenSource & { readonly kind: "env" } {
+  return source.kind === "env" && SEAT_TOKEN_NAMES.has(source.variable);
+}
+
+/** Whether a daemon refused a token as one it does not know, as another root's daemon answers a seat's token. */
+function isUnknownToken(failure: ClientFailure): boolean {
+  return (
+    failure.kind === "refused" &&
+    failure.error === ERROR_CODE.principalDenied &&
+    failure.reason === REFUSAL_REASON.invalidToken
+  );
+}
+
 /**
- * The host token of `root` for a caller whose own token its daemon did not know. A token from the environment is a
- * seat's, minted by the seat's own daemon, so a daemon that answers it as unknown serves another root, and that
- * root's own credential is the host token beside its socket: whoever may read it may drive that root. Undefined
- * when the daemon refused for another reason, the token came from that file already, or the file cannot be used.
+ * The host token of `root` for a seat of another daemon. A seat's token is minted by its own daemon, so a command the
+ * seat sends to another root (`--root`) carries a token that root's daemon does not know. That root's own
+ * credential is the host token beside its socket, which whoever may read it may use. It is given only to a caller
+ * that is what it says: the token is the seat's own variable, the environment by itself points at another root than
+ * `root`, and that root's daemon takes the token. A token no daemon knows is given nothing, on any root.
  */
 async function rootsOwnToken(
   root: string,
   source: TokenSource,
-  refused: ClientFailure,
+  env: Environment,
 ): Promise<string | undefined> {
-  if (
-    source.kind !== "env" ||
-    refused.kind !== "refused" ||
-    refused.error !== ERROR_CODE.principalDenied ||
-    refused.reason !== REFUSAL_REASON.invalidToken
-  ) {
+  if (!isSeatsOwnToken(source)) {
     return undefined;
   }
-  const own = await readToken({ kind: "hostFile", path: pathInRoot(root, ROOT_FILE.hostToken) });
-  if (!own.ok) {
+  const own = await resolveRuntimeRoot({ rootFlag: undefined, env });
+  if (!own.ok || own.value === root) {
     return undefined;
   }
-  return own.value;
+  const seat = await createSeatdClient({ socketPath: socketPathIn(own.value), token: source.token });
+  if (!seat.ok) {
+    return undefined;
+  }
+  seat.value.close();
+  const host = await readToken({ kind: "hostFile", path: pathInRoot(root, ROOT_FILE.hostToken) });
+  if (!host.ok) {
+    return undefined;
+  }
+  return host.value;
 }
 
 /**
@@ -124,7 +150,10 @@ async function connectToDaemon(input: {
   if (connected.ok) {
     return ok(connected.value);
   }
-  const own = await rootsOwnToken(root, source, connected.error);
+  let own: string | undefined;
+  if (isUnknownToken(connected.error)) {
+    own = await rootsOwnToken(root, source, input.env);
+  }
   if (own !== undefined) {
     const asHost = await createSeatdClient({ ...options, token: own });
     if (asHost.ok) {
@@ -134,4 +163,4 @@ async function connectToDaemon(input: {
   return err({ kind: "client", failure: connected.error });
 }
 
-export { connectToDaemon, readToken, rootsOwnToken };
+export { connectToDaemon, isSeatsOwnToken, isUnknownToken, readToken, rootsOwnToken };
