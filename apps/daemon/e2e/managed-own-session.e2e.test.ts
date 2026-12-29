@@ -51,7 +51,6 @@ async function setupSession(
   unwrap(await managed(daemon.host, asked));
   return { row: await ready(daemon.host, SESSION), notes, go };
 }
-}
 /** Sends the session a person's words, under an id of their own. */
 async function say(host: SeatdClient, row: Ready, text: string): Promise<string> {
   const id = crypto.randomUUID();
