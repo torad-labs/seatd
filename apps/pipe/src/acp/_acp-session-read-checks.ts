@@ -57,8 +57,11 @@ interface ReadWalk {
   readonly watched: Set<number>;
   readonly heldForRead: Set<string>;
   readonly echoed: Set<string>;
-  /** A message just echoed with no read of `agy`'s: it stands only if the next line says `agy` showed no read of it. */
-  unreadEcho: string | undefined;
+  /**
+   * A message just echoed that `agy` took and has not read: the next line may say `agy` showed no read of it. One held
+   * for its read (`heldForRead`) is early without that line.
+   */
+  unreadEcho: { readonly message: string; readonly isEarly: boolean } | undefined;
   /** The messages shown so, which `agy` is not given again. */
   readonly shownUnread: Set<string>;
   open: OpenTurn | undefined;
@@ -116,8 +119,8 @@ function isHeldPastFailure(walk: ReadWalk, turn: OpenTurn, own: number): boolean
 function onEcho(walk: ReadWalk, message: string): void {
   walk.echoed.add(message);
   const given = [...walk.messageOf.keys()];
-  if (walk.heldForRead.has(message) && isTaken(walk, message, given) && !walk.read.has(message)) {
-    walk.unreadEcho = message;
+  if (isTaken(walk, message, given) && !walk.read.has(message)) {
+    walk.unreadEcho = { message, isEarly: walk.heldForRead.has(message) };
   }
 }
 
@@ -127,23 +130,28 @@ function isNotReadNotice(event: TraceEvent | undefined): boolean {
 }
 
 /**
- * Called with each event before it is walked, and with none at the trace's end: an echo with no read stands only when
- * `next` is the line saying so, and that line stands only right under such an echo.
+ * Called with each event before it is walked, and with none at the trace's end: an echo with no read, of a message
+ * held for one, stands only when `next` is the line saying so, and that line stands only right under the echo of a
+ * message `agy` took and has not read.
  */
 function settleUnreadEcho(walk: ReadWalk, next: TraceEvent | undefined): void {
-  const message = walk.unreadEcho;
+  const echo = walk.unreadEcho;
   walk.unreadEcho = undefined;
-  if (message === undefined) {
+  if (echo === undefined) {
     if (isNotReadNotice(next)) {
       walk.found.push({ invariant: INVARIANT, subject: "a not-read line under no message shown unread" });
     }
     return;
   }
   if (isNotReadNotice(next)) {
-    walk.shownUnread.add(message);
-    return;
+    walk.shownUnread.add(echo.message);
+  } else if (echo.isEarly) {
+    walk.found.push({
+      invariant: INVARIANT,
+      subject: "an echo before agy read the message",
+      about: echo.message,
+    });
   }
-  walk.found.push({ invariant: INVARIANT, subject: "an echo before agy read the message", about: message });
 }
 
 /**

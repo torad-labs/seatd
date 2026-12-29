@@ -62,6 +62,19 @@ test("a joined message must echo after its prompt is read or finished, and befor
   ]);
   const again: Trace = [...shownUnread, { kind: "prompt", launch: 0, prompt: 4, message: "user-2" }];
   expect(brokenOf(again)).toEqual(["a message shown as not read was given to agy again (user-2)"]);
+
+  // The line may stand under a message given to an `agy` whose reads were never seen, but not under one `agy` read.
+  const unseen: Trace = [
+    { kind: "user", uuid: "user-1" },
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+    { kind: "user", uuid: "user-2" },
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    echo("user-2"),
+  ];
+  expect(brokenOf([...unseen, NOT_READ])).toEqual([]);
+  expect(brokenOf([...JOINED, echo("user-3"), echo("user-2"), NOT_READ])).toEqual([
+    "a not-read line under no message shown unread (undefined)",
+  ]);
 });
 
 /**
