@@ -5,13 +5,7 @@ import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { ClaudeCaller } from "./claude-caller.service.ts";
 import { CATALOG, catalogOf, SETUP_ACTION } from "./claude-catalog.policy.ts";
 import { ClaudeInterrupts } from "./claude-interrupts.service.ts";
-import {
-  answeredBy,
-  assistantText,
-  isAnothersResult,
-  isOwnMessage,
-  streamText,
-} from "./claude-observations.policy.ts";
+import { assistantText, isAnothersResult, streamText, takenBy } from "./claude-observations.policy.ts";
 import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
 import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
 import { ClaudeSettings, SETTING_OF } from "./claude-settings.service.ts";
@@ -186,13 +180,20 @@ class ClaudeStream implements Protocol {
     const end = this.finish(active, endingOf(frame, active));
     return [...facts, end, ...this.usage.of(read, { turn: active.turn, id: end.id })];
   }
-  output(frame: Fields): AdapterFact[] {
-    // Lines that answer a message nobody here sent are a turn of the program's own, whatever else waits.
-    const named = answeredBy(frame);
+  /**
+   * The turn that the messages a line names open: their input's, or one of the program's own, whatever else waits, when
+   * nobody here sent them. Words that name none open one only when nothing waits (`isIdle`).
+   */
+  taken(frame: Fields, isIdle = false): AdapterFact[] {
+    const named = takenBy(frame);
     const facts = named.flatMap((input) => this.echo(input));
-    if (this.active === undefined && (this.pending.size === 0 || named.length > 0)) {
+    if (this.active === undefined && (isIdle || named.length > 0)) {
       facts.push(this.begin(null, [], false, named));
     }
+    return facts;
+  }
+  output(frame: Fields): AdapterFact[] {
+    const facts = this.taken(frame, this.pending.size === 0);
     let reply = this.active ?? this.unbound;
     if (reply === undefined) {
       this.unbound = { text: "", partial: "", candidates: new Set(this.pending.keys()) };
@@ -216,12 +217,7 @@ class ClaudeStream implements Protocol {
       return [];
     }
     if (frame.type === "user") {
-      const facts = [...this.tools.ended(frame.message), ...this.echo(frame.uuid)];
-      // A message of the program's own that it takes up with no turn open begins one, before a word answers it.
-      if (this.active === undefined && isOwnMessage(frame)) {
-        facts.push(this.begin(null, [], false, [frame.uuid].filter(isName)));
-      }
-      return facts;
+      return [...this.tools.ended(frame.message), ...this.echo(frame.uuid), ...this.taken(frame)];
     }
     if (frame.isReplay === true) {
       return [];
@@ -247,8 +243,11 @@ class ClaudeStream implements Protocol {
         ];
       case "result":
         return this.result(frame);
-      case "system":
-        return [...this.tasks.observe(frame, active?.turn), ...this.session.system(frame, active?.turn)];
+      case "system": {
+        const begun = this.taken(frame);
+        const turn = this.active?.turn;
+        return [...begun, ...this.tasks.observe(frame, turn), ...this.session.system(frame, turn)];
+      }
       case "stream_event":
       case "assistant":
         return this.output(frame);

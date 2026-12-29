@@ -66,11 +66,19 @@ function isAnothersResult(frame: Fields, { opener, own }: Pick<ActiveTurn, "open
 }
 
 /**
- * Whether a line shows a message the program takes up that it says came from somewhere of its own, as a plugin's
- * does (`origin`): it shows such a message as it shows a person's, and a turn begins with it.
+ * The messages a line says a turn takes up. The program names them as the turn begins (`init`), before a word answers
+ * them, and in every line of the answer. A message that came from somewhere of the program's own, as a plugin's does
+ * (`origin`), it shows as it shows a person's, and that line names it.
  */
-function isOwnMessage({ type, isReplay, origin, uuid }: Fields): boolean {
-  return type === "user" && isReplay === true && isObject(origin) && isName(uuid);
+function takenBy(frame: Fields): string[] {
+  const { type, subtype, isReplay, origin, uuid } = frame;
+  if (type === "user") {
+    return [uuid].filter((message) => isReplay === true && isObject(origin) && isName(message));
+  }
+  if (type === "system" && subtype !== "init") {
+    return [];
+  }
+  return answeredBy(frame);
 }
 
-export { answeredBy, assistantText, isAnothersResult, isOwnMessage, streamText };
+export { answeredBy, assistantText, isAnothersResult, streamText, takenBy };

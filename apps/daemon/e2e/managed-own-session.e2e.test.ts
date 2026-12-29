@@ -7,7 +7,7 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
 import { DEADLINE, type Ready, ready, settle } from "./_managed-pipe.ts";
-import { ANSWER, BETWEEN, OWN_TURNS, REPLIES } from "./_own-turn-program.ts";
+import { ANSWER, BETWEEN, HOLD, OWN_TURNS, REPLIES } from "./_own-turn-program.ts";
 import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
 import { PROGRAM } from "./_setup-program.ts";
 
@@ -65,19 +65,16 @@ async function setupSession(
   unwrap(await managed(daemon.host, asked));
   return { row: await ready(daemon.host, SESSION), notes, go };
 }
-/** Sends the session one ordinary action: its setup request, or a person's words when there are some. */
-async function act(host: SeatdClient, row: Ready, id: string, text?: string): Promise<ActionReceipt> {
-  let asked: Pick<PipeAction, "kind" | "payload"> = { kind: "initialize", payload: {} };
-  if (text !== undefined) {
-    asked = { kind: "input", payload: { text } };
-  }
+type Asked = Pick<PipeAction, "class" | "kind" | "payload">;
+const SETUP: Asked = { class: "ordinary", kind: "initialize", payload: {} };
+/** Sends the session one action: its setup request, unless something else is asked. */
+async function act(host: SeatdClient, row: Ready, id: string, asked: Asked = SETUP): Promise<ActionReceipt> {
   const action = {
     id,
     source: row.source,
     sender: row.seat,
     expectedChild: row.child,
     expectedGeneration: row.generation,
-    class: "ordinary",
     ...asked,
   } as const;
   const sent = await managed(host, { op: "action", launchKey: SESSION, episode: row.episode, action });
@@ -89,6 +86,12 @@ async function act(host: SeatdClient, row: Ready, id: string, text?: string): Pr
 }
 function initialize(host: SeatdClient, row: Ready, id: string): Promise<ActionReceipt> {
   return act(host, row, id);
+}
+/** Sends the session a person's words, under an id of their own. */
+async function say(host: SeatdClient, row: Ready, text: string): Promise<string> {
+  const id = crypto.randomUUID();
+  await act(host, row, id, { class: "ordinary", kind: "input", payload: { text } });
+  return id;
 }
 async function outcomeFor(host: SeatdClient, id: string): Promise<ActionReceipt> {
   const until = Date.now() + DEADLINE;
@@ -116,17 +119,21 @@ async function factsNamed(row: Ready, fact: string): Promise<unknown[]> {
 function setupFacts(row: Ready): Promise<unknown[]> {
   return factsNamed(row, "setup");
 }
-/** The turns the journal says have ended, once there are `count` of them. */
-async function endedTurns(row: Ready, count: number): Promise<unknown[]> {
+/** The facts named `fact` that the journal holds, once there are `count` of them. */
+async function factsUntil(row: Ready, fact: string, count: number): Promise<unknown[]> {
   const until = Date.now() + DEADLINE;
   do {
-    const ended = await factsNamed(row, "turnEnded");
-    if (ended.length >= count) {
-      return ended;
+    const facts = await factsNamed(row, fact);
+    if (facts.length >= count) {
+      return facts;
     }
     await Bun.sleep(STEP);
   } while (Date.now() < until);
-  throw new Error(`fewer than ${count} turns ended: ${JSON.stringify(await factsNamed(row, "turnOpened"))}`);
+  throw new Error(`fewer than ${count} ${fact}: ${JSON.stringify(await factsNamed(row, "turnOpened"))}`);
+}
+/** How a turn opened by `opener` shows that it ended with `reply`. */
+function ended(opener: string | null, reply: string | null, status = "succeeded"): unknown {
+  return expect.objectContaining({ opener, status, reply });
 }
 
 test(
@@ -220,7 +227,7 @@ test(
 );
 
 test(
-  "a turn the program begins with a message of its own is opened and ended by its own result, also while a person's waits",
+  "a turn the program begins is opened and ended by its own result, also while a person's waits, and a silent one can be stopped",
   async () => {
     const daemon = await booted();
     const { host } = daemon;
@@ -237,24 +244,24 @@ test(
     const row = await ready(host, SESSION);
     // Its setup is what a plugin's prompts follow: the program then says two turns that no input opened.
     await initialize(host, row, "one");
-    const [first, second] = REPLIES;
+    const [first = "", second = ""] = REPLIES;
     // The first turn's result comes by again while the second runs, and ends nothing a second time.
-    const own = [
-      expect.objectContaining({ opener: null, status: "succeeded", reply: first }),
-      expect.objectContaining({ opener: null, status: "succeeded", reply: second }),
-    ];
-    expect(await endedTurns(row, own.length)).toEqual(own);
+    const own = [ended(null, first), ended(null, second)];
+    expect(await factsUntil(row, "turnEnded", own.length)).toEqual(own);
     // A person's words wait while the program runs one more turn of its own, and are then answered in theirs.
-    const input = crypto.randomUUID();
-    await act(host, row, input, "a person writes");
-    const all = [
-      ...own,
-      expect.objectContaining({ opener: null, status: "succeeded", reply: BETWEEN }),
-      expect.objectContaining({ opener: input, status: "succeeded", reply: ANSWER }),
-    ];
-    expect(await endedTurns(row, all.length)).toEqual(all);
-    const openers = [null, null, null, input].map((opener) => expect.objectContaining({ opener }));
-    expect(await factsNamed(row, "turnOpened")).toEqual(openers);
+    const input = await say(host, row, "a person writes");
+    const all = [...own, ended(null, BETWEEN), ended(input, ANSWER)];
+    expect(await factsUntil(row, "turnEnded", all.length)).toEqual(all);
+    // A turn is open from the line that says the program took the message up, before a word answers it: it can be
+    // stopped while the model is still silent.
+    const held = await say(host, row, HOLD);
+    const opened = await factsUntil(row, "turnOpened", all.length + 1);
+    const openers = [null, null, null, input, held].map((opener) => expect.objectContaining({ opener }));
+    expect(opened).toEqual(openers);
+    const { turn } = { turn: "", ...opened.at(-1) };
+    await act(host, row, "stop", { class: "control", kind: "interrupt", payload: { turn } });
+    const last = await factsUntil(row, "turnEnded", all.length + 1);
+    expect(last).toEqual([...all, ended(held, null, "interrupted")]);
     await settle(host, row.episode, SESSION);
   },
   DEADLINE,
