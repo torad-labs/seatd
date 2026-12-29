@@ -837,6 +837,10 @@ replacement. An open revision is evidence for a new decision, not permission to 
 workload. The terminal cut and its replay stay immutable. No deadline, action budget, operation identity
 or publication authority is renewed. A fresh execution requires a separate admission.
 
+A batch is stored whole, however many slots it asks of a service: the service's `queue` bounds what the
+service is handed at once, never what a batch may hold. A queued slot takes a place of its service as one
+comes free, one for each batch of the service in turn.
+
 | State | Event | Next state |
 | --- | --- | --- |
 | Queued | Both local and provider capacity available | Active |

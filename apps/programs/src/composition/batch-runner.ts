@@ -9,6 +9,7 @@ import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { decideBatchSlotFinish } from "./batch-grade.ts";
 import { BatchHolds } from "./batch-held.ts";
 import { inspectBatch } from "./batch-inspect.ts";
+import { waitingView } from "./batch-waiting.ts";
 import { parentLookup } from "./held-below.ts";
 import type { Command } from "./program-router.ts";
 import type { Controller } from "./run-host.types.ts";
@@ -217,10 +218,10 @@ class BatchRunner {
   }
 
   private view(group: BatchRecord): unknown {
-    const { id, slots, replacements, batch } = group;
-    const events = this.queue.events(id);
-    const held = this.holds.view(group);
-    return { id, slots, events, ...(batch.completion && { replacements, ...summary(group) }), ...held };
+    const { id, replacements, batch } = group;
+    const waiting = waitingView(this.queue, group, this.holds.heldRuns());
+    const graded = batch.completion && { replacements, ...summary(group) };
+    return { id, ...waiting, events: this.queue.events(id), ...graded, ...this.holds.view(group) };
   }
 
   private admit({ id, plan, batch }: Command): void {

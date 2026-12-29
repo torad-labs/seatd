@@ -89,7 +89,21 @@ const pending = `
   ) ORDER BY rowid`;
 
 const outstanding = `
-  SELECT batch,count(*) AS total FROM batches b JOIN batch_items i ON b.id=i.client
-  WHERE provider=? AND state NOT IN ('settled','cancelled') GROUP BY b.id`;
+  SELECT batch FROM batches b WHERE provider=? AND EXISTS (
+    SELECT 1 FROM batch_items i WHERE i.client=b.id AND state NOT IN ('settled','cancelled'))`;
 
-export { admitClient, archive, complete, grant, outstanding, pending, places, schema, withdraw };
+// The waiting slots of batch ?1, each with how many waiting slots of its service are due a place
+// before it. `grant` gives one place to each batch in turn, so the nth waiting slot of every batch
+// comes before the next one of any.
+const waiting = `
+  SELECT run, service, ahead FROM (
+    SELECT q.run, q.client, b.provider AS service,
+      row_number() OVER (ORDER BY q.nth, b.turn, b.rowid) - 1 AS ahead
+    FROM (
+      SELECT run, client, row_number() OVER (PARTITION BY client ORDER BY rowid) AS nth
+      FROM batch_items WHERE state='queued'
+    ) q JOIN batches b ON b.id=q.client
+    WHERE b.provider=(SELECT provider FROM batches WHERE id=?1)
+  ) WHERE client=?1 ORDER BY ahead`;
+
+export { admitClient, archive, complete, grant, outstanding, pending, places, schema, waiting, withdraw };
