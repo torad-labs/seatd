@@ -57,11 +57,11 @@ function codexLostMidTurn(): FakeRpc {
   });
 }
 
-/** The Codex that replaces it: its turn runs until the test ends it. */
+/** The Codex that replaces it, which goes on with the same thread: its turn runs until the test ends it. */
 function codexReplacement(): FakeRpc {
   return createFakeCodex((method): CodexAnswer => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-b" } } };
+    if (method === "thread/resume") {
+      return { kind: "result", result: { thread: { id: "thread-a" } } };
     }
     if (method === "turn/start") {
       return { kind: "result", result: { turn: { id: "turn-b", status: "inProgress" } } };
@@ -85,7 +85,7 @@ test("nothing a lost Codex sent reaches the Codex that replaced it, nor Desktop"
   world.releaseRolloutRead("");
   await Bun.sleep(1);
   notifyFrom(replacement, "item/agentMessage/delta", {
-    threadId: "thread-b",
+    threadId: "thread-a",
     turnId: "turn-b",
     delta: "fresh text",
   });
@@ -97,7 +97,7 @@ test("nothing a lost Codex sent reaches the Codex that replaced it, nor Desktop"
   expect(replacement.replies.some((reply) => reply.id === GHOST_APPROVAL_ID)).toBe(false);
 
   notifyFrom(replacement, "turn/completed", {
-    threadId: "thread-b",
+    threadId: "thread-a",
     turn: { id: "turn-b", status: "completed" },
   });
   await waitUntil(() => resultsOf(world).length === 2, "the new turn's result");
