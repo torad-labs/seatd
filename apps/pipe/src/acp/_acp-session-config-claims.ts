@@ -30,19 +30,21 @@ type UnheldClaim =
   | "a change answered before initialize, which agy then refused"
   | "a change answered while no agy held settings, which agy then refused";
 
-/** `agy` refused the value a change asked for the next time it was asked for it, from the request on. */
+/**
+ * `agy` refused the value a change asked for: the last time it was asked for it before the change was answered, or the
+ * next time after. An open under way as the change was sent can ask for the same value first, for a choice before it.
+ */
 function isRefusedWhenAsked(trace: Trace, reply: PickerReply): boolean {
   let option = "effort";
   if (reply.subtype === "set_model") {
     option = "model";
   }
-  const asked = trace.find(
-    (event, at) =>
-      at > reply.sentAt &&
-      event.kind === "config" &&
-      event.option === option &&
-      (reply.value === event.value || reply.value === desktopOf(event.value)),
-  );
+  const isAskedFor = (event: Trace[number]): boolean =>
+    event.kind === "config" &&
+    event.option === option &&
+    (reply.value === event.value || reply.value === desktopOf(event.value));
+  const asked =
+    trace.slice(reply.sentAt + 1, reply.at).findLast(isAskedFor) ?? trace.slice(reply.at).find(isAskedFor);
   return asked?.kind === "config" && asked.refusal !== undefined;
 }
 

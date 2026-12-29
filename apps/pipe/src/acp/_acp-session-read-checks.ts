@@ -58,8 +58,8 @@ interface ReadWalk {
   readonly heldForRead: Set<string>;
   readonly echoed: Set<string>;
   /**
-   * A message just echoed that `agy` took and has not read: the next line may say `agy` showed no read of it. One held
-   * for its read (`heldForRead`) is early without that line.
+   * A message just echoed that `agy` took and has not read. The next line may say `agy` showed no read of it, when it
+   * was given twice (`isGivenTwice`). One held for its read (`heldForRead`) is early without that line.
    */
   unreadEcho: { readonly message: string; readonly isEarly: boolean } | undefined;
   /** The messages shown so, which `agy` is not given again. */
@@ -116,6 +116,11 @@ function isHeldPastFailure(walk: ReadWalk, turn: OpenTurn, own: number): boolean
   );
 }
 
+/** Whether `message` was sent to an `agy` at least twice, taken or not, as the line under one shown as not read says. */
+function isGivenTwice(walk: ReadWalk, message: string): boolean {
+  return [...walk.messageOf.keys()].filter((prompt) => carriedBy(walk, prompt).includes(message)).length > 1;
+}
+
 function onEcho(walk: ReadWalk, message: string): void {
   walk.echoed.add(message);
   const given = [...walk.messageOf.keys()];
@@ -132,25 +137,25 @@ function isNotReadNotice(event: TraceEvent | undefined): boolean {
 /**
  * Called with each event before it is walked, and with none at the trace's end: an echo with no read, of a message
  * held for one, stands only when `next` is the line saying so, and that line stands only right under the echo of a
- * message `agy` took and has not read.
+ * message `agy` was given twice and has not read.
  */
 function settleUnreadEcho(walk: ReadWalk, next: TraceEvent | undefined): void {
   const echo = walk.unreadEcho;
   walk.unreadEcho = undefined;
-  if (echo === undefined) {
-    if (isNotReadNotice(next)) {
-      walk.found.push({ invariant: INVARIANT, subject: "a not-read line under no message shown unread" });
-    }
+  const isNotice = isNotReadNotice(next);
+  if (echo !== undefined && isNotice && isGivenTwice(walk, echo.message)) {
+    walk.shownUnread.add(echo.message);
     return;
   }
-  if (isNotReadNotice(next)) {
-    walk.shownUnread.add(echo.message);
-  } else if (echo.isEarly) {
+  if (echo?.isEarly === true) {
     walk.found.push({
       invariant: INVARIANT,
       subject: "an echo before agy read the message",
       about: echo.message,
     });
+  }
+  if (isNotice) {
+    walk.found.push({ invariant: INVARIANT, subject: "a not-read line under no message shown unread" });
   }
 }
 

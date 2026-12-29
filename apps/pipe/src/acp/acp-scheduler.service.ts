@@ -97,7 +97,10 @@ function reorderQueue(state: Pick<AcpSessionState, "queuedActions">, order: read
   }
 }
 
-/** Replaces the waiting `current` with its revision `next`, in its place; false when `current` no longer waits. */
+/**
+ * Replaces the waiting `current` with its revision `next`, in its place; false when `current` no longer waits. The
+ * revision is the same message, so a stop another message owes it (`stopsFor`) is owed to `next` from here on.
+ */
 function reviseQueued(
   state: Pick<AcpSessionState, "queuedActions">,
   current: QueuedAction,
@@ -109,6 +112,13 @@ function reviseQueued(
     return false;
   }
   queue[at] = next;
+  if (next.kind === "user") {
+    for (const [place, action] of queue.entries()) {
+      if (action.kind === "user" && action.stopsFor?.work === current) {
+        queue[place] = { ...action, stopsFor: { ...action.stopsFor, work: next } };
+      }
+    }
+  }
   return true;
 }
 
