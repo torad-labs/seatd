@@ -42,19 +42,14 @@ function text(value: unknown): string {
   return "";
 }
 
-/** The daemon's answer to every lease change: done. What was asked is kept per environment. */
-function leaseLedger(asked: Map<string, string[]>): (args: JsonObject) => JsonObject {
-  return (args: JsonObject): JsonObject => {
-    const environmentId = text(args.environmentId);
-    asked.set(environmentId, [...(asked.get(environmentId) ?? []), text(args.action)]);
-    return {
-      ok: true,
-      result: {
-        producerEpoch: "00000000-0000-4000-8000-0000000000ff",
-        idempotentReplay: false,
-        lease: { environmentId, fence: 1, state: "available" },
-      },
-    };
+function leaseLedger({ environmentId }: JsonObject): JsonObject {
+  return {
+    ok: true,
+    result: {
+      producerEpoch: "00000000-0000-4000-8000-0000000000ff",
+      idempotentReplay: false,
+      lease: { environmentId: text(environmentId), fence: 1, state: "available" },
+    },
   };
 }
 
@@ -79,6 +74,19 @@ function stillRetiring(row: Lifetime, cwd: string): { readonly key: string; read
   return { key, reply: { ok: true, result } };
 }
 
+async function retire(root: string, rows: Endpoints, row: Lifetime): Promise<PromiseSettledResult<void>> {
+  const context = {
+    root,
+    rows,
+    broker: rows.broker,
+    servicePool: new ServicePool(rows),
+    signal: new AbortController().signal,
+    exited: new Set<string>(),
+  };
+  const [outcome] = await Promise.allSettled([retireClusterCapabilities(context, row, { isClean: true })]);
+  return outcome;
+}
+
 /** Retires a run of two leased tools, `slow` first, and gives the lease changes asked for `quick`. */
 async function retireBeside(
   retireSlow: (launch: JsonObject) => JsonObject,
@@ -99,9 +107,8 @@ async function retireBeside(
     leaseBindings: { quick: lease(QUICK_ENVIRONMENT), slow: lease(SLOW_ENVIRONMENT) },
   };
   const slow = stillRetiring(row, dir.path);
-  const asked = new Map<string, string[]>();
-  using _daemon = standIn(dir.path, [...Object.values(MANAGED_CAPABILITY), ATTEMPT_LEASES_CAPABILITY], {
-    undefined: leaseLedger(asked),
+  using daemon = standIn(dir.path, [...Object.values(MANAGED_CAPABILITY), ATTEMPT_LEASES_CAPABILITY], {
+    undefined: leaseLedger,
     inspect: ({ launchKey }: JsonObject) => {
       if (launchKey === slow.key) {
         return slow.reply;
@@ -110,19 +117,12 @@ async function retireBeside(
     },
     retire: () => retireSlow(slow.reply),
   });
-  const { signal } = new AbortController();
-  const context = {
-    root: dir.path,
-    rows,
-    broker: rows.broker,
-    servicePool: new ServicePool(rows),
-    signal,
-    exited: new Set<string>(),
-  };
-  const [outcome] = await Promise.allSettled([retireClusterCapabilities(context, row, { isClean: true })]);
+  const outcome = await retire(dir.path, rows, row);
   return {
     isRefused: outcome.status === "rejected",
-    quick: asked.get(QUICK_ENVIRONMENT) ?? [],
+    quick: daemon.asked
+      .filter((args) => args.environmentId === QUICK_ENVIRONMENT)
+      .map((args) => text(args.action)),
   };
 }
 
@@ -144,14 +144,8 @@ test("a tool the daemon refuses to retire still quarantines the lease of the too
   expect(quick).not.toContain("reset");
 });
 
-/**
- * The daemon after a tool ended by itself before its lease was released: it ended the lease as
- * interrupted, refuses the release, resets when asked, and says the tool's run ended with `reason`.
- */
-function interruptedLease(
-  held: LeaseFenceRecord,
-  { reason, asked }: { readonly reason: string; readonly asked: string[] },
-): (args: JsonObject) => JsonObject {
+/** The tool exited before release, so the daemon quarantined its lease as interrupted. */
+function interruptedLease(held: LeaseFenceRecord, reason: string): (args: JsonObject) => JsonObject {
   const ended = { ...held, state: "quarantined", endReason: "interrupted", expiresAtMs: 1 };
   const row = { ...ended, episodeId: crypto.randomUUID(), runId: crypto.randomUUID() };
   const producerEpoch = "00000000-0000-4000-8000-0000000000ff";
@@ -161,7 +155,6 @@ function interruptedLease(
       const end = { reason, at: 1, exitCode: 0, signal: null };
       return { ok: true, result: { seat: args.seat, state: "exited", episode: "seat_1", end } };
     }
-    asked.push(action);
     if (action === "inspect") {
       return { ok: true, result: { producerEpoch, environments: [row], hasMore: false } };
     }
@@ -191,24 +184,14 @@ async function retireEnded(
     leaseBindings: { quick: held },
     capLives: { quick: { ...live, kind: "pipe-tool" } },
   };
-  const asked: string[] = [];
   const advertised = [...Object.values(MANAGED_CAPABILITY), ATTEMPT_LEASES_CAPABILITY, SEAT_DONE_CAPABILITY];
-  using _daemon = standIn(dir.path, advertised, { undefined: interruptedLease(held, { reason, asked }) });
-  const { signal } = new AbortController();
-  const context = {
-    root: dir.path,
-    rows,
-    broker: rows.broker,
-    servicePool: new ServicePool(rows),
-    signal,
-    exited: new Set<string>(),
-  };
-  const [outcome] = await Promise.allSettled([retireClusterCapabilities(context, row, { isClean: true })]);
+  using daemon = standIn(dir.path, advertised, { undefined: interruptedLease(held, reason) });
+  const outcome = await retire(dir.path, rows, row);
   let failure = "";
   if (outcome.status === "rejected") {
     failure = String(outcome.reason);
   }
-  return { failure, asked };
+  return { failure, asked: daemon.asked.map((args) => text(args.action)) };
 }
 
 test("a piped tool that ended by itself before its release leaves its lease clean once the daemon saw it end", async () => {

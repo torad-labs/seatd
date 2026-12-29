@@ -1,28 +1,12 @@
-import type { Place } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { isAtWork, isPending, type Place } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import { BatchTakes } from "../adapters/sqlite/batch-takes.sqlite.ts";
 import type { BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
-import type { BatchHoldsContext, Chosen, HeldPlace } from "./batch-held.types.ts";
-import { type ParentOf, parentLookup } from "./held-below.ts";
+import type { BatchHoldsContext, HeldPlace } from "./batch-held.types.ts";
+import { findAncestor, type ParentOf, parentLookup } from "./held-below.ts";
 import type { StillHeld } from "./held-recovery.types.ts";
+import type { Command } from "./program-router.ts";
 
 const HELD_POLL_MS = 1000;
-
-/** The slot run each held run stands under: itself, or the slot its parents lead up to. */
-function slotOf(parentOf: ParentOf, run: string): string | undefined {
-  const seen = new Set<string>();
-  let current: string | undefined = run;
-  while (current !== undefined && !seen.has(current)) {
-    if (current.startsWith("batch:")) {
-      return current;
-    }
-    seen.add(current);
-    current = parentOf(current);
-  }
-}
-
-function isAtWork(place: Pick<Place, "state">): boolean {
-  return place.state === "active" || place.state === "withdrawing";
-}
 
 function keyOf(blocked: readonly HeldPlace[]): string {
   return blocked
@@ -60,7 +44,7 @@ class BatchHolds {
   private holders(): Map<string, string[]> {
     const bySlot = new Map<string, string[]>();
     for (const row of this.ctx.leases.held()) {
-      const slot = slotOf(this.parentOf, row.run);
+      const slot = findAncestor(this.parentOf, row.run, (id) => id.startsWith("batch:"));
       if (slot !== undefined) {
         bySlot.set(slot, [...(bySlot.get(slot) ?? []), row.run]);
       }
@@ -77,7 +61,7 @@ class BatchHolds {
   private describe(place: Place, under: readonly string[]): HeldPlace {
     const runs = [...new Set([place.run, ...under])];
     const rows = runs.map((run) => this.ctx.leases.read(run));
-    const refusal = runs.flatMap((run) => this.refused.get(run) ?? []).at(0);
+    const refusal = runs.map((run) => this.refused.get(run)).find((entry) => entry !== undefined);
     const faulted = rows.find((row) => row?.cleanupFault !== undefined || row?.fault !== undefined);
     const recorded = refusal?.reason ?? faulted?.cleanupFault?.reason ?? faulted?.fault;
     const base = { batch: place.batch, slot: place.slot, run: place.run };
@@ -111,8 +95,7 @@ class BatchHolds {
    * What keeps batch `id` from going on by itself. Empty while a slot is really at work on one of
    * its places, because that one comes free by itself.
    */
-  blocked(id: string): HeldPlace[] {
-    const holders = this.holders();
+  blocked(id: string, holders = this.holders()): HeldPlace[] {
     const found: HeldPlace[] = [];
     for (const place of this.ctx.queue.places(id, [...holders.keys()])) {
       if (isAtWork(place)) {
@@ -139,14 +122,14 @@ class BatchHolds {
       return [this.describe({ batch: group.id, slot: slot.id, run: slot.run, state: slot.state }, under)];
     });
     let waitingOn: HeldPlace[] = [];
-    if (group.slots.some((slot) => slot.state === "queued" || isAtWork(slot))) {
-      waitingOn = this.blocked(group.id);
+    if (group.slots.some(isPending)) {
+      waitingOn = this.blocked(group.id, holders);
     }
     return { ...(held.length > 0 && { held }), ...(waitingOn.length > 0 && { waitingOn }) };
   }
 
   /** Takes a caller's choice for batch `id`. A request from inside names none and waits. */
-  choose(id: string, chosen: Chosen): void {
+  choose(id: string, chosen: Command["onHeld"]): void {
     if (chosen === "take") {
       this.taking.add(id);
       this.tried.delete(id);
@@ -183,7 +166,7 @@ class BatchHolds {
     for (const id of this.taking.all().filter((taker) => !attended.has(taker))) {
       const slots = this.ctx.queue.read(id)?.slots ?? [];
       const blocked = this.blocked(id);
-      if (!slots.some((slot) => slot.state === "queued" || isAtWork(slot))) {
+      if (!slots.some(isPending)) {
         this.forget(id);
       } else if (blocked.length > 0) {
         this.onBlocked(id, blocked);

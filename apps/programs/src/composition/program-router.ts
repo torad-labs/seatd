@@ -57,11 +57,7 @@ interface Command {
     readonly payload: Fields;
   };
   workspace?: string;
-  /**
-   * What to do when a failed cleanup still holds what this needs: stop those tools and take it, wait,
-   * or `ask`, which a request from outside means when it names neither. A run started from inside
-   * names nothing: nobody is there to ask, so it waits.
-   */
+  /** External requests default to "ask"; omitted on internal starts, which wait. */
   onHeld?: "take" | "wait" | "ask";
 }
 

@@ -1,23 +1,15 @@
 import { expect, test } from "bun:test";
-import type { CheckObjective } from "@seatd/program/reactions";
 import { isAlive } from "../../daemon/e2e/_real-daemon.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
 import { watchEndpoint } from "../src/composition/platform.ts";
 import { exchange } from "../src/control/_socket.ts";
-import { failed, fixture, plan, printerEndpoint } from "./_batch.ts";
-import { ENTRY, type Job, type Provider, provider } from "./_preview-provider.ts";
+import { failed } from "./_batch.ts";
+import { type Host, LIMIT_MS, SERVICE, setup, show, submit } from "./_preview.ts";
+import { type Job, type Provider, provider } from "./_preview-provider.ts";
 
-const SERVICE = { id: "proofs", revision: "ink2", capacity: 2, queue: 4 };
-const LIMIT_MS = 60_000;
-
-interface Host {
-  readonly root: string;
-  readonly home: string;
-  readonly socket: string;
-  readonly token: string;
-}
+const QUEUE = 4;
 
 interface Slot {
   readonly id: string;
@@ -27,30 +19,8 @@ interface Slot {
   readonly ticket: { id: string; client: string; provider: string; revision: string };
 }
 
-function submit(host: Host, service: Provider, id: string): Promise<unknown> {
-  const objective: CheckObjective = {
-    action: "typeset",
-    timeoutMs: 25_000,
-    endpoint: printerEndpoint(host.home, [ENTRY, service.unix], ["typeset"]),
-  };
-  const slots = [{ id: "cover", subject: id }];
-  const batch = { version: 1, capacity: 1, maxActions: 1, slots, service: SERVICE };
-  return exchange(host.socket, {
-    token: host.token,
-    action: "batch",
-    id,
-    plan: plan("preview", objective),
-    objective,
-    batch,
-  });
-}
-
 function cancelPreview(host: Host, id: string): Promise<unknown> {
   return exchange(host.socket, { token: host.token, action: "cancel", id });
-}
-
-function show(host: Host, id: string): Promise<unknown> {
-  return exchange(host.socket, { token: host.token, action: "show", id });
 }
 
 async function observed(host: Host, id: string): Promise<Slot> {
@@ -90,7 +60,7 @@ interface Preview {
 }
 
 async function start(host: Host, service: Provider, id: string): Promise<Preview> {
-  const result = submit(host, service, id);
+  const result = submit(host, service, { id, slots: [{ id: "cover", subject: id }], queue: QUEUE });
   const job = await service.arrival(id);
   const slot = await observed(host, id);
   return { job, slot, result };
@@ -99,12 +69,6 @@ async function start(host: Host, service: Provider, id: string): Promise<Preview
 function success({ subject, run, ticket }: Slot): Record<string, unknown> {
   const result = { run, ticket, state: "settled", disposition: "success" };
   return { ok: true, reply: { id: subject, slots: [result] } };
-}
-
-async function setup(resources: AsyncDisposableStack): Promise<Host> {
-  const daemon = await fixture(resources);
-  const { root, home } = daemon.place;
-  return { root, home, socket: `${root}/workflows.sock`, token: daemon.token };
 }
 
 interface Printer {

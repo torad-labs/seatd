@@ -1,15 +1,9 @@
 import { expect, test } from "bun:test";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { waitForRelease } from "./_batch-peer.ts";
 import { CLI, cli, invoke, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
-
-/**
- * A seat drives a program root as the host does, with its own token: it starts a program, inspects it, answers its
- * menu and stops it. A run names the seat that started it and every seat that changed it. A seat a program started
- * keeps to the runs it starts itself. Each command is the real `seatd`, with the seat's token in its environment as
- * every seat has it.
- */
 
 const attended = `
 import { cap, choose, on, program, stop } from "@seatd/program";
@@ -26,6 +20,12 @@ const START = ["run", "--program", "decision.ts", "--id"];
 /** A token of the right shape that no daemon minted. */
 const TOKEN_HEX_LENGTH = 64;
 const UNKNOWN_TOKEN = "0".repeat(TOKEN_HEX_LENGTH);
+
+async function decisionRoot(resources: AsyncDisposableStack): Promise<PlainDaemon> {
+  const { daemon } = await isolated(resources);
+  await Bun.write(`${daemon.place.home}/decision.ts`, attended);
+  return daemon;
+}
 
 /** A live seat of `host`: its name, its episode and the environment its own commands run with. */
 async function seatOf(
@@ -44,9 +44,8 @@ test(
   "a seat starts a program, inspects it, answers it and stops it, and is named as its starter",
   async () => {
     await using resources = new AsyncDisposableStack();
-    const { daemon } = await isolated(resources);
+    const daemon = await decisionRoot(resources);
     const { host, place } = daemon;
-    await Bun.write(`${place.home}/decision.ts`, attended);
     const worker = await seatOf(host, "worker");
     const startedBy = { seat: "worker", episode: worker.episode };
 
@@ -84,9 +83,8 @@ test(
   "a seat drives a run the host or another seat started, and a start on it changes no starter",
   async () => {
     await using resources = new AsyncDisposableStack();
-    const { daemon } = await isolated(resources);
+    const daemon = await decisionRoot(resources);
     const { host, place } = daemon;
-    await Bun.write(`${place.home}/decision.ts`, attended);
     const worker = await seatOf(host, "worker");
     const peer = await seatOf(host, "peer");
     await cli(place, ...START, "hosts");
@@ -125,9 +123,8 @@ test(
   "a role's token sent bare is still held to listing and stopping, and is named starter of nothing",
   async () => {
     await using resources = new AsyncDisposableStack();
-    const { daemon } = await isolated(resources);
+    const daemon = await decisionRoot(resources);
     const { place } = daemon;
-    await Bun.write(`${place.home}/decision.ts`, attended);
     const token = (await Bun.file(`${place.root}/operator.token`).text()).trim();
     const role = { [SEATD_VARIABLE.seatToken.current]: token };
     await cli(place, ...START, "hosts");
@@ -155,9 +152,8 @@ test(
   "a program's own seat drives the run it starts itself, and is refused the run that started it and the host's",
   async () => {
     await using resources = new AsyncDisposableStack();
-    const { daemon } = await isolated(resources);
+    const daemon = await decisionRoot(resources);
     const { host, place } = daemon;
-    await Bun.write(`${place.home}/decision.ts`, attended);
     await cli(place, ...START, "hosts");
     // The plain command of `run -- argv` is a seat a program started. It sends each request as itself, with the
     // token in its own environment, and leaves what it was told in files.
@@ -202,10 +198,8 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const own = await isolated(resources);
-    const other = await isolated(resources);
+    const { place } = await decisionRoot(resources);
     const worker = await seatOf(own.daemon.host, "worker");
-    const { place } = other.daemon;
-    await Bun.write(`${place.home}/decision.ts`, attended);
     // A seat's commands find its own daemon by themselves; `invoke` names the other root with --root.
     const ownRoot = { [SEATD_VARIABLE.root.current]: own.daemon.place.root };
     const seat = { ...worker.env, ...ownRoot };

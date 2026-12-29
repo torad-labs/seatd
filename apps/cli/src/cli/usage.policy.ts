@@ -286,7 +286,7 @@ export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: strin
 ];
 /** What every command shares besides its options: where it finds the daemon, and how far `--remote` reaches. */
 export const HELP_NOTES: readonly string[] = [
-  `The daemon is found at <root>/seatd.sock. The token is $${SEATD_VARIABLE.seatToken.current} when set, else <root>/host.token, except fleet current, which uses only the seat's. A live seat's token belongs to its own daemon: with --root naming another root, that root's host.token is used. The old names ${SEATD_VARIABLE.root.former.join(" and ")} and ${SEATD_VARIABLE.seatToken.former.join(" and ")} still work. Tokens are never printed.`,
+  `The daemon listens at <root>/seatd.sock. Use $${SEATD_VARIABLE.seatToken.current} if set, otherwise <root>/host.token. A live seat targeting another daemon with --root uses that root's host.token. fleet current requires the seat token. The old names ${SEATD_VARIABLE.root.former.join(" and ")} and ${SEATD_VARIABLE.seatToken.former.join(" and ")} still work. Tokens are never printed.`,
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
 ];
 /** The one line a bad invocation gets: the command's synopsis, and where to read more. */

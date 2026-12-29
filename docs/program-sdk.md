@@ -328,7 +328,7 @@ seatd --root "$ROOT" decisions RUN [--slot SLOT]
 ```
 
 Return the menu’s run, decision, revision and checkpoint with one offered option. In attended mode a manual choice without a policy waits for the host. Repeating an accepted answer is idempotent; a conflicting answer cannot overwrite it.
-Only the host, or a seat acting as it (docs/deployment.md, "Tokens and what each may do"), receives the outbox. Use `seatd reconcile RUN` to recover a local request or `seatd receipt RUN RECEIPT.json` to supply the original operation’s receipt. `seatd recover` starts declared seats and `seatd answer` answers a terminal question; neither command reconciles a program. A managed
+Only the host, or [a seat acting as the host](deployment.md#tokens-and-what-each-may-do), receives the outbox. Use `seatd reconcile RUN` to recover a local request or `seatd receipt RUN RECEIPT.json` to supply the original operation’s receipt. `seatd recover` starts declared seats and `seatd answer` answers a terminal question; neither command reconciles a program. A managed
 endpoint continues automatically. Replay consumes committed decisions; simulation accepts
 an ordered `selections` array in its fixture. See the [socket example](../apps/programs/e2e/policy.e2e.test.ts).
 

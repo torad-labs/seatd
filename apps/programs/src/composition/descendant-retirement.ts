@@ -1,4 +1,4 @@
-import type { BatchRecord } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { type BatchRecord, isAtWork } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
@@ -40,7 +40,7 @@ function isDeferredSlotRetirement(
     return true;
   }
   return someDescendant(links, batches, run, {
-    slot: (slot: Slot) => slot.state === "active" || slot.state === "withdrawing",
+    slot: isAtWork,
     run: (child: string) => isChildUnretired(leases.read(child)),
   });
 }
@@ -83,4 +83,4 @@ function assertDisplacedCleanup(links: Links, rows: Endpoints, batches: Batches,
   }
 }
 
-export { assertDisplacedCleanup, hasDescendantCleanupFailure, isDeferredSlotRetirement };
+export { assertDisplacedCleanup, hasDescendantCleanupFailure, isDeferredSlotRetirement, isFailedRow };

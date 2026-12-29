@@ -24,7 +24,7 @@ test("a slot whose run kept its result beside a failed cleanup takes that result
   });
   using db = new WorkflowStore(":memory:");
   const ctx = settlementContext(db, dir.path);
-  await settleRun(ctx, closedWorker(ctx, dir.path), Date.now());
+  await settleRun(ctx, closedWorker(ctx), Date.now());
   const queue = new Batches(db);
   const group = queue.admit(id, plan, pages(2));
   const decide = (): unknown =>

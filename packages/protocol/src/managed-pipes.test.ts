@@ -89,8 +89,7 @@ test("launch-only group, restore and takeOver fields are typed and cannot leak i
   }
   expect(parseManagedRequest({ op: "progress", launchKey: "key", episode: "seat_1" }).ok).toBe(true);
   expect(parseManagedRequest({ op: "progress", launchKey: "key" }).ok).toBe(false);
-  // A launch names the holder it takes its session from by that holder's key, never by a yes or a no.
-  const taking = { ...launch, takeOver: "holder" } as const;
+  const taking = { ...launch, takeOver: "holder" };
   expect(parseManagedRequest(taking)).toEqual({ ok: true, value: taking });
   for (const takeOver of [true, false, null, "", 1, {}]) {
     expect(parseManagedRequest({ ...launch, takeOver }).ok).toBe(false);
@@ -110,7 +109,6 @@ test("launch-only group, restore and takeOver fields are typed and cannot leak i
   for (const wrong of [{ ...restore, state: "later" }, { ...restore, starts: -1 }, "waiting", null]) {
     expect(readManagedReply("inspect", { ...receipt, restore: wrong }).ok).toBe(false);
   }
-  // The answer to a launch may say what it ended: a launch, its episode if it had one, one of three words.
   const tookOver = { launchKey: "holder", episode: "seat_1", turn: "running" };
   expect(readManagedReply("launch", { ...receipt, tookOver }).ok).toBe(true);
   const neverBound = { launchKey: "holder", turn: "unknown" };
@@ -137,7 +135,6 @@ test("attempt, episode, action, send and bundle guards reject malformed fences",
   ).toBe(false);
   expect(readManagedReply("action", { receipt: null }).ok).toBe(false);
   expect(readManagedReply("lookup", { receipt: null }).ok).toBe(true);
-  // Words for a session's holder name the session, an id and the text, and no launch or episode.
   const words = { op: "send", session: "run", id: "one", text: "hello  there\n" } as const;
   expect(parseManagedRequest(words)).toEqual({ ok: true, value: words });
   for (const patch of [{ launchKey: "key" }, { episode: "seat_1" }, { id: "" }, { text: 1 }]) {

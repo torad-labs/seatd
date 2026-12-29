@@ -159,7 +159,7 @@ function labels(rules: readonly LabelRule[]): readonly LabelRule[] {
   });
 }
 
-/** Declare allowed evidence capture classes and retention (separate from training consent). */
+/** Classes describe the evidence; they do not filter it or grant access. Views use the retention limit. */
 function capture(classes: readonly CaptureClass[], options?: { readonly retention?: number }): CaptureSpec {
   const unique = [...new Set(classes)];
   const retention = options?.retention ?? DEFAULT_RETENTION;

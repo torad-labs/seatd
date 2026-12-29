@@ -72,7 +72,7 @@ test("reject duplicate scopes, authority overrides and malformed or unbounded ba
   expect(() => verifyBatch(legacy, batch)).toThrow("version 2");
 });
 
-test("only a bounded service is bound, and a batch may ask for more than it takes at once", () => {
+test("service limits are required but a batch can exceed capacity even with no queue", () => {
   for (const patch of [
     { id: "" },
     { revision: " " },
@@ -84,7 +84,6 @@ test("only a bounded service is bound, and a batch may ask for more than it take
   ]) {
     expect(() => verifyBatch(plan, { ...batch, service: { ...service, ...patch } })).toThrow();
   }
-  // Three slots for a service of two places that takes none more: the rest wait in the stored batch.
   const full = { ...service, queue: 0 };
   expect(verifyBatch(plan, { ...batch, capacity: 1, service: full })).toMatchObject({
     slots: batch.slots,

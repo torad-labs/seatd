@@ -7,11 +7,6 @@ import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import { parseSeatPlacement } from "./seat-placement.ts";
 import { isBindingMode } from "./verb-spec.ts";
 
-/*
- * The fields of a managed launch (`managed-pipes.ts`): its template, the group it is placed in, whether it comes back,
- * and the holder of its session that it takes the session from.
- */
-
 const MAX_NAME = 512;
 function word(value: unknown): value is string {
   return (
@@ -176,24 +171,24 @@ function launchReply(row: JsonObject): boolean {
   );
 }
 
-const TURNS: readonly string[] = ["running", "idle", "unknown"];
-/** What a launch ended to take its session: the launch that held it, and whether a reply ran in it then. */
+const TURNS = ["running", "idle", "unknown"] as const;
+const TURN_STATES: readonly unknown[] = TURNS;
+
+/** The displaced holder and its turn state at takeover. */
 interface ManagedTakeover extends JsonObject {
   readonly launchKey: string;
   /** Absent when the ended launch never had an episode. */
   readonly episode?: string;
-  /** By the word of the ended launch's launcher. `unknown`: it could not tell, or could not be asked. */
-  readonly turn: "running" | "idle" | "unknown";
+  /** `unknown` if the launcher could not report a turn state. */
+  readonly turn: (typeof TURNS)[number];
 }
-/** What the answer to a launch says it ended to take its session, when it says so. */
 function takenOver(value: JsonValue | undefined): boolean {
   return (
     value === undefined ||
     (isJsonObjectValue(value) &&
       word(value.launchKey) &&
       (value.episode === undefined || isSeatEpisodeId(value.episode)) &&
-      word(value.turn) &&
-      TURNS.includes(value.turn))
+      TURN_STATES.includes(value.turn))
   );
 }
 

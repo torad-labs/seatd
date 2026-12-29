@@ -43,11 +43,9 @@ class AgyPipe {
       },
       settings,
     );
-    const canReplace = (): boolean => !this.background.isAnythingLeft();
     this.turn = new AgyTurn(this.intake, this.runner, {
       ...deps,
-      lost: deps.onLost,
-      canReplace,
+      canReplace: (): boolean => !this.background.isAnythingLeft(),
       processOver: (): void => this.processOver(),
       timer,
       blocked: (program: AgyProgram): void => this.take(() => this.reconcile(program)),
@@ -180,9 +178,12 @@ class AgyPipe {
     return program === this.runner.program;
   }
 
-  take(next: () => Promise<void> | void): void {
+  /** A late terminal line or transcript step can release a failed turn without another queued action. */
+  take(next?: () => Promise<void> | void): void {
+    if (next !== undefined) {
+      this.chain = this.chain.then(next);
+    }
     this.chain = this.chain
-      .then(next)
       .then((): void => this.turn.releaseFailed())
       .catch((error: unknown): void => {
         this.deps.log(`seatd-pipe: could not follow agy: ${messageOf(error)}`);
@@ -201,7 +202,7 @@ class AgyPipe {
       if (this.runner.failed(line)) {
         this.take(() => this.gaveUp(program));
       } else if (this.runner.terminal?.settled) {
-        this.take(() => this.turn.releaseFailed());
+        this.take();
       }
       return;
     }
@@ -236,7 +237,7 @@ class AgyPipe {
     this.output.step(step);
     this.background.step(step);
     if (this.runner.terminal?.settled) {
-      this.take(() => this.turn.releaseFailed());
+      this.take();
     }
   }
 

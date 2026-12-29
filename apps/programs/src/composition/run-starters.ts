@@ -1,20 +1,14 @@
 /**
- * Which seats started and changed a run, and what a program's own seat may drive. A seat drives a program root as
- * the host does: seats run as the daemon's own user. So a run keeps the name and episode of the seat that started it
- * and of every seat that stopped, answered or changed it, and whoever inspects the run sees them.
- *
- * A program's own seat is the one exception: a terminal a run started, the plain command of `run -- argv` included.
- * It drives the runs it started itself, and otherwise lists runs, cancels one and starts a plain command, as it
- * always could. So an agent a run seated cannot answer that run's own decisions or supply its receipts by asking.
- * This is a convention between a program and its seats, not confinement: a child a program confined is refused at
- * the socket before any credential is read.
+ * A program's own seat may drive the runs it starts, but not answer its parent's decisions or
+ * supply its receipts. This is not confinement: confined children are refused at the socket.
  */
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { type SeatAction, type Starter, Starters } from "../adapters/sqlite/starters.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 
-/** The requests that start a run under the ID they name. */
-const STARTS: ReadonlySet<string> = new Set(["run", "batch"]);
+function startsRun(action: unknown): boolean {
+  return action === "run" || action === "batch";
+}
 
 /** The requests that only read a run. Every other one changes it, or may. */
 const READS: ReadonlySet<string> = new Set([
@@ -75,7 +69,7 @@ class RunStarters {
     const startedBy = this.starters.of(id);
     const seatActions = this.starters.actionsOf(id);
     return {
-      ...(startedBy !== undefined && { startedBy: { seat: startedBy.seat, episode: startedBy.episode } }),
+      ...(startedBy && { startedBy }),
       ...(seatActions.length > 0 && { seatActions }),
     };
   }
@@ -92,7 +86,6 @@ class RunStarters {
     return row?.run;
   }
 
-  /** Whether `seat` started `id`. */
   isStarter(seat: Starter, id: unknown): boolean {
     return typeof id === "string" && this.starters.of(id)?.seat === seat.seat;
   }
@@ -133,26 +126,14 @@ class RunStarters {
     }
   }
 
-  /**
-   * Runs a request. A seat's start under an ID nothing holds yet names the seat as the run's starter; a start on a
-   * run that is there is that run again and changes no starter. A program's own seat is refused a start on a run it
-   * did not start, apart from the plain command start it could always repeat. A start that fails before anything
-   * took the ID leaves no starter behind.
-   */
+  /** A failed start releases its claim only if nothing was admitted under the ID. */
   async run<T>(request: SeatRequest, dispatch: () => Promise<T>): Promise<T> {
     const { command, seat, heldBy } = request;
-    const isNamed =
-      seat !== undefined &&
-      STARTS.has(command.action) &&
-      !this.isTaken(command.id) &&
-      this.starters.record(command.id, seat, Date.now());
-    if (
-      seat !== undefined &&
-      heldBy !== undefined &&
-      !request.lifecycleOnly &&
-      STARTS.has(command.action) &&
-      !this.isStarter(seat, command.id)
-    ) {
+    if (!(seat && startsRun(command.action))) {
+      return await dispatch();
+    }
+    const isNamed = !this.isTaken(command.id) && this.starters.record(command.id, seat, Date.now());
+    if (heldBy !== undefined && !request.lifecycleOnly && !this.isStarter(seat, command.id)) {
       throw this.refusal(seat, heldBy, command);
     }
     try {
@@ -164,11 +145,6 @@ class RunStarters {
       throw error;
     }
   }
-}
-
-/** Whether `action` starts a run, which the ID it names decides the starter of (`RunStarters.run`). */
-function startsRun(action: unknown): boolean {
-  return typeof action === "string" && STARTS.has(action);
 }
 
 export { RunStarters, startsRun };

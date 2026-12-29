@@ -39,9 +39,7 @@ async function giveBack(ctx: SettlementContext, row: Lifetime): Promise<void> {
   const runId = deterministicUuidV4(["run", row.run]);
   const targets = exclusiveTargets(row);
   await Promise.all(
-    targets.map(
-      async ({ environmentId }) => await resetQuarantinedLease(ctx.root, environmentId, limit, runId),
-    ),
+    targets.map(({ environmentId }) => resetQuarantinedLease(ctx.root, environmentId, limit, runId)),
   );
   for (const { environmentId } of targets) {
     ctx.rows.releaseWorkspaceLock(environmentId, row.run, true);
@@ -79,14 +77,11 @@ async function recoverHeldRun(
     return { run, reason: reasonOf(row), tools };
   }
   try {
-    const stopError = await retireRun(ctx, row, {
+    await retireRun(ctx, row, {
       deadline: Date.now() + RECOVERY_STEP_MS,
       minCleanupMs: RECOVERY_STEP_MS,
       isRecovery: true,
     });
-    if (stopError !== undefined) {
-      throw stopError;
-    }
     await giveBack(ctx, row);
   } catch (error) {
     ctx.host.signal.throwIfAborted();
@@ -115,7 +110,7 @@ function createHeldRecovery(ctx: SettlementContext): HeldRecovery {
     return next;
   }
   async function sweep(): Promise<void> {
-    await Promise.all(ctx.rows.held().map(async (row) => await recover(row.run, { isStopAllowed: false })));
+    await Promise.all(ctx.rows.held().map((row) => recover(row.run, { isStopAllowed: false })));
   }
   return { recover, sweep };
 }

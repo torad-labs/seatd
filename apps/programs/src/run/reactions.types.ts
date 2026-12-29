@@ -133,6 +133,13 @@ interface MicrostepRecord {
   readonly payload: Fields;
 }
 
+interface CleanupInput {
+  readonly kind: "settleCleanup";
+  readonly result: "proven" | "failed";
+  /** Absent in older journals, where a failed cleanup replaced a pending success with failure. */
+  readonly isResultKept?: true;
+}
+
 type Input =
   | {
       readonly kind: "select";
@@ -148,12 +155,7 @@ type Input =
       readonly fact?: Observation;
       readonly version: number;
     }
-  | {
-      readonly kind: "settleCleanup";
-      readonly result: "proven" | "failed";
-      /** Written since 0.5.2 with a failed stop of the tools: the run keeps the result it closed with. */
-      readonly isResultKept?: true;
-    }
+  | CleanupInput
   | { readonly kind: "reduce" }
   | { readonly kind: "dispatch"; readonly binding: Binding; readonly turn?: string | null }
   | { readonly kind: "receipt"; readonly receipt: Receipt }
@@ -248,6 +250,7 @@ export type {
   ArchivedReply,
   AwakeableRecord,
   Binding,
+  CleanupInput,
   CommitOptions,
   Cut,
   Entry,

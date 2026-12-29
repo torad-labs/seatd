@@ -59,7 +59,7 @@ async function heldToolStates(
   try {
     return await withDaemon(
       root,
-      async (client) => await Promise.all(tools.map(async (tool) => await heldToolState(client, tool))),
+      (client) => Promise.all(tools.map((tool) => heldToolState(client, tool))),
       limit,
     );
   } catch (error) {
@@ -73,5 +73,5 @@ async function heldToolStates(
   }
 }
 
-export type { HeldState, HeldToolState };
+export type { HeldToolState };
 export { heldToolState, heldToolStates };

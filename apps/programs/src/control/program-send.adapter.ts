@@ -1,6 +1,13 @@
 import type { ProgramClient } from "@seatd/client/program-types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { type Command, IDENTIFIER } from "../composition/program-router.ts";
-import { freesItself, heldNotices, stillHeldMessage, waitingNotice } from "./cleanup-notice.policy.ts";
+import {
+  freesItself,
+  heldNotices,
+  stillHeldMessage,
+  waitingNotice,
+  waitingOn,
+} from "./cleanup-notice.policy.ts";
 import { fieldsOf } from "./client-remote.adapter.ts";
 
 /** What a suggested command needs after it to reach the same store. */
@@ -21,12 +28,7 @@ async function announceRun(id: string, path: string | undefined): Promise<void> 
   );
 }
 
-/**
- * Sends one command. When it answers that something stands in its way and the person gave no
- * choice, says so with the choices; if any of it comes free by itself, it then waits, which loses
- * nothing. Says on stderr what the final answer reports of failed cleanups. A `take` that could not
- * free everything is an error.
- */
+/** With no explicit choice, explain the hold before waiting. A take that leaves a hold fails. */
 async function callThroughHolds(
   programs: ProgramClient,
   path: string | undefined,
@@ -34,20 +36,18 @@ async function callThroughHolds(
 ): Promise<unknown> {
   const { id, action, receipt: _receipt, ...fields } = command;
   const suffix = rootSuffix(path);
-  const request = (onHeld: Command["onHeld"]): ReturnType<typeof fieldsOf> =>
-    fieldsOf({ id, ...fields, ...(onHeld && { onHeld }), objective: command.plan?.objective });
-  let reply = await programs.call(action, request(command.onHeld));
-  if (command.onHeld === undefined && freesItself(reply)) {
-    await Bun.stderr.write(waitingNotice(id, reply, { suffix, isWaiting: true }));
-    reply = await programs.call(action, request("wait"));
+  const request = fieldsOf({ id, ...fields, objective: command.plan?.objective });
+  let reply = await programs.call(action, request);
+  let holders = waitingOn(reply);
+  if (command.onHeld === undefined && freesItself(holders)) {
+    await Bun.stderr.write(waitingNotice(id, holders, { suffix, isWaiting: true }));
+    reply = await programs.call(action, { ...request, onHeld: "wait" });
+    holders = waitingOn(reply);
   }
-  if (command.onHeld === "take") {
-    const stillHeld = stillHeldMessage(id, reply);
-    if (stillHeld !== "") {
-      throw new Error(stillHeld);
-    }
+  if (command.onHeld === "take" && holders.length > 0) {
+    throw new Error(stillHeldMessage(id, holders));
   }
-  const waiting = waitingNotice(id, reply, { suffix, isWaiting: false });
+  const waiting = waitingNotice(id, holders, { suffix, isWaiting: false });
   await Bun.stderr.write(`${waiting}${heldNotices(id, reply, suffix)}`);
   return reply;
 }
@@ -68,7 +68,7 @@ async function sendProgram(
     await announceRun(id, path);
   }
   const reply = await callThroughHolds(programs, path, command);
-  if (action === "run" && typeof reply === "object" && reply !== null && !Array.isArray(reply)) {
+  if (action === "run" && isObject(reply)) {
     return { ...reply, id };
   }
   return reply;

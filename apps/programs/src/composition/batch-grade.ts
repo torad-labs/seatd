@@ -4,13 +4,15 @@ import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { Cut } from "../run/reactions.types.ts";
-import { hasDescendantCleanupFailure, isDeferredSlotRetirement } from "./descendant-retirement.ts";
+import {
+  hasDescendantCleanupFailure,
+  isDeferredSlotRetirement,
+  isFailedRow,
+} from "./descendant-retirement.ts";
 
 const DEFERRED_RETIRE_PARK_MS = 250;
 
-// The endpoint's terminal control decision alone is not evidence of a grade.
-// In particular a cleanup failure recorded before results were kept turned a pending success into "failure".
-// A run that kept its result beside a failed cleanup is graded on that result.
+// A failed cleanup counts only if the run kept its result. Older journals replaced it with failure.
 function measured(cut: Cut, plan: BatchRecord["plan"], isResultKept = false): string {
   if (cut.phase !== "closed" || !(cut.cleanup === "proven" || (isResultKept && cut.cleanup === "failed"))) {
     return "uncertain";
@@ -174,13 +176,7 @@ function decideBatchSlotFinish(
   if (isDeferredSlotRetirement(ctx.links, ctx.leases, { run, lifetime, batches: ctx.queue })) {
     return { kind: "park", deadline: Date.now() + DEFERRED_RETIRE_PARK_MS };
   }
-  // A slot whose run kept its result takes that result; its place stays charged while its tools are held.
-  const isResultKept = lifetime?.cleanupFault !== undefined && lifetime.fault === undefined;
-  if (
-    (lifetime?.settled &&
-      ((lifetime.isRetired === false && !isResultKept) || lifetime.fault !== undefined)) ||
-    hasDescendantCleanupFailure(ctx.links, ctx.leases, ctx.queue, run)
-  ) {
+  if (isFailedRow(lifetime) || hasDescendantCleanupFailure(ctx.links, ctx.leases, ctx.queue, run)) {
     return { kind: "finish", disposition: "uncertain", isQuarantined: true };
   }
   if (group.batch.completion && state === "active" && prior !== "uncertain") {

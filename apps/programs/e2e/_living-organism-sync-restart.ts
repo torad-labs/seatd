@@ -22,7 +22,7 @@ async function waitForCondition(check: () => Promise<boolean>, label: string): P
         return true;
       }
     },
-    POLL_MS,
+    { pollMs: POLL_MS },
   );
 }
 

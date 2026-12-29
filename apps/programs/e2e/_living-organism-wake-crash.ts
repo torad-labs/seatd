@@ -169,11 +169,11 @@ async function waitForSettledBeforeWake(
       using store = new WorkflowStore(`${root}/workflows.sqlite`);
       const record = new SpawnedLoopStore(store).read(options.loopId);
       if (record?.state !== "settled" || !record.isWakePending) {
-        return Promise.resolve(undefined);
+        return;
       }
-      return Promise.resolve(new ReactionStore(store).read(options.parentId).cut.phase === "waiting");
+      return new ReactionStore(store).read(options.parentId).cut.phase === "waiting";
     },
-    POLL_MS,
+    { pollMs: POLL_MS },
   );
 }
 

@@ -1,33 +1,25 @@
 import { createSeatdClient, managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { type Cleanups, createCleanups } from "./_cleanups.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
-import { DEADLINE, type Ready, ready, settle } from "./_managed-pipe.ts";
+import { DEADLINE, type Ready, ready, receiptFor, settle } from "./_managed-pipe.ts";
 import {
   act,
   catLaunch,
   ended,
   factsNamed,
   factsUntil,
+  launchReady,
   ownSessionDaemon,
   ownTurnsLaunch,
-  STEP,
 } from "./_own-session.ts";
 import { ANSWER, BETWEEN, HOLD, REPLIES } from "./_own-turn-program.ts";
 import type { PlainDaemon } from "./_plain-daemon.ts";
 import { PROGRAM } from "./_setup-program.ts";
 
-/*
- * A program's own session has one launch, whose refusal says who holds it and what its caller can do, and a program
- * that speaks Claude Code's stream is sent its setup request once, however many ask. What a caller does about a
- * session it finds held is in `managed-held-session.e2e.test.ts`.
- */
-
 const cleanups: Cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const SESSION = "claude:one";
-/** How the refusal of the message `one` begins, before the launcher's reason and the program's words. */
 const REFUSED_ONE: RegExp = /^launch claude:one refused message one: .*already initialized$/u;
 
 /** A stand-in program behind the `claude-stream` driver, which answers its setup once `go` exists. */
@@ -48,8 +40,7 @@ async function setupSession(
     adapter: "claude-stream",
   } as const;
   const asked = { op: "launch", launchKey: SESSION, session: SESSION, seat: "cli", template } as const;
-  unwrap(await managed(daemon.host, asked));
-  return { row: await ready(daemon.host, SESSION), notes, go };
+  return { row: await launchReady(daemon, asked), notes, go };
 }
 /** Sends the session a person's words, under an id of their own. */
 async function say(host: SeatdClient, row: Ready, text: string): Promise<string> {
@@ -57,38 +48,14 @@ async function say(host: SeatdClient, row: Ready, text: string): Promise<string>
   await act(host, row, id, { class: "ordinary", kind: "input", payload: { text } });
   return id;
 }
-async function outcomeFor(host: SeatdClient, id: string): Promise<ActionReceipt> {
-  const until = Date.now() + DEADLINE;
-  do {
-    const { receipt } = unwrap(await managed(host, { op: "lookup", launchKey: SESSION, id }));
-    if (receipt !== null && receipt.outcome !== "accepted" && receipt.outcome !== "uncertain") {
-      return receipt;
-    }
-    await Bun.sleep(STEP);
-  } while (Date.now() < until);
-  throw new Error(`the setup ${id} was never settled`);
-}
-/** What the journal says the program answered to each setup request. */
-function setupFacts(row: Ready): Promise<unknown[]> {
-  return factsNamed(row, "setup");
-}
 
 test(
-  "a session one launch holds starts nothing under another key, and the refusal says who holds it and both ways through",
+  "a seat conflict names its holder, but a different owner cannot see, replace or message a session",
   async () => {
     const daemon = await ownSessionDaemon(cleanups);
     const { host } = daemon;
     const held = catLaunch(daemon, { launchKey: "first", session: SESSION, seat: "cli-a" });
-    unwrap(await managed(host, held));
-    const row = await ready(host, "first");
-    const again = catLaunch(daemon, { launchKey: "second", session: SESSION, seat: "cli-b" });
-    const send = `send it a message with {"op":"send","session":"${SESSION}","id":ID,"text":TEXT}`;
-    const takeOver = 'launch with "takeOver": "first" to end it and start this one';
-    expect(refusalOf(await managed(host, again))).toEqual({
-      error: "BACKEND_DENIED",
-      reason: `session ${SESSION} is held by launch first (ready): ${send}, or ${takeOver}`,
-    });
-    // A seat alone that is taken is no session to send to or take over: the launch names another seat.
+    const row = await launchReady(daemon, held);
     const sameSeat = catLaunch(daemon, { launchKey: "second", session: "claude:two", seat: "cli-a" });
     expect(refusalOf(await managed(host, sameSeat)).reason).toBe(
       "seat cli-a is held by launch first: inspect that launch, send to it, or retire it first",
@@ -111,6 +78,7 @@ test(
     );
     // Once the holder is retired, the session is free for another key.
     await settle(host, row.episode, "first");
+    const again = catLaunch(daemon, { launchKey: "second", session: SESSION, seat: "cli-b" });
     expect(unwrap(await managed(host, again)).session).toBe(SESSION);
     const next = await ready(host, "second");
     await settle(host, next.episode, "second");
@@ -129,14 +97,14 @@ test(
     expect(unsettled).toContain((await act(host, row, "one")).outcome);
     expect(unsettled).toContain((await act(host, row, "two")).outcome);
     await Bun.write(go, "");
-    expect(await outcomeFor(host, "one")).toMatchObject({ outcome: "applied" });
-    expect(await outcomeFor(host, "two")).toMatchObject({ outcome: "applied" });
+    expect(await receiptFor(host, "one", SESSION)).toMatchObject({ outcome: "applied" });
+    expect(await receiptFor(host, "two", SESSION)).toMatchObject({ outcome: "applied" });
     // After its yes, whoever asks is told so at once, and the program is not asked again.
     await act(host, row, "three");
-    expect(await outcomeFor(host, "three")).toMatchObject({ outcome: "applied" });
+    expect(await receiptFor(host, "three", SESSION)).toMatchObject({ outcome: "applied" });
     expect(await Bun.file(notes).text()).toBe("one\n");
     // The program said its yes twice. Each request is settled once, and its fact holds the yes alone.
-    expect(await setupFacts(row)).toEqual([
+    expect(await factsNamed(row, "setup")).toEqual([
       { status: "ready", action: "one" },
       { status: "ready", action: "two" },
       { status: "ready", action: "three" },
@@ -155,16 +123,15 @@ test(
     const { row, notes, go } = await setupSession(daemon, words);
     await Bun.write(go, "");
     await act(host, row, "one");
-    expect(await outcomeFor(host, "one")).toMatchObject({ outcome: "refused", detail: words });
+    expect(await receiptFor(host, "one", SESSION)).toMatchObject({ outcome: "refused", detail: words });
     await act(host, row, "two");
-    expect(await outcomeFor(host, "two")).toMatchObject({ outcome: "refused", detail: words });
+    expect(await receiptFor(host, "two", SESSION)).toMatchObject({ outcome: "refused", detail: words });
     expect(await Bun.file(notes).text()).toBe("one\ntwo\n");
-    expect(await setupFacts(row)).toEqual([
+    expect(await factsNamed(row, "setup")).toEqual([
       { status: "failed", action: "one", detail: words },
       { status: "failed", action: "two", detail: words },
     ]);
-    // An id whose receipt says refused is a refusal to whoever sends words under it, in the program's own words, and
-    // nothing more reaches the program for it.
+    // Reusing the refused id for input must not reach the program.
     const again = { op: "send", session: SESSION, id: "one", text: "hello" } as const;
     expect(refusalOf(await managed(host, again))).toEqual({
       error: "BACKEND_DENIED",
@@ -182,13 +149,11 @@ test(
     const daemon = await ownSessionDaemon(cleanups);
     const { host } = daemon;
     const names = { launchKey: SESSION, session: SESSION, seat: "cli" };
-    unwrap(await managed(host, ownTurnsLaunch(daemon, names)));
-    const row = await ready(host, SESSION);
+    const row = await launchReady(daemon, ownTurnsLaunch(daemon, names));
     // Its setup is what a plugin's prompts follow: the program then says two turns that no input opened.
     await act(host, row, "one");
-    const [first = "", second = ""] = REPLIES;
     // The first turn's result comes by again while the second runs, and ends nothing a second time.
-    const own = [ended(null, first), ended(null, second)];
+    const own = REPLIES.map((reply) => ended(null, reply));
     expect(await factsUntil(row, "turnEnded", own.length)).toEqual(own);
     // A person's words wait while the program runs one more turn of its own, and are then answered in theirs.
     const input = await say(host, row, "a person writes");
@@ -200,7 +165,10 @@ test(
     const opened = await factsUntil(row, "turnOpened", all.length + 1);
     const openers = [null, null, null, input, held].map((opener) => expect.objectContaining({ opener }));
     expect(opened).toEqual(openers);
-    const { turn } = JSON.parse(JSON.stringify(opened.at(-1)));
+    const turn = opened.at(-1)?.turn;
+    if (typeof turn !== "string") {
+      throw new Error("the open turn has no id");
+    }
     await act(host, row, "stop", { class: "control", kind: "interrupt", payload: { turn } });
     const last = await factsUntil(row, "turnEnded", all.length + 1);
     expect(last).toEqual([...all, ended(held, null, "interrupted")]);

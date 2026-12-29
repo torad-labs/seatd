@@ -29,10 +29,7 @@ const plan = compileReactions(
 
 const service = { id: "meter", revision: "first", capacity: 2, queue: 2 };
 const done = { disposition: "success", isQuarantined: false };
-/** The waiting slots of `wide` and `late` below in the order they are due a place: one of each batch in turn. */
 const WAITING = ["b", "y", "c", "z", "d", "e", "f"];
-/** How many are ahead of each waiting slot of `wide` once `b` and `y` have their places. */
-const AFTER_REOPEN = "0 2 3 4";
 const unknown = { disposition: "uncertain", isQuarantined: true };
 
 function work(...names: string[]): Batch {
@@ -176,12 +173,11 @@ function isActive({ state }: { state: string }): boolean {
   return state === "active";
 }
 
-/** The slots at work, of every batch. */
 function atWork(store: Batches): BatchRecord["slots"] {
   return store.claim().flatMap(({ slots }) => slots.filter(isActive));
 }
 
-/** Ends the slot `id` of `batch` well, gives its place on, and answers the slots that started by it. */
+/** Slots newly granted a place when this one finishes. */
 function freed(store: Batches, batch: BatchRecord, id: string): string[] {
   const before = new Set(atWork(store).map((slot) => slot.run));
   store.finish(run(batch, id), done);
@@ -193,7 +189,6 @@ function freed(store: Batches, batch: BatchRecord, id: string): string[] {
 test("slots beyond a service's queue wait in the store and take places in turn, across a reopen", () => {
   using dir = storeDirectory();
   const path = `${dir.path}/workflows.sqlite`;
-  const due: string[] = [];
   const started: string[] = [];
   {
     using db = new WorkflowStore(path);
@@ -206,12 +201,10 @@ test("slots beyond a service's queue wait in the store and take places in turn, 
     expect(states(store, "late")).toEqual(["active", "queued", "queued"]);
     const waiting = [...store.waiting("wide"), ...store.waiting("late")];
     waiting.sort((one, other) => one.ahead - other.ahead);
-    const places = [...WAITING.keys()].map((index) => [index, "meter"]);
-    expect(waiting.map((row) => [row.ahead, row.service])).toEqual(places);
     const ids = new Map([...wide.slots, ...late.slots].map((slot) => [slot.run, slot.id]));
-    due.push(...waiting.map((row) => ids.get(row.run) ?? ""));
-    // Neither batch is passed over: they take the places one each, in turn.
-    expect(due).toEqual(WAITING);
+    expect(waiting.map((row) => [ids.get(row.run), row.ahead, row.service])).toEqual(
+      WAITING.map((id, index) => [id, index, "meter"]),
+    );
     started.push(...freed(store, wide, "a"), ...freed(store, late, "x"));
   }
   using db = new WorkflowStore(path);
@@ -221,17 +214,16 @@ test("slots beyond a service's queue wait in the store and take places in turn, 
   if (!(wide && late)) {
     throw new Error("Missing stored batches");
   }
-  expect(
-    store
-      .waiting("wide")
-      .map(({ ahead }) => ahead)
-      .join(" "),
-  ).toBe(AFTER_REOPEN);
-  for (const id of ["b", "y", "c", "z", "d", "e"]) {
-    const batch = [wide, late].find(({ slots }) => slots.some((slot) => slot.id === id)) ?? wide;
+  const ahead = store.waiting("wide").map((row) => row.ahead);
+  expect(ahead.join(" ")).toBe("0 2 3 4");
+  for (const id of WAITING.slice(0, -1)) {
+    let batch = late;
+    if (wide.slots.some((slot) => slot.id === id)) {
+      batch = wide;
+    }
     started.push(...freed(store, batch, id));
   }
-  expect(started).toEqual(due);
+  expect(started).toEqual(WAITING);
   store.finish(run(wide, "f"), done);
   expect(store.pending()).toEqual([]);
   // Each slot was given a place once.

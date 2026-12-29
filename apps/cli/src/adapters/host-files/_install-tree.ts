@@ -62,16 +62,22 @@ function buildScript(version: string, says: BuildSays = {}): string {
 /** Makes `folder` an installed seatd: the executable, the library, and the applets, links unless named as copies. */
 function makeInstalled(
   folder: string,
-  input: { readonly executable: string; readonly library: string; readonly copies?: readonly string[] },
+  input: {
+    readonly executable: string;
+    readonly library: string;
+    readonly copies?: readonly string[];
+    readonly extraApplets?: readonly string[] | undefined;
+    readonly linkTarget?: string | undefined;
+  },
 ): void {
   mkdirSync(folder, { recursive: true });
   writeFileSync(`${folder}/seatd`, input.executable, { mode: EXECUTABLE_MODE });
   writeFileSync(`${folder}/libseatd_screen.so`, input.library, { mode: LIBRARY_MODE });
-  for (const applet of APPLETS) {
+  for (const applet of [...APPLETS, ...(input.extraApplets ?? [])]) {
     if (input.copies?.includes(applet) === true) {
       writeFileSync(`${folder}/${applet}`, input.executable, { mode: EXECUTABLE_MODE });
     } else {
-      symlinkSync("seatd", `${folder}/${applet}`);
+      symlinkSync(input.linkTarget ?? "seatd", `${folder}/${applet}`);
     }
   }
 }
@@ -114,13 +120,11 @@ function removeEntry(path: string): void {
   rmSync(path, { recursive: true, force: true });
 }
 
-/** Keep the installed program under a versioned name and use it through an applet link. */
 function linkProgram(folder: string, name: string, target: string): void {
   renameSync(`${folder}/${name}`, `${folder}/${target}`);
   symlinkSync(target, `${folder}/${name}`);
 }
 
-/** Temporarily take a versioned program out of the folder, returning the operation that restores it. */
 function setAside(path: string, saved: string): () => void {
   renameSync(path, saved);
   return () => renameSync(saved, path);

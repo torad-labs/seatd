@@ -1,21 +1,15 @@
 import { expect, test } from "bun:test";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { CleanupInput } from "../run/reactions.types.ts";
 import { run } from "./_inspection.ts";
 import { closedWorker, settlementContext } from "./_settled-worker.ts";
 
-interface CleanupEnd {
-  readonly kind: "settleCleanup";
-  readonly result: "failed";
-  readonly isResultKept?: true;
-}
-
-/** Writes the history of the closed run after its cleanup ended as `input`, and replays it by the command. */
-async function replayed(input: CleanupEnd): Promise<unknown> {
+async function replayed(input: CleanupInput): Promise<unknown> {
   using dir = replayDirectory();
   using store = new WorkflowStore(":memory:");
   const ctx = settlementContext(store, dir.path);
-  closedWorker(ctx, dir.path);
+  closedWorker(ctx);
   ctx.journal.commit(run, ctx.journal.read(run).revision, { at: Date.now(), input });
   const history = ctx.journal.history(run);
   const [plan, trace] = [`${dir.path}/plan.json`, `${dir.path}/trace.json`];

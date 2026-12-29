@@ -320,9 +320,7 @@ export type CoreVerbHandlers = CoreVerbRunners & {
 };
 
 /**
- * How a compiled-in extension is built: over the feature services, as a block's verbs are, once per
- * root (docs/architecture.md section 6.3). An extension that needs less declares the narrower shape it
- * takes, and the services fit it.
+ * The composition root builds each extension once. An extension may request a subset of the services.
  */
 export type VerbExtensionFactory = (services: FeatureServices) => VerbExtension;
 

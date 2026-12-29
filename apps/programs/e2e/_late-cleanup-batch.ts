@@ -81,9 +81,7 @@ async function waitForHeldBatchSlot(
   home: string,
   options: { readonly batchId: string },
 ): Promise<HeldSlotSnapshot> {
-  await waitUntil(`held batch slot in ${options.batchId}`, () =>
-    Promise.resolve(readHeldSlotState(root, options.batchId)),
-  );
+  await waitUntil(`held batch slot in ${options.batchId}`, () => readHeldSlotState(root, options.batchId));
   await Bun.sleep(QUIET_VERIFY_MS);
   const verified = readHeldSlotState(root, options.batchId);
   if (verified === undefined) {
@@ -102,9 +100,8 @@ async function waitForBatchSettledInStore(
   await waitUntil(`batch ${options.batchId} to settle`, () => {
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
     if (new Batches(store).read(options.batchId)?.slots.every((slot) => slot.state === "settled")) {
-      return Promise.resolve(true);
+      return true;
     }
-    return Promise.resolve(undefined);
   });
   const events = await readPeerEvents(home);
   const jobOneExit = events.find((entry) => entry.ev === "exited" && entry.name === "job-1");
@@ -136,9 +133,8 @@ async function waitForChildRetiredInStore(root: string, childId: string): Promis
       );
     }
     if (row?.isRetired === true && row.isRetiring === undefined && cut.cleanup === "proven") {
-      return Promise.resolve(true);
+      return true;
     }
-    return Promise.resolve(undefined);
   });
 }
 

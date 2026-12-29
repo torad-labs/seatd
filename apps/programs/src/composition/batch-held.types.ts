@@ -34,7 +34,4 @@ interface BatchHoldsContext {
   failed(id: string, error: unknown): void;
 }
 
-/** What a caller chose for a batch that cannot go on: stop and take, wait, or be asked. */
-type Chosen = "take" | "wait" | "ask" | undefined;
-
-export type { BatchHoldsContext, Chosen, HeldPlace };
+export type { BatchHoldsContext, HeldPlace };

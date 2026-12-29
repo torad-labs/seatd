@@ -27,9 +27,8 @@ interface ProgramClientOptions {
 }
 
 /**
- * What to do when the failed cleanup of an earlier run still holds what this needs: `take` stops
- * those tools and takes it, `wait` goes on as soon as it is free. Without one, the answer carries
- * `waitingOn` and nothing has started.
+ * If tools left by a failed cleanup hold a resource, `take` stops them and `wait` waits for release.
+ * Omit to return `waitingOn` without starting.
  */
 type ProgramOnHeld = "take" | "wait";
 
@@ -83,7 +82,6 @@ interface ProgramRecoverRequest {
 }
 type ProgramReconcileRequest = ProgramRecoverRequest;
 
-/** The run or batch that stands behind tools a failed cleanup left. */
 interface ProgramTakeRequest {
   readonly id: string;
 }
@@ -232,7 +230,7 @@ interface ProgramClient {
   reconcile(request: ProgramReconcileRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   answer(request: ProgramAnswerRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   recover(request: ProgramRecoverRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
-  /** Stops the tools a failed cleanup left on what `id` needs, takes it, and goes on as `recover` does. */
+  /** Stop tools left by a failed cleanup and resume the waiting run or batch. */
   take(request: ProgramTakeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   show(request: ProgramShowRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   list(options?: ProgramCallOptions): Promise<ProgramJsonValue>;

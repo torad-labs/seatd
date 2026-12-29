@@ -69,10 +69,10 @@ function receiptsOf({ entries }: History): Receipt[] {
 /** Probes until there is a result. A state that lasts only a moment needs a shorter step. */
 async function waitUntil<T>(
   label: string,
-  probe: () => Promise<T | undefined>,
-  pollMs: number = POLL_MS,
+  probe: () => Promise<T | undefined> | T | undefined,
+  { pollMs = POLL_MS, timeoutMs = WAIT_TIMEOUT_MS }: { pollMs?: number; timeoutMs?: number } = {},
 ): Promise<T> {
-  const deadline = Date.now() + WAIT_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const result = await probe();
     if (result !== undefined) {
@@ -83,24 +83,32 @@ async function waitUntil<T>(
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-async function waitSettledEndpoint(daemon: PlainDaemon, runId: string): Promise<Snapshot> {
-  return await waitUntil(`${runId} settled`, async () => {
-    const snap = await snapshot(daemon, runId);
-    if (
-      snap.endpoint.settled === true &&
-      snap.endpoint.isRetiring !== true &&
-      snap.cut.phase === "closed" &&
-      snap.cut.cleanup !== "pending" &&
-      snap.cut.disposition !== "settling"
-    ) {
-      return snap;
-    }
-  });
+function waitSettledEndpoint(
+  daemon: PlainDaemon,
+  runId: string,
+  timeoutMs = WAIT_TIMEOUT_MS,
+): Promise<Snapshot> {
+  return waitUntil(
+    `${runId} settled`,
+    async () => {
+      const snap = await snapshot(daemon, runId);
+      if (
+        snap.endpoint.settled === true &&
+        snap.endpoint.isRetiring !== true &&
+        snap.cut.phase === "closed" &&
+        snap.cut.cleanup !== "pending" &&
+        snap.cut.disposition !== "settling"
+      ) {
+        return snap;
+      }
+    },
+    { timeoutMs },
+  );
 }
 
 /** The state a run ends in: closed and cleaned up, or faulted. */
-async function finished(daemon: PlainDaemon, runId: string): Promise<Snapshot> {
-  return await waitUntil(`${runId} finished`, async () => {
+function finished(daemon: PlainDaemon, runId: string): Promise<Snapshot> {
+  return waitUntil(`${runId} finished`, async () => {
     const snap = await snapshot(daemon, runId);
     const { cut, endpoint } = snap;
     if (endpoint.fault !== undefined || (cut.phase === "closed" && cut.cleanup !== "pending")) {

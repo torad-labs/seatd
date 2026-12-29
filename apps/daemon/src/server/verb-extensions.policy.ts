@@ -3,11 +3,6 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { isVerbName, VERB_CAPABILITIES } from "@seatd/protocol/verbs";
 import type { ExtensionAccess, ExtensionVerb, VerbExtension } from "./verb-extension.port.ts";
 
-/**
- * How the server reads the configured extensions (docs/architecture.md section 6.3). A core verb is
- * resolved first and is never an extension's, so an extension cannot shadow one.
- */
-
 /** The extension verb a frame names, or undefined when it names a core verb or none that runs. */
 export function extensionVerbOf(
   extensions: readonly VerbExtension[],

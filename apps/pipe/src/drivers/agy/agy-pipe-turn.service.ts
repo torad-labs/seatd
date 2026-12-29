@@ -12,9 +12,7 @@ import type { AgyRunner } from "./agy-pipe-runner.service.ts";
 
 const UNCLAIMED_MS = 15_000;
 
-interface AgyTurnEdges extends Pick<AgyPipeDeps, "tell" | "readTranscript"> {
-  /** `agy` does not find the conversation from where it is started now, so no later message can go on with it. */
-  lost(): void;
+interface AgyTurnEdges extends Pick<AgyPipeDeps, "tell" | "readTranscript" | "onLost"> {
   canReplace(): boolean;
   processOver(): void;
   readonly timer: PipeTimer;
@@ -69,7 +67,6 @@ class AgyTurn {
     this.runner = runner;
     this.edges = edges;
     this.isStopping = false;
-    this.phase = "idle";
   }
 
   /** The end of the turn the message goes in: the one under way, or a new one. */
@@ -155,7 +152,7 @@ class AgyTurn {
       const reason = messageOf(error);
       if (isUnknownConversation(reason)) {
         this.finish({ kind: "lost" });
-        this.edges.lost();
+        this.edges.onLost();
         return;
       }
       if (current === undefined) {
@@ -216,7 +213,7 @@ class AgyTurn {
     }
   }
 
-  /** A missing half can arrive arbitrarily late. Only a completely read terminal can share a pipe with a successor. */
+  /** Reuse the pipe only after both streams report the failure. The second line may arrive arbitrarily late. */
   releaseFailed(): void {
     const { runner } = this;
     const event = runner.terminal;
@@ -260,12 +257,10 @@ class AgyTurn {
       this.settleExit(refusal, canRetry, isWaiting);
     }
     edges.processOver();
-    if (lostWork) {
-      edges.lost();
-    } else if (isWaiting) {
+    if (isWaiting && !lostWork) {
       this.follow(this.sayNext());
-    } else if (refusal === undefined) {
-      edges.lost();
+    } else if (lostWork || refusal === undefined) {
+      edges.onLost();
     }
   }
 
@@ -279,12 +274,13 @@ class AgyTurn {
 
   /** A failed wakeup owns no later message. A claimed turn is never automatically replayed here. */
   failed(message: string, canRetry: boolean): void {
-    if (!this.isStopping) {
-      if (this.current === undefined || this.unclaimed()) {
-        this.edges.tell({ kind: "text", text: message });
-      } else {
-        this.finish({ kind: "failed", message, canRetry });
-      }
+    if (this.isStopping) {
+      return;
+    }
+    if (this.current === undefined || this.unclaimed()) {
+      this.edges.tell({ kind: "text", text: message });
+    } else {
+      this.finish({ kind: "failed", message, canRetry });
     }
   }
 }

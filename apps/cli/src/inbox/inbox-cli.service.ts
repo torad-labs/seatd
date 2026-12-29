@@ -1,4 +1,9 @@
-import { inboxSocketPathIn, listInboxPending, runInboxAction } from "@seatd/client/inbox";
+import {
+  type InboxControlAction,
+  inboxSocketPathIn,
+  listInboxPending,
+  runInboxAction,
+} from "@seatd/client/inbox";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { EXIT_CODE, rootFailureOf } from "../cli/exit-codes.policy.ts";
@@ -83,10 +88,7 @@ async function executeControl(input: InboxControlInput): Promise<number> {
   if (command.action === "pending") {
     return await executePending(input);
   }
-  let actionPayload:
-    | { readonly cancel: string }
-    | { readonly now: string; readonly acceptsQueued: true }
-    | { readonly stop: true };
+  let actionPayload: InboxControlAction;
   if (command.action === "cancel") {
     actionPayload = { cancel: command.messageId ?? "" };
   } else if (command.action === "now") {

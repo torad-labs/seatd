@@ -165,11 +165,7 @@ function defaultInboxListener(base: RootBase): InboxListener {
 
 function buildInbox(deps: InboxWiringDeps): InboxRuntime {
   const { config, base, seatsGraph, daemon, transcripts } = deps;
-  // Said once, where the daemon starts: a root that long shows otherwise only as a refused spawn.
-  const room = seatNameRoomNotice(
-    new TextEncoder().encode(config.rootDir).byteLength,
-    config.seatLimits.nameMaxBytes,
-  );
+  const room = seatNameRoomNotice(seatNameByteLength(config.rootDir), config.seatLimits.nameMaxBytes);
   if (room !== undefined) {
     base.logger.warn(room);
   }

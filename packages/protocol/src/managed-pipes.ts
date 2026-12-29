@@ -67,14 +67,13 @@ type Launch = Key & {
   };
   readonly scoped?: true;
   /**
-   * The key of the launch that holds the session, which this launch ends to take the session, behind
-   * `managed-launch-takeover-v1`. It belongs to the call and is not frozen with the request: the same key sent again,
-   * with or without it, is a read and ends nothing.
+   * End the named holder before launching (`managed-launch-takeover-v1`). Not part of the frozen
+   * request: replaying the same launch key with or without this field ends nothing.
    */
   readonly takeOver?: string;
   readonly template: ManagedTemplate;
 };
-/** A person's words for the launch that holds `session`, whichever it is, behind `managed-send-v1`. */
+/** Deliver to the current holder of `session` (`managed-send-v1`). */
 type Send = Readonly<Record<"session" | "id" | "text", string>> & { readonly op: "send" };
 type ManagedRequest =
   | Launch
@@ -115,10 +114,7 @@ type ManagedLaunch = Omit<Launch, "op" | "template" | "restore" | "takeOver"> & 
   readonly directory: string;
   readonly status: LaunchStatus;
   readonly reason?: string;
-  /**
-   * With `failed`: the daemon proved that nothing of the launch was started, as when it was stopped while it began
-   * one. The same launch asked again starts it.
-   */
+  /** The daemon confirmed that this failed launch never started. Retry with the same key to start it. */
   readonly unstarted?: true;
   readonly episode?: string;
   readonly origin?: string;
@@ -130,9 +126,9 @@ type Episode = Readonly<Record<"seat" | "episode", string>>;
 type Lineage = Episode & Partial<ManagedLaunch> & { readonly origin: string };
 type Bundle = Readonly<{ bundle: string; ids: readonly string[]; released: true | false }>;
 type Op = ManagedRequest["op"];
-/** The answer to a launch. `tookOver` is in the answer of the call that ended the holder, and in no receipt after. */
+/** Only the call that ended the holder returns `tookOver`. */
 type Launched = ManagedLaunch & { readonly tookOver?: ManagedTakeover };
-/** The answer to `send`: the action's receipt, and the launch and episode it went to, for `lookup` and `inspect`. */
+/** Use the receiving launch and episode for `lookup` and `inspect`. */
 type Sent = Fence & { readonly receipt: ActionReceipt };
 type ManagedReply<K extends Op = Op> = K extends "launch"
   ? Launched
@@ -157,9 +153,7 @@ type ManagedReply<K extends Op = Op> = K extends "launch"
 const MANAGED_LAUNCH_SCOPED_CAPABILITY = "managed-launch-scoped-v1";
 /** Offered when a launch reads `restore`, and with it the `progress` operation. */
 const MANAGED_LAUNCH_RESTORE_CAPABILITY = "managed-launch-restore-v1";
-/** Offered when the daemon answers `send`. */
 const MANAGED_SEND_CAPABILITY = "managed-send-v1";
-/** Offered when a launch reads `takeOver`, and its answer says what it ended in `tookOver`. */
 const MANAGED_LAUNCH_TAKEOVER_CAPABILITY = "managed-launch-takeover-v1";
 
 const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
@@ -188,11 +182,9 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
  */
 const MANAGED_LAUNCH_GROUP_CAPABILITY = "managed-launch-group-v1";
 
-/** The capabilities that came after the first managed verbs. The hello lists each where it was added: at its end. */
-const LATER: readonly string[] = [MANAGED_LAUNCH_RESTORE_CAPABILITY, MANAGED_SEND_CAPABILITY];
-/** In hello order. The later launch capabilities follow process events, not the existing managed verbs. */
+/** Keep hello order: restore and send follow process events, not the original managed verbs. */
 const MANAGED_VERB_CAPABILITIES: readonly string[] = [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
-  (capability) => !LATER.includes(capability),
+  (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY && capability !== MANAGED_SEND_CAPABILITY,
 );
 /** What a held session offers, in hello order: `send` to its holder, and a launch that takes it over. */
 const MANAGED_HELD_CAPABILITIES: readonly string[] = [

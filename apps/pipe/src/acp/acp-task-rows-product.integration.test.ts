@@ -121,8 +121,9 @@ test("a command left running is told Desktop under the call it drew, to one end,
     // Opened again, Desktop draws what the transcript holds: the call and its result, and no row of the task.
     const lines = await transcriptOf(session);
     expect(usesOf(lines, callId)).toEqual(["tool_use", "tool_result"]);
-    expect(resultIds(lines, callId)).toEqual([expect.any(String)]);
-    expect(resultIds(frames, callId)).toEqual(resultIds(lines, callId));
+    const saved = resultIds(lines, callId);
+    expect(saved).toEqual([expect.any(String)]);
+    expect(resultIds(frames, callId)).toEqual(saved);
     expect(lines.filter((line) => line.type === "system" && line.task_id !== undefined)).toEqual([]);
     expect(lines.filter((line) => line.tool_use_id === taskId)).toEqual([]);
   });

@@ -2,7 +2,7 @@ import { darwinPeerInspector } from "@seatd/host/darwin/socket-peer.adapter";
 import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { HeldLease, LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
-import { sealSocketFile } from "#adapters/host-files/socket-file.adapter.ts";
+import { sealSocketFile } from "#adapters/host-files/root-folder.adapter.ts";
 import { createProcessSignalsAdapter } from "#adapters/process-signals/process-signals.adapter.ts";
 import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
 import { createDaemonService, type DaemonService } from "#features/daemon/daemon.service.ts";

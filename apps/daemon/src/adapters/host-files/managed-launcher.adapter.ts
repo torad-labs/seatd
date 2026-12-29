@@ -113,55 +113,42 @@ const ABLE = new Map<string, string>();
  * Why the installed launcher cannot run a managed session, if it cannot. The two programs are installed apart, and a
  * launcher from before these sessions would take the request for a program to start.
  */
-async function unable(
+async function launcherProblem(
   launcher: string,
   { hasGroupedTerminal, isRestored, isScoped }: Parameters<ManagedIo["launcherProblem"]>[0],
-): Promise<string | undefined> {
+): Promise<LauncherProblem | undefined> {
   const file = statSync(launcher, { throwIfNoEntry: false });
   if (file === undefined || !launcher.startsWith("/")) {
-    return `there is no seatd-pipe at ${launcher}`;
+    return { reason: `there is no seatd-pipe at ${launcher}` };
   }
   const stamp = `${launcher}:${file.ino}:${file.mtimeMs}:${file.size}`;
   let offered = ABLE.get(stamp);
   try {
     offered ??= await usageOf(launcher);
   } catch (error: unknown) {
-    if (!(error instanceof Error) || error instanceof CutOff) {
+    if (error instanceof CutOff) {
+      const reason = `${launcher} was stopped while seatd asked what it takes (${error.message}). No tool was started`;
+      return { reason, isCutOff: true };
+    }
+    if (!(error instanceof Error)) {
       throw error;
     }
-    return `${launcher} does not run: ${error.message}`;
+    return { reason: `${launcher} does not run: ${error.message}` };
   }
+  const install = "install seatd-pipe from the same release as this daemon";
   if (!offered.includes(LAUNCHER_FLAG)) {
-    return `${launcher} is from before workflow sessions: install seatd-pipe from the same release as this daemon`;
+    return { reason: `${launcher} is from before workflow sessions: ${install}` };
   }
   ABLE.set(stamp, offered);
   // An older one takes the group and starts the terminal outside it, saying nothing.
   if (hasGroupedTerminal && !offered.includes(GROUPED_TERMINAL)) {
-    return `${launcher} cannot start a session's terminal in a group: install seatd-pipe from the same release as this daemon`;
+    return { reason: `${launcher} cannot start a session's terminal in a group: ${install}` };
   }
   if (isScoped === true && !offered.includes(`[${SCOPED}]`)) {
-    return `${launcher} cannot admit a scoped launch: install seatd-pipe from the same release as this daemon`;
+    return { reason: `${launcher} cannot admit a scoped launch: ${install}` };
   }
   if ((isRestored || isScoped === true) && !offered.includes(RECORD_PROGRAM)) {
-    return `${launcher} cannot say how a session ended, so it cannot come back: install seatd-pipe from the same release as this daemon`;
-  }
-}
-/** `unable`, and apart from it the launcher that a stop from outside ended while it was asked: no tool was started then. */
-async function launcherProblem(
-  launcher: string,
-  session: Parameters<ManagedIo["launcherProblem"]>[0],
-): Promise<LauncherProblem | undefined> {
-  try {
-    const reason = await unable(launcher, session);
-    if (reason !== undefined) {
-      return { reason };
-    }
-  } catch (error: unknown) {
-    if (!(error instanceof CutOff)) {
-      throw error;
-    }
-    const reason = `${launcher} was stopped while seatd asked what it takes (${error.message}). No tool was started`;
-    return { reason, isCutOff: true };
+    return { reason: `${launcher} cannot say how a session ended, so it cannot come back: ${install}` };
   }
 }
 function persist(path: string, text: string): void {

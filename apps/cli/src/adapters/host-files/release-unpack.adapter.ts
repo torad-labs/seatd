@@ -1,7 +1,7 @@
 import { chmodSync, linkSync, mkdirSync, readdirSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { messageOf } from "@seatd/protocol/thrown-error";
-import { type Entry, entryAt } from "./folder-entry.adapter.ts";
+import { entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
 import { duplicateEntry, requireUsable, SHARED_LIBRARY } from "./swap-steps.adapter.ts";
 
@@ -15,6 +15,7 @@ import { duplicateEntry, requireUsable, SHARED_LIBRARY } from "./swap-steps.adap
 const EXECUTABLE = "seatd";
 const PROGRAM_MODE = 0o755;
 const LIBRARY_MODE = 0o644;
+
 /** A build ready to be placed: the folder holding it, and its names in the order they are placed. */
 interface ReadyBuild {
   readonly trial?: string;
@@ -22,7 +23,7 @@ interface ReadyBuild {
   readonly names: readonly string[];
 }
 
-/** What a build's entry is, for the order it is placed in: a library or program, `seatd` itself, or a link to it. */
+/** Placement order distinguishes regular files, `seatd` itself and links. */
 type Part = "file" | "executable" | "link";
 
 /**
@@ -41,35 +42,22 @@ function placingOrder(parts: ReadonlyMap<string, Part>): readonly string[] {
     .map(([name]) => name);
 }
 
-/** Whether a build folder's entry is part of the build, left out, or a reason the whole build is refused. */
-function partOf(name: string, entry: Entry, source: "archive" | "kept"): Part | "leftOut" | string {
-  if (entry.kind === "link") {
-    if (source === "kept" || entry.target === EXECUTABLE) {
-      return "link";
-    }
-    return `${name} links to ${entry.target}, not to ${EXECUTABLE}`;
-  }
-  if (entry.kind !== "file") {
-    return `${name} is not a file or a link`;
-  }
-  if (name === EXECUTABLE) {
-    return "executable";
-  }
-  if (source === "kept" || entry.isExecutable || SHARED_LIBRARY.test(name)) {
-    return "file";
-  }
-  return "leftOut";
-}
-
-/** The parts of the build in `folder`, by name; or why it is refused. Names that start with a dot are not read. */
+/** Keep local files and link targets on rollback. Archives may link only to seatd. */
 function partsIn(folder: string, source: "archive" | "kept"): Result<ReadonlyMap<string, Part>, string> {
   const parts = new Map<string, Part>();
   for (const name of readdirSync(folder).filter((entry) => !entry.startsWith("."))) {
-    const part = partOf(name, entryAt(`${folder}/${name}`), source);
-    if (part === "file" || part === "executable" || part === "link") {
-      parts.set(name, part);
-    } else if (part !== "leftOut") {
-      return err(part);
+    const entry = entryAt(`${folder}/${name}`);
+    if (entry.kind === "link") {
+      if (source === "archive" && entry.target !== EXECUTABLE) {
+        return err(`${name} links to ${entry.target}, not to ${EXECUTABLE}`);
+      }
+      parts.set(name, "link");
+    } else if (entry.kind !== "file") {
+      return err(`${name} is not a file or a link`);
+    } else if (name === EXECUTABLE) {
+      parts.set(name, "executable");
+    } else if (source === "kept" || entry.isExecutable || SHARED_LIBRARY.test(name)) {
+      parts.set(name, "file");
     }
   }
   if (parts.get(EXECUTABLE) !== "executable") {

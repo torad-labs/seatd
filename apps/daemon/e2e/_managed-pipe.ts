@@ -20,7 +20,7 @@ import {
   removePlace,
 } from "./_plain-daemon.ts";
 
-const settings: Readonly<Record<string, string>> = {
+const managedSettings: Readonly<Record<string, string>> = {
   [SEATD_VARIABLE.managedLauncher.current]: PIPE_ENTRY,
   [SEATD_VARIABLE.allowUncapped.current]: "1",
 };
@@ -35,7 +35,7 @@ function managedFixture(cleanups: Cleanups): {
     return place;
   }
   async function boot(place: PlainPlace, env: Readonly<Record<string, string>> = {}): Promise<PlainDaemon> {
-    const daemon = await bootPlainDaemon(place, { ...settings, ...env });
+    const daemon = await bootPlainDaemon(place, { ...managedSettings, ...env });
     cleanups.add(() => daemon.close());
     return daemon;
   }
@@ -80,10 +80,10 @@ async function settle(host: SeatdClient, episode: string, key = launchKey): Prom
   );
 }
 /** The launcher's receipt for an action, once it says what became of it. */
-async function receiptFor(host: SeatdClient, id: string): Promise<ActionReceipt> {
+async function receiptFor(host: SeatdClient, id: string, key = launchKey): Promise<ActionReceipt> {
   return await until(
     async () => {
-      const { receipt } = unwrap(await managed(host, { op: "lookup", launchKey, id }));
+      const { receipt } = unwrap(await managed(host, { op: "lookup", launchKey: key, id }));
       if (receipt !== null && receipt.outcome !== "accepted" && receipt.outcome !== "uncertain") {
         return receipt;
       }
@@ -183,6 +183,7 @@ export {
   input,
   launchKey,
   managedFixture,
+  managedSettings,
   peer,
   peerSupport,
   type Ready,

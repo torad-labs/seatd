@@ -33,8 +33,8 @@ interface Queued {
 
 interface SessionState {
   isWorking: boolean;
-  /** The next message to an idle session shows its enqueue now and its turn's record only on `startDelayed`. */
   isPriorityQueued: boolean;
+  /** The next message to an idle session shows its enqueue now and its turn's record only on `startDelayed`. */
   isStartDelayed: boolean;
   delayedStart: Queued | undefined;
   mode: LauncherMode;
