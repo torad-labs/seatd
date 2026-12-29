@@ -58,13 +58,21 @@ function aheadOf({ slots }: View): string[] {
   });
 }
 
+/** The batch once none of its slots waits or works. If that never comes, the error says where each slot stood. */
 async function ended(daemon: PlainDaemon, id: string): Promise<View> {
-  return await waitUntil(`batch ${id} to end`, async () => {
-    const shown = await view(daemon, id);
-    if (!shown.slots.some((slot) => AT_WORK.includes(slot.state))) {
-      return shown;
-    }
-  });
+  const seen: { last?: View } = {};
+  try {
+    return await waitUntil(`batch ${id} to end`, async () => {
+      seen.last = await view(daemon, id);
+      if (!seen.last.slots.some((slot) => AT_WORK.includes(slot.state))) {
+        return seen.last;
+      }
+    });
+  } catch (error) {
+    throw new Error(`Batch ${id} did not end: ${JSON.stringify({ ...seen.last, events: undefined })}`, {
+      cause: error,
+    });
+  }
 }
 
 test(
