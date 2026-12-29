@@ -174,4 +174,23 @@ function isResultShownAfterTaken(trace: Trace, replies: readonly PickerReply[]):
   );
 }
 
-export { heldShownViolations, isResultShownAfterTaken, takenShownViolations };
+/** Whether `agy` holds what a later change of the same kind asked for, sent before `reply` was written. */
+function isReplaced(replies: readonly PickerReply[], reply: PickerReply): boolean {
+  const { holding } = reply;
+  if (holding === undefined || reply.subtype === "get_settings") {
+    return false;
+  }
+  let held = holding.effort;
+  if (reply.subtype === "set_model") {
+    held = desktopOf(holding.model);
+  }
+  return replies.some(
+    (other) =>
+      other.subtype === reply.subtype &&
+      other.sentAt > reply.sentAt &&
+      other.sentAt < reply.at &&
+      other.value === held,
+  );
+}
+
+export { heldShownViolations, isReplaced, isResultShownAfterTaken, takenShownViolations };

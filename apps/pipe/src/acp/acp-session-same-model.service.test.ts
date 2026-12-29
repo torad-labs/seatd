@@ -53,39 +53,42 @@ async function runWithSetModel(timing: Timing): Promise<SwitchRun> {
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "the initialize reply");
-  const switchModel = async (): Promise<boolean> => {
+  const askModel = (): void =>
     stdin.push(controlLine("model-1", { subtype: "set_model", model: TAGGED_MODEL }));
-    await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the set_model reply");
-    return harness.emitted.some((line) => line.type === "result");
-  };
+  const modelAnswered = (): Promise<void> =>
+    waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the set_model reply");
   const brief = (): void => {
     stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: BRIEF } });
   };
   const turnEnded = (): Promise<void> =>
     waitUntil(() => harness.emitted.some((line) => line.type === "result"), "the turn's result");
-  let isTurnOverAtReply = false;
   if (timing === "before the turn") {
-    isTurnOverAtReply = await switchModel();
+    askModel();
+    await modelAnswered();
     brief();
     await turnEnded();
   } else if (timing === "during the turn") {
     brief();
     await waitUntil(() => agy.calls.some((call) => call.method === "prompt"), "the brief's prompt");
-    isTurnOverAtReply = await switchModel();
+    askModel();
+    await waitUntil(() => agy.calls.some((call) => call.method === "configure"), "the model given to agy");
     turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    await turnEnded();
+    await modelAnswered();
   } else {
     brief();
     await turnEnded();
-    isTurnOverAtReply = await switchModel();
+    askModel();
+    await modelAnswered();
   }
   stdin.end();
   await running;
+  const reply = findControlReply(harness.emitted, "model-1");
+  const resultAt = harness.emitted.findIndex((line) => line.type === "result");
   return {
     agy,
     emitted: harness.emitted,
-    reply: findControlReply(harness.emitted, "model-1"),
-    isTurnOverAtReply,
+    reply,
+    isTurnOverAtReply: harness.emitted.slice(resultAt).some((line) => line === reply),
   };
 }
 
@@ -126,6 +129,6 @@ const INTACT = {
 test("reapplying a model with a window tag never restarts or interrupts the brief's turn", async () => {
   for (const when of ["before the turn", "during the turn", "after the turn"] as const) {
     const run = await runWithSetModel(when);
-    expect(outcomeOf(run), when).toEqual({ ...INTACT, isTurnOverAtReply: when === "after the turn" });
+    expect(outcomeOf(run), when).toEqual({ ...INTACT, isTurnOverAtReply: when !== "before the turn" });
   }
 });

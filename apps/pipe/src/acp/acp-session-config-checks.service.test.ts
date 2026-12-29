@@ -145,6 +145,24 @@ test("a closed connection while Desktop's input is open does not excuse the mode
   ).toBe(true);
 });
 
+test("a change answered after a later one replaced it claims nothing, unless agy never took the later one", () => {
+  const neonName = OFFERED_MODELS[0]?.desktop ?? "";
+  const answeredTogether = (refused: string | undefined): Trace => [
+    ...OPENED,
+    setModel("d-3", neonName),
+    { kind: "config", launch: 0, option: "model", value: NEON_ID, refusal: undefined },
+    setModel("d-4", ARGON_NAME),
+    { kind: "config", launch: 0, option: "model", value: ARGON_ID, refusal: refused },
+    answer("d-3"),
+    answer("d-4"),
+    SETTLED,
+  ];
+  expect(aboutOf(answeredTogether(undefined), "d-3")).toEqual([]);
+  expect(aboutOf(answeredTogether(XENON_REFUSED), "d-4")).toEqual([
+    ["a model answered as taken that agy does not hold", "d-4", false],
+  ]);
+});
+
 test("results must name the model agy holds, not the launch flag or a stale accepted choice", () => {
   const absent: Trace = [INITIALIZE, { kind: "opened", launch: 0 }, answer("d-1")];
   const relaunched: Trace = [

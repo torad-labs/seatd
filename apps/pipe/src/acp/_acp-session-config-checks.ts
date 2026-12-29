@@ -2,7 +2,7 @@ import { START_FAILURE } from "./_acp-model-answers.ts";
 import { desktopOf, effortsOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { type PickerReply, pickerRepliesOf, type Refusal } from "./_acp-session-config-ledger.ts";
-import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
+import { heldShownViolations, isReplaced, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -17,7 +17,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - what Desktop is shown names the model: the one the running `agy` holds, and once Desktop's choice is taken, that
  *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
- *   the running `agy` holds when the reply is written, and `get_settings` names the model and effort it holds, and
+ *   the running `agy` holds when the reply is written, or what a later change asked for before that reply replaced
+ *   (changes made as a turn ends are all told after it), and `get_settings` names the model and effort it holds, and
  *   Ultracode off and unavailable, since `agy` has none; with no `agy` running, what the next one starts with. A
  *   change answered while no `agy` holds settings (before `initialize`, when it is a launch flag, or while an open is
  *   in flight) is judged by `agy`'s answer the next time it is asked for that value: refused, the success claimed
@@ -125,7 +126,7 @@ function claimOf(trace: Trace, reply: PickerReply): string | undefined {
 
 function claimViolations(trace: Trace, replies: readonly PickerReply[]): readonly Violation[] {
   return replies
-    .filter((reply) => reply.isSuccess)
+    .filter((reply) => reply.isSuccess && !isReplaced(replies, reply))
     .flatMap((reply) => {
       const subject = claimOf(trace, reply);
       if (subject === undefined) {
