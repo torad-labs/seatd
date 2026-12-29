@@ -1,7 +1,8 @@
-import { linkSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { accessSync, constants, linkSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SwapJournal, SwapName, SwapPhase } from "../../upgrade/swap-journal.policy.ts";
 import { type DiskFlush, flushPath } from "./durable-files.adapter.ts";
-import { type Entry, entryAt } from "./folder-entry.adapter.ts";
+import { entryAt } from "./folder-entry.adapter.ts";
 import { closeStaging, PREVIOUS_FOLDER } from "./install-folder.adapter.ts";
 
 /*
@@ -43,43 +44,38 @@ function duplicateEntry(from: string, to: string): void {
 /** A shared library's name, as cargo and the release name them: `libseatd_screen.so`, `.dylib`, or a versioned `.so.1`. */
 const SHARED_LIBRARY = /\.(?:so(?:\.[0-9.]+)?|dylib)$/u;
 
-const LEADING_CURRENT = /^(?:[.]\/)+/u;
-
-function targetEntry(folder: string, target: string, installed: string | undefined): Entry {
-  const path = `${folder}/${target}`;
-  const entry = entryAt(path);
-  if (entry.kind !== "absent" || installed === undefined) {
-    return entry;
+/** The file must be readable for a library, executable for an applet. */
+function requireUsable(name: string, path: string): void {
+  if (!statSync(path).isFile()) {
+    throw new Error(`${path} is not a regular file`);
   }
-  const sibling = `${installed}/${target}`;
-  const current = entryAt(sibling);
-  if (current.kind === "file" || current.kind === "link") {
-    duplicateEntry(sibling, path);
+  if (SHARED_LIBRARY.test(name)) {
+    accessSync(path, constants.R_OK);
+  } else {
+    accessSync(path, constants.X_OK);
   }
-  return current;
 }
 
-/**
- * Resolve links against the build as it will be installed. A replaced target comes from next/, never from the
- * current release. Bring unchanged siblings into the trial too (not the swap), so a linked library can load.
- */
-function checkBuildLinks(folder: string, names: readonly string[], installed?: string): void {
-  for (const name of names) {
-    let entry = entryAt(`${folder}/${name}`);
-    const seen = new Set([name]);
-    while (entry.kind === "link") {
-      const target = entry.target.replace(LEADING_CURRENT, "");
-      if (target === "" || target.startsWith(".") || target.includes("/") || seen.has(target)) {
-        throw new Error(`repair ${name}: ${entry.target} does not lead to a distinct sibling file`);
+/** An undo restores even broken original links. Report them without trapping the install in recovery. */
+function linkNotice(swap: Swap): string {
+  const issues: string[] = [];
+  for (const { name } of swap.journal.names) {
+    const path = `${swap.folder}/${name}`;
+    let label = name;
+    try {
+      const entry = entryAt(path);
+      if (entry.kind === "link") {
+        label = `${name} -> ${entry.target}`;
+        requireUsable(name, path);
       }
-      seen.add(target);
-      entry = targetEntry(folder, target, installed);
-      const usable = entry.kind === "file" && (entry.isExecutable || SHARED_LIBRARY.test(name));
-      if (entry.kind !== "link" && !usable) {
-        throw new Error(`${name} needs ${target}: missing or unusable; restore that file beside seatd`);
-      }
+    } catch (error: unknown) {
+      issues.push(`${label}: ${messageOf(error)}`);
     }
   }
+  if (issues.length === 0) {
+    return "";
+  }
+  return `; unusable links: ${issues.join("; ")}`;
 }
 
 /** Puts the journal of `phase`, written when the swap was prepared, beside the build: one rename, no new room. */
@@ -177,10 +173,10 @@ function placeRemaining(swap: Swap): void {
 }
 
 function checkPlacedLinks(swap: Swap): void {
-  checkBuildLinks(
-    swap.folder,
-    swap.journal.names.map(({ name }) => name),
-  );
+  const notice = linkNotice(swap);
+  if (notice !== "") {
+    throw new Error(`the placed build has broken links${notice}`);
+  }
 }
 
 function finishSwap(swap: Swap, phase: SwapPhase): void {
@@ -195,7 +191,6 @@ function finishSwap(swap: Swap, phase: SwapPhase): void {
 
 export type { Swap };
 export {
-  checkBuildLinks,
   checkPlacedLinks,
   draftOf,
   duplicateEntry,
@@ -203,9 +198,11 @@ export {
   finishSwap,
   JOURNAL_FILE,
   keepReplaced,
+  linkNotice,
   moveJournal,
   placeName,
   placeRemaining,
+  requireUsable,
   restoreBuild,
   restoreName,
   SHARED_LIBRARY,

@@ -131,6 +131,35 @@ test("a kept link follows the restored sibling, not its replacement, through bot
   expect(buildPicture(installed)).toEqual(upgraded);
 });
 
+test("rollback resolves absolute, nested and hidden targets from the installation", async () => {
+  const { home, installed } = newHome();
+  await Bun.write(`${installed}/tools/marker`, "");
+  linkProgram(installed, "seatd-holder", "tools/.holder");
+  linkProgram(installed, "libseatd_screen.so", "tools/screen.so");
+  appletLink(installed, ".helper", "tools/.holder");
+  appletLink(installed, "seatd-pipe", `${installed}/seatd-holder`);
+  appletLink(installed, "seatd-send", ".helper");
+  const before = buildPicture(installed);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  expect((await upgrade({ ...input, mode: { kind: "rollback" } })).exitCode).toBe(0);
+  expect(buildPicture(installed)).toEqual({ ...before, ...keptAs(installedBuild(NEWER, RELEASE_SAYS)) });
+});
+
+test("a loop through an absolute link back into the kept build is not rescued by the live release", async () => {
+  const { home, installed } = newHome();
+  appletLink(installed, "seatd-holder", "seatd-pipe");
+  appletLink(installed, "seatd-pipe", `${installed}/seatd-holder`);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { home, installed, base, systemctl: `${home}/nowhere` };
+  expect((await upgrade({ ...input, mode: { kind: "latest" } })).exitCode).toBe(0);
+  const before = buildPicture(installed);
+  const done = await upgrade({ ...input, mode: { kind: "rollback" } });
+  expect(done.reply).toMatchObject({ error: "INSTALL_FAILED", reason: expect.stringContaining("loop") });
+  expect(buildPicture(installed)).toEqual(before);
+});
+
 test("a missing or non-executable sibling leaves both builds intact until repaired", async () => {
   const { home, installed } = newHome();
   linkProgram(installed, "seatd-holder", "holder.old");

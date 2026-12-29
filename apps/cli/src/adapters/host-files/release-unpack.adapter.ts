@@ -1,9 +1,9 @@
-import { chmodSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, readdirSync, realpathSync, renameSync, symlinkSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { type Entry, entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
-import { checkBuildLinks, duplicateEntry, SHARED_LIBRARY } from "./swap-steps.adapter.ts";
+import { duplicateEntry, requireUsable, SHARED_LIBRARY } from "./swap-steps.adapter.ts";
 
 /*
  * A build made ready in a change's private folder, `next/`, before anything installed is touched: unpacked from a
@@ -17,6 +17,7 @@ const PROGRAM_MODE = 0o755;
 const LIBRARY_MODE = 0o644;
 /** A build ready to be placed: the folder holding it, and its names in the order they are placed. */
 interface ReadyBuild {
+  readonly trial?: string;
   readonly folder: string;
   readonly names: readonly string[];
 }
@@ -169,6 +170,63 @@ async function unpackRelease(
   }
 }
 
+/** Resolve each parent on disk, but read replaced names from the incoming build, even via absolute paths. */
+function keptTarget(installed: string, ready: ReadyBuild, name: string): string {
+  const seen = new Set<string>();
+  let parent = installed;
+  let path = `${ready.folder}/${name}`;
+  for (;;) {
+    if (seen.has(path)) {
+      throw new Error(`link loop at ${path}`);
+    }
+    seen.add(path);
+    const entry = entryAt(path);
+    if (entry.kind !== "link") {
+      return path;
+    }
+    let { target } = entry;
+    if (!target.startsWith("/")) {
+      target = `${parent}/${target}`;
+    }
+    const slash = target.lastIndexOf("/");
+    parent = realpathSync(target.slice(0, slash + 1));
+    const leaf = target.slice(slash + 1);
+    path = `${parent}/${leaf}`;
+    if (parent === installed && ready.names.includes(leaf)) {
+      path = `${ready.folder}/${leaf}`;
+    }
+  }
+}
+
+/** Only the trial needs rebased library links. Never rewrite the targets in next/. */
+function trialForLinks(ready: ReadyBuild, installed: string, staging: string): ReadyBuild {
+  const libraries = new Map<string, string>();
+  for (const name of ready.names) {
+    const entry = entryAt(`${ready.folder}/${name}`);
+    if (entry.kind === "link") {
+      try {
+        const path = keptTarget(installed, ready, name);
+        requireUsable(name, path);
+        if (SHARED_LIBRARY.test(name)) {
+          libraries.set(name, path);
+        }
+      } catch (error: unknown) {
+        throw new Error(`${name} -> ${entry.target}: ${messageOf(error)}`, { cause: error });
+      }
+    }
+  }
+  if (libraries.size === 0) {
+    return ready;
+  }
+  const trial = `${staging}/trial`;
+  mkdirSync(trial);
+  linkSync(`${ready.folder}/${EXECUTABLE}`, `${trial}/${EXECUTABLE}`);
+  for (const name of ready.names.filter((part) => SHARED_LIBRARY.test(part))) {
+    symlinkSync(libraries.get(name) ?? `${ready.folder}/${name}`, `${trial}/${name}`);
+  }
+  return { ...ready, trial };
+}
+
 /** Readies the kept build for a rollback: each of its files linked into `staging`, so the kept build stays as it is. */
 function readyKept(staging: string, previous: string): Result<ReadyBuild, InstallRefusal> {
   const parts = partsIn(previous, "kept");
@@ -180,8 +238,7 @@ function readyKept(staging: string, previous: string): Result<ReadyBuild, Instal
   }
   try {
     const ready = readyFrom(staging, { from: previous, parts: parts.value, move: duplicateEntry });
-    checkBuildLinks(ready.folder, ready.names, previous.slice(0, previous.lastIndexOf("/")));
-    return ok(ready);
+    return ok(trialForLinks(ready, realpathSync(`${previous}/..`), staging));
   } catch (error: unknown) {
     return err(notReady(error));
   }

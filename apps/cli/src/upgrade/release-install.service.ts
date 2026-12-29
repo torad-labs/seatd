@@ -137,7 +137,7 @@ async function trialOf(
   ready: ReadyBuild,
   input: { readonly expected: string | undefined; readonly site: ChangeSite },
 ): Promise<Result<BuildFacts, CliFailure>> {
-  const facts = await buildFacts(`${ready.folder}/${MULTICALL_NAME}`, {
+  const facts = await buildFacts(`${ready.trial ?? ready.folder}/${MULTICALL_NAME}`, {
     root: input.site.staging,
     env: input.site.env,
   });

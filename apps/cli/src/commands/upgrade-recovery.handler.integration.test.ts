@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { DATABASE_SCHEMA } from "@seatd/protocol/database-schema";
-import { linkProgram, makeInstalled, pictureOf, setAside } from "../adapters/host-files/_install-tree.ts";
+import { appletLink, makeInstalled, pictureOf } from "../adapters/host-files/_install-tree.ts";
 import { writeDatabaseAt } from "../adapters/sqlite/_database-file.ts";
 import { cutOffSwap } from "./_cut-off-swap.ts";
 import {
@@ -32,21 +32,21 @@ const SEATD_PLACED = 2;
 
 afterAll(cleanUpWorld);
 
-test("a cut upgrade retains its journal until the original applet target is back", async () => {
+test("undo reports broken original links, clears the journal and lets the next upgrade repair them", async () => {
   const { home, installed } = newHome();
-  linkProgram(installed, "seatd-holder", "holder.old");
+  appletLink(installed, "seatd-holder", "holder.old");
+  appletLink(installed, "seatd-pipe", "pipe.old");
   const before = buildPicture(installed);
-  cutOffSwap(installed, { placed: Object.keys(before).length - 1 });
-  const restore = setAside(`${installed}/holder.old`, `${home}/saved`);
+  cutOffSwap(installed, { placed: Object.keys(before).length });
   const { base } = await releaseServer(home, { latest: NEWER });
   const input = { mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` } as const;
-  expect((await upgrade(input)).reply).toMatchObject({
-    error: "INSTALL_INTERRUPTED",
-    reason: expect.stringContaining("holder.old"),
-  });
-  restore();
-  expect((await upgrade(input)).reply).toMatchObject({ error: "EARLIER_UPGRADE_SETTLED" });
+  const undone = await upgrade(input);
+  expect(undone.reply.error).toBe("EARLIER_UPGRADE_SETTLED");
+  expect(undone.reply.reason).toContain("holder.old");
+  expect(undone.reply.reason).toContain("pipe.old");
   expect(buildPicture(installed)).toEqual(before);
+  expect((await upgrade(input)).exitCode).toBe(0);
+  expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
 });
 
 test("over a compatible database check and upgrade both undo a cut; only check reads the release", async () => {
@@ -122,6 +122,24 @@ test("check leaves an incompatible swap intact until the database is restored to
   });
   expect(buildPicture(installed)).toEqual({ ...installedBuild(NEWER), ...keptAs(before, OLD_OPENS) });
   expect(asked).toEqual(["/releases/latest", "/releases/latest"]);
+});
+
+test("forward recovery keeps the journal until a broken placed link works", async () => {
+  const { home, installed, root } = newHome();
+  cutOffSwap(installed, { placed: Object.keys(pictureOf(installed)).length, fromOpens: OLD_OPENS });
+  appletLink(installed, "seatd-pipe", "pipe.old");
+  writeDatabaseAt(`${root}/seatd.db`, DATABASE_SCHEMA);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const input = { mode: { kind: "check" }, home, installed, base, systemctl: `${home}/nowhere` } as const;
+  expect((await upgrade(input)).reply).toMatchObject({
+    error: "INSTALL_INTERRUPTED",
+    reason: expect.stringContaining("pipe.old"),
+  });
+  appletLink(installed, "seatd-pipe", "seatd");
+  expect((await upgrade(input)).reply).toMatchObject({
+    ok: true,
+    result: { recovered: { action: "finished" } },
+  });
 });
 
 test("rollback after migration finishes the new install and keeps the old one without a restart", async () => {

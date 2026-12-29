@@ -26,6 +26,7 @@ import {
   endSwap,
   JOURNAL_FILE,
   keepReplaced,
+  linkNotice,
   moveJournal,
   placeName,
   placeRemaining,
@@ -177,27 +178,27 @@ async function putBack(
         return { code: "INSTALL_INTERRUPTED", reason: `${whyNotBack(after)}; ${nextRunText(journal)}` };
       }
     }
-    checkPlacedLinks(swap);
+    const notice = linkNotice(swap);
     endSwap(swap);
+    return {
+      code: "INSTALL_FAILED",
+      reason: `replacing the build failed (${input.cause}); the build that was there is back${notice}`,
+    };
   } catch (undoError: unknown) {
     return {
       code: "INSTALL_INTERRUPTED",
       reason: `replacing the build failed (${input.cause}), and so did putting the old one back (${messageOf(undoError)}); the old build is kept whole in ${stagingOf(swap)}/kept, and ${nextRunText(swap.journal)}`,
     };
   }
-  return {
-    code: "INSTALL_FAILED",
-    reason: `replacing the build failed (${input.cause}); the build that was there is back`,
-  };
 }
 
 /** A downgrade refused after placement leaves the earlier rollback slot as well as the original build intact. */
 function restoreAfterRefusal(swap: Swap, refused: DatabaseRefusal): InstallRefusal | DatabaseRefusal {
   try {
     restoreBuild(swap);
-    checkPlacedLinks(swap);
+    const notice = linkNotice(swap);
     endSwap(swap);
-    return { ...refused, reason: `${refused.reason}; the original build was restored` };
+    return { ...refused, reason: `${refused.reason}; the original build was restored${notice}` };
   } catch (error: unknown) {
     return {
       code: "INSTALL_INTERRUPTED",
