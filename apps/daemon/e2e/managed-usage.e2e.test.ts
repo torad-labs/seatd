@@ -60,9 +60,12 @@ async function send(host: SeatdClient, row: Ready): Promise<void> {
 }
 const BILLED_TOKENS = 37;
 async function waitForMeter(row: Ready): Promise<void> {
-  const meter = Bun.file(`${row.directory}/usage.json`);
   await until(
-    async () => ((await meter.exists()) && (await meter.text()).includes("session/prompt")) || undefined,
+    async () => {
+      // A handle made before the file is there reads it as empty from then on, so each look makes its own.
+      const meter = Bun.file(`${row.directory}/usage.json`);
+      return ((await meter.exists()) && (await meter.text()).includes("session/prompt")) || undefined;
+    },
     "the launcher to publish its usage",
     DEADLINE,
   );
