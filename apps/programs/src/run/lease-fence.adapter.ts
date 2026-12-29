@@ -137,6 +137,41 @@ function interruptedOwner({ environments }: JsonObject, lease: LeaseFenceRecord)
   );
 }
 
+// A retirement that ran out of time is tried again, and its first try may already have
+// reset the lease. Only a reset leaves an environment free at a lease's own fence.
+function resetBefore({ environments }: JsonObject, lease: LeaseFenceRecord): boolean {
+  return (
+    Array.isArray(environments) &&
+    environments.some(
+      (entry) =>
+        isJsonObjectValue(entry) &&
+        entry.state === "available" &&
+        entry.environmentId === lease.environmentId &&
+        entry.fence === lease.fence,
+    )
+  );
+}
+
+/** What a refused release means: the lease was reset before, its owner is proven gone, or it is still held. */
+async function refusedRelease(
+  client: SeatdClient,
+  lease: LeaseFenceRecord,
+  hasExitProof: boolean,
+): Promise<"reset" | "exited" | "quarantined"> {
+  const inventory = await inspectEnvironment(client, lease.environmentId);
+  if (inventory.ok && resetBefore(inventory.value, lease)) {
+    return "reset";
+  }
+  if (hasExitProof && inventory.ok && interruptedOwner(inventory.value, lease)) {
+    return "exited";
+  }
+  await client.call(ATTEMPT_LEASES_VERB, {
+    args: { action: "revoke", ...lease },
+    read: readAttemptLeaseReply,
+  });
+  return "quarantined";
+}
+
 /** Releases or resets an exclusive lease; revokes/quarantines when `isClean` is false or reset fails. */
 async function releaseExclusiveLease(
   root: string,
@@ -160,17 +195,11 @@ async function releaseExclusiveLease(
         args: { action: "release", ...lease },
         read: readAttemptLeaseReply,
       });
-      let hasExited = false;
-      if (!releaseReply.ok && options.hasExitProof === true) {
-        const inventory = await inspectEnvironment(client, lease.environmentId);
-        hasExited = inventory.ok && interruptedOwner(inventory.value, lease);
-      }
-      if (!(releaseReply.ok || hasExited)) {
-        await client.call(ATTEMPT_LEASES_VERB, {
-          args: { action: "revoke", ...lease },
-          read: readAttemptLeaseReply,
-        });
-        return "quarantined";
+      if (!releaseReply.ok) {
+        const refused = await refusedRelease(client, lease, options.hasExitProof === true);
+        if (refused !== "exited") {
+          return refused;
+        }
       }
       if (!options.shouldReset) {
         return "released";
