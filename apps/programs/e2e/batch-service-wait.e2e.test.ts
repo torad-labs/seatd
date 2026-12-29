@@ -1,23 +1,31 @@
 import { expect, test } from "bun:test";
-import type { ProgramJsonObject } from "@seatd/client/program-types";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { askedTimes, heldLauncher } from "./_held-launcher.ts";
-import { isolated, LIMIT_MS, waitUntil } from "./_program-session.ts";
-import { applications, setup } from "./_settlement.ts";
+import type { CheckObjective } from "@seatd/program/reactions";
+import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
+import { programHost } from "../src/composition/_interruptible-host.ts";
+import { exchange } from "../src/control/_socket.ts";
+import { failed, fixture, plan, printerEndpoint } from "./_batch.ts";
+import { ENTRY, type Provider, provider } from "./_preview-provider.ts";
+import { waitUntil } from "./_program-session.ts";
 
-const PER_SLOT = 4;
-/** One place, and nothing more is handed to it at once. */
-const BENCH = { id: "bench", revision: "1", capacity: 1, queue: 0 };
+/** Two places, and nothing more is handed to it at once. The provider itself refuses a third job. */
+const PRINTER = { id: "proofs", revision: "ink2", capacity: 2, queue: 0 };
+const LIMIT_MS = 60_000;
+const RUN_MS = 25_000;
 const AT_WORK = ["queued", "active", "withdrawing"];
 
+interface Host {
+  readonly root: string;
+  readonly socket: string;
+  readonly token: string;
+  readonly home: string;
+}
 interface WaitsFor {
   readonly service: string;
   readonly ahead: number;
 }
 interface View {
   readonly slots: readonly {
-    readonly id: string;
+    readonly subject: string;
     readonly state: string;
     readonly disposition?: string;
     readonly waitsFor?: WaitsFor;
@@ -25,99 +33,116 @@ interface View {
   readonly waitsFor?: WaitsFor & { readonly slots: number };
 }
 
-function work(...ids: string[]): ProgramJsonObject {
-  const slots = ids.map((id) => ({ id, subject: `sample-${id}` }));
-  return { version: 1, capacity: 2, maxActions: slots.length * PER_SLOT, slots, service: BENCH };
+/** Asks for one job of the service for each subject. The answer comes when the batch has ended. */
+function submit(host: Host, service: Provider, id: string, subjects: readonly string[]): Promise<unknown> {
+  const objective: CheckObjective = {
+    action: "typeset",
+    timeoutMs: RUN_MS,
+    endpoint: printerEndpoint(host.home, [ENTRY, service.unix], ["typeset"]),
+  };
+  const slots = subjects.map((subject) => ({ id: `page-${subject}`, subject }));
+  const batch = { version: 1, capacity: slots.length, maxActions: slots.length, slots, service: PRINTER };
+  const request = { action: "batch", id, plan: plan("preview", objective), objective, batch };
+  return exchange(host.socket, { token: host.token, ...request });
 }
 
 /** The batch as `seatd show` gives it, once it is stored. */
-async function view(daemon: PlainDaemon, id: string): Promise<View> {
+async function view(host: Host, id: string): Promise<View> {
   return await waitUntil(`batch ${id}`, async () => {
-    const shown = await Promise.allSettled([daemon.host.programs.show({ id })]);
-    if (shown[0].status === "fulfilled") {
-      return JSON.parse(JSON.stringify(shown[0].value));
-    }
+    const shown = await exchange(host.socket, { token: host.token, action: "show", id });
+    const answer: { reply?: View } = JSON.parse(JSON.stringify(shown));
+    return answer.reply;
   });
 }
 
 /** The batch once `count` of its slots wait for the service. */
-async function waiting(daemon: PlainDaemon, id: string, count: number): Promise<View> {
+async function waiting(host: Host, id: string, count: number): Promise<View> {
   return await waitUntil(`${count} slots of ${id} to wait`, async () => {
-    const shown = await view(daemon, id);
+    const shown = await view(host, id);
     if (shown.waitsFor?.slots === count) {
       return shown;
     }
   });
 }
 
-/** Each waiting slot with how many are ahead of it, as `b: 1`. */
-function aheadOf({ slots }: View): string[] {
-  return slots.flatMap((slot) => {
-    if (slot.waitsFor === undefined) {
-      return [];
+/** The waiting slots of the batches in the order they are due a place, by what each says is ahead of it. */
+function due(...batches: View[]): string[] {
+  const waits = batches.flatMap(({ slots }) =>
+    slots.flatMap(({ subject, waitsFor }) => {
+      if (waitsFor === undefined) {
+        return [];
+      }
+      return [{ subject, ahead: waitsFor.ahead }];
+    }),
+  );
+  waits.sort((one, other) => one.ahead - other.ahead);
+  return waits.map(({ subject }) => subject);
+}
+
+/** How each slot of the batch ended, once none of them waits or works. */
+async function ended(host: Host, id: string): Promise<string[]> {
+  return await waitUntil(`batch ${id} to end`, async () => {
+    const { slots } = await view(host, id);
+    if (!slots.some((slot) => AT_WORK.includes(slot.state))) {
+      return slots.map(({ subject, state, disposition }) => `${subject} ${state} ${disposition}`);
     }
-    return [`${slot.id}: ${slot.waitsFor.ahead}`];
   });
 }
 
-/** The batch once none of its slots waits or works. If that never comes, the error says where each slot stood. */
-async function ended(daemon: PlainDaemon, id: string): Promise<View> {
-  const seen: { last?: View } = {};
-  try {
-    return await waitUntil(`batch ${id} to end`, async () => {
-      seen.last = await view(daemon, id);
-      if (!seen.last.slots.some((slot) => AT_WORK.includes(slot.state))) {
-        return seen.last;
-      }
-    });
-  } catch (error) {
-    throw new Error(`Batch ${id} did not end: ${JSON.stringify({ ...seen.last, events: undefined })}`, {
-      cause: error,
-    });
-  }
+function programs(resources: AsyncDisposableStack, root: string): void {
+  resources.use(programHost(resources.use(new WorkflowStore(`${root}/workflows.sqlite`)), root, { failed }));
+}
+
+/** Two batches that ask the two-place service for six jobs, with the first two at work, as each then shows. */
+async function asked(host: Host, service: Provider): Promise<{ wide: View; late: View }> {
+  await using first = new AsyncDisposableStack();
+  // The program service's end below ends both requests, which is no fault of the batches.
+  const requests: Promise<unknown>[] = [];
+  first.defer(async () => {
+    await Promise.all(requests);
+  });
+  programs(first, host.root);
+  requests.push(Promise.allSettled([submit(host, service, "wide", ["w1", "w2", "w3", "w4"])]));
+  await Promise.all([service.arrival("w1"), service.arrival("w2")]);
+  requests.push(Promise.allSettled([submit(host, service, "late", ["l1", "l2"])]));
+  return { wide: await waiting(host, "wide", 2), late: await waiting(host, "late", 2) };
 }
 
 test(
-  "batches that ask a service for more than its queue are stored whole, wait in turn across a restart, and start each tool once",
+  "batches that ask a service for more than its queue are stored whole, wait in turn across a restart, and start each job once",
   async () => {
     await using resources = new AsyncDisposableStack();
-    // The first slot takes the only place and its launch is held before anything of it starts.
-    const launcher = await heldLauncher(resources);
-    const session = await isolated(resources, { [SEATD_VARIABLE.managedLauncher.current]: launcher.path });
-    const { home } = session.daemon.place;
-    const plan = JSON.parse(JSON.stringify(setup(home, "none")));
-    const { programs } = session.daemon.host;
-    // The restart below ends both requests, which is no fault of the batches.
-    const asked = [Promise.allSettled([programs.batch({ id: "wide", plan, batch: work("a", "b", "c") })])];
-    await askedTimes(launcher, 1);
-    asked.push(Promise.allSettled([programs.batch({ id: "late", plan, batch: work("x", "y") })]));
-
+    const daemon = await fixture(resources);
+    const { root, home } = daemon.place;
+    const host = { root, home, socket: `${root}/workflows.sock`, token: daemon.token };
+    await using service = await provider(home, PRINTER.revision);
+    const { wide, late } = await asked(host, service);
+    expect(wide.waitsFor).toEqual({ service: "proofs", ahead: 1, slots: 2 });
     // The batch that came later has had no place yet, so its turn is first.
-    const wide = await waiting(session.daemon, "wide", 2);
-    const late = await waiting(session.daemon, "late", 2);
-    expect(wide.waitsFor).toEqual({ service: "bench", ahead: 1, slots: 2 });
-    expect(late.waitsFor).toEqual({ service: "bench", ahead: 0, slots: 2 });
-    expect(aheadOf(wide)).toEqual(["b: 1", "c: 3"]);
-    expect(aheadOf(late)).toEqual(["x: 0", "y: 2"]);
+    expect(late.waitsFor).toEqual({ service: "proofs", ahead: 0, slots: 2 });
+    const inTurn = due(wide, late);
+    expect(inTurn).toEqual(["l1", "w3", "l2", "w4"]);
 
-    const daemon = await session.restart();
-    await Promise.all(asked);
-    expect(aheadOf(await waiting(daemon, "wide", 2))).toEqual(aheadOf(wide));
-    expect(aheadOf(await waiting(daemon, "late", 2))).toEqual(aheadOf(late));
-    expect(await launcher.started()).toBe(0);
-
-    launcher.release();
-    for (const id of ["wide", "late"]) {
-      const { slots, waitsFor } = await ended(daemon, id);
-      expect(slots.map(({ state, disposition }) => `${state} ${disposition}`)).toEqual(
-        slots.map(() => "settled success"),
-      );
-      expect(waitsFor).toBeUndefined();
+    // The program service starts again, and nobody asks for either batch.
+    programs(resources, root);
+    expect(due(await waiting(host, "wide", 2), await waiting(host, "late", 2))).toEqual(inTurn);
+    const working = ["w1", "w2"];
+    for (const next of inTurn) {
+      await service.finish(working.shift() ?? "");
+      await service.arrival(next);
+      working.push(next);
     }
-    // Five slots, five tools: none was lost and none started twice.
-    const all = wide.slots.length + late.slots.length;
-    expect(await launcher.started()).toBe(all);
-    expect(await applications(home, "measure")).toHaveLength(all);
+    await Promise.all(working.map((subject) => service.finish(subject)));
+
+    const well = (jobs: string[]): string[] => jobs.map((job) => `${job} settled success`);
+    expect(await ended(host, "wide")).toEqual(well(["w1", "w2", "w3", "w4"]));
+    expect(await ended(host, "late")).toEqual(well(["l1", "l2"]));
+    // Six jobs came to the service, each once, and those that waited came in the order they were told.
+    const { arrivals, completed } = await service.ledger();
+    const came = arrivals.map(({ subject }) => subject);
+    expect(came.slice(PRINTER.capacity)).toEqual(inTurn);
+    expect([...came].sort()).toEqual([...completed].sort());
+    expect(completed).toHaveLength(inTurn.length + PRINTER.capacity);
   },
   LIMIT_MS,
 );
