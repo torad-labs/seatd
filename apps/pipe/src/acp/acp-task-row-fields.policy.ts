@@ -44,6 +44,15 @@ function leftOfCall(record: TaskLifecycle, name: string): string | undefined {
   return undefined;
 }
 
+/** The same as the row's record keeps it, so that the row is shown again as that call's: an id a record may hold. */
+function recordedCallOf(record: TaskLifecycle, name: string): string | undefined {
+  const call = leftOfCall(record, name);
+  if (call === undefined || launchNameOfTask(call) === undefined) {
+    return undefined;
+  }
+  return call;
+}
+
 /** What a Stop of the invocation did to its own launch, as its rows' records keep it (`RowStop`). */
 function stopOf(record: TaskLifecycle): RowStop | undefined {
   if (record.signalledLaunch === undefined || record.signalledLaunch !== record.launch) {
@@ -55,4 +64,4 @@ function stopOf(record: TaskLifecycle): RowStop | undefined {
   return "signalled";
 }
 
-export { invocationOf, leftOfCall, stopOf, taskOf };
+export { invocationOf, leftOfCall, recordedCallOf, stopOf, taskOf };

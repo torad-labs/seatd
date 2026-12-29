@@ -1,5 +1,12 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { agyLogIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
+import {
+  givenTexts,
+  lastStartedWith,
+  OTHER_MODEL,
+  OTHER_SHOWN,
+  pendingOf,
+  refusalOf,
+} from "./_acp-change-scene.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { cardsShown, putAsideUntilTold, SHOWN_AGAIN } from "./_acp-stop-cards.ts";
@@ -19,7 +26,6 @@ import {
   openSession,
   requestControl,
   rowEnded,
-  type Session,
   say,
   stop,
   turn,
@@ -28,7 +34,7 @@ import {
 import { agyDies, behindLauncher, clear, outliving } from "./_acp-stop-session-scene.ts";
 import { queueMarksOf, timesSaid, transcriptOf } from "./_acp-stop-transcript.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { stringField } from "./acp-json.policy.ts";
 
 /*
  * The product check for Stop on a Gemini session in Claude Desktop (`acp-stop-product.integration.test.ts`), here
@@ -40,9 +46,6 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  */
 
 const TEST_TIMEOUT_MS = 180_000;
-const OTHER_MODEL = "claude-antigravity--gem-4-argon";
-/** That model by the name `agy` lists it under, which is what the card and the pending changes say. */
-const OTHER_SHOWN = "gemini-4-argon";
 const QUESTION = "Is it still running?";
 /**
  * How long the translator and its `agy` may outlive a launcher that was killed: twice the five seconds the
@@ -135,23 +138,6 @@ test("after a clear, the old conversation's command is accounted for, and the ne
   });
 });
 
-/** The setting names that wait for `agy`'s work to end, as Desktop is told them. */
-async function pendingOf(session: Session): Promise<unknown> {
-  const settings = await control(session, { subtype: "get_settings" });
-  return recordField(recordField(settings, "response"), "response")?.pending;
-}
-
-/** The texts of the messages any `agy` of the session was given. */
-async function givenTexts(session: Session): Promise<readonly string[]> {
-  return (await messagesGivenIn(session.world.root)).map(({ text }) => text);
-}
-
-/** What the `agy` started last was started with. */
-async function lastStartedWith(session: Session): Promise<string> {
-  const started = (await agyLogIn(session.world.root)).findLast((entry) => entry.event === "started");
-  return JSON.stringify(started?.args ?? []);
-}
-
 test("Wait preserves work, and a message sent after a model and effort change waits until agy takes them at idle", async () => {
   await inSession(async (session) => {
     const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
@@ -219,8 +205,9 @@ test("dropping the change sends a message that waited for the model on at once, 
     });
     const typed = userLine("Keep current settings");
     session.world.send(typed);
-    expect(isSuccess(await controlReply(session, modelRequest))).toBe(false);
-    expect(isSuccess(await controlReply(session, again))).toBe(false);
+    // Both picks are answered as the person's own doing, which is all Desktop's notice of a refused pick can say.
+    expect(refusalOf(await controlReply(session, modelRequest))).toBe("You cancelled the change.");
+    expect(refusalOf(await controlReply(session, again))).toBe("You cancelled the change.");
     await held(session, QUESTION);
     expect(await givenTexts(session)).not.toContain("Keep current settings");
     expect(await pendingOf(session)).toBeUndefined();

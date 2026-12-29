@@ -3,7 +3,7 @@ import { rowsOf } from "./_acp-stop-frames.ts";
 import { jobFile } from "./_acp-stop-jobs.ts";
 import { agyState, type Job, type JobSpec, rowEnded, type Session, type Started } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * The commands of a product test's session (`_acp-stop-scene.ts`), each taken the way `agy` takes one: the call is
@@ -18,7 +18,7 @@ const FINISHED_OK = "Command exited with code 0.";
 /** A command `agy` is to run; its step is known once the call is made (`announce`). */
 function jobOf(session: Session, spec: JobSpec): Job {
   const { name, command, callId = `call-${name}`, step = 0 } = spec;
-  const job: Job = { name, callId, command, step, taskId: "", pid: 0, pgid: 0 };
+  const job: Job = { name, callId, shownCall: callId, command, step, taskId: "", pid: 0, pgid: 0 };
   session.jobs.push(job);
   return job;
 }
@@ -40,7 +40,9 @@ async function madeCall(
 /** `agy` calls for the command and the person lets it run; Desktop is shown a row for the call. */
 async function announce(session: Session, job: Job, step?: number): Promise<void> {
   // A call id used again is shown under another name, so the row is known by its coming.
-  const rows = (): number => session.world.frames.filter((frame) => frame.subtype === "task_started").length;
+  const started = (): readonly JsonRecord[] =>
+    session.world.frames.filter((frame) => frame.subtype === "task_started");
+  const rows = (): number => started().length;
   const before = rows();
   const verdict = await madeCall(session, { job, toolName: "run_command", step });
   if (verdict.decision !== "allow") {
@@ -50,6 +52,7 @@ async function announce(session: Session, job: Job, step?: number): Promise<void
     what: `a row for ${job.callId}`,
     settled: () => rows() > before,
   });
+  job.shownCall = stringField(started().at(before), "tool_use_id") ?? job.callId;
 }
 
 /** `agy` calls its own schedule tool; the hook's verdict. */

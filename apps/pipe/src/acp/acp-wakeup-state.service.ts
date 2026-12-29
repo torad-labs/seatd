@@ -222,7 +222,6 @@ function closeSelfTurn(
       durationMs: Math.max(0, state.session.deps.now() - state.selfTurnStartedAt),
       usage: state.session.lastUsage,
       contextTokens: contextUsedOf(state.session),
-      model: state.session.currentModel,
       window: live.roster.contextWindow,
     });
     tellSessionState(state.session, live);

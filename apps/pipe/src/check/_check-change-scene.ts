@@ -49,7 +49,7 @@ import type { Observation, SentRequest } from "./check-timeline.types.ts";
  */
 
 /** What the translator answers a change with that the person dropped. */
-const CANCELLED = "The pending setting was cancelled. The current setting was kept.";
+const CANCELLED = "You cancelled the change.";
 /** The change of every scenario but the one that asks for an effort with it, as its card names it. */
 const MODEL_ONLY: readonly string[] = [`model ${PICKED_SHOWN}`];
 

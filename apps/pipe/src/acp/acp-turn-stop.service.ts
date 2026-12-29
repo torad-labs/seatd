@@ -24,6 +24,7 @@ import { endReportedLate, forgetUnreportedEnds } from "./acp-task-unreported.ser
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
+import { tellAfterTurn } from "./acp-turn-model.service.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 import {
   backgroundTrackedTasks,
@@ -214,6 +215,8 @@ function closeTasks(state: DrawerState): void {
   }
   closeSubagentWatchers(state);
   closeEndWatches(state);
+  // Nothing more is drawn here: what waited for the turn's end, as a model change's answer does, is told now.
+  tellAfterTurn(state);
 }
 
 function progressTrackedTask(state: DrawerState, taskIdOrConversationId: string, summary: string): boolean {

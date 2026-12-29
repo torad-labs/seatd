@@ -112,10 +112,18 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
       requestId: reply.requestId,
       apply: (): void => {
         change.take(live);
-        tellSettings(state);
-        reply.taken();
+        const tell = (): void => {
+          tellSettings(state);
+          reply.taken();
+        };
+        if (live.connection.atIdle === undefined) {
+          tell();
+        } else {
+          // `agy` took it as its turn ended: Desktop is told once that turn's last reply and result are written.
+          live.drawer.afterTurn(tell);
+        }
       },
-      cancel: (): void => reply.refused("The pending setting was cancelled. The current setting was kept."),
+      cancel: (why: string): void => reply.refused(why),
     });
     return;
   }
@@ -173,7 +181,7 @@ async function changeModel(state: AcpSessionState, reply: ChangeAnswer, model: s
       if (live.pendingModel === model) {
         live.pendingModel = undefined;
       }
-      live.drawer.setModel(model);
+      live.drawer.setModel(model, { isFromNextTurn: live.connection.atIdle !== undefined });
       // An approval the earlier model was given funds no launch the next one asks for.
       state.desktopGrants.drop();
     },

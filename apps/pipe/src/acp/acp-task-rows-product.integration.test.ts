@@ -28,7 +28,7 @@ import {
 import { agyDies } from "./_acp-stop-session-scene.ts";
 import { transcriptOf } from "./_acp-stop-transcript.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * The product check for the rows Claude Desktop draws for a command of a Gemini session, through the real launcher,
@@ -202,7 +202,18 @@ test("a row shown again once agy is lost stays under the call Desktop drew, and 
   });
 });
 
-test("a call made again under the id of a command left running is asked of itself while it is open, and the command after it", async () => {
+/** The ids of the calls Desktop was shown from the frame `from` on, in order. */
+function callsShownFrom(session: Session, from: number): readonly string[] {
+  return session.world.frames
+    .slice(from)
+    .filter((frame) => frame.type === "assistant")
+    .flatMap((frame) => arrayField(recordField(frame, "message"), "content"))
+    .filter(isJsonRecord)
+    .filter((block) => block.type === "tool_use")
+    .map((block) => stringField(block, "id") ?? "");
+}
+
+test("a call made again under the id of a command left running is shown under an id of its own, and the id stays the command's", async () => {
   await inSession(async (session) => {
     const left = await startJob(session, {
       name: "left",
@@ -221,17 +232,21 @@ test("a call made again under the id of a command left running is asked of itsel
     });
     await announce(session, waited);
     await launch(session, waited);
-    // Once Desktop is shown the call it asks of that call, which `agy` holds in the foreground: never of the task.
+    // Desktop holds the left command's row under that id, so the new call is shown under another and asked of by it.
     await session.world.until({
-      what: "the open call asked of as itself",
-      settled: async () => (await backgroundedOf(session, "call-a"))?.backgrounded === false,
+      what: "the call made again shown to Desktop",
+      settled: () => callsShownFrom(session, from).length > 0,
     });
+    const [own = ""] = callsShownFrom(session, from);
+    expect(own).not.toBe("call-a");
+    expect((await backgroundedOf(session, own))?.backgrounded).toBe(false);
+    expect(await backgroundedOf(session, "call-a")).toEqual({ backgrounded: true });
 
     await letGo(session, waited);
     await gone(session, waited);
     await reportFailed(session, waited, 1);
     await answer(session, "It failed.");
-    // The call has its result, so its id is the left command's alone again.
+    // The id was the left command's alone throughout: its Stop is never read as the call made since.
     expect(await backgroundedOf(session, "call-a")).toEqual({ backgrounded: true });
 
     expect(await accountCarried(session, { job: left.job, row: left.row, from })).toEqual([]);

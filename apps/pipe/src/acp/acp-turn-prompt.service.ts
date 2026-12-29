@@ -40,7 +40,7 @@ import type { AgyContext, AttachedFile } from "./agy-connection.types.ts";
  * holds every text block, so the read still matches the prompt (`acp-prompt-reads.policy.ts`).
  */
 const JOIN_BLOCK: JsonRecord = { type: "text", text: "\n\n" };
-/** Tracks user entries already persisted/replayed so concurrent steer/turn handoff never replays twice. */
+/** The user entries Desktop was shown, from the moment each is, so that none is shown twice while its row is written. */
 const replayedUserEntries = new WeakSet<QueuedUserAction>();
 
 /** The blocks of a message's own content: a typed Claude skill is given as its body, an attached file as where it is kept. */
@@ -104,6 +104,7 @@ async function presentUserEntry(
   if (wasPresented(entry)) {
     return;
   }
+  replayedUserEntries.add(entry);
   if (entry.isQueued && !isInboxEntry(entry)) {
     live.drawer.recordQueueOperation({
       operation: "dequeue",
@@ -121,7 +122,6 @@ async function presentUserEntry(
     author = inboxAuthorOf(entry.line, note);
   }
   await live.drawer.persistUser(entry.uuid, message, author);
-  replayedUserEntries.add(entry);
 }
 
 /**
@@ -193,26 +193,45 @@ function isReadSteer(steer: TurnSteerState, entry: QueuedUserAction): boolean {
 }
 
 /**
- * Shows Desktop each message given to `agy` that `agy` has read, in the order given: its `dequeue` record and its echo,
- * after the text `agy` said before it. None is shown ahead of an earlier one `agy` has not read, nor while a foreground
- * tool's result, which comes first, is still to be drawn.
+ * Shows Desktop `entry` as the person's own message in the middle of what `agy` says: its `dequeue` record and its
+ * echo, after the text `agy` said before it, which `pause_turn` commits without telling Desktop the turn ended.
+ */
+function showSaid(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): void {
+  live.drawer.flushOpenMessage("pause_turn");
+  presentUserEntry(state, live, entry).catch((error: unknown): void =>
+    state.deps.log(`seatd-pipe: could not write a user message's line: ${describeError(error)}`),
+  );
+}
+
+/**
+ * Shows Desktop each message given to `agy` that `agy` has read, in the order given, and each the person said that is
+ * not for `agy` (`TurnSteerState.said`). None is shown ahead of an earlier one `agy` has not read, nor while a
+ * foreground tool's result, which comes first, is still to be drawn.
  */
 function showSteered(state: AcpSessionState, live: LiveSession | undefined = state.live): void {
   const { steer } = state;
   if (live === undefined || steer.openForegroundTools.size > 0) {
     return;
   }
+  for (const said of steer.said.splice(0)) {
+    showSaid(state, live, said);
+  }
   let [next] = steer.unshown;
   while (next !== undefined && isReadSteer(steer, next)) {
     steer.unshown.shift();
     steer.readSteers.delete(next.uuid);
-    // Mid-turn steer boundary: `pause_turn` commits preceding text without telling Desktop's renderer the turn ended.
-    live.drawer.flushOpenMessage("pause_turn");
-    presentUserEntry(state, live, next).catch((error: unknown): void =>
-      state.deps.log(`seatd-pipe: could not write a steered user message's line: ${describeError(error)}`),
-    );
+    showSaid(state, live, next);
     [next] = steer.unshown;
   }
+}
+
+/**
+ * `entry` is the person's own words and no message for `agy`: Desktop is shown it now, while a turn runs or not, so it
+ * never waits in Desktop's queue as one still to send. Only a foreground tool's result is drawn first.
+ */
+function showOnceSaid(state: AcpSessionState, entry: QueuedUserAction): void {
+  state.steer.said.push(entry);
+  showSteered(state);
 }
 
 /**
@@ -255,6 +274,8 @@ export {
   presentUserEntry,
   recordEnqueued,
   sendUserPrompt,
+  showOnceSaid,
+  showSaid,
   showSteered,
   submitPeerPrompt,
   takeUnshownSteer,

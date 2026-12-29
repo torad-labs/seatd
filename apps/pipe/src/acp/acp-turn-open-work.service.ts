@@ -2,6 +2,7 @@ import { bindAtTurnEnd } from "./acp-task-launch.service.ts";
 import { type HowEnded, settleUnfinishedCall } from "./acp-task-unconfirmed.service.ts";
 import { endCompactingShown } from "./acp-turn-compaction.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
+import { tellAfterTurn } from "./acp-turn-model.service.ts";
 import { emitToolResultFrame } from "./acp-turn-results.service.ts";
 import { closeMessage } from "./acp-turn-stream.service.ts";
 
@@ -30,13 +31,18 @@ function endOpenWork(state: DrawerState, end: HowEnded, messageEnd: string): voi
   closeMessage(state, messageEnd);
 }
 
-/** The turn's message is given again, so Desktop is told no end of the turn: only what is open of it is closed. */
+/**
+ * The turn's message is given again, so Desktop is told no end of the turn: only what is open of it is closed. What
+ * this `agy` wrote of the turn is all it will write, so what waited for the turn's end is told now (`tellAfterTurn`):
+ * a model picked meanwhile is the one that writes the rest.
+ */
 function breakOff(state: DrawerState, how: { readonly isLost: boolean }): void {
   let end = STOPPED;
   if (how.isLost) {
     end = LOST;
   }
   endOpenWork(state, end, "pause_turn");
+  tellAfterTurn(state);
 }
 
 export { breakOff, endOpenWork };

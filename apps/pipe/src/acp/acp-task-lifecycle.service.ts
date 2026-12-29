@@ -73,6 +73,8 @@ function moveLifecycle(record: TaskLifecycle, event: LifecycleEvent): boolean {
 /**
  * The invocation a `tool_call` announces, by the id Desktop knows it by. A call id whose newest invocation has been
  * answered or has ended names a new invocation; while that one is open, the same call said again is the same one.
+ * An id Desktop still holds a carried command's row under is taken too: `agy` keeps no call ids apart across a lost
+ * connection or a resumed session, and a call told under such an id would take that command's Stop for its own.
  */
 function openCall(
   state: DrawerState,
@@ -88,7 +90,8 @@ function openCall(
   const sequence = (latest?.sequence ?? 0) + 1;
   const faceId = faceIdOf(
     { callId: call.callId, sequence },
-    (id: string): boolean => state.seenTools.has(id) || ledger.byFace.has(id),
+    (id: string): boolean =>
+      state.seenTools.has(id) || ledger.byFace.has(id) || state.deps.carriedCalls?.().includes(id) === true,
   );
   const kind = kindOfCall({ name: stringField(call.update, "name") }, call.card.trackedTask);
   const record: TaskLifecycle = {

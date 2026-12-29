@@ -5,7 +5,7 @@ import { readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenSessionOptions } from "./acp-open.types.ts";
 import { DECLARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
-import type { CommandStopTarget } from "./acp-session-deps.types.ts";
+import type { CarriedRow, CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
 /*
@@ -52,6 +52,16 @@ async function emitSystemInit(
   );
 }
 
+/** Every id Desktop holds one of the rows under: the row's own tool use, and the call a task's row was left of. */
+function carriedCallsOf(rows: readonly CarriedRow[]): readonly string[] {
+  return rows.flatMap(({ toolUseId, ofCall }) => {
+    if (ofCall === undefined) {
+      return [toolUseId];
+    }
+    return [toolUseId, ofCall];
+  });
+}
+
 function drawerOf(
   deps: AcpSessionDeps,
   options: {
@@ -59,6 +69,8 @@ function drawerOf(
     readonly transcript: TranscriptStore;
     readonly parentSessionId: string;
     readonly isResumedConversation: boolean;
+    /** The model the connection's `agy` was started with. */
+    readonly model: string;
     /**
      * The connection the drawer draws: its number names it in the log, its launch witness's bindings tie a task to
      * its call, and its launches are watched, never signalled, for a command whose turn was interrupted.
@@ -83,8 +95,10 @@ function drawerOf(
     },
     transcript: options.transcript,
     newTaskRowId: () => `acp-task-${deps.uuid()}`,
+    model: options.model,
     generation: connection.generation,
     carriedRows: () => deps.carriedLaunches?.listed() ?? [],
+    carriedCalls: () => carriedCallsOf(deps.carriedLaunches?.rows() ?? []),
     launchBindings: connection.bindings,
     watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined =>
       connection.launches?.watchCommand?.(target),

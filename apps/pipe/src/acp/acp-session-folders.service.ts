@@ -93,10 +93,7 @@ async function atFolderBoundary(
         live.folderReady = started;
       }
     },
-    cancel: (): void =>
-      state.deps.writeLine(
-        controlError(asked.requestId, "Folder change cancelled. The current folders were kept."),
-      ),
+    cancel: (why: string): void => state.deps.writeLine(controlError(asked.requestId, why)),
   });
   await started;
 }

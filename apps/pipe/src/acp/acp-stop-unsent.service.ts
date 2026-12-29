@@ -1,5 +1,4 @@
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame, resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
@@ -8,7 +7,7 @@ import { contextWindowOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
 import { isShownRunning, isTurnInProgress } from "./acp-turn-progress.service.ts";
-import { presentUserEntry, wasPresented } from "./acp-turn-prompt.service.ts";
+import { showOnceSaid, wasPresented } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
 
@@ -78,35 +77,17 @@ function recordUnshownGone(state: AcpSessionState, entry: QueuedUserAction): voi
   }
 }
 
-/** The messages the person typed as their choice on a card, by session and uuid, until each is answered. */
-const typedChoices = new WeakMap<AcpSessionState, Set<string>>();
-
 /**
  * `entry` names the person's choice on a card, typed as a message: it does what the choice does and is no message for
- * `agy`, so it is answered as one a Stop reached is, and shown as their own words then (`recordAnswered`).
+ * `agy`. Their words are said and done, so Desktop is shown them as their message at once, live and in the transcript
+ * (`showOnceSaid`): they never stand in Desktop's queue with a "Send now" while a turn runs, and a session opened
+ * again shows them once and holds nothing to send later. It is answered as one a Stop reached is, in its place in
+ * the queue.
  */
 function answerAsTypedChoice(state: AcpSessionState, entry: QueuedUserAction): void {
   state.stoppedMessages ??= new Set();
   state.stoppedMessages.add(entry.uuid);
-  const typed = typedChoices.get(state) ?? new Set<string>();
-  typedChoices.set(state, typed.add(entry.uuid));
-}
-
-/**
- * `entry` is answered as stopped. One the person typed as their choice on a card (`typedChoices`) is their own words,
- * said and done: it is shown as their message, live and in the transcript, as one `agy` read is (`presentUserEntry`),
- * so a session opened again shows the words once and holds nothing in Desktop's queue to send later. Any other was
- * never shown, and leaves the queue (`recordUnshownGone`).
- */
-function recordAnswered(state: AcpSessionState, entry: QueuedUserAction): void {
-  const { live } = state;
-  if (typedChoices.get(state)?.delete(entry.uuid) !== true || live === undefined) {
-    recordUnshownGone(state, entry);
-    return;
-  }
-  presentUserEntry(state, live, entry).catch((error: unknown): void =>
-    state.deps.log(`seatd-pipe: could not write a typed choice's line: ${describeError(error)}`),
-  );
+  showOnceSaid(state, entry);
 }
 
 /**
@@ -123,7 +104,7 @@ function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): b
   if (state.isClosed) {
     return true;
   }
-  recordAnswered(state, entry);
+  recordUnshownGone(state, entry);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   const context = { sessionId, uuid: (): string => state.deps.uuid() };
   if (entry.notRunReason !== undefined) {

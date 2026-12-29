@@ -113,6 +113,7 @@ test("only an intact command row round-trips; it persists ids and state, never c
         { isBackgrounded: "yes" },
         { invocation: 1 },
         { task: 7 },
+        { ofCall: 3 },
       ]) {
         expect(rowOf(JSON.stringify({ ...record, ...patch })), JSON.stringify(patch)).toBeUndefined();
       }
@@ -133,7 +134,7 @@ const WAITING_ROW: CarriedRowRecord = {
   isBackgrounded: true,
 };
 
-test("pending, unnamed, disputed and bound launches preserve optional task and invocation ids independently", () => {
+test("pending, unnamed, disputed and bound launches preserve optional task, call and invocation ids independently", () => {
   const task = "conversation-1/task-3";
   for (const [said, launch] of [
     ["pending", undefined],
@@ -148,6 +149,8 @@ test("pending, unnamed, disputed and bound launches preserve optional task and i
       { invocation: `${task}#2` },
       { task },
       { task, invocation: "call-a#1" },
+      { ofCall: "call-a" },
+      { task, ofCall: "call-a" },
     ]) {
       const row = { ...WAITING_ROW, launch, ...extra };
       const label = `${said} ${JSON.stringify(extra)}`;
@@ -182,6 +185,7 @@ test("unsafe ids are refused both before recording and when reading an altered r
     [WAITING_ROW, "rowId", invalidIds],
     [WAITING_ROW, "invocation", invalidInvocations],
     [WAITING_ROW, "task", INVALID_NAMES],
+    [WAITING_ROW, "ofCall", INVALID_NAMES],
     [WAITING_ROW, "toolUseId", INVALID_NAMES],
     [WAITING_ROW, "launchName", INVALID_NAMES],
     [named, "launch", INVALID_NAMES],

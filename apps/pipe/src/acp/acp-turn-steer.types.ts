@@ -115,6 +115,11 @@ interface TurnSteerState {
   /** The messages of `unshown` `agy` has read: its transcript showed the read, or its finished turn says so. */
   readonly readSteers: Set<string>;
   /**
+   * Messages that are the person's own words and not for `agy`, such as a card's choice typed out, which Desktop has
+   * not been shown. Each is shown as soon as no foreground tool awaits its result (`showOnceSaid`).
+   */
+  readonly said: QueuedUserAction[];
+  /**
    * `agy` finished the turn on its last outstanding prompt. An earlier finish is a handoff and says nothing of reads.
    */
   hasFinished: boolean;

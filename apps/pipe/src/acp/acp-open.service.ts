@@ -119,6 +119,7 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     parentSessionId: agySessionId,
     // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
     isResumedConversation: opened.resumeId !== undefined,
+    model: currentModel,
     connection,
     cwd: sessionOptions.cwd,
     onTurnOutput: (output: TurnOutput): void => sessionOptions.onTurnOutput?.(connection, output),

@@ -89,12 +89,18 @@ function holdUntilMade(state: AcpSessionState, requestId: string): void {
 }
 
 /**
- * Settles when the first change served from its place in the queue leaves it, if one is there: input closing waits
- * for it, since what waits behind it runs after.
+ * Settles when the first change served from its place in the queue leaves it, if one is on its way to `agy`: input
+ * closing waits for it, since what waits behind it runs after. One that waits for `agy`'s work to end
+ * (`holdUntilMade`) is not waited for: that work may never end, and once input is closed nobody is there to see the
+ * turn a message held behind it would start. The session closes, the work runs on, and the message stays the
+ * person's to send (`markWaitingEnqueued`).
  */
 function servedChangeOf(state: AcpSessionState): Promise<void> | undefined {
   for (const action of state.queuedActions) {
     if (action.kind === "control" && action.serving !== undefined) {
+      if (isHeldInPlace(action)) {
+        return undefined;
+      }
       return action.serving.promise;
     }
   }

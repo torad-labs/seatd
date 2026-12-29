@@ -130,10 +130,14 @@ one row it has. Desktop is never told the task's own name.
   each frame as the frame leaves for Desktop (`codex-open.service.ts`).
 - Desktop asks of a command by the call it drew (`background_tasks`). The same policy turns that call into the task's
   name for the session. A call open again under the same id is asked of as itself.
-- A row shown again while the same launcher runs, as after `agy` is lost and another takes the conversation, stays
-  under the call it has. A launcher started since, as for a resumed session, tells a carried row under its task's
-  name, so Desktop draws it as a row of its own there: a call id is not kept apart across a resume yet, and a
-  carried row told under its call could share an id with a new call.
+- A row carried over a lost `agy`, or into a resumed session, keeps its call in its record. It names the call again
+  when it is shown again, so a launcher started since tells it under the same call. A row recorded before the call
+  was kept names none, and such a launcher tells it under its task's name.
+- What Desktop is told a call is stays unique across a lost `agy` and a resume. `agy` keeps no call ids apart from
+  an earlier connection's, so a call made under an id Desktop still holds a carried command's row under is shown
+  under an id of its own (`openCall`), and a Stop of that command is never read as the call made since. A carried
+  row whose record is read only after this connection told Desktop a call under its id is told under its task's
+  name instead.
 
 A foreground call that failed or was cancelled has its row end before its error result. Desktop holds a failed or
 stopped end on a call with no result yet, and drops it when the result is an error. An end that comes after the
@@ -178,13 +182,28 @@ reaches a held message as it reaches any message agy was not given: it is answer
 The card names a model by the name the picker shows. Its choices also work typed, in any case, as the card's
 free answer or as a message (`switch now`, `keep current settings`, `send with <model>`, `wait`): such a
 message is the person's answer, so it is answered as a stopped one is and never sent to agy. It is shown as
-the person's own message, live and in the transcript, so a session opened again shows the words once and
-Desktop's queue holds nothing of them to send later. Only a message the person typed names a choice: a
-peer's or a program's message with the same words waits like any other. A card that
+the person's own message at once, live and in the transcript, also while a turn runs (only a foreground
+call's result is drawn first), so it never stands in Desktop's queue as one still to send, and a session
+opened again shows the words once. Only a message the person typed names a choice: a
+peer's or a program's message with the same words waits like any other. A held message is recorded as
+queued, as one sent during a turn is. When Desktop closes its input while a change still waits for work,
+the session closes at once: the work runs on, no turn is started that nobody is there to see, and the held
+message stays in Desktop's queue as the person's to send. A change the person dropped answers its request
+with "You cancelled the change.". A change whose agy ends while it waits is made, of the agy that starts
+next; one that could not be made says so and to pick it again. Desktop puts its own words around a refused
+pick ("Couldn't switch to <model>: … Still using <model>."). A card that
 comes back with none of its choices was put aside, as Desktop does with the person's words when they write
 a message while it is open: it is shown once more, three times in a row at most, so a client that puts every
 card aside is not asked without end. After that one line says what is held, what it waits for and which
 words go on; the next message, or picking the setting once more, shows the card as before.
+
+A turn is one model's. The change is made the moment the turn's `agy` goes idle, which is before the session
+has told Desktop the turn's end. So the drawer keeps the model a turn began with until that end is told, and
+Desktop is told of the change (the settings, and the answer to `set_model`) only after it (`afterTurn` in
+`acp-turn.service.ts`): the translator names a reply by the session's model, which must not move before the
+turn's last reply is written. The turn's last reply and its result name the model that wrote them, live and
+in the transcript, and the model picked names what comes after. A model a running agent takes mid-turn is
+told at once and names the rest of that turn too.
 
 Every card the translator asks itself, this one and Stop's among them, is told to the session's
 `PreToolUse` hooks as an `AskUserQuestion` call, as a question of agy's is, so a board that listens there
