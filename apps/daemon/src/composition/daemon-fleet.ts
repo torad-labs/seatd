@@ -217,7 +217,7 @@ export interface FleetDeps {
 /** The features that read and write the fleet's declarations, messages and status. */
 export interface FleetGraph {
   readonly managed?: ManagedSeam | undefined;
-  readonly renamed?: ((seat: SeatName) => void) | undefined;
+  renamed(seat: SeatName): void;
   readonly sessions?: SessionIdentity;
   /** Where each seat's transcript is, which a pipe seat's inbox reads. */
   readonly transcripts: Pick<TranscriptPort, "locate">;

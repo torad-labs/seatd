@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import { deliveryFor } from "./_delivery-contract-fixtures.ts";
+import { unwatchedInput } from "./_unwatched-input.ts";
 import { createDeliveryRepositoryMemory } from "./delivery.repository.memory.ts";
 import type { ChannelMessage, MessageChannelOutcome, PreparedMessage } from "./message-channel.port.ts";
 import { prepareChannel } from "./messaging-channel.service.ts";
@@ -55,7 +56,7 @@ function channelState(
     wake: undefined,
     blocked: new Map(),
     observations: new Map(),
-    watchInput: undefined,
+    watchInput: unwatchedInput,
   };
 }
 

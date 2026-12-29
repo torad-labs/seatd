@@ -6,6 +6,7 @@ import type { InboxFolder } from "./inbox-folder.port.ts";
 import type { InboxListener } from "./inbox-listener.port.ts";
 import type { InboxSeats } from "./inbox-seats.port.ts";
 import { createInboxSockets, type InboxSockets } from "./inbox-sockets.service.ts";
+import type { InputWatch } from "./messaging-state.service.ts";
 import type { PipeSession } from "./pipe-session.port.ts";
 import type { TurnEntry } from "./turn-entry.port.ts";
 import type { TurnInboxRepository } from "./turn-inbox.repository.ts";
@@ -17,8 +18,8 @@ const RETRY_MS = 1000;
 const PRUNE_INTERVAL_MS = 3_600_000;
 
 interface InboxRuntimeDeps {
-  readonly watchInput?: ((seat: SeatName, ready: () => void) => () => void) | undefined;
-  changes?(changed: () => void): () => void;
+  readonly watchInput: InputWatch;
+  changes(changed: () => void): () => void;
   readonly seats: InboxSeats;
   readonly listener: InboxListener;
   readonly folder: InboxFolder;
@@ -173,7 +174,7 @@ function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
     },
     pathOf: (name: SeatName): string | undefined => sockets.pathOf(name),
     arm: (): void => {
-      unsubscribe = deps.changes?.(changed);
+      unsubscribe = deps.changes(changed);
       scheduleNextLook(parts, 0);
     },
     settled: async (): Promise<void> => {

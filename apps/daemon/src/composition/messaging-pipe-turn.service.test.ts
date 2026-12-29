@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { unwatchedInput } from "#features/messaging/_unwatched-input.ts";
 import { INPUT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import { createMessagingService } from "#features/messaging/messaging.service.ts";
@@ -49,6 +50,7 @@ function rig(): {
   const transcript = createTranscriptEdgeMemory();
   const harnessOf = (): HarnessProfile => builtInProfileOf("claude");
   const messaging = createMessagingService({
+    watchInput: unwatchedInput,
     clock,
     seatInput: createSeatInputGate(),
     channels: undefined,

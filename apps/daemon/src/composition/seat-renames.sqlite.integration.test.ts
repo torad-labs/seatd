@@ -40,6 +40,7 @@ describe("a declared seat that is not running, renamed while the disk refuses pa
     const daemon = daemonOver(path);
     daemon.declarations.put(declarationOf(LAUNCHED));
     const renames = createSeatRenames({
+      renamed: (): void => undefined,
       seats: daemon.world.seats,
       declarations: daemon.declarations,
       workspaces: createWorkspaceRepositoryMemory(),
