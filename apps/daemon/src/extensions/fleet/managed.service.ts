@@ -143,7 +143,7 @@ async function operate(ctx: Context, request: Target, ensure: Ensure): Promise<R
     // Before anything is awaited, so that no start under way or due goes past it.
     endRestoring(store, request.launchKey, "it was retired");
   }
-  await ensure(store, store.launch(request.launchKey) ?? record, isNew);
+  await ensure(store, store.launch(request.launchKey) ?? record, isNew, request.op === "launch");
   const bound = observe(deps, store, store.launch(request.launchKey) ?? record);
   if (request.op === "launch" || request.op === "inspect") {
     return ok(bound.receipt);

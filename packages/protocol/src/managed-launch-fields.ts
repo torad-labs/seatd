@@ -170,6 +170,7 @@ function launchReply(row: JsonObject): boolean {
     word(row.status) &&
     LAUNCH_STATES.includes(row.status) &&
     (row.status !== "ready" || binding(row)) &&
+    (row.unstarted === undefined || (row.unstarted === true && row.status === "failed")) &&
     (row.episode === undefined || isSeatEpisodeId(row.episode)) &&
     (row.assignment === undefined || (isJsonObjectValue(row.assignment) && attempt(row.assignment)))
   );

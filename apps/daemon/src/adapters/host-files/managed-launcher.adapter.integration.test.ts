@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { launcherEnv, launcherProblem } from "./managed-launcher.adapter.ts";
+import { launcherEnv, launcherProblem as problemOf } from "./managed-launcher.adapter.ts";
 
 const RUNNABLE = 0o700;
 const PLAIN = { hasGroupedTerminal: false, isRestored: false };
@@ -11,6 +11,14 @@ const folder = mkdtempSync("/tmp/seatd-launcher-");
 afterAll(() => {
   rmSync(folder, { recursive: true, force: true });
 });
+
+/** Why the launcher at `path` cannot start `session`, in words, if it cannot. */
+async function launcherProblem(
+  path: string,
+  session: Parameters<typeof problemOf>[1],
+): Promise<string | undefined> {
+  return (await problemOf(path, session))?.reason;
+}
 
 function launcher(name: string, script: string): string {
   const path = `${folder}/${name}`;

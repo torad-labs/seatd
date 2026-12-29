@@ -241,6 +241,17 @@ const receipt = await managed(client, { op: "launch", launchKey: name, session: 
   A lost reply is not authorization to launch twice. Only a host inspecting
   a missing key gets `BACKEND_DENIED` / `unknown managed launch`. Another
   owner's key is always `PRINCIPAL_DENIED`, never a successful cleanup.
+* A `failed` receipt with `unstarted: true` means the daemon proved that
+  nothing of the launch was started: it was stopped while it asked the
+  launcher what it takes, it was stopping and took no spawn, or the daemon
+  that reserved the launch ended before it made the launch's scope. The same
+  `launch` sent again starts it, under the same key, in the workspace it was
+  given. If another launch took its seat or its session meanwhile, the answer
+  is a `failed` receipt without the field that names that launch. A launch
+  that comes back (`restore`) never has the field: cut off the same way, it
+  stays `reserved`, and the daemon starts it again as it does a lost session.
+  A `failed` receipt without the field stays failed: the daemon cannot say
+  that nothing ran.
 * `reserved` precedes journal registration. `registered` is distinct from
   `ready`: only the latter has the active driver's generation, child and
   action socket. Save `directory`, `source`, `episode` and `origin`. The
