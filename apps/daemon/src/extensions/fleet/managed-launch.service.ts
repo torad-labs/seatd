@@ -1,5 +1,7 @@
+import { type LaunchRefusal, launchRefusalOf } from "@seatd/protocol/wire-refusals";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
+import { type NewSeatNameRefusal, newSeatNameRefusalReason } from "#kernel/seat-name.ts";
 import type { Registration } from "./managed.port.ts";
 import { controlledLaunch, failureName, type Pending } from "./managed-launcher.service.ts";
 import { isOfEarlierBoot } from "./managed-loss.service.ts";
@@ -77,6 +79,16 @@ async function start(deps: LaunchDeps, store: TaskStore, asked: Registration): P
     pending.launcher?.abort?.();
   }
 }
+/** Why a spawn was refused, in the words a caller of `spawn` itself is told: a kind alone says nothing to act on. */
+function spawnRefusalReason(
+  error: LaunchRefusal | { readonly kind: "nameRefused"; readonly refusal: NewSeatNameRefusal },
+): string {
+  if (error.kind === "nameRefused") {
+    return newSeatNameRefusalReason(error.refusal);
+  }
+  return launchRefusalOf(error).reason;
+}
+
 async function spawn(
   deps: LaunchDeps,
   store: TaskStore,
@@ -93,7 +105,8 @@ async function spawn(
       return status(store, saved, "retiring");
     }
     if (!launched.ok) {
-      return status(store, saved, "failed", launched.error.kind);
+      const { error } = launched;
+      return status(store, saved, "failed", `${error.kind}: ${spawnRefusalReason(error)}`);
     }
     return status(store, saved, "failed", "missing episode");
   }

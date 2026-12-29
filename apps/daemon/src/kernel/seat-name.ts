@@ -18,6 +18,14 @@ function isSeatName(raw: string): raw is SeatName {
   return raw.length > 0 && !FORBIDDEN_PATTERN.test(raw);
 }
 
+/** A count of bytes as a person reads it. */
+function byteCount(count: number): string {
+  if (count === 1) {
+    return "1 byte";
+  }
+  return `${count} bytes`;
+}
+
 /** The seat has no process to take the request: it was never spawned, or it has exited. */
 export interface SeatGone {
   readonly kind: "seatGone";
@@ -121,6 +129,9 @@ export function newSeatNameRefusalReason(refusal: NewSeatNameRefusal): string {
     case "tooLong":
       return `seat name is ${refusal.bytes} bytes, longer than the ${SEAT_NAME_MAX_BYTES} a seat may have`;
     case "pastInboxSocket":
+      if (refusal.longest < 1) {
+        return `the daemon's root is too long for any seat name: the inbox socket of a one-byte name would pass this host's socket path limit by ${byteCount(1 - refusal.longest)}. A root ${byteCount(1 - refusal.longest)} shorter takes a one-byte name, and one ${byteCount(SEAT_NAME_MAX_BYTES - refusal.longest)} shorter takes any`;
+      }
       return `seat name is ${refusal.bytes} bytes, and its inbox socket would pass this host's socket path limit under this root: the longest name that fits is ${refusal.longest} bytes`;
     case "loneSurrogate":
       return `seat name holds a lone UTF-16 surrogate at index ${refusal.index}, which a seat's environment cannot carry`;
@@ -133,4 +144,21 @@ export function newSeatNameRefusalReason(refusal: NewSeatNameRefusal): string {
       throw new Error(`unhandled seat name refusal: ${JSON.stringify(unreachable)}`);
     }
   }
+}
+
+/**
+ * What a daemon says at its start about a root that leaves seat names less than `SEAT_NAME_MAX_BYTES`: how long the
+ * root is, what that leaves a name, and by how much a shorter root would lift it. Nothing for a root that leaves a
+ * name its whole length. `longest` is what `newSeatNameRefusal` is given: zero or less when no name fits at all.
+ */
+export function seatNameRoomNotice(rootBytes: number, longest: number | undefined): string | undefined {
+  if (longest === undefined || longest >= SEAT_NAME_MAX_BYTES) {
+    return undefined;
+  }
+  const shorter = SEAT_NAME_MAX_BYTES - longest;
+  const lift = `a root ${byteCount(shorter)} shorter, of ${byteCount(rootBytes - shorter)} or less, takes any name`;
+  if (longest < 1) {
+    return `the daemon root is ${byteCount(rootBytes)} long, ${byteCount(1 - longest)} too long for any seat: a seat's inbox socket is <root>/inbox/<name>.sock, and under this root no name fits this host's socket path limit, so every new seat is refused; ${lift}`;
+  }
+  return `the daemon root is ${byteCount(rootBytes)} long, so a new seat's name may be ${byteCount(longest)} at most, not ${SEAT_NAME_MAX_BYTES}: a seat's inbox socket is <root>/inbox/<name>.sock and must fit this host's socket path limit; ${lift}`;
 }
