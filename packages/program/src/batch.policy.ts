@@ -12,7 +12,12 @@ interface Ticket {
 interface Service {
   readonly id: string;
   readonly revision: string;
+  /** How many slots the service works on at once. */
   readonly capacity: number;
+  /**
+   * How many more the service is handed at once. It bounds no batch: slots beyond it wait in the stored
+   * batch and take a place as one comes free.
+   */
   readonly queue: number;
 }
 
@@ -152,11 +157,7 @@ function manifest(objective: CheckObjective, value: unknown): Batch {
   if (!Object.hasOwn(value, "service")) {
     return batch;
   }
-  const service = serviceFor(value.service);
-  if (slots.length - Math.min(capacity, service.capacity) > service.queue) {
-    throw new Error(`${service.id}: service queue capacity exceeded`);
-  }
-  return { ...batch, service };
+  return { ...batch, service: serviceFor(value.service) };
 }
 
 export type { Batch, Ticket };

@@ -8,6 +8,7 @@ import {
   pending,
   places,
   schema,
+  waiting,
   withdraw,
 } from "./batch-queue.sqlite.ts";
 import {
@@ -19,6 +20,7 @@ import {
   type Row,
   type State,
   slotOf,
+  type Waiting,
 } from "./batch-summary.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -44,14 +46,12 @@ class Batches {
     this.db.transaction(() => this.db.run(schema)).immediate();
   }
 
-  private checkQueue({ slots, service, capacity }: Batch): void {
+  /** While a batch of a service is open, every batch of it names the same revision, capacity and queue. */
+  private checkBinding({ service }: Batch): void {
     if (!service) {
       return;
     }
-    const clients = this.db.query<{ batch: string; total: number }, [string]>(outstanding).all(service.id);
-    let demand = slots.length;
-    let eligible = Math.min(slots.length, capacity);
-    for (const client of clients) {
+    for (const client of this.db.query<{ batch: string }, [string]>(outstanding).all(service.id)) {
       const current: Batch = JSON.parse(client.batch);
       const binding = current.service;
       if (
@@ -61,11 +61,6 @@ class Batches {
       ) {
         throw new Error(`Conflicting service binding: ${service.id}`);
       }
-      demand += client.total;
-      eligible += Math.min(client.total, current.capacity);
-    }
-    if (demand - Math.min(eligible, service.capacity) > service.queue) {
-      throw new Error(`Service queue full: ${service.id}`);
     }
   }
 
@@ -81,7 +76,7 @@ class Batches {
           }
           return this.record(existing);
         }
-        this.checkQueue(batch);
+        this.checkBinding(batch);
         const provider = batch.service?.id ?? null;
         const slots = batch.service?.capacity ?? null;
         db.run(admitClient, [id, header.plan, header.batch, batch.capacity, provider, slots, provider]);
@@ -185,6 +180,11 @@ class Batches {
   /** The occupied places that count against batch `id`: slots at work, quarantined ones and `held` runs. */
   places(id: string, held: readonly string[]): Place[] {
     return this.db.query<Place, [string, string]>(places).all(JSON.stringify(held), id);
+  }
+
+  /** The waiting slots of batch `id`, with how many waiting slots of its service are due a place before each. */
+  waiting(id: string): Waiting[] {
+    return this.db.query<Waiting, [string]>(waiting).all(id);
   }
 
   cancel(id: string, itemId?: string): void {
