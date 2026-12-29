@@ -103,3 +103,49 @@ test("exclusive attempt-leases reserve, reset on clean release, and quarantine o
   );
   expect(actionsSeen).toContain("revoke");
 });
+
+/** A daemon that refuses every release, as it does for a lease that is no longer held, and shows `row`. */
+function refusingRelease(row: JsonObject, actionsSeen: string[]): (args: JsonObject) => JsonObject {
+  return (args: JsonObject): JsonObject => {
+    const action = textField(args.action);
+    actionsSeen.push(action);
+    if (action === "inspect") {
+      return {
+        ok: true,
+        result: { producerEpoch: crypto.randomUUID(), environments: [row], hasMore: false },
+      };
+    }
+    return { ok: false, error: "BACKEND_DENIED", reason: "attempt lease refused" };
+  };
+}
+
+test("a refused release counts as reset only when the daemon shows this lease was reset", async () => {
+  const environmentId = crypto.randomUUID();
+  const lease = { environmentId, leaseId: crypto.randomUUID(), generation: "seat_1", fence: 2 } as const;
+  const ended = {
+    ...lease,
+    state: "quarantined",
+    episodeId: crypto.randomUUID(),
+    runId: crypto.randomUUID(),
+  };
+  const laterFence = lease.fence + 1;
+  const cases = [
+    { row: { environmentId, fence: lease.fence, state: "available" }, status: "reset" },
+    { row: { ...ended, fence: laterFence, endReason: "interrupted", expiresAtMs: 1 }, status: "reset" },
+    { row: { ...ended, endReason: "revoked", expiresAtMs: 1 }, status: "quarantined" },
+    { row: { ...ended, endReason: "interrupted", expiresAtMs: 1 }, status: "quarantined" },
+    { row: { environmentId, fence: lease.fence - 1, state: "available" }, status: "quarantined" },
+  ] as const;
+  const answers = await Promise.all(
+    cases.map(async ({ row }) => {
+      using dir = replayDirectory();
+      const actionsSeen: string[] = [];
+      using _daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY], {
+        undefined: refusingRelease(row, actionsSeen),
+      });
+      const status = await releaseExclusiveLease(dir.path, lease, { shouldReset: false, isClean: true });
+      return { status, isRevoked: actionsSeen.includes("revoke") };
+    }),
+  );
+  expect(answers).toEqual(cases.map(({ status }) => ({ status, isRevoked: status === "quarantined" })));
+});

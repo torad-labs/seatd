@@ -1,4 +1,4 @@
-import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
+import { DEFAULT_FLAGS, OFFERED_MODELS } from "./_acp-model-config.ts";
 import { LATER, SLOW_OPEN, USER } from "./_acp-session-model-ops.ts";
 import { QUEUE_REGRESSIONS } from "./_acp-session-model-queue-regressions.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
@@ -266,6 +266,19 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
       { kind: "finish", end: "failed" },
       { kind: "finish", end: "cancelled" },
     ],
+  },
+  {
+    name: "seed -1298161843: an effort refused at an open for an earlier choice says nothing of the same one chosen since",
+    ops: [
+      SLOW_OPEN,
+      { kind: "effort", level: "max" },
+      USER,
+      { kind: "set_model", isOffered: true, pick: 0 },
+      { kind: "effort", level: "max" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "exit" },
+    ],
+    flags: { model: OFFERED_MODELS[1].desktop, effort: "low" },
   },
 ];
 
