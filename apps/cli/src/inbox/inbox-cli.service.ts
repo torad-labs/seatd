@@ -95,14 +95,18 @@ async function executeControl(input: InboxControlInput): Promise<number> {
   if (!acted.ok) {
     return reportInboxError({ command, failure: exitFailureOf(acted.error), output, look: errLook });
   }
+  let receipt = "done";
+  if (acted.value.receipt === "queued") {
+    receipt = "queued";
+  }
   return reportInboxOk({
     command,
     result: { seat: command.seat, ...acted.value },
     lines: [
       markLine({
         look: outLook,
-        isDone: true,
-        text: [toned("name", command.seat), ` ${command.action}: done`],
+        isDone: acted.value.receipt === "done",
+        text: [toned("name", command.seat), ` ${command.action}: ${receipt}`],
       }),
     ],
     output,

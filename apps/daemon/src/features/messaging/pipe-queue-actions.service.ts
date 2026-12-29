@@ -1,12 +1,12 @@
 import { INBOX_ACTION_REFUSAL, type InboxActionAnswer } from "@seatd/protocol/inbox";
-import { serially, writeWhileCurrent } from "./pipe-queue-advance.service.ts";
+import { nativePredecessor, serially, writeWhileCurrent } from "./pipe-queue-advance.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
-import { dropped, endUnconfirmed, refusal } from "./pipe-queue-session.service.ts";
+import { dropped, refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import { unwritten } from "./pipe-queue-write.service.ts";
 import type { PipeTaskStop, PipeWrite } from "./pipe-session.port.ts";
 import { afterPass, tooLate } from "./turn-queue-actions.service.ts";
-import { unheldReason } from "./turn-queue-admission.service.ts";
+import { storedNow, unheldReason } from "./turn-queue-admission.service.ts";
 import { emit } from "./turn-queue-answers.service.ts";
 import { isQueueActive } from "./turn-queue-marks.service.ts";
 import { keep, keepOrLog, STORE_FAILED } from "./turn-queue-store.service.ts";
@@ -24,6 +24,7 @@ async function sendCancel(state: PipeState, message: PipeMessage): Promise<PipeW
     if (message.phase !== "cancelling") {
       return undefined;
     }
+    message.shouldRetryPromotion = false;
     message.dequeue = "watching";
     return await state.session.cancel(state.seat, message.uuid, { target: message.target });
   });
@@ -45,14 +46,14 @@ function cancelNotWritten(
     dropped(state, message);
     return refusal(cancelIntent, message.id, { reason: INBOX_ACTION_REFUSAL.alreadyFinal });
   }
-  if (message.target?.cancelScope !== undefined) {
-    const detail = unwritten(written).detail ?? "the cancel did not reach the original bridge";
-    endUnconfirmed(state, message, detail);
-    return refusal(cancelIntent, message.id, { reason: "write-unconfirmed", detail });
-  }
   message.phase = "inSession";
   message.dequeue = "none";
+  message.shouldRetryPromotion =
+    cancelIntent === "now" && written.kind === "notTaken" && written.wait !== undefined;
   keepOrLog(state, message);
+  if (message.shouldRetryPromotion) {
+    return { now: message.id, receipt: "queued" };
+  }
   return refusal(cancelIntent, message.id, unwritten(written));
 }
 
@@ -89,11 +90,7 @@ function answerAs(
 ): InboxActionAnswer {
   if (answer.receipt === "refused") {
     // The original won the race. Send now has reached its goal; Cancel has not.
-    if (
-      intent === "now" &&
-      message.target?.cancelScope !== undefined &&
-      answer.reason === INBOX_ACTION_REFUSAL.alreadyEntered
-    ) {
+    if (intent === "now" && answer.reason === INBOX_ACTION_REFUSAL.alreadyEntered) {
       return { now: message.id, receipt: "done" };
     }
     return refusal(intent, message.id, { reason: answer.reason, detail: answer.detail });
@@ -114,7 +111,20 @@ async function takeBack(
   message: PipeMessage,
   intent: "cancel" | "now",
 ): Promise<InboxActionAnswer> {
+  const prior = nativePredecessor(state, message);
+  if (prior !== undefined) {
+    if (intent === "now") {
+      message.shouldRetryPromotion = true;
+      keepOrLog(state, message);
+      return { now: message.id, receipt: "queued" };
+    }
+    await prior.takenBack;
+    return cancelOf(state, message.id);
+  }
   if (message.phase !== "cancelling") {
+    if (intent === "cancel") {
+      message.shouldRetryPromotion = false;
+    }
     message.takenBack = writeCancel(state, message, intent);
   } else if (
     intent === "cancel" &&
@@ -143,6 +153,9 @@ async function writeCancel(
     return refusal(intent, message.id, { reason: STORE_FAILED });
   }
   const written = await sendCancel(state, message);
+  if (message.phase === "waiting" && message.isNow) {
+    return { now: message.id, receipt: "queued" };
+  }
   if (!isQueueActive(state) || written === undefined || message.phase !== "cancelling") {
     message.dequeue = "none";
     const last = message.answers.at(-1);
@@ -226,24 +239,47 @@ async function nowOf(state: PipeState, id: string): Promise<InboxActionAnswer> {
   }
   const message = state.byId.get(id);
   if (message === undefined) {
-    return refusal("now", id, { reason: unheldReason(state, id) });
+    return storedNow(state, id);
   }
   switch (message.phase) {
     case "waiting":
       if (!storeChange(state, message, { isNow: true })) {
         return refusal("now", id, { reason: STORE_FAILED });
       }
-      return { now: id, receipt: "done" };
+      return { now: id, receipt: "queued" };
     case "inSession":
     case "cancelling":
+      if (message.phase === "inSession" && (message.isNow || message.shouldRetryPromotion)) {
+        return { now: id, receipt: "done" };
+      }
       return await takeBack(state, message, "now");
     case "sending":
       throw new Error("a message is handed over only during a pass, and the pass was waited for");
     case "done":
+      if (message.status === "entered") {
+        return { now: id, receipt: "done" };
+      }
       return refusal("now", id, { reason: tooLate(message) });
     default: {
       const unreachable: never = message.phase;
       throw new Error(`unreachable pipe phase ${String(unreachable)}`);
+    }
+  }
+}
+
+/** A transient launcher gap does not give up the promotion. Re-read before selecting its original UUID. */
+function resumePromotions(state: PipeState): void {
+  for (const message of state.messages) {
+    if (
+      message.shouldRetryPromotion &&
+      nativePredecessor(state, message) === undefined &&
+      message.phase === "inSession" &&
+      state.session.isTargetPending?.(state.seat) !== true
+    ) {
+      void takeBack(state, message, "now").catch((error: unknown): void => {
+        state.logger.error("could not resume Send now", { seat: state.seat, error });
+      });
+      return;
     }
   }
 }
@@ -278,4 +314,4 @@ async function stopTaskOf(state: PipeState, task: string): Promise<InboxActionAn
   return { stopTask: task, receipt: "refused", reason: TASK_REFUSAL[stopped.kind], detail: stopped.detail };
 }
 
-export { cancelOf, nowOf, stopOf, stopTaskOf };
+export { cancelOf, nowOf, resumePromotions, stopOf, stopTaskOf };

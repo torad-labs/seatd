@@ -74,7 +74,7 @@ test(
 );
 
 test(
-  "Send now when the program says nothing at all answers done and never writes a second message copy",
+  "Send now when the program says nothing at all answers queued and never writes a second message copy",
   async () => {
     const scene = await desktopInboxScene(world, SESSION);
     await scene.desktop.write(SILENT);
@@ -91,7 +91,7 @@ test(
     );
     const { stdout } = await scene.desktop.end();
 
-    expect(answered).toEqual({ now: id, receipt: "done" });
+    expect(answered).toEqual({ now: id, receipt: "queued" });
     expect(messageLines(stdout)).toHaveLength(1);
     expect(linesRead(stdout).some((line) => JSON.stringify(line).includes("cancel_async_message"))).toBe(
       true,

@@ -143,9 +143,9 @@ const INBOX_PROTOCOL_VERSION = 1;
 
 /**
  * The inbox contract revision; the request version stays 1. From 3 on, a message may say a program wrote it. From 4
- * on, `stopTask` stops one background task.
+ * on, `stopTask` stops one background task. From 5, `now` can report `queued` while intake is outstanding.
  */
-const INBOX_REVISION = 4;
+const INBOX_REVISION = 5;
 
 /** A request line is at most this many UTF-8 bytes, its newline aside. Past it the daemon refuses the line, naming no id, and ends the connection, so no program holds an unbounded line in it. */
 const INBOX_MAX_LINE_BYTES = 65_536;

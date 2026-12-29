@@ -54,7 +54,7 @@ function arrive(state: SessionState, message: PipeMessageLine): void {
     state.delayedStart = message;
     return;
   }
-  if (!state.isWorking || message.isNow) {
+  if (!state.isWorking || (message.isNow && !state.isPriorityQueued)) {
     startOn(state, message);
     return;
   }
@@ -203,9 +203,10 @@ function portOf(state: SessionState): PipeSession {
   };
 }
 
-function createPipeSessionMemory(): PipeSessionMemory {
-  const state: SessionState = {
+function initialSession(): SessionState {
+  return {
     isWorking: false,
+    isPriorityQueued: false,
     isStartDelayed: false,
     delayedStart: undefined,
     mode: "written",
@@ -225,6 +226,10 @@ function createPipeSessionMemory(): PipeSessionMemory {
     lines: [],
     ran: [],
   };
+}
+
+function createPipeSessionMemory(): PipeSessionMemory {
+  const state = initialSession();
   return {
     ...portOf(state),
     ...setupOf(state),
@@ -245,6 +250,9 @@ function createPipeSessionMemory(): PipeSessionMemory {
     },
     deskQueues: (): void => {
       state.facts.push({ kind: "queued", text: undefined });
+    },
+    queuePriority: (): void => {
+      state.isPriorityQueued = true;
     },
     delayNextStart: (): void => {
       state.isStartDelayed = true;

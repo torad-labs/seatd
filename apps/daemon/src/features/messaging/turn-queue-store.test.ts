@@ -160,7 +160,7 @@ describe("an id the queue no longer holds", () => {
 
     expect(actions.heard).toEqual([
       { cancel: "m1", receipt: "refused", reason: "already-entered" },
-      { now: "m1", receipt: "refused", reason: "already-entered" },
+      { now: "m1", receipt: "done" },
       { now: "m9", receipt: "refused", reason: "unknown-id" },
     ]);
   });

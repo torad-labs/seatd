@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
-import { takingTurns, world } from "./_inbox-sockets-world.ts";
+import { line as inboxLine, ROOT, settle, takingTurns, world } from "./_inbox-sockets-world.ts";
 import { messageFor, RUN, SEAT } from "./_turn-inbox-contract-fixtures.ts";
+import { createInboxTransportMemory } from "./inbox-transport.memory.ts";
 import type { PipeFacts, StoredTurnMessage, TranscriptMark } from "./turn-inbox.types.ts";
 import { answerOf, storedAnswerOf } from "./turn-inbox-answers.service.ts";
 
@@ -189,5 +190,35 @@ test("each restored line is read from its own mark, so one begun before another'
 
   expect(receiptsOf(next, late)).toEqual(["accepted", "entering", ...ENTERED]);
   expect(receiptsOf(next, early)).toEqual(["accepted", "entering", ...ENTERED]);
+  await next.sockets.stop();
+});
+
+test("restart while promoting reads a late intake before trying any control or a second copy", async () => {
+  const row = handedRow("written");
+  const next = world([{ ...takingTurns(SEAT), run: RUN, isPipe: true }]);
+  next.inbox.insert({
+    ...row,
+    seam: {
+      kind: "pipe",
+      phase: "cancelling",
+      isPromoting: true,
+      isNow: false,
+      uuid: UUID,
+      mark: MARK,
+      write: "written",
+    },
+  });
+  await during(next, "taken in", row.text);
+  await next.sockets.reconcile();
+  next.sockets.tick();
+  await next.sockets.settled();
+  expect(receiptsOf(next, row).slice(-2)).toEqual(ENTERED);
+  expect(next.pipeSession.written()).toHaveLength(1);
+  expect(next.pipeSession.ran()).toEqual([row.text]);
+  const transport = createInboxTransportMemory();
+  const connection = next.listener.connect(`${ROOT}/inbox/${SEAT}.sock`, transport);
+  connection?.received(inboxLine({ v: 1, now: row.id }));
+  await settle();
+  expect(transport.lines()).toEqual([{ now: row.id, receipt: "done" }]);
   await next.sockets.stop();
 });

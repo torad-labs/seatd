@@ -90,10 +90,16 @@ function judgeCancel(state: PipeState, message: PipeMessage): void {
     message.phase = "inSession";
     message.isNow = true;
     message.nowAsker = cancel;
+    message.shouldInterrupt = true;
     keepOrLog(state, message);
     state.isDirty = true;
     return;
   }
+  message.nowAsker = cancel;
+  promoteWithdrawn(state, message);
+}
+
+function promoteWithdrawn(state: PipeState, message: PipeMessage): void {
   message.uuid = state.newId();
   message.isNow = true;
   message.queuedSince = undefined;
@@ -102,7 +108,7 @@ function judgeCancel(state: PipeState, message: PipeMessage): void {
   message.write = "none";
   message.handedAt = undefined;
   message.ownMark = undefined;
-  message.nowAsker = cancel;
+  message.isRestoredInSession = false;
   // Its new uuid is stored before its line is handed over, and again with the `handed` mark.
   keepOrLog(state, message);
   state.isDirty = true;
@@ -145,6 +151,11 @@ function judgeOutcome(
     return true;
   }
   if (read.dropped.has(message.uuid)) {
+    if (message.shouldRetryPromotion && read.withdrawn?.has(message.uuid) === true) {
+      message.shouldRetryPromotion = false;
+      promoteWithdrawn(state, message);
+      return true;
+    }
     if (message.target?.cancelScope !== undefined && read.withdrawn?.has(message.uuid) !== true) {
       dropped(state, message);
     } else {
@@ -178,6 +189,24 @@ function neverShownDetail(message: PipeMessage): typeof NEVER_SHOWN | typeof NEV
   return NEVER_SHOWN;
 }
 
+function observeQueue(state: PipeState, message: PipeMessage, read: PipeRead): void {
+  if (isShownQueued(message, read)) {
+    if (
+      message.phase === "inSession" &&
+      message.isNow &&
+      !message.isRestoredInSession &&
+      message.queuedSince === undefined &&
+      message.target?.cancelScope === undefined &&
+      !hasBegunUnrecorded(state, message)
+    ) {
+      message.shouldInterrupt = true;
+      state.isDirty = true;
+    }
+    message.queuedSince ??= state.clock.now();
+    message.unconfirmedUntil = undefined;
+  }
+}
+
 function judge(
   state: PipeState,
   message: PipeMessage,
@@ -187,10 +216,7 @@ function judge(
     return;
   }
   const { read } = outcome;
-  if (isShownQueued(message, read)) {
-    message.queuedSince ??= state.clock.now();
-    message.unconfirmedUntil = undefined;
-  }
+  observeQueue(state, message, read);
   const hasBegun = hasBegunUnrecorded(state, message);
   if (message.phase === "cancelling") {
     if (hasBegun) {
@@ -206,7 +232,7 @@ function judge(
   const now = state.clock.now();
   const isQueued = message.queuedSince !== undefined && now - message.queuedSince >= message.queuedAfterMs;
   const isUnconfirmed = message.unconfirmedUntil !== undefined && now >= message.unconfirmedUntil;
-  if (hasBegun && (isQueued || isUnconfirmed)) {
+  if (hasBegun && (message.isNow || isQueued || isUnconfirmed)) {
     enter(state, message, message.hold === undefined);
     return;
   }
@@ -220,4 +246,4 @@ function judge(
   }
 }
 
-export { dropped, endUnconfirmed, judge, refusal };
+export { dropped, judge, refusal };

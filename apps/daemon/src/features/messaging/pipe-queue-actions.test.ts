@@ -49,7 +49,7 @@ test("cancel of an entered message is refused already-entered, of a cancelled on
   ]);
 });
 
-test("now that crosses the turn taking the message in is refused already-entered and sends nothing again", async () => {
+test("now that crosses the turn taking the message in succeeds and sends nothing again", async () => {
   const { world } = await queuedWorld();
   world.session.toolStep();
   const asker = world.listener();
@@ -57,7 +57,7 @@ test("now that crosses the turn taking the message in is refused already-entered
   await world.send({ kind: "now", id: "m1" }, asker);
   await world.tick(SETTLE_TICKS);
 
-  expect(asker.heard).toEqual([{ now: "m1", receipt: "refused", reason: "already-entered" }]);
+  expect(asker.heard).toEqual([{ now: "m1", receipt: "done" }]);
   expect(world.session.written().filter((line) => line.kind === "message")).toHaveLength(1);
   expect(world.session.ran()).toEqual(["Ship it after the docs"]);
 });
@@ -75,9 +75,11 @@ describe("a second action while an earlier one of the same message is being judg
 
     await world.tick(SETTLE_TICKS);
 
-    expect(asker.heard).toEqual([
+    expect(asker.heard.filter((answer) => "cancel" in answer)).toEqual([
       { cancel: "m1", receipt: "done" },
       { cancel: "m1", receipt: "done" },
+    ]);
+    expect(asker.heard.filter((answer) => "now" in answer)).toEqual([
       { now: "m1", receipt: "refused", reason: "already-final" },
     ]);
     expect(world.session.written().filter((line) => line.kind === "cancel")).toHaveLength(1);
