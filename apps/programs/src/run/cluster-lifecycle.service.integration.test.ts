@@ -34,11 +34,18 @@ function lease(environmentId: string): LeaseFenceRecord {
   return { environmentId, leaseId: crypto.randomUUID(), generation: "seat_1", fence: 1 };
 }
 
+function text(value: unknown): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  return "";
+}
+
 /** The daemon's answer to every lease change: done. What was asked is kept per environment. */
 function leaseLedger(asked: Map<string, string[]>): (args: JsonObject) => JsonObject {
-  return ({ action, environmentId }: JsonObject): JsonObject => {
-    const id = JSON.stringify(environmentId);
-    asked.set(id, [...(asked.get(id) ?? []), JSON.stringify(action)]);
+  return (args: JsonObject): JsonObject => {
+    const environmentId = text(args.environmentId);
+    asked.set(environmentId, [...(asked.get(environmentId) ?? []), text(args.action)]);
     return {
       ok: true,
       result: {
@@ -114,15 +121,15 @@ async function retireBeside(
   const [outcome] = await Promise.allSettled([retireClusterCapabilities(context, row, { isClean: true })]);
   return {
     isRefused: outcome.status === "rejected",
-    quick: asked.get(JSON.stringify(QUICK_ENVIRONMENT)) ?? [],
+    quick: asked.get(QUICK_ENVIRONMENT) ?? [],
   };
 }
 
 test("a tool that only runs out of time leaves the lease of the tool retired after it clean", async () => {
   const { isRefused, quick } = await retireBeside((launch) => launch);
   expect(isRefused).toBe(true);
-  expect(quick).toContain('"reset"');
-  expect(quick).not.toContain('"revoke"');
+  expect(quick).toContain("reset");
+  expect(quick).not.toContain("revoke");
 });
 
 test("a tool the daemon refuses to retire still quarantines the lease of the tool retired after it", async () => {
@@ -132,6 +139,6 @@ test("a tool the daemon refuses to retire still quarantines the lease of the too
     reason: "archived task conflict",
   }));
   expect(isRefused).toBe(true);
-  expect(quick).toContain('"revoke"');
-  expect(quick).not.toContain('"reset"');
+  expect(quick).toContain("revoke");
+  expect(quick).not.toContain("reset");
 });
