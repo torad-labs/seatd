@@ -100,17 +100,16 @@ testsOn("darwin", () => {
       const { workspace, deniedPath, homeDir, remove } = await confinementFolders();
       const scratchFolders = (): readonly string[] =>
         readdirSync("/tmp").filter((name) => name.startsWith("seatd-k3-scratch-"));
-      const before = scratchFolders();
+      const backend = createDarwinConfinement();
       try {
-        await expect(
-          createDarwinConfinement().spawn({
-            argv: ["/usr/bin/true"],
-            workspace,
-            deniedPaths: [`${deniedPath}/my"dir`],
-            homeDir,
-          }),
-        ).rejects.toThrow("unsafe character in sandbox path");
+        // Once the preflight is done the launch waits for nothing, so no test beside this one makes a folder meanwhile.
+        await backend.preflight();
+        const before = scratchFolders();
+        const refusal = await backend
+          .spawn({ argv: ["/usr/bin/true"], workspace, deniedPaths: [`${deniedPath}/my"dir`], homeDir })
+          .catch(String);
         expect(scratchFolders()).toEqual(before);
+        expect(refusal).toContain("unsafe character in sandbox path");
       } finally {
         await remove();
       }

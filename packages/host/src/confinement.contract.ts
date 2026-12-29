@@ -25,6 +25,16 @@ interface ConfinementContractSubject {
   createAvailable(): ConfinementBackend;
 }
 
+/**
+ * The platform's backend, its preflight done. `expect().rejects` runs an event loop of its own until its promise
+ * settles, and one that waits there for the preflight's child can lose the exit of a child a test beside it waits for.
+ */
+async function preparedBackend(subject: ConfinementContractSubject): Promise<ConfinementBackend> {
+  const backend = subject.createAvailable();
+  await backend.preflight();
+  return backend;
+}
+
 function refusalTests(subject: ConfinementContractSubject): void {
   test("preflight fails closed and spawn refuses when confinement is unavailable", async () => {
     const backend = subject.createUnavailable();
@@ -41,7 +51,7 @@ function refusalTests(subject: ConfinementContractSubject): void {
 
   test("spawn rejects a workspace that overlaps a denied path or a credential folder, however it is written", async () => {
     const { workspace, deniedPath, homeDir, remove } = await confinementFolders();
-    const backend = subject.createAvailable();
+    const backend = await preparedBackend(subject);
     const launch = { argv: [subject.trueProgram], deniedPaths: [`${deniedPath}/`], homeDir: `${homeDir}/` };
     try {
       for (const overlapping of [
@@ -64,9 +74,10 @@ function refusalTests(subject: ConfinementContractSubject): void {
 
   test("spawn rejects empty argv", async () => {
     const { workspace, deniedPath, homeDir, remove } = await confinementFolders();
+    const backend = await preparedBackend(subject);
     try {
       await expect(
-        subject.createAvailable().spawn({ argv: [], workspace, deniedPaths: [deniedPath], homeDir }),
+        backend.spawn({ argv: [], workspace, deniedPaths: [deniedPath], homeDir }),
       ).rejects.toThrow(INVALID_SPEC_RE);
     } finally {
       await remove();
