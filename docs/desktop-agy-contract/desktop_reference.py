@@ -75,7 +75,7 @@ hG.promoteQueued=(...a)=>manager.promoteQueuedMessage(...a);
 hG.capabilities={sendSteeredNow:typeof hG.sendSteeredNow==="function"};
 const transport={capabilities:hG.capabilities,async updateQueued(...a){const result=await hG.updateQueued(...a);bridge.push([a[1],a[2].priority,result]);return result}};
 let arrived;
-const rows=["A","B"].map(id=>({id,items:[],waitingLane:options.deferred?"queued":"steer",awaitingPickup:true}));
+const rows=options.labels.map(id=>({id,items:[],waitingLane:options.deferred?"queued":"steer",awaitingPickup:true}));
 const click=VA(rows,true).find(e=>nb(e,true)&&XF(e,{sendTogether:noop})),snapshot=click.sentTogether.slice(is(click.sentTogether,options.accepted?{A:"accepted"}:{})+1);
 for(const {id} of rows){
  if(options.accepted&&id==="A")continue;
@@ -88,10 +88,10 @@ const before=out.length;
 const renderer=await r1(transport,sid,snapshot,()=>true);
 console.log(JSON.stringify({snapshot,before,bridge,renderer,out,arrived,afterArrival:VA(rows,true).at(-1).sentTogether,remaining:(s.heldSteers?.entries??[]).map(x=>x.msg.uuid),eligible:Vme(s,query)}))
 """
-def decision(capabilities,deferred=False,removable=False,outcome='applied',accepted=False,equal=False):
+def decision(capabilities,deferred=False,removable=False,outcome='applied',accepted=False,equal=False,labels=None):
     if not isinstance(capabilities,list) or not all(isinstance(k,str) for k in capabilities):raise ValueError('bad negotiation')
     js,sites=code()
-    opts=dict(capabilities=capabilities,deferred=deferred,removable=removable,outcome=outcome,accepted=accepted,equal=equal)
+    opts=dict(labels=labels or ["A","B"],capabilities=capabilities,deferred=deferred,removable=removable,outcome=outcome,accepted=accepted,equal=equal)
     # Pinned installed functions exist only in the child stdin, never in the catalog.
     src='const options='+json.dumps(opts)+';\n'+fixture.split('const t=')[0]+js+'\nconst t='+fixture.split('const t=',1)[1]
     with tempfile.TemporaryDirectory() as work:

@@ -1,0 +1,247 @@
+import {
+  arrayField,
+  isJsonRecord,
+  numberField,
+  recordField,
+  stringField,
+} from "../../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import type { Command, Dispatch, Observe } from "../../stream/operation.types.ts";
+import type { AgyHookRun } from "./agy-pipe.types.ts";
+
+interface Row {
+  readonly root: string;
+  readonly task: string;
+  readonly call: string;
+  readonly category: "command" | "agent";
+}
+interface Termination {
+  readonly id: string;
+  readonly root: string;
+  readonly timer: ReturnType<typeof setTimeout>;
+  hasAnswered: boolean;
+}
+interface Address {
+  readonly run: AgyHookRun;
+}
+const STOP_CONFIRMATION_MS = 30_000;
+
+/** Only live launch, hook and reply addresses. No replay or reconstruction from an earlier process. */
+class DirectTasks {
+  readonly observe: Observe;
+  readonly launches = new Map<number, Row>();
+  readonly children = new Map<string, Row>();
+  readonly shell = new Map<string, Row>();
+  readonly waiting = new Map<string, Termination>();
+  readonly stopping = new Map<string, boolean | undefined>();
+  witness?: (task: string, call: string) => boolean;
+  constructor(observe: Observe) {
+    this.observe = observe;
+  }
+
+  hook(run: AgyHookRun): boolean {
+    if (run.root !== run.conversation) {
+      return this.childHook(run);
+    }
+    if (run.event === "PreInvocation") {
+      this.releasedCommands();
+    }
+    const { call, step, root } = run;
+    if (
+      run.event === "PreToolUse" &&
+      call !== undefined &&
+      step !== undefined &&
+      (call.name === "run_command" || call.name === "invoke_subagent")
+    ) {
+      let category: Row["category"] = "agent";
+      if (call.name === "run_command") {
+        category = "command";
+      }
+      this.launches.set(step, { category, root, task: `${root}/task-${step}`, call: call.id });
+    }
+    return false;
+  }
+  private releasedCommands(): void {
+    // A later invocation with the command still outstanding and an independent launch witness.
+    for (const [index, row] of this.launches) {
+      if (row.category === "command" && this.witness?.(row.task, row.call) === true) {
+        this.launches.delete(index);
+        this.shell.set(row.task, row);
+        this.observe({ ...row, id: row.task, kind: "taskStarted", description: "Background command" });
+      }
+    }
+  }
+  step(detail: JsonRecord, root: string): void {
+    const step = numberField(detail, "step_index");
+    if (
+      step === undefined ||
+      !Number.isSafeInteger(step) ||
+      step < 0 ||
+      (detail.state !== "DONE" && detail.state !== "ERROR")
+    ) {
+      return;
+    }
+    const row = this.launches.get(step);
+    if (row !== undefined && row.root === root) {
+      this.launches.delete(step);
+      if (row.category === "agent" && detail.step_type === "subagent" && detail.state === "DONE") {
+        this.spawned(row, detail);
+      }
+    }
+    if (detail.step_type === "tool" && detail.tool_name === "run_command") {
+      const task = `${root}/task-${step}`;
+      if (this.stopping.has(task)) {
+        this.stopping.set(task, detail.state === "ERROR");
+      } else {
+        this.endCommand(task, detail.state === "ERROR");
+      }
+    }
+  }
+  private spawned(parent: Row, detail: JsonRecord): void {
+    for (const entry of arrayField(recordField(detail, "subagent_info"), "subagents").filter(isJsonRecord)) {
+      const task = stringField(entry, "conversation_id");
+      if (task !== undefined && task.length > 0 && task !== parent.root && !this.children.has(task)) {
+        const row = { ...parent, task };
+        this.children.set(task, row);
+        this.observe({
+          ...row,
+          kind: "taskStarted",
+          id: task,
+          description: stringField(entry, "role") ?? "Subagent",
+        });
+      }
+    }
+  }
+  private childHook(run: AgyHookRun): boolean {
+    const { conversation: task, root } = run;
+    const row = this.children.get(task);
+    const pending = this.waiting.get(task);
+    if (row?.root !== root && pending?.root !== root) {
+      return false;
+    }
+    if (pending !== undefined && !pending.hasAnswered && run.event === "PreInvocation") {
+      this.terminate(run, pending);
+      return true;
+    }
+    if (run.event === "Stop" && run.isIdle) {
+      this.finishChild(run, row, pending);
+    }
+    return false;
+  }
+  private finishChild(run: AgyHookRun, row: Row | undefined, pending: Termination | undefined): void {
+    const task = run.conversation;
+    const stopped = pending?.hasAnswered === true && run.termination === "custom_hook";
+    this.children.delete(task);
+    if (pending !== undefined) {
+      clearTimeout(pending.timer);
+      this.waiting.delete(task);
+      if (stopped) {
+        this.observe({
+          kind: "ack",
+          id: pending.id,
+          facts: { stopped: true, reason: "terminal_custom_hook" },
+        });
+      } else {
+        this.observe({ kind: "unavailable", id: pending.id, reason: "uncertain" });
+      }
+    }
+    if (row !== undefined && (stopped || run.termination === "natural" || run.termination === "cancelled")) {
+      let outcome: "completed" | "stopped" = "completed";
+      if (stopped || run.termination === "cancelled") {
+        outcome = "stopped";
+      }
+      this.observe({ ...row, id: task, kind: "taskEnded", outcome, description: `Subagent ${outcome}` });
+    }
+  }
+  private terminate(hook: AgyHookRun, pending: Termination): void {
+    pending.hasAnswered = true;
+    hook.answer({ terminationBehavior: "terminate" });
+    this.observe({ kind: "terminationSent", id: pending.id });
+  }
+  stopChild(
+    command: Extract<Command, { kind: "stopTask" }>,
+    hooks: Map<string, AgyHookRun>,
+    replies: Map<string, Address>,
+  ): Dispatch | undefined {
+    const { target, id } = command;
+    const hook = hooks.get(target);
+    if (this.waiting.has(target)) {
+      return "busy";
+    }
+    const root = hook?.root ?? this.children.get(target)?.root;
+    if (root === undefined || root === target) {
+      return undefined;
+    }
+    const timer = setTimeout((): void => {
+      if (this.waiting.delete(target)) {
+        this.observe({ kind: "unavailable", id, reason: "uncertain" });
+      }
+    }, STOP_CONFIRMATION_MS);
+    const pending = { id, root, timer, hasAnswered: false };
+    this.waiting.set(target, pending);
+    if (hook === undefined) {
+      for (const [key, reply] of replies) {
+        if (reply.run.conversation === target && target !== reply.run.root) {
+          replies.delete(key);
+          this.observe({ kind: "withdrawn", id: key });
+          reply.run.answer({ decision: "deny", reason: "Task stop requested" });
+        }
+      }
+    } else {
+      hooks.delete(target);
+      this.terminate(hook, pending);
+    }
+    return "transferring";
+  }
+  beginStop(target: string): boolean {
+    if (this.stopping.has(target)) {
+      return false;
+    }
+    this.stopping.set(target, undefined);
+    return true;
+  }
+  settleShell(target: string, isStopped: boolean): void {
+    const observed = this.stopping.get(target);
+    this.stopping.delete(target);
+    if (!isStopped && observed !== undefined) {
+      this.endCommand(target, observed);
+    }
+    if (isStopped) {
+      const row = this.shell.get(target);
+      if (row !== undefined) {
+        this.shell.delete(target);
+        this.observe({
+          ...row,
+          id: target,
+          kind: "taskEnded",
+          outcome: "stopped",
+          description: "Witnessed command group exited after Stop",
+        });
+      }
+    }
+  }
+  private endCommand(target: string, isError: boolean): void {
+    const row = this.shell.get(target);
+    if (row !== undefined) {
+      this.shell.delete(target);
+      let outcome: "failed" | "completed" = "completed";
+      if (isError) {
+        outcome = "failed";
+      }
+      this.observe({ ...row, id: target, kind: "taskEnded", outcome, description: "Command step finished" });
+    }
+  }
+  close(): void {
+    for (const { timer, id } of this.waiting.values()) {
+      clearTimeout(timer);
+      this.observe({ kind: "unavailable", id, reason: "uncertain" });
+    }
+    this.waiting.clear();
+    this.children.clear();
+    this.shell.clear();
+    this.launches.clear();
+    this.stopping.clear();
+  }
+}
+
+export { DirectTasks };

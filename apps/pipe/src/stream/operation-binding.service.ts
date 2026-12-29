@@ -46,7 +46,13 @@ function bindOperations(
         const phase = adapter.dispatch(command);
         journal.write(command, { direction, phase });
         // An expired answer terminates here. Sending a response to a response creates a reply loop.
+        if (command.kind === "invalid" && command.isReply === true) {
+          return;
+        }
         if (command.kind === "decision" || command.kind === "hostReply" || command.kind === "cancel") {
+          return;
+        }
+        if (phase === "transferring") {
           return;
         }
         if (phase !== "local" && phase !== "requested" && phase !== "written" && phase !== "answered") {

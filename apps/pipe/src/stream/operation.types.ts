@@ -41,7 +41,7 @@ type Command = { readonly id: string } & (
       readonly parts: readonly string[];
       readonly isInput: true;
     }
-  | { readonly kind: "waiting"; readonly waiting: boolean; readonly previews: readonly JsonRecord[] }
+  | { readonly kind: "waiting"; readonly isWaiting: boolean; readonly previews: readonly JsonRecord[] }
   | {
       readonly kind: "queueUpdate";
       readonly target: string;
@@ -52,7 +52,8 @@ type Command = { readonly id: string } & (
   | { readonly kind: "withdraw"; readonly target: string; readonly task?: string }
   | { readonly kind: "hostReply"; readonly result: JsonRecord }
   | { readonly kind: "unknown"; readonly name: string }
-  | { readonly kind: "stopTask" | "taskOutput"; readonly target: string }
+  | { readonly kind: "stopTask"; readonly target: string; readonly isByPerson?: boolean }
+  | { readonly kind: "taskOutput"; readonly target: string }
   | { readonly kind: "interrupt"; readonly target?: string }
   | {
       readonly kind: "unmapped";
@@ -60,7 +61,7 @@ type Command = { readonly id: string } & (
       readonly name: string;
       readonly fields?: JsonRecord;
     }
-  | { readonly kind: "invalid"; readonly isInput?: boolean }
+  | { readonly kind: "invalid"; readonly isInput?: boolean; readonly isReply?: boolean }
 );
 
 type Observation = { readonly id: string } & (
@@ -119,9 +120,21 @@ type Observation = { readonly id: string } & (
       readonly description: string;
       readonly state: string;
     }
+  | {
+      readonly kind: "taskStarted" | "taskEnded";
+      readonly task: string;
+      readonly call: string;
+      readonly category: "command" | "agent";
+      readonly description: string;
+      readonly outcome?: "completed" | "failed" | "stopped";
+    }
   | { readonly kind: "hostRequest"; readonly name: string; readonly fields: JsonRecord }
   | { readonly kind: "withdrawn" }
-  | { readonly kind: "opportunity" | "stopHook"; readonly scope: string }
+  | {
+      readonly kind: "opportunity" | "stopHook";
+      readonly scope: string;
+      readonly termination?: "custom_hook" | "cancelled" | "natural" | "other" | "absent";
+    }
   | {
       readonly kind: "unavailable";
       readonly isInput?: boolean;
@@ -135,12 +148,15 @@ type Observation = { readonly id: string } & (
         | "unavailable"
         | "expired";
     }
+  | { readonly kind: "pickup"; readonly step: number }
+  | { readonly kind: "transferred" | "terminationSent" }
   | { readonly kind: "lost" }
 );
 
 type Dispatch =
   | Limitation
   | "isolated"
+  | "transferring"
   | "written"
   | "answered"
   | "requested"
@@ -166,6 +182,7 @@ interface OperationTranslator {
 export type {
   Command,
   Dispatch,
+  Limitation,
   Observation,
   Observe,
   OperationAdapter,

@@ -2,6 +2,7 @@
 from viewer import here,head,e
 from desktop_reference import code,decision
 from sdk_reference import sdk_cases
+from builder_reference import builders
 from pathlib import Path
 import json,sys,subprocess,tempfile,os,shutil,re,collections
 from collections import Counter,defaultdict
@@ -59,7 +60,7 @@ def click(i,t,entries):
             expected='steer' if frame['priority']=='now' else 'defer'
             ok=ok and frame['message']=={'role':'user','content':[{'type':'text','text':msg}]} and frame['session_id']==uid(1) and frame['parent_tool_use_id']==None and frame['client_platform']=='desktop_app'
             ok=ok and op['id']==frame['uuid'] and op['parts']==[msg] and op['kind']==expected
-        elif frame['request']['subtype']=='set_message_waiting':ok=ok and op['kind']=='waiting' and op['waiting'] is True and not op['previews']
+        elif frame['request']['subtype']=='set_message_waiting':ok=ok and op['kind']=='waiting' and op['isWaiting'] is True and not op['previews']
         else:ok=ok and op['target']==frame['request']['message_uuid'] and op['kind'] in ('withdraw','queueUpdate')
     label=' · '.join([m,'update v1' if cap else 'no update','same text' if equal else 'distinct','A accepted' if cfg['accepted'] else 'A + B']+(['too late'] if cfg['late'] else [])+(['removable'] if cfg['removable'] else []))
     return dict(label=label,reference_matched=ok,reference=ref,observed=received,manager=manager,removed=t.get("removed"),series=seq,assumptions=cfg,arrival_after=t['arrivalAfter'],late_item=t['arrival'],outcome='No native group dispatch. The observed Desktop branch is conditional on the supplied outcomes. A removable entry can be taken back before transport.' if cfg['removable'] else 'No native group dispatch. Alternative paths after a rejection are branch fixtures, not replies from AGY.')
@@ -85,12 +86,15 @@ def reduce(d):
         if 'original' in case:
             require(case['received']['id']==case['original']['id'],'id mismatch '+case['label'])
         require(case['disposition'] not in ('written','requested'),'backend dispatch')
-    sdk=sdk_cases(data['host']+[dict(id=uid(400+i),name=n,data={}) for i,n in enumerate(['remote_tool_call','remote_plumbing_call','remote_tools_probe','remote_tools_reannounce'])])
+    sdk=sdk_cases(data['host']+[dict(id=uid(400+i),name=n,payload={}) for i,n in enumerate(['remote_tool_call','remote_plumbing_call','remote_tools_probe','remote_tools_reannounce'])])
     inventory=read(here/'operations.json')['desktop_rows']
     require(len(inventory)==len(set(x['id'] for x in inventory))==558,'source integrity')
     events={(x['group'],x['name']):x for x in data['events']}
     require(len(events)==len(data['events']),'event collision')
     source=read(here/'desktop.json')
+    sites=builders(source['controls'])
+    require(not sites.keys() & sdk['captures'].keys() and len(sites)==36,'literal inventory drift')
+    sdk['captures'].update(sites)
     declarations={(v['direction'],v['name']):v for v in source['controls']}
     require(len(declarations)==127,'catalog drift')
     for label,table in [('outgoing','Desktop → CLI'),('incoming','CLI → Desktop')]:
@@ -126,7 +130,7 @@ def reduce(d):
                 require(len(r['output'])==1 and r['output'][0]['response']['request_id']==r['original']['id'],'reply ID '+n)
                 if n in sdk['captures']:
                     comparison=sdk['captures'][n]
-                    fidelity=('UI body matched' if comparison['bundle']=='hy9j' else 'SDK body matched') if comparison['request']==current else 'mismatch'
+                    fidelity=comparison.get('fidelity','UI body matched' if comparison['bundle']=='hy9j' else 'SDK body matched') if comparison['request']==current else 'mismatch'
                 else:
                     refkeys=set(meta['fields'])
                     if n=='check_network_request':
@@ -311,16 +315,18 @@ def inspect_cases(entries):
       'Only an explicit interrupted result carries cancellation':out('interrupt/explicit-result')[0]['stop_reason']=='cancelled' and all('stop_reason' not in r for r in out('stream/error') if r['type']=='result'),
       'Disconnect closes stream framing once':sum(f.get('event',{}).get('type')=='message_stop' for f in out('recovery/disconnect'))==1 and sum(f.get('type')=='result' for f in out('recovery/disconnect'))==1,
       'Disconnect reports uncertainty without replay':out('recovery/disconnect')[-1]['is_error'] and 'uncertain' in out('recovery/disconnect')[-1]['result'] and not effects('recovery/late'),
+      'Malformed callbacks cannot trigger response loops':all(disp('negative/'+str(i))=='invalid' and not out('negative/'+str(i)) and not effects('negative/'+str(i)) for i in (5,9)),
+      'Negative preview count cannot claim a valid notice':disp('negative/10')=='invalid' and not effects('negative/10'),
       'Malformed and unrecognized are distinct':all(disp('negative/'+str(i))=='invalid' for i in [0,1,2,3,5,6,7,8]) and entries['negative/4']['received']['kind']=='unknown',
     }
 
 def pretty(x):return '<pre>'+e(json.dumps(x,indent=2,ensure_ascii=False))+'</pre>'
 def report(data):
-    z=data['counts'];matched=z['fidelity'].get('SDK body matched',0)+z['fidelity'].get('UI body matched',0);answered=z['fidelity'].get('SDK reply matched',0)
+    z=data['counts'];matched=z['fidelity'].get('literal body matched',0)+z['fidelity'].get('SDK body matched',0)+z['fidelity'].get('UI body matched',0);answered=z['fidelity'].get('SDK reply matched',0)
     s=[head('Desktop mock · offline evidence'),'''<style>td,th{text-align:left;padding:.45em;border-bottom:1px solid #ccd6d1;font-variant-numeric:tabular-nums}table{border-collapse:collapse;width:100%}select{max-width:100%;padding:.6em;background:white;border:1px solid #93aaa5;border-radius:.3em}summary span{font-size:.85rem;color:#804921}summary small{max-width:46%} .columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:.7rem}pre{max-height:35em;overflow:auto}h3{margin-bottom:.25rem}#count{min-width:5em}summary{overflow-wrap:anywhere}a{display:inline-block}details[hidden]{display:none}</style>''',
     '<small>DESKTOP 20.3155.2 · REAL TRANSLATOR AND DIRECT ADAPTER · <a href="offline.json">Offline JSON</a><a href="live.html">Earlier live runs</a></small>',
     f'''<aside><p><b>No AGY execution.</b> The mock supplied deterministic Desktop inputs. The actual binding journaled {z['journal']} entries. A recording sink captured {z['effects']} proposed effects including hook answers. The system trace of the isolated runner recorded one Bun execution, no child launch, network call or process signal. An isolated result is never native acceptance.</p></aside>
-    <p><b>{matched} / 112</b> outbound bodies matched installed SDK or UI builders. <b>{answered} / 15</b> inbound replies matched installed SDK handlers with controlled host callbacks. Other evidence is limited to field names, shapes or open payloads. Unsupported results are gaps.</p>''',
+    <p><b>{matched} / 112</b> outbound bodies matched one installed SDK, UI or request-literal branch. The network probe uses a partial spread. Two peer operations have opaque spreads, and the blocked-call request passes through without a local body builder. <b>{answered} / 15</b> inbound replies matched installed SDK handlers with controlled host callbacks. Other evidence is limited to field names, shapes or open payloads. Unsupported results are gaps.</p>''',
     '<p>'+e(' · '.join(str(n)+' '+k for k,n in z['controls'].items()))+'</p>',
     f'''<h2>Send Now · {z['click_matches']} / {z['clicks']} conditional traces matched</h2>
     <p>Both local routes expose a renderer bridge. The CLI capability <code>update_queued_message_v1</code> chooses a different manager branch. With it, two held entries produce two notices, A next, B next, then update A now. Without it, enqueueing A now first flushes B next. A previous hand-built probe omitted B.</p>

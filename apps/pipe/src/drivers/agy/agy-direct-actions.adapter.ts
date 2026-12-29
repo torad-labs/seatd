@@ -27,14 +27,15 @@ type TaskCommand = Extract<Command, { kind: "stopTask" | "taskOutput" }>;
 function witnessedTarget(binding: NamedLaunch, conversation: string, target: string): string | undefined {
   if (
     typeof binding !== "object" ||
-    !binding.task ||
+    binding.task === undefined ||
     !binding.token ||
     !isToken(binding.token) ||
-    !binding.task.startsWith(conversation + "/task-") ||
+    !binding.task.startsWith(`${conversation}/task-`) ||
     launchNameOfTask(binding.task) !== binding.task ||
     (binding.task !== target && binding.callId !== target)
-  )
+  ) {
     return undefined;
+  }
   return binding.task;
 }
 
@@ -74,12 +75,22 @@ class DirectActions {
     return { kind: "version", id, facts: { version } };
   }
 
+  matches(task: string, call: string): boolean {
+    const { witness, log } = this.options;
+    const address = launchBindingsOf(witness, log).bindingOf?.(task);
+    return (
+      typeof address === "object" &&
+      address.callId === call &&
+      address.task === task &&
+      isToken(address.token)
+    );
+  }
   async task(command: TaskCommand, conversation: string): Promise<Observation> {
     const { id, target } = command;
     const { witness, state, log } = this.options;
     const binding = launchBindingsOf(witness, log).bindingOf?.(target);
     const task = witnessedTarget(binding, conversation, target);
-    if (!task || typeof binding !== "object") {
+    if (task === undefined || typeof binding !== "object") {
       return { kind: "unavailable", id, reason: "unavailable" };
     }
     if (command.kind === "taskOutput") {

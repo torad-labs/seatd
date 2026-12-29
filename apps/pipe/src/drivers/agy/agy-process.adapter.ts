@@ -3,8 +3,9 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
+import { agyCommand } from "./agy-command.policy.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
-import { isGiveUpLine, isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts";
+import { isGiveUpLine, isPipeLine } from "./agy-pipe-lines.policy.ts";
 
 /* Starts `agy` on its own pipe, reads what it writes, and ends it. */
 
@@ -12,10 +13,6 @@ import { isGiveUpLine, isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts
 const END_GRACE_MS = 3000;
 /** How long its output is read on after it ended: a command it left running may hold the pipe open for good. */
 const EXIT_DRAIN_GRACE_MS = 250;
-/** The session's hook decides every call, and `agy`'s own deny rules still hold (agy 1.6.2). */
-const ASKS_ONLY_THE_HOOK = "--dangerously-skip-permissions";
-const ADD_DIR = "--add-dir";
-
 interface AgyProcessOptions {
   readonly binary: string;
   /** Keep native approval checks in addition to the hook on a direct binding. */
@@ -55,23 +52,6 @@ function endProcess(proc: Pick<Bun.Subprocess, "kill" | "exited">, signal: "SIGI
   proc.exited.then(gone, gone);
 }
 
-function approvalFlags(options: Pick<AgyProcessOptions, "hasNativeApproval">): readonly string[] {
-  if (options.hasNativeApproval === true) {
-    return [];
-  }
-  return [ASKS_ONLY_THE_HOOK];
-}
-function agyCommand(
-  options: Pick<AgyProcessOptions, "binary" | "folders" | "hasNativeApproval">,
-  started: Pick<Parameters<AgyPipeDeps["start"]>[0], "settings" | "conversation">,
-): string[] {
-  return [
-    options.binary,
-    ...pipeArgsOf(started.settings, started.conversation),
-    ...approvalFlags(options),
-    ...[...(started.settings.folders ?? []), ...options.folders].flatMap((folder) => [ADD_DIR, folder]),
-  ];
-}
 function startAgyProcess(
   options: AgyProcessOptions,
   started: Parameters<AgyPipeDeps["start"]>[0],
@@ -138,4 +118,4 @@ function startAgyProcess(
 }
 
 export type { AgyProcess };
-export { agyCommand, startAgyProcess };
+export { startAgyProcess };

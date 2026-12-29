@@ -5,7 +5,7 @@ import {
   sessionStateChangedFrame,
   streamEventFrame,
 } from "../acp/acp-frames.policy.ts";
-import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import {
   assistantMessageOf,
@@ -17,38 +17,27 @@ import {
 } from "../acp/acp-message-events.policy.ts";
 import type { Observation, OperationTranslator } from "../stream/operation.types.ts";
 import { desktopCommand } from "./desktop-operations.policy.ts";
+import { reviewFrame, taskFrame } from "./desktop-review.policy.ts";
+import { type Terminal, terminalFrame } from "./desktop-terminal.policy.ts";
 import { controlErrorFrame, controlOkFrame } from "./desktop-translator-replies.policy.ts";
 import { controlRequest } from "./desktop-wire.policy.ts";
 
-type Terminal = Extract<Observation, { kind: "terminal" }>;
-function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
-  if (event.status !== "success") {
-    const error = errorResultFrame(context, `Native turn ${event.status}`, event.id);
-    return {
-      ...error,
-      ...wireObject([
-        ["duration_ms", event.elapsedMs],
-        ["stop_reason", event.status === "interrupted" ? "cancelled" : undefined],
-      ]),
-    };
+type Notification = Extract<
+  Observation,
+  {
+    kind:
+      | "review"
+      | "toolProgress"
+      | "childProgress"
+      | "hostRequest"
+      | "ask"
+      | "withdrawn"
+      | "opportunity"
+      | "stopHook"
+      | "unavailable"
+      | "lost";
   }
-  const { result } = event;
-  const duration = event.elapsedMs;
-  return wireObject([
-    ["type", "result"],
-    ["subtype", "success"],
-    ["is_error", false],
-    ["result", result.response],
-    ["user_message_uuid", event.id],
-    ["uuid", context.uuid()],
-    ["session_id", context.sessionId],
-    ["duration_ms", duration],
-    ["num_turns", result.num_turns],
-    ["usage", recordField(result, "usage")],
-    ["stop_reason", result.finished_reason],
-  ]);
-}
-
+>;
 /** Only the framing of one unfinished streaming message. The final body comes from the owner's result. */
 class DesktopProjection implements OperationTranslator {
   stream: string | undefined;
@@ -190,6 +179,24 @@ class DesktopProjection implements OperationTranslator {
     const { id } = event;
     const { send, context } = this;
     switch (event.kind) {
+      case "terminationSent":
+      case "transferred":
+        // Hook answer alone is not a queue acceptance or a started command.
+        return;
+      case "taskStarted":
+      case "taskEnded":
+        this.write(taskFrame(context, event));
+        return;
+      case "pickup":
+        this.write(
+          wireObject([
+            ["type", "command_lifecycle"],
+            ["command_uuid", id],
+            ["state", "started"],
+            ["session_id", context.sessionId],
+          ]),
+        );
+        return;
       case "ready":
         this.ready(event);
         return;
@@ -209,27 +216,27 @@ class DesktopProjection implements OperationTranslator {
       case "terminal":
         this.finish(event);
         return;
+      default:
+        this.notify(event);
+    }
+  }
+  private disconnect(id: string): void {
+    const { context } = this;
+    if (this.stream !== undefined) {
+      this.part(blockStopEvent(0));
+      for (const end of messageEndEvents("stop_sequence")) {
+        this.part(end);
+      }
+      this.stream = undefined;
+    }
+    this.write(errorResultFrame(context, "Native process disconnected. Delivery is uncertain.", id));
+  }
+  private notify(event: Notification): void {
+    const { id } = event;
+    const { context, send } = this;
+    switch (event.kind) {
       case "review": {
-        const input = wireObject([
-          ["session_id", context.sessionId],
-          ["cwd", event.cwd],
-          ["hook_event_name", "PreToolUse"],
-          ["tool_name", event.name],
-          ["tool_input", event.input],
-          ["tool_use_id", event.call],
-          ["agent_id", event.child],
-        ]);
-        this.write(
-          controlRequest(
-            id,
-            "hook_callback",
-            wireObject([
-              ["callback_id", event.callback],
-              ["input", input],
-              ["tool_use_id", event.call],
-            ]),
-          ),
-        );
+        this.write(reviewFrame(context, event));
         return;
       }
       case "toolProgress":
@@ -239,7 +246,7 @@ class DesktopProjection implements OperationTranslator {
             ["session_id", context.sessionId],
             ["uuid", context.uuid()],
             ["tool_name", event.name],
-            ["tool_use_id", id + "/step-" + event.step],
+            ["tool_use_id", `${id}/step-${event.step}`],
             ["elapsed_time_seconds", event.elapsed],
           ]),
         );
@@ -273,14 +280,11 @@ class DesktopProjection implements OperationTranslator {
           send(controlErrorFrame(id, event.reason));
         }
         return;
-      default:
-        if (this.stream !== undefined) {
-          this.part(blockStopEvent(0));
-          for (const end of messageEndEvents("stop_sequence")) this.part(end);
-          this.stream = undefined;
-        }
-        this.write(errorResultFrame(context, "Native process disconnected. Delivery is uncertain.", id));
+      case "lost":
+        this.disconnect(id);
         return;
+      default:
+        throw new Error("Unknown Desktop observation");
     }
   }
 }

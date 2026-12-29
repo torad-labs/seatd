@@ -7,74 +7,18 @@ import {
 } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { Command } from "../stream/operation.types.ts";
-
-import { outgoing, requestIntents } from "./desktop-vocabulary.policy.ts";
+import { init } from "./desktop-init.policy.ts";
+import { outgoing } from "./desktop-requests.policy.ts";
+import { requestIntents } from "./desktop-vocabulary.policy.ts";
 import { known } from "./desktop-wire.policy.ts";
 
 type Decode = (id: string, frame: JsonRecord) => Command;
 
-function init(id: string, request: JsonRecord): Command {
-  const refused: Command = { kind: "unmapped", name: "initialize", id, fields: request };
-  if (
-    Object.keys(request).some(
-      (k) => !["subtype", "hooks", "settings", "additionalDirectories", "promptSuggestions"].includes(k),
-    ) ||
-    (request.promptSuggestions !== undefined && request.promptSuggestions !== false)
-  )
-    return refused;
-  const settings = recordField(request, "settings");
-  if (
-    request.settings !== undefined &&
-    (!settings || Object.keys(settings).some((k) => k !== "model" && k !== "effortLevel"))
-  )
-    return refused;
-  const model = stringField(settings, "model"),
-    effort = stringField(settings, "effortLevel");
-  if (
-    (settings?.model !== undefined && !model) ||
-    (settings?.effortLevel !== undefined &&
-      !(effort && ["none", "low", "medium", "high", "xhigh", "max"].includes(effort)))
-  )
-    return refused;
-  const folders = arrayField(request, "additionalDirectories").filter(
-    (p): p is string => typeof p === "string" && p.trim().length > 0,
-  );
-  if (
-    request.additionalDirectories !== undefined &&
-    (!Array.isArray(request.additionalDirectories) || folders.length !== request.additionalDirectories.length)
-  )
-    return refused;
-  const opening = {
-    ...(folders.length > 0 && { folders }),
-    ...(model && { model }),
-    ...(effort && { effort }),
-  };
-  const hooks = recordField(request, "hooks");
-  if (request.hooks !== undefined && !hooks) return refused;
-  if (!hooks || Object.keys(hooks).length === 0) return { kind: "open", id, ...opening };
-  const entries = arrayField(hooks, "PreToolUse"),
-    entry = entries[0];
-  if (Object.keys(hooks).length !== 1 || entries.length !== 1 || !isJsonRecord(entry)) return refused;
-  const ids = arrayField(entry, "hookCallbackIds"),
-    callback = ids[0],
-    matcher = stringField(entry, "matcher") ?? "*";
-  if (
-    ids.length !== 1 ||
-    typeof callback !== "string" ||
-    !callback ||
-    (entry.matcher !== undefined && typeof entry.matcher !== "string") ||
-    (matcher !== "*" && !/^[A-Za-z0-9_-]+$/u.test(matcher)) ||
-    Object.keys(entry).some((k) => !["matcher", "hookCallbackIds", "onFailure"].includes(k)) ||
-    (entry.onFailure !== undefined && entry.onFailure !== "block")
-  )
-    return refused;
-  return { kind: "open", id, ...opening, review: { callback, matcher } };
-}
-
 function endSession(id: string, request: JsonRecord): Command {
   const reason = stringField(request, "reason");
-  if (reason !== "host_closing" || Object.keys(request).length !== 2)
+  if (reason !== "host_closing" || Object.keys(request).length !== 2) {
     return { kind: "unmapped", name: "end_session", id, fields: request };
+  }
   return { kind: "close", id, reason };
 }
 function interrupt(id: string, request: JsonRecord): Command {
@@ -83,7 +27,10 @@ function interrupt(id: string, request: JsonRecord): Command {
     Object.keys(request).every((key) => ["subtype", "send_now", "message_uuid"].includes(key))
   ) {
     const target = stringField(request, "message_uuid");
-    return target ? { kind: "promoteByInterrupt", id, target } : { kind: "invalid", id };
+    if (target !== undefined && target.length > 0) {
+      return { kind: "promoteByInterrupt", id, target };
+    }
+    return { kind: "invalid", id };
   }
   const targets = arrayField(request, "for_user_message_uuids");
   if (
@@ -108,16 +55,23 @@ function waiting(id: string, request: JsonRecord): Command {
     (request.messages !== undefined &&
       (!Array.isArray(request.messages) || request.messages.length !== previews.length)) ||
     previews.some(
-      (p) => !stringField(p, "uuid") || typeof p.text !== "string" || typeof p.image_count !== "number",
+      (p) =>
+        (stringField(p, "uuid")?.length ?? 0) === 0 ||
+        typeof p.text !== "string" ||
+        typeof p.image_count !== "number" ||
+        !Number.isSafeInteger(p.image_count) ||
+        p.image_count < 0,
     )
   ) {
     return { kind: "invalid", id };
   }
-  return { kind: "waiting", id, waiting: request.waiting, previews };
+  return { kind: "waiting", id, isWaiting: request.waiting, previews };
 }
 function queued(id: string, request: JsonRecord): Command {
   const target = stringField(request, "message_uuid");
-  if (!target) return { kind: "invalid", id };
+  if (target === undefined || target.length === 0) {
+    return { kind: "invalid", id };
+  }
   if (request.subtype === "cancel_async_message") {
     const task = stringField(request, "task_id");
     return { kind: "withdraw", id, target, ...(task !== undefined && { task }) };
@@ -131,6 +85,26 @@ function queued(id: string, request: JsonRecord): Command {
     return { kind: "unmapped", name: "update_queued_message", id, fields: request };
   }
   return { kind: "queueUpdate", id, target, priority, ...(before !== undefined && { before }) };
+}
+/** A person flag identifies the issuer, never the authority or the scope. */
+function stopTask(id: string, request: JsonRecord): Command {
+  const target = stringField(request, "task_id");
+  if (
+    target === undefined ||
+    target.trim().length === 0 ||
+    (request.by_person !== undefined && typeof request.by_person !== "boolean")
+  ) {
+    return { kind: "invalid", id };
+  }
+  if (Object.keys(request).some((key) => !["task_id", "subtype", "by_person"].includes(key))) {
+    return { kind: "unmapped", name: "stop_task", id, fields: request };
+  }
+  return {
+    kind: "stopTask",
+    id,
+    target,
+    ...(typeof request.by_person === "boolean" && { isByPerson: request.by_person }),
+  };
 }
 const controls = new Map<keyof typeof outgoing, Decode>([
   ["set_message_waiting", waiting],
@@ -149,14 +123,7 @@ const controls = new Map<keyof typeof outgoing, Decode>([
     }),
   ],
   ["get_settings", (id: string): Command => ({ kind: "settings", id })],
-  [
-    "stop_task",
-    (id: string, request: JsonRecord): Command => ({
-      kind: "stopTask",
-      id,
-      target: stringField(request, "task_id") ?? "",
-    }),
-  ],
+  ["stop_task", stopTask],
   ["interrupt", interrupt],
   ["get_usage", (id: string): Command => ({ kind: "usage", id })],
   ["get_context_usage", (id: string): Command => ({ kind: "context", id })],
@@ -191,7 +158,14 @@ function user(frame: JsonRecord, session?: string): Command {
   ) {
     return { kind: "invalid", id, isInput: true };
   }
-  if (frame.quick_reply === true || (frame.send_now === true && frame.priority === "later")) {
+  return userPriority(frame, id, parts);
+}
+function userPriority(frame: JsonRecord, id: string, parts: string[]): Command {
+  if (
+    (frame.quick_reply !== undefined && typeof frame.quick_reply !== "boolean") ||
+    frame.quick_reply === true ||
+    (frame.send_now === true && frame.priority === "later")
+  ) {
     return { kind: "unmapped", name: "user-options", id, isInput: true };
   }
   if (frame.priority === "later" || (frame.priority === "next" && frame.send_now !== true)) {
@@ -214,11 +188,15 @@ function user(frame: JsonRecord, session?: string): Command {
 function decision(response: JsonRecord | undefined): Command {
   const id = stringField(response, "request_id") ?? "";
   const body = recordField(response, "response");
-  if (!id) return { kind: "invalid", id };
+  if (!id) {
+    return { kind: "invalid", id, isReply: true };
+  }
   const answer = recordField(body, "updatedInput");
   const call = stringField(body, "toolUseID");
-  if (body?.toolUseID !== undefined && !call) return { kind: "invalid", id };
-  const route = call === undefined ? {} : { call };
+  if (body?.toolUseID !== undefined && (call?.length ?? 0) === 0) {
+    return { kind: "invalid", id, isReply: true };
+  }
+  const route = { ...(call !== undefined && { call }) };
   if (response?.subtype === "success" && body && body.behavior === undefined) {
     return { kind: "hostReply", id, result: body };
   }
@@ -244,6 +222,39 @@ function decision(response: JsonRecord | undefined): Command {
   return { kind: "cancel", id };
 }
 
+function requestCommand(name: string, id: string, request: JsonRecord): Command {
+  if (!known(outgoing, name)) {
+    return { kind: "unknown", id, name };
+  }
+  if (
+    (name === "stop_task" || name === "get_task_output") &&
+    (stringField(request, "task_id")?.length ?? 0) === 0
+  ) {
+    return { kind: "invalid", id };
+  }
+  if (
+    name === "get_task_output" &&
+    (request.liveReply === true || (request.offset !== undefined && request.offset !== 0))
+  ) {
+    return { kind: "unmapped", id, name, fields: request };
+  }
+  return (
+    controls.get(name)?.(id, request) ?? {
+      kind: "boundary",
+      id,
+      intent: requestIntents[name],
+      fields: request,
+    }
+  );
+}
+function control(frame: JsonRecord, id: string): Command {
+  const request = recordField(frame, "request");
+  const name = stringField(request, "subtype");
+  if (name !== undefined && name.length > 0 && id.length > 0 && request !== undefined) {
+    return requestCommand(name, id, request);
+  }
+  return { kind: "invalid", id };
+}
 function desktopCommand(line: string, session?: string): Command {
   const frame = parseJsonRecordLine(line);
   const id = stringField(frame, "request_id") ?? "";
@@ -257,29 +268,7 @@ function desktopCommand(line: string, session?: string): Command {
     case "control_cancel_request":
       return { kind: "cancel", id };
     case "control_request": {
-      const request = recordField(frame, "request");
-      const name = stringField(request, "subtype");
-      if (name !== undefined && name.length > 0 && id.length > 0 && request !== undefined) {
-        if (!known(outgoing, name)) return { kind: "unknown", id, name };
-        if ((name === "stop_task" || name === "get_task_output") && !stringField(request, "task_id"))
-          return { kind: "invalid", id };
-        if (
-          (name === "get_task_output" &&
-            (request.liveReply === true || (request.offset !== undefined && request.offset !== 0))) ||
-          (name === "stop_task" && Object.keys(request).some((key) => key !== "task_id" && key !== "subtype"))
-        ) {
-          return { kind: "unmapped", id, name, fields: request };
-        }
-        return (
-          controls.get(name)?.(id, request) ?? {
-            kind: "boundary",
-            id,
-            intent: requestIntents[name],
-            fields: request,
-          }
-        );
-      }
-      return { kind: "invalid", id };
+      return control(frame, id);
     }
     default:
       return { kind: "invalid", id };

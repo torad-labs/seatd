@@ -404,6 +404,10 @@ newline-terminated program lines, and `outcome` of `accepted`, `entered`, `appli
 The host rejects malformed replies and reaps the process. A fact the catalog does not declare is
 dropped with an `unreadable` gap. See [the test executable](../apps/pipe/src/drivers/_stdio-peer.adapter.ts).
 
+### Desktop contracts and verification
+
+Claude Desktop is a supported seatd client. The [versioned Desktop and AGY catalog](desktop-agy-contract/README.md) includes the [request inventory](desktop-agy-contract/desktop.json), [mapping](desktop-agy-contract/operations.json), [offline evidence](desktop-agy-contract/offline.json) and instructions for reviewing the searchable pages in a checkout. Support for a client does not imply every backend supplies every Desktop operation.
+
 ### Direct operation binding
 
 The explicit `seatd-pipe --agy --agy-wire=direct --agy-bin=/absolute/path/to/agy` route
@@ -426,6 +430,15 @@ supply a single `user.send_now` frame during this window. The hook receives one
 userMessage for that UUID, joining its text blocks without separators. This requires caller cooperation
 and provides no receipt. It does not promote previously written messages. Once the hook
 closes, late inputs get an explicit error. The direct route never interrupts to steer.
+
+During an open root question, an eligible waiting notice can bound one transfer.
+The Desktop manager sends the later members with priority `next` before the first
+member with priority `now`. The transfer preserves distinct IDs and restores the
+first member to the front. It can use only the next matching invocation. The notice
+has no durable group ID. Outside this exchange no independent queue is available.
+A task Stop accepts the SDK form and the manager's optional boolean `by_person`.
+The target must match a scoped native witness or a correlated child. Confirmation
+requires observed termination, independent of the control request.
 
 Only an unchanged, explicit approval can allow a matching live tool request. Native checks
 stay enabled. Settings report the observed model. Unsupported controls, queue mutations,

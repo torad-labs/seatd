@@ -3958,9 +3958,11 @@
       "direction": "Desktop → CLI",
       "evidence": "request call",
       "fields": [
+        "by_person",
         "low_memory_bytes",
         "low_memory_count",
         "quiet",
+        "sends_waiting",
         "task_id"
       ],
       "open_fields": true,
@@ -4064,6 +4066,24 @@
           "kind": "object literal",
           "keys": [],
           "spread": true
+        },
+        {
+          "archive": "app.asar",
+          "member": ".vite/build/index.chunk-m27u34zt.js",
+          "offset": 254788,
+          "kind": "special waiting side chat"
+        },
+        {
+          "archive": "app.asar",
+          "member": ".vite/build/index.chunk-m27u34zt.js",
+          "offset": 255809,
+          "kind": "person flag on manager stop"
+        },
+        {
+          "archive": "app.asar",
+          "member": ".vite/build/index.chunk-m27u34zt.js",
+          "offset": 3078745,
+          "kind": "low memory producer"
         }
       ],
       "condition": "Conditional Desktop route. Check the indicated caller or builder.",

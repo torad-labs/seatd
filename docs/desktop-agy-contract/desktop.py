@@ -109,6 +109,10 @@ def extend(js,d):
  # The UI helpers put routing functions beside a nested wire object.
  for r in rows:
   x=r['name']
+  if x=='stop_task':
+   r['fields']=sorted(set(r['fields'])|{'by_person','sends_waiting'})
+   r['sites'].extend([at(M,254788,'special waiting side chat'),at(M,255809,'person flag on manager stop'),at(M,3078745,'low memory producer')])
+   r['condition']='SDK accepts task_id alone. The local manager adds by_person true for a normal click. A waiting side chat can take sends_waiting instead. quiet and low_memory_* are conditional variants.'
   if x.startswith('ui_') and 'wire' in r['fields']:
    r['fields']=sorted((set(r['fields'])-{'wire','read','typedOf'})|set({'ui_close':['id'],'ui_pane_show':['id','client_id'],'ui_pane_focus':['id','client_id']}.get(x,[])))
    for site in r['sites']:

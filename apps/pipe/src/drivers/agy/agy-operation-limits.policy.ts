@@ -1,7 +1,8 @@
+import type { Limitation } from "../../stream/operation.types.ts";
+/** Route limits for native print mode only. No implicit prompt fallback. */
 import type { OperationIntent } from "../../stream/operation-intents.types.ts";
 
-/** Route limits for native print mode only. No implicit prompt fallback. */
-const limits = {
+const limits: Readonly<Record<OperationIntent, Limitation>> = {
   "workspace.extend": "launch_only",
   "settings.apply_flags": "launch_only",
   "permission.explain_block": "unverified",
@@ -129,6 +130,6 @@ const limits = {
   "composer.suggest": "host_only",
   "surface.read_selection": "host_only",
   "surface.view": "host_only",
-} as const satisfies Record<OperationIntent, string>;
+} as const;
 
 export { limits };

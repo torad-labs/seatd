@@ -64,7 +64,7 @@ def sdk_cases(callbacks):
     for(const c of cases){
       replies[c.name]=null;
       sdk.transport={write:line=>{replies[c.name]=JSON.parse(line)}};
-      await sdk.handleControlRequest({type:'control_request',request_id:c.id,request:{subtype:c.name,...c.data}});
+      await sdk.handleControlRequest({type:'control_request',request_id:c.id,request:{subtype:c.name,...c.payload}});
     }
     console.log(JSON.stringify({captures,replies}));
     '''

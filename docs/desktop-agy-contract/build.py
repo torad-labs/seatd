@@ -6,6 +6,8 @@ def index():
  d,a=[json.loads((here/(n+'.json')).read_text()) for n in ('desktop','agy')]
  dc,ac=d['counts'],a['counts']
  out=head('Desktop and AGY')+f'''<small>CODE TAB &nbsp; / &nbsp; LOCAL PROTOCOL REFERENCE</small>
+ <p><strong><a href="failures.md">Failure register and rerun evidence →</a></strong></p>
+ <p><strong><a href="matrix.html">Native test matrix →</a></strong><a href="matrix.json">Current observations</a></p>
  <p><strong><a href="offline.html">Offline Desktop mock →</a></strong><a href="offline.json">Isolated exchanges JSON</a></p>
  <p><strong><a href="live.html">Live native probe results →</a></strong><a href="live-results.json">Measured JSON</a></p>
  <p><strong><a href="operations.html">Search the complete operation mapping →</a></strong><a href="operations.html#steering">Review steering</a><a href="operations.json">Operation JSON</a></p>

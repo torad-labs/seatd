@@ -1,14 +1,16 @@
-import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned, ownFolder } from "../../acp/_acp-owned-processes.ts";
 import { run } from "./_desktop-offline.adapter.ts";
 
+afterAll(endOwned);
 test("Desktop request, real binding and isolated AGY projection keep identities, scope and uncertainty", async () => {
-  const root = mkdtempSync(tmpdir() + "/seatd-offline-");
+  const root = `/tmp/sd-offline-${crypto.randomUUID()}`;
+  const clean = ownFolder(root);
   try {
     const report = await run(root);
     const entries = new Map(report.records.map((r) => [r.label, r]));
-    const recorded = (label: string) => report.effects.filter((e) => e.label === label).map((e) => e.value);
+    const recorded = (label: string): (typeof report.effects)[number]["value"][] =>
+      report.effects.filter((e) => e.label === label).map((e) => e.value);
     expect(entries.get("before-init")?.disposition).toBe("unavailable");
     expect(entries.get("out/initialize")?.disposition).toBe("isolated");
     expect(entries.get("permission/wrong-child")?.disposition).toBe("expired");
@@ -34,10 +36,10 @@ test("Desktop request, real binding and isolated AGY projection keep identities,
     expect(recorded("review/continue")).toEqual([]);
     expect(recorded("review/blocked")).toMatchObject([{ channel: "hook", reply: { decision: "deny" } }]);
     expect(entries.get("question/wrong-call")?.disposition).toBe("expired");
-    for (const record of report.records) {
-      if (record.serialized !== undefined) expect(record.received).toEqual(record.decoded);
+    for (const record of report.records.filter((r) => r.serialized !== undefined)) {
+      expect(record.received).toEqual(record.decoded);
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    clean();
   }
 });

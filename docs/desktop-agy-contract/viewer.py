@@ -39,4 +39,4 @@ function filter(){let words=q.value.toLowerCase().trim().split(/\\s+/);for(const
 q.oninput=filter;for(const id of ['expand','collapse'])document.getElementById(id).onclick=()=>ds.filter(d=>!d.hidden).forEach(d=>d.open=id==='expand');
 function focusHash(){let d=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(d){q.value='';filter();if(d.tagName==='DETAILS')d.open=true;d.scrollIntoView()}}
 onhashchange=focusHash;filter();focusHash();</script></body></html>''')
- (here/(file+'.html')).write_text('\n'.join(out))
+ (here/(file+'.html')).write_text('\n'.join(line.rstrip() for line in out))
