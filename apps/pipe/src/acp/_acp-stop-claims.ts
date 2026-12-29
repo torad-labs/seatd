@@ -68,7 +68,8 @@ function isFalseEnd(session: Session, claim: Session["claims"][number], job: Job
   const isShared = session.jobs.some((other) => other !== job && other.taskId === job.taskId);
   const isTaskEnd = !isShared && rowsOf(frames, job.taskId).some((row) => isEndOf(claim.frame, row));
   const isCallStopped =
-    rowsOf(frames, job.callId).some((row) => isEndOf(claim.frame, row)) && claim.frame.status === "stopped";
+    rowsOf(frames, job.shownCall).some((row) => isEndOf(claim.frame, row)) &&
+    claim.frame.status === "stopped";
   return isTaskEnd || isCallStopped;
 }
 

@@ -185,7 +185,6 @@ async function endPromptTurn(
       durationMs,
       ...(await resolveTurnUsage(state, live, answer.result)),
       contextTokens: contextUsedOf(state),
-      model: state.currentModel,
       window,
     });
     // Stopped after it was given back by an `agy` that was lost, it is in no turn that ends with this.
@@ -195,14 +194,15 @@ async function endPromptTurn(
   }
   const error = failureOf(state, live, answer);
   // Given back by an `agy` that was lost, with none opened in its place, it is in no turn that ends with this.
-  const failedAttempt = { durationMs, model: state.currentModel, window };
+  const failedAttempt = { durationMs, model: live.drawer.turnModel(), window };
   state.interaction.settleInput(options.uuid, { status: "dropped", reason: error, failedAttempt });
   live.drawer.endTurn({
     userMessageUuid: options.uuid,
     stopReason: undefined,
     error,
     usage: EMPTY_USAGE,
-    ...failedAttempt,
+    durationMs,
+    window,
   });
   noteAnswered(state, options.uuid);
   return true;

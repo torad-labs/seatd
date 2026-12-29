@@ -98,8 +98,9 @@ async function drainBeforeClose(
     drain.kick();
   }
   await drain.finish();
-  // A change served from its place holds what waits behind it until `agy` is sent it, within the reply grace; a
+  // A change on its way to `agy` holds what waits behind it until `agy` is sent it, within the reply grace; a
   // message waiting behind it still reaches `agy`, so while one waits the change is waited for without a limit.
+  // A change that waits for `agy`'s work to end is not one of these (`servedChangeOf`): the session closes now.
   const served = servedChangeOf(state);
   if (served !== undefined) {
     if (state.queuedActions.some((action) => action.kind === "user")) {

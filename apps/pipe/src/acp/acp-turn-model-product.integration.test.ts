@@ -1,0 +1,129 @@
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { endSuite } from "./_acp-job-probe.adapter.ts";
+import { isSuccess } from "./_acp-stop-frames.ts";
+import {
+  answer,
+  control,
+  controlReply,
+  inSession,
+  requestControl,
+  type Session,
+  say,
+} from "./_acp-stop-scene.ts";
+import { transcriptOf } from "./_acp-stop-transcript.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+
+/*
+ * The product check of whose words a reply is, for a Gemini session in Claude Desktop. `agy` takes a model only as
+ * it starts, so a model picked while a turn runs is made as that turn's `agy` goes idle. Each reply and each turn's
+ * result still names the model that wrote it, live and in the transcript Desktop draws the session from again.
+ */
+
+const TEST_TIMEOUT_MS = 180_000;
+const OTHER_MODEL = "claude-antigravity--gem-4-argon";
+const OTHER_SHOWN = "gemini-4-argon";
+const FIRST_REPLY = "Written by the model the session began with.";
+const CUT_REPLY = "Half an answer by the model the session began with";
+const NEXT_REPLY = "Written by the model picked meanwhile.";
+
+setDefaultTimeout(TEST_TIMEOUT_MS);
+afterAll(endSuite);
+
+/** The model Desktop was told the session began with. */
+function modelAtStart(session: Session): string {
+  const init = session.world.frames.find((frame) => frame.type === "system" && frame.subtype === "init");
+  return stringField(init, "model") ?? "";
+}
+
+function wordsOf(row: JsonRecord): string {
+  return arrayField(recordField(row, "message"), "content")
+    .filter(isJsonRecord)
+    .map((block) => stringField(block, "text") ?? "")
+    .join("");
+}
+
+/** Every model a reply of exactly `words` is told under in `rows`, which are live frames or transcript lines. */
+function modelsNaming(rows: readonly JsonRecord[], words: string): readonly string[] {
+  const models = rows
+    .filter((row) => row.type === "assistant" && wordsOf(row) === words)
+    .map((row) => stringField(recordField(row, "message"), "model") ?? "");
+  return [...new Set(models)];
+}
+
+/** The models each turn's result from `from` on counts its usage under, in order. */
+function resultModelsFrom(session: Session, from: number): readonly (readonly string[])[] {
+  return session.world.frames
+    .filter((frame) => frame.type === "result")
+    .slice(from)
+    .map((frame) => Object.keys(recordField(frame, "modelUsage") ?? {}));
+}
+
+function resultsIn(session: Session): number {
+  return session.world.frames.filter((frame) => frame.type === "result").length;
+}
+
+/** Picks the other model while the turn runs: the request, and what the translator then says waits. */
+async function pickOtherModel(
+  session: Session,
+): Promise<{ readonly request: string; readonly pending: unknown }> {
+  const request = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+  const settings = await control(session, { subtype: "get_settings" });
+  return { request, pending: recordField(recordField(settings, "response"), "response")?.pending };
+}
+
+test("a reply that ends its turn as a model picked meanwhile is made names the model that wrote it, live and reloaded", async () => {
+  await inSession(async (session) => {
+    const began = modelAtStart(session);
+    expect(began).not.toBe(OTHER_MODEL);
+    const results = resultsIn(session);
+
+    // The session's first turn is open: the model is picked while it runs.
+    session.changePick = "Wait";
+    const { request, pending } = await pickOtherModel(session);
+    expect(pending).toEqual([`model ${OTHER_SHOWN}`]);
+    // The turn's end is what makes the change: its reply and its result are the first model's all the same.
+    await answer(session, FIRST_REPLY);
+    expect(isSuccess(await controlReply(session, request))).toBe(true);
+
+    await say(session, "A second question.");
+    await answer(session, NEXT_REPLY);
+    expect(await session.world.close()).toBe(0);
+
+    const live = session.world.frames;
+    const reloaded = await transcriptOf(session);
+    expect(modelsNaming(live, FIRST_REPLY)).toEqual([began]);
+    expect(modelsNaming(reloaded, FIRST_REPLY)).toEqual([began]);
+    expect(modelsNaming(live, NEXT_REPLY)).toEqual([OTHER_MODEL]);
+    expect(modelsNaming(reloaded, NEXT_REPLY)).toEqual([OTHER_MODEL]);
+    expect(resultModelsFrom(session, results)).toEqual([[began], [OTHER_MODEL]]);
+  });
+});
+
+test("a reply cut short by Switch now names the model that wrote it, and the next one the model picked", async () => {
+  await inSession(async (session) => {
+    const began = modelAtStart(session);
+    const results = resultsIn(session);
+
+    await (await session.world.agy()).cue({ cue: "say", text: CUT_REPLY });
+    session.changePick = "Switch now";
+    const request = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    expect(isSuccess(await controlReply(session, request))).toBe(true);
+    await session.world.until({
+      what: "the result of the turn the switch ended",
+      settled: () => resultsIn(session) > results,
+    });
+
+    await say(session, "A second question.");
+    await answer(session, NEXT_REPLY);
+    expect(await session.world.close()).toBe(0);
+
+    const live = session.world.frames;
+    const reloaded = await transcriptOf(session);
+    expect(modelsNaming(live, CUT_REPLY)).toEqual([began]);
+    expect(modelsNaming(reloaded, CUT_REPLY)).toEqual([began]);
+    expect(modelsNaming(live, NEXT_REPLY)).toEqual([OTHER_MODEL]);
+    expect(modelsNaming(reloaded, NEXT_REPLY)).toEqual([OTHER_MODEL]);
+    expect(resultModelsFrom(session, results)).toEqual([[began], [OTHER_MODEL]]);
+  });
+});

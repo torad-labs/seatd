@@ -105,7 +105,7 @@ interface LifecycleLedger {
 /** A row Desktop is shown for a command of a connection, as that connection's launch witness records it. */
 interface WitnessedRow {
   readonly rowId: string;
-  /** The id Desktop knows the row's tool use by. */
+  /** The name the session knows the row's tool use by: its call's id, or the task `agy` made of the call. */
   readonly toolUseId: string;
   /**
    * The name `agy` itself gave the invocation, which its launch was announced under: its task's name, or its call's
@@ -135,6 +135,11 @@ interface WitnessedRow {
    * Nothing while `agy` has named no task for it, and for a row recorded before this was written.
    */
   readonly task?: string | undefined;
+  /**
+   * The drawn call a task's row was left of, by the id Desktop knows that call by (`recordedCallOf`), so that the
+   * row is shown again as that call's after its connection. Nothing for a call's own row.
+   */
+  readonly ofCall?: string | undefined;
   /** What a Stop of this invocation did, so that it outlives the connection (`RowStop`); nothing while none did. */
   readonly stop?: RowStop | undefined;
 }

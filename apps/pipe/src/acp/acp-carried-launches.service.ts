@@ -230,7 +230,7 @@ function sayUnresolved(state: AcpSessionState, row: CarriedRow, words: string): 
   );
 }
 
-/** Shows the row under the id it had, as what was found of its command. */
+/** Shows the row under the id it had, a task's row as the row of the call it was left of, as what was found. */
 function draw(
   state: AcpSessionState,
   port: CarriedLaunches,
@@ -243,10 +243,17 @@ function draw(
   const { row, found } = shown;
   const view = viewOf(state, row.rowId);
   view.isShown = true;
+  // A task's row names the call it was left of again: a translator started since holds no memory of the row.
+  let { ofCall } = row;
+  if (ofCall !== undefined && state.live?.drawer.hasCallUnder(ofCall) === true) {
+    // The row's record came after this connection told Desktop a call under that id: the row is its task's own.
+    ofCall = undefined;
+  }
   state.deps.writeLine(
     taskStartedFrame(contextOf(state), {
       taskId: row.rowId,
       toolUseId: row.toolUseId,
+      ofCall,
       taskType: row.taskType,
       description: descriptionOf(row),
       subagentType: undefined,

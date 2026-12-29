@@ -205,7 +205,6 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
       durationMs,
       usage: state.lastUsage,
       contextTokens: contextSizeOf(state.lastUsage),
-      model: turnModel,
       window: state.contextWindow,
     });
     endTurnSteps(state, live, { agent: undefined, isStopped: end.stopReason === "cancelled" });

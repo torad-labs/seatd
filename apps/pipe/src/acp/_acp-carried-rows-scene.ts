@@ -142,11 +142,16 @@ async function backgroundingOf(
   return recordField(recordField(await scene.control(requestId, request), "response"), "response");
 }
 
-/** The conversation goes on in a second `agy`, whose turn is open on a call of the same id. */
+/**
+ * The conversation goes on in a second `agy`, whose turn is open on a call of the same id. Desktop is shown that call
+ * under the id itself, or under one of its own where it still holds a carried row under the id (`openCall`).
+ */
 async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
   await scene.begin("second");
   scene.agySays(commandRun(OPEN_CALL, COMMAND));
-  await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 2, "the second connection's call");
+  const shown = (): number =>
+    rowsShownFor(scene, OPEN_CALL).length + rowsShownFor(scene, `${OPEN_CALL}_r1`).length;
+  await waitUntil(() => shown() === 2, "the second connection's call");
   const [, next] = scene.witnesses;
   if (next === undefined) {
     throw new Error("the second connection has no witness");

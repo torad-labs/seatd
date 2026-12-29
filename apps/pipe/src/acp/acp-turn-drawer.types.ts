@@ -30,10 +30,17 @@ interface TurnDrawerDeps {
   uuid(): string;
   /** The driver can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */
   newTaskRowId?(): string;
+  /** The model the `agy` this drawer draws was started with: what a line names until a turn or a change says another. */
+  readonly model?: string | undefined;
   /** Which `agy` connection the drawer draws (`AgyConnection.generation`), for its log lines. */
   readonly generation?: string | undefined;
   /** The rows Desktop is still shown for commands of earlier connections, listed with this connection's own. */
   carriedRows?(): readonly ActiveTaskSummary[];
+  /**
+   * The ids Desktop still holds a row under for commands of earlier connections. A call of this connection is never
+   * told under one (`openCall`), so a Stop of such a command is never read as a call made since.
+   */
+  carriedCalls?(): readonly string[];
   /** What the connection's own launch witness recorded of each command `agy` launched; none when it has no witness. */
   readonly launchBindings?: LaunchBindings | undefined;
   /**
@@ -101,6 +108,8 @@ interface DrawerState {
   /** Desktop was told `agy` is compacting and not yet that it stopped. */
   isCompactingShown: boolean;
   currentModel: string;
+  /** What waits for the turn drawn now to be told its end: a change made meanwhile is told Desktop after it. */
+  readonly afterTurn: (() => void)[];
   messageId: string | undefined;
   /** The id the open message's lines have in the transcript: `messageId`, or its own after a compaction seen late. */
   writtenMessageId: string | undefined;

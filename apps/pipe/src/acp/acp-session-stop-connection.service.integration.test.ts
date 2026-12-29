@@ -29,6 +29,8 @@ import { waitUntil } from "./_acp-wait.ts";
 
 afterAll(endOwned);
 
+/** What Desktop is told the second connection's call under: the command left running keeps the id `agy` gave both. */
+const SECOND_CALL = `${OPEN_CALL}_r1`;
 const STOP_TEST_MS = 30_000;
 const NOT_YET_STOPPED = cameTo("pending");
 
@@ -66,15 +68,14 @@ test(
         // Desktop ends the row on success, and its command runs on without its connection.
         expect(listedRowsOf(scene.emitted)).toContain(row);
 
-        // The conversation goes on in a new `agy`, which runs a call under the very id the old one stopped.
+        // The conversation goes on in a new `agy`, which runs a call under the very id the old one stopped. The
+        // command left running keeps that id, so Desktop is told the new call under another (`faceIdOf`).
         await scene.begin("second");
         scene.agySays(commandRun(OPEN_CALL, COUNTING));
-        await waitUntil(
-          () => new Set(rowsShownFor(scene, OPEN_CALL)).size === 2,
-          "the second connection's call",
-        );
-        const next = taskRowId(scene.emitted, OPEN_CALL);
+        await waitUntil(() => rowsShownFor(scene, SECOND_CALL).length > 0, "the second connection's call");
+        const next = taskRowId(scene.emitted, SECOND_CALL);
         expect(next).not.toBe(row);
+        expect(new Set(rowsShownFor(scene, OPEN_CALL))).toEqual(new Set([row]));
         // Pressing Stop on that new call's row, which no shell runs yet, reaches nothing of the old command.
         expect(await scene.stop(next)).toMatchObject(cameTo("unidentified"));
 

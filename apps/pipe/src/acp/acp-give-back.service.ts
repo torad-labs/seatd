@@ -1,4 +1,3 @@
-import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer } from "./acp.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { warnPerson } from "./acp-person-notice.service.ts";
@@ -6,7 +5,7 @@ import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { requeueInSendOrder } from "./acp-requeue.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { isPersonsMessage, recordUnshownGone } from "./acp-stop-unsent.service.ts";
-import { presentUserEntry } from "./acp-turn-prompt.service.ts";
+import { showSaid } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -92,7 +91,7 @@ function wasStopped(state: AcpSessionState, answer: AgentAnswer): boolean {
 /**
  * `entry`, which `agy` let go of unread once more, is answered in place of a third give, and `true` says the person
  * is shown it. A message the person typed must not vanish, whether the turn was stopped or failed: Desktop is shown
- * it as the person's own message, live and in the transcript, as one `agy` read is (`presentUserEntry`), and under
+ * it as the person's own message, live and in the transcript, as one `agy` read is (`showSaid`), and under
  * it one line saying `agy` did not show that it read it. The line goes to the person alone, as a warning frame: it
  * is in no prompt and no transcript row, so `agy` is never given it and no hand-over, export or compaction holds it.
  * The message's own words are a user row like any shown message's, which a later hand-over tells as what was said
@@ -104,11 +103,7 @@ function settleUnread(state: AcpSessionState, turn: GiveBackTurn, entry: QueuedU
     recordUnshownGone(state, entry);
     return false;
   }
-  // As a steered message is shown: what `agy` said before it is committed first.
-  turn.live.drawer.flushOpenMessage();
-  presentUserEntry(state, turn.live, entry).catch((error: unknown): void =>
-    state.deps.log(`seatd-pipe: could not write an unread message's line: ${messageOf(error)}`),
-  );
+  showSaid(state, turn.live, entry);
   warnPerson(state, NOT_READ_NOTICE);
   return true;
 }

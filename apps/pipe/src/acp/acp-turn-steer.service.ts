@@ -47,6 +47,7 @@ function createTurnSteerState(): TurnSteerState {
     background: createBackgroundTies(),
     unshown: [],
     readSteers: new Set(),
+    said: [],
     hasFinished: false,
     readAtFinish: new Set(),
     inboxPrompts: new Map(),
