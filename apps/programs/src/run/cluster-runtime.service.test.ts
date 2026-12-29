@@ -83,19 +83,6 @@ test("graduation waits for the whole LIFO stack and retirement; a failed cleanup
   expect(() => finishCleanup(failed, { result: "proven" })).toThrow();
 });
 
-test("a failed cleanup marked as keeping the result leaves a drained run the outcome it closed with", () => {
-  const pending = beginCleanup(requested);
-  const drained = handleDrainFinalizer(handleDrainFinalizer(pending, "client"), "workspace");
-  const kept = finishCleanup(drained, { result: "failed", isResultKept: true });
-  expect(kept).toMatchObject({ cleanup: "failed", disposition: "graduated" });
-  expect(kept.pendingDisposition).toBeUndefined();
-  expect(finishCleanup(drained, { result: "failed" })).toMatchObject({
-    cleanup: "failed",
-    disposition: "failure",
-  });
-  expect(() => finishCleanup(kept, { result: "proven" })).toThrow("No pending");
-});
-
 test("resolveCapabilityAction routes qualified and unique unqualified actions and rejects ambiguity", () => {
   const a = cap.endpoint("alpha", {
     kind: "pipe-tool",

@@ -1,7 +1,7 @@
 import type { Observation } from "../run/evidence.policy.ts";
 import type { Request } from "../run/reactions.policy.ts";
 import type { SubprogramRuntime } from "../run/subprogram.types.ts";
-import type { HeldRecovery } from "./held-recovery.ts";
+import type { HeldRecovery } from "./held-recovery.types.ts";
 import type { Command } from "./program-router.ts";
 
 interface Host {

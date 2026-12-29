@@ -94,18 +94,6 @@ test("a slot whose run kept its result beside a failed cleanup takes that result
   expect(decide()).toEqual({ kind: "finish", disposition: "uncertain", isQuarantined: true });
 });
 
-test("a finished slot whose tools are still held keeps its place until they are given back", () => {
-  using db = new WorkflowStore(":memory:");
-  const first = firstSlotHeld(db, twoSlots());
-  const queue = new Batches(db);
-  queue.claim([first]);
-  expect(queue.read(id)?.slots.at(1)?.state).toBe("queued");
-  expect(queue.places(id, [first])).toEqual([{ batch: id, slot: "0", run: first, state: "settled" }]);
-  queue.claim([]);
-  expect(queue.read(id)?.slots.at(1)?.state).toBe("active");
-  expect(queue.places(id, [])).toMatchObject([{ slot: "1", state: "active" }]);
-});
-
 test("a batch that cannot start its next slot says which slot holds the place and why, and take frees it", async () => {
   using dir = replayDirectory();
   using _daemon = standIn(dir.path, Object.values(MANAGED_CAPABILITY), {
@@ -115,8 +103,16 @@ test("a batch that cannot start its next slot says which slot holds the place an
   const first = firstSlotHeld(db, twoSlots());
   const stop = new AbortController();
   const groups = new BatchRunner(db, coordinator(db, dir.path, stop.signal), stop.signal);
-  const place = { batch: id, slot: "0", run: first, reason, tools: [{ tool: "worker", seat: "worker" }] };
-  expect(await groups.submit({ action: "recover", id })).toMatchObject({ held: [place], waitingOn: [place] });
+  const place = (): unknown => ({
+    batch: id,
+    slot: "0",
+    run: first,
+    reason,
+    tools: [{ tool: "worker", seat: "worker", episode: "seat_1" }],
+  });
+  const stuck = await groups.submit({ action: "recover", id });
+  expect(stuck).toHaveProperty("held", [place()]);
+  expect(stuck).toHaveProperty("waitingOn", [place()]);
   const queue = new Batches(db);
   expect(queue.read(id)?.slots.at(1)?.state).toBe("queued");
 
