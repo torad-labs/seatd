@@ -4,6 +4,7 @@ import { createDeliveryRepositorySqlite } from "#adapters/sqlite/delivery.sqlite
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { holdRollouts } from "#adapters/transcripts/_transcript-rollouts.ts";
+import { unwatchedInput } from "#features/messaging/_unwatched-input.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
 import { createMessagingService, type MessagingService } from "#features/messaging/messaging.service.ts";
@@ -37,6 +38,7 @@ const HELD_AT_MS = 3000;
 /** The daemon's messaging over the scene's channels and pipe inputs, for a seat that is a pipe seat. */
 function messagingOver(scene: BridgeScene, repository: DeliveryRepository): MessagingService {
   return createMessagingService({
+    watchInput: unwatchedInput,
     clock: scene.clock,
     seatInput: createSeatInputGate(),
     channels: scene.channels,

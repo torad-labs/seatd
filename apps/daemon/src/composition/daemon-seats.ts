@@ -10,6 +10,7 @@ import { createSessionNameLines } from "#adapters/transcripts/session-name-lines
 import { DEFAULT_EVENT_LIMITS } from "#features/events/event.types.ts";
 import { createEventService, type EventService } from "#features/events/events.service.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import type { InputWatch } from "#features/messaging/messaging-state.service.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memory.ts";
 import {
@@ -260,7 +261,7 @@ export function inputWatcher({
   seatChanges,
   screens,
   seats,
-}: Pick<SeatsGraph, "seatChanges" | "screens" | "seats">): (seat: SeatName, ready: () => void) => () => void {
+}: Pick<SeatsGraph, "seatChanges" | "screens" | "seats">): InputWatch {
   return (seat: SeatName, ready: () => void): (() => void) => {
     const record = seatChanges.watch(seat, ready);
     const frame = screens.watchRevision(seat, ready);

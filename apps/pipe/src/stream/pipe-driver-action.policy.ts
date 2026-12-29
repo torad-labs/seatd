@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
+import { SETUP_ACTION_FACT } from "../drivers/claude-catalog.policy.ts";
 import type { DriverAction, DriverResult } from "../drivers/pipe-adapter.types.ts";
 
 /* An action as its adapter is given it, and whether what the adapter says of it can be waited for. */
@@ -80,7 +81,7 @@ function canJoin({ name, payload }: DriverAction, { actions }: AdapterCatalog): 
 // or leave an uncertain write for a later observation to confirm.
 function trackable(action: PipeAction, result: DriverResult): boolean {
   // A reply that already holds the program's word on its setup settles the action, and nothing more is waited for.
-  if (result.facts.some((fact) => fact.name === "setup" && fact.payload.action === action.id)) {
+  if (result.facts.some((fact) => fact.name === SETUP_ACTION_FACT && fact.payload.action === action.id)) {
     return false;
   }
   if (result.outcome === "accepted") {

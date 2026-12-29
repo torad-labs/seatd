@@ -109,6 +109,7 @@ describe("a renamed pipe seat's name after a restart, before its caller register
 describe("a pipe seat's rename through the daemon's renaming", () => {
   const renamesOf = (world: SeatWorld): ReturnType<typeof createSeatRenames> =>
     createSeatRenames({
+      renamed: (): void => undefined,
       seats: world.seats,
       declarations: createDeclarationRepositoryMemory(),
       workspaces: createWorkspaceRepositoryMemory(),
