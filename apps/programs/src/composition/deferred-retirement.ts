@@ -55,6 +55,9 @@ function finishDeferredRetirement(ctx: SettlementContext, run: string, failure?:
         isRetired: failure === undefined,
         settled: true,
       });
+      if (failure !== undefined) {
+        ctx.rows.quarantineWorkspaceLocks(run);
+      }
       return true;
     })
     .immediate();

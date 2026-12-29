@@ -1,6 +1,6 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
-import type { CleanupFault, HeldTool } from "../run/lifetime.types.ts";
+import type { CleanupFault, ExitFault, HeldTool } from "../run/lifetime.types.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import { canonicalWorkspace, resolveCapWorkspace } from "../run/workspace-target.service.ts";
 import { isExclusiveSharedSingle } from "./run-single.ts";
@@ -89,6 +89,37 @@ function keepsResult(row: Lifetime, cut: Cut, options: { readonly isRetired: boo
   );
 }
 
+/** What a run had closed with, when only its own exit steps then made it a failure. */
+function exitFaultOf(row: Lifetime, cut: Cut, error: unknown): ExitFault | undefined {
+  const steps = (cut.finalizers ?? [])
+    .filter((entry) => entry.status !== "drained")
+    .map(({ action }) => action);
+  if (
+    cut.pendingDisposition !== undefined &&
+    steps.length > 0 &&
+    row.fault === undefined &&
+    row.cancelled !== true &&
+    cut.invalidated === undefined
+  ) {
+    return { result: cut.pendingDisposition, steps, reason: String(error) };
+  }
+}
+
+/** What a run that lost its result ends with: the failed exit steps by name, when they are why. */
+function closingError(ctx: RecordContext, run: string, cleanupError: unknown): unknown {
+  const exit = ctx.rows.read(run)?.exitFault;
+  if (!exit) {
+    return cleanupError;
+  }
+  const steps = exit.steps.join(", ");
+  return new Error(
+    `${run} had closed with ${exit.result}, but its exit step ${steps} failed: ${exit.reason}`,
+    {
+      cause: cleanupError,
+    },
+  );
+}
+
 function cleanupFaultOf(error: unknown, held: readonly HeldTool[]): CleanupFault {
   return { reason: String(error), at: Date.now(), held };
 }
@@ -122,7 +153,9 @@ function persistLiveSettlement(ctx: RecordContext, finalRow: Lifetime, options: 
   const { cut, revision } = ctx.journal.read(run);
   const isResultKept = options.cleanupError !== undefined && keepsResult(finalRow, cut, options);
   let { fault } = finalRow;
+  let exitFault: ExitFault | undefined;
   if (options.cleanupError !== undefined && !isResultKept) {
+    exitFault = exitFaultOf(finalRow, cut, options.cleanupError);
     fault = String(options.cleanupError);
   }
   if (!ctx.journal.commit(run, revision, { input: cleanupInput(fault, isResultKept), at: Date.now() })) {
@@ -132,11 +165,15 @@ function persistLiveSettlement(ctx: RecordContext, finalRow: Lifetime, options: 
     ...finalRow,
     ...(fault !== undefined && { fault }),
     ...(isResultKept && { cleanupFault: cleanupFaultOf(options.cleanupError, options.held ?? []) }),
+    ...(exitFault && { exitFault }),
     isRetired: options.isRetired,
     settled: true,
   });
+  if (isResultKept) {
+    ctx.rows.quarantineWorkspaceLocks(run);
+  }
   return isResultKept;
 }
 
 export type { SettlementOutcome };
-export { cleanupFaultOf, exclusiveTargets, heldTools, persistLiveSettlement };
+export { cleanupFaultOf, closingError, exclusiveTargets, heldTools, persistLiveSettlement };

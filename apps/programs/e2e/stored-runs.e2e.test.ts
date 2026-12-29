@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { restoreStore, storedRun } from "../src/adapters/sqlite/_stored-run.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
-import { restoreStore, storedRun } from "./_stored-run.ts";
 
 const STORE_FILES = ["workflows.sqlite", "workflows.sqlite-wal", "workflows.sqlite-shm"];
 const RELEASES = ["v0.4.1", "v0.5.0", "v0.5.1"];

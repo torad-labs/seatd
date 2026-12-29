@@ -9,9 +9,15 @@ type HeldState = "gone" | "alive" | "unknown";
 
 interface HeldToolState extends HeldTool {
   readonly state: HeldState;
-  /** Why the state is not known, when the daemon could not be asked. */
+  /** Why the state is not known: the daemon could not be asked, or it lost sight of the tool's run. */
   readonly detail?: string;
 }
+
+/**
+ * The ends the daemon saw happen. `faultTruncated` and `daemonShutdown` are stamps on a run it lost
+ * sight of when it stopped or crashed, and the tool's processes may have outlived it.
+ */
+const SEEN_ENDS: ReadonlySet<string> = new Set(["natural", "signaled", "killed", "spawnFailed"]);
 
 async function stateOf(client: SeatdClient, tool: HeldTool): Promise<HeldToolState> {
   const { seat, episode } = tool;
@@ -27,7 +33,12 @@ async function stateOf(client: SeatdClient, tool: HeldTool): Promise<HeldToolSta
   }
   // Only the exact run of the seat proves an end: an absent seat or a later occupant of the name does not.
   if (result.value.state === "exited" && episode !== undefined && result.value.episode === episode) {
-    return { ...tool, state: "gone" };
+    const reason = result.value.end?.reason;
+    if (reason !== undefined && SEEN_ENDS.has(reason)) {
+      return { ...tool, state: "gone" };
+    }
+    const lost = `seatd lost sight of this run (${reason ?? "no end recorded"}); its processes may still be running`;
+    return { ...tool, state: "unknown", detail: lost };
   }
   return { ...tool, state: "unknown" };
 }

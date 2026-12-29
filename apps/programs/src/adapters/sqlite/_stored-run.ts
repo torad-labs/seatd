@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import type { Cut } from "../src/run/reactions.policy.ts";
+import type { Cut } from "../../run/reactions.policy.ts";
 
 type Cell = string | number | null;
 
@@ -18,7 +18,7 @@ interface StoredRun {
 }
 
 function storedRun(name: string): Promise<StoredRun> {
-  return Bun.file(`${import.meta.dir}/stored-runs/${name}.json`).json();
+  return Bun.file(`${import.meta.dir}/../../../e2e/stored-runs/${name}.json`).json();
 }
 
 /** Puts the store back at `path`, with the schema and the schema version the release gave it. */

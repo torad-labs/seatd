@@ -251,6 +251,14 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
     return resetWorkspaceLockRow(this.db, environmentId);
   }
 
+  /**
+   * Marks every workspace lock `run` still has as left by a failed cleanup. A Seatd that does not
+   * know `cleanupFault` then still refuses the workspace, and its `reset-workspace` can free it.
+   */
+  quarantineWorkspaceLocks(run: string): void {
+    this.db.run("UPDATE workspace_locks SET state='quarantined' WHERE run=?", [run]);
+  }
+
   /** The locks of other runs that stand in the way of `run` taking this workspace. */
   conflictingWorkspaceLocks(environmentId: string, workspacePath: string, run: string): LockRow[] {
     return conflictingLockRows(this.db, { environmentId, workspacePath, run });

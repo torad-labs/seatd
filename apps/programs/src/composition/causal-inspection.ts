@@ -114,17 +114,21 @@ function recentEdges(
   return edges;
 }
 
-/** Why stopping the run's tools failed and what they still hold, for as long as that is recorded. */
-function cleanupFaultIn(store: WorkflowStore, id: string): { cleanupFault?: unknown } {
+/**
+ * What the run's row records beside its cut: why stopping its tools failed and what they still
+ * hold, or what the run had closed with before its own exit steps failed.
+ */
+function faultsIn(store: WorkflowStore, id: string): { cleanupFault?: unknown; exitFault?: unknown } {
   const found = store.db
-    .query<{ fault: string | null }, [string]>(
-      "SELECT json_extract(record, '$.cleanupFault') AS fault FROM endpoints WHERE run = ?",
+    .query<{ cleanup: string | null; exit: string | null }, [string]>(
+      `SELECT json_extract(record, '$.cleanupFault') AS cleanup, json_extract(record, '$.exitFault') AS exit
+       FROM endpoints WHERE run = ?`,
     )
     .get(id);
-  if (!found?.fault) {
-    return {};
-  }
-  return { cleanupFault: JSON.parse(found.fault) };
+  return {
+    ...(found?.cleanup && { cleanupFault: JSON.parse(found.cleanup) }),
+    ...(found?.exit && { exitFault: JSON.parse(found.exit) }),
+  };
 }
 
 // Inspection uses durable addresses only. Neither request payloads nor awakeable tokens are public.
@@ -157,7 +161,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
       ...(cut.ruleFailure && { ruleFailure: cut.ruleFailure }),
       ...(cut.disposition !== undefined && { disposition: cut.disposition }),
       ...(cut.cleanup && { cleanup: cut.cleanup }),
-      ...cleanupFaultIn(store, id),
+      ...faultsIn(store, id),
       event: cut.event,
       deadline: cut.deadline,
       owner: cut.owner ?? admission.principal,
@@ -181,6 +185,7 @@ function outcome(ctx: SettlementContext, row: Lifetime): unknown {
     return {
       cut,
       ...(row.cleanupFault && { cleanupFault: row.cleanupFault }),
+      ...(row.exitFault && { exitFault: row.exitFault }),
       ...(cut.mode && programStatus(cut)),
     };
   }

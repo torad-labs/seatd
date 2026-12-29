@@ -15,7 +15,11 @@ import { settleRun } from "./run-settlement.ts";
 interface Seat {
   state: "running" | "exited";
   episode: string;
+  end?: { reason: string; at: number; exitCode: number | null; signal: null };
 }
+
+/** The end of a run whose process the daemon saw exit. */
+const SEEN = { reason: "natural", at: 1, exitCode: 0, signal: null } as const;
 
 interface World {
   readonly holds: Holds;
@@ -122,7 +126,7 @@ test("a take that cannot stop the tool starts nothing and says why", async () =>
 
 test("a tool the daemon proves gone is cleaned up without a question, and the run says what it took", async () => {
   using dir = replayDirectory();
-  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_1" }));
+  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_1", end: SEEN }));
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   tools.free();
@@ -134,9 +138,24 @@ test("a tool the daemon proves gone is cleaned up without a question, and the ru
   expect(at.first()?.isRetired).toBe(true);
 });
 
+test("a run the daemon lost sight of in a crash is not proven gone, so the run asks and says why", async () => {
+  using dir = replayDirectory();
+  const lost = { reason: "faultTruncated", at: 1, exitCode: null, signal: null } as const;
+  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_1", end: lost }));
+  using store = new WorkflowStore(":memory:");
+  const at = await world(store, dir.path);
+  tools.free();
+  const detail = "seatd lost sight of this run (faultTruncated); its processes may still be running";
+  expect(await at.holds.start(at.second, { choice: undefined, begin: at.begin })).toMatchObject({
+    waitingOn: [{ run, tools: [{ tool: "worker", state: "unknown", detail }] }],
+  });
+  expect(at.begun).toEqual([]);
+  expect(at.first()?.isRetired).toBe(false);
+});
+
 test("a later run of the same seat proves nothing about the tool, so the run asks", async () => {
   using dir = replayDirectory();
-  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_2" }));
+  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_2", end: SEEN }));
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   tools.free();
@@ -153,7 +172,7 @@ test("a run that waits goes on by itself once the tool is gone", async () => {
   using tools = daemon(dir.path, () => {
     asked += 1;
     if (asked > 1) {
-      return { state: "exited", episode: "seat_1" };
+      return { state: "exited", episode: "seat_1", end: SEEN };
     }
     return { state: "running", episode: "seat_1" };
   });

@@ -80,6 +80,16 @@ interface CleanupFault {
   readonly recoveredAt?: number;
 }
 
+/**
+ * The run had closed with `result`. Then steps of its own `onExit` failed or were never confirmed,
+ * which is the program's failure: the run ends as one, and this keeps what it had closed with.
+ */
+interface ExitFault {
+  readonly result: "success" | "graduated";
+  readonly steps: readonly string[];
+  readonly reason: string;
+}
+
 interface LeaseFenceRecord {
   readonly environmentId: string;
   readonly leaseId: string;
@@ -106,11 +116,13 @@ interface Lifetime {
   /** The run itself broke. A failed stop of its tools after it closed is `cleanupFault`. */
   fault?: string;
   cleanupFault?: CleanupFault;
+  exitFault?: ExitFault;
 }
 
 export type {
   CapabilityLive,
   CleanupFault,
+  ExitFault,
   HeldTool,
   IsolateLive,
   LeaseFenceRecord,

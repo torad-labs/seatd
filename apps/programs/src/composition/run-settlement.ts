@@ -18,7 +18,12 @@ import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { clusterContext, reconcileDisplaced } from "./displaced-requests.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
 import { scheduleDeadline } from "./run-timers.ts";
-import { heldTools, persistLiveSettlement, type SettlementOutcome } from "./settlement-record.ts";
+import {
+  closingError,
+  heldTools,
+  persistLiveSettlement,
+  type SettlementOutcome,
+} from "./settlement-record.ts";
 
 interface SettlementContext {
   readonly store: WorkflowStore;
@@ -218,7 +223,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   // An attachment reports its durable failed cleanup to its own continuation, and a run that
   // keeps its result reports the failed cleanup beside it.
   if (cleanupError !== undefined && !isResultKept && !run.startsWith("child:") && !run.startsWith("batch:")) {
-    throw cleanupError;
+    throw closingError(ctx, run, cleanupError);
   }
 }
 

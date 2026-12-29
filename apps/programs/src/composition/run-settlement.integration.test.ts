@@ -165,13 +165,20 @@ test("a lost cluster member cannot turn an unconfirmed onExit into a successful 
     ctx.journal,
   );
   passInspection(ctx, "terminal.ok");
-  await expect(settleRun(ctx, row, Date.now())).rejects.toThrow("not open");
+  const said = "had closed with success, but its exit step term.waitExit failed: ";
+  await expect(settleRun(ctx, row, Date.now())).rejects.toThrow(said);
   expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "failed", disposition: "failure" });
+  const exitFault = { result: "success", steps: ["term.waitExit"] };
   expect(causalInspection(store, run)).toMatchObject({
     missingEvidence: ["term.waitExit"],
     cleanup: "failed",
     disposition: "failure",
+    event: "terminal.ok",
+    exitFault,
   });
+  const ended = { ...row, ...ctx.rows.read(run) };
+  expect(ended.exitFault?.reason).toContain("not open");
+  expect(outcome(ctx, ended)).toMatchObject({ cut: { event: "terminal.ok" }, exitFault });
 });
 
 test("a live fault retires even with no draining finalizer and an unbounded deadline", async () => {
