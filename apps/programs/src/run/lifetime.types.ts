@@ -81,8 +81,9 @@ interface CleanupFault {
 }
 
 /**
- * The run had closed with `result`. Then steps of its own `onExit` failed or were never confirmed,
- * which is the program's failure: the run ends as one, and this keeps what it had closed with.
+ * The run had closed with `result`. Then `steps` of its own `onExit` were not confirmed, which is
+ * the program's failure: the run ends as one, and this keeps what it had closed with. `reason` is
+ * how the cleanup ended: the step's own error, or a failed stop of the tools that hid it.
  */
 interface ExitFault {
   readonly result: "success" | "graduated";

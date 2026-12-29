@@ -59,11 +59,11 @@ test("a run that stands behind a failed cleanup is told what holds it and what c
   const root = ` --root ${Bun.$.escape(dir.path)}`;
   const said = await seatd(dir.path, ["reconcile", "second"]);
   expect(said.stderr).toBe(
-    "second cannot go on yet. Failed cleanups still hold what it needs:\n" +
+    "second cannot go on yet. This stands in its way:\n" +
       "  workspace /work, held by run first: release refused\n" +
       "    worker (seat worker): still running\n" +
       "It is waiting and goes on by itself as soon as that is free.\n" +
-      `To stop those tools and go on now: seatd take second${root}\n` +
+      `To stop what still runs, close what is uncertain and go on now: seatd take second${root}\n` +
       `To give up: seatd cancel second${root}\n` +
       "Took workspace /work, left by run first: release refused\n",
   );
@@ -89,36 +89,82 @@ test("a take that could not stop the tools fails, and says what still holds and 
   expect(said.stderr).toContain(
     "second is still held. These tools could not be stopped:\n" +
       "  workspace /work, held by run first: release refused\n" +
-      "Stop them by hand, then free a workspace with: seatd reset-workspace ABSOLUTE_PATH",
+      "End a tool's seat with: seatd kill SEAT. Then free its workspace with: seatd reset-workspace ABSOLUTE_PATH",
   );
   expect(programs.asked).toMatchObject([{ action: "take", id: "second", onHeld: "take" }]);
 });
 
-test("a finished answer says what its cleanup left, and a batch which places stay charged", async () => {
+test("what only an answer frees is said at once, with every way out, and the command does not wait", async () => {
+  using dir = replayDirectory();
+  const uncertain = {
+    batch: "pages",
+    slot: "0",
+    run: "batch:1",
+    reason: "its result is uncertain",
+    tools: [],
+    isAnswerNeeded: true,
+  };
+  using programs = service(dir.path, () => ({ id: "pages", slots: [], waitingOn: [uncertain] }));
+  const root = ` --root ${Bun.$.escape(dir.path)}`;
+  const said = await seatd(dir.path, ["recover", "pages"]);
+  expect(said.stderr).toBe(
+    "pages cannot go on yet. This stands in its way:\n" +
+      "  slot 0 of batch pages (run batch:1) ended uncertain: its result is uncertain\n" +
+      "It is not waiting: nothing here comes free by itself.\n" +
+      `To stop what still runs, close what is uncertain and go on now: seatd take pages${root}\n` +
+      `To close slot 0 as uncertain yourself: seatd abandon pages 0 batch:1${root}\n` +
+      `To give up: seatd cancel pages${root}\n`,
+  );
+  expect(said.exitCode).toBe(0);
+  expect(programs.asked).toHaveLength(1);
+});
+
+test("a finished answer says what its cleanup left, what runs under it left, and which places stay charged", async () => {
   using dir = replayDirectory();
   const cleanupFault = {
     reason: "release refused",
     held: [{ tool: "worker", seat: "worker", workspace: "/work" }],
   };
   const held = [{ batch: "pages", slot: "0", run: "batch:1", reason: "release refused", tools: [] }];
+  const answers: Readonly<Record<string, JsonValue>> = {
+    pages: { id: "pages", slots: [], held },
+    parent: { cut: { disposition: "success" }, heldBelow: [{ run: "child", cleanupFault }] },
+    later: { cut: { disposition: "success" }, cleanupFault: { ...cleanupFault, recoveredAt: 2 } },
+  };
   using _programs = service(dir.path, (asked) => {
-    if (isJsonObjectValue(asked) && asked.id === "pages") {
-      return { id: "pages", slots: [], held };
+    if (isJsonObjectValue(asked) && typeof asked.id === "string" && Object.hasOwn(answers, asked.id)) {
+      return answers[asked.id] ?? null;
     }
     return { cut: { disposition: "success" }, cleanupFault };
   });
+  const root = ` --root ${Bun.$.escape(dir.path)}`;
   expect(await seatd(dir.path, ["reconcile", "second"])).toMatchObject({
     exitCode: 0,
     stderr:
       "Cleanup failed after run second closed: release refused\n" +
       "The run's result stands. Its tools may still be running or holding their workspace:\n" +
-      "  worker (seat worker, workspace /work)\n",
+      "  worker (seat worker, workspace /work)\n" +
+      `To stop them and free what they hold: seatd take second${root}\n`,
+  });
+  expect(await seatd(dir.path, ["reconcile", "later"])).toMatchObject({
+    exitCode: 0,
+    stderr:
+      "Cleanup failed after run later closed: release refused\n" +
+      "It was finished later: the run's tools are stopped and hold nothing.\n",
+  });
+  expect(await seatd(dir.path, ["reconcile", "parent"])).toMatchObject({
+    exitCode: 0,
+    stderr:
+      "Runs that parent started closed with a failed cleanup, and their tools may still be running:\n" +
+      "  run child: release refused\n" +
+      "    worker (seat worker, workspace /work)\n" +
+      `To stop them and free what they hold: seatd take parent${root}\n`,
   });
   expect(await seatd(dir.path, ["recover", "pages"])).toMatchObject({
     exitCode: 0,
     stderr:
       "Batch pages: failed cleanups keep these places charged:\n" +
       "  slot 0 of batch pages (run batch:1): release refused\n" +
-      `To stop their tools and free the places: seatd take pages --root ${Bun.$.escape(dir.path)}\n`,
+      `To stop their tools and free the places: seatd take pages${root}\n`,
   });
 });

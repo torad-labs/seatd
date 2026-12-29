@@ -1,25 +1,14 @@
 import { expect, test } from "bun:test";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
-import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
-import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { standIn } from "../run/_daemon-stand-in.ts";
 import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { run } from "./_inspection.ts";
-import { closedWorker, settlementContext, workerIn } from "./_settled-worker.ts";
-import { createHolds, type Holds } from "./held-environment.ts";
+import { closedWorker, heldDaemon, SEEN, settlementContext, workerIn } from "./_settled-worker.ts";
+import { heldBelow } from "./held-below.ts";
+import { createHolds, type Holds, heldChoice } from "./held-environment.ts";
 import { settleRun } from "./run-settlement.ts";
-
-interface Seat {
-  state: "running" | "exited";
-  episode: string;
-  end?: { reason: string; at: number; exitCode: number | null; signal: null };
-}
-
-/** The end of a run whose process the daemon saw exit. */
-const SEEN = { reason: "natural", at: 1, exitCode: 0, signal: null } as const;
 
 interface World {
   readonly holds: Holds;
@@ -29,27 +18,6 @@ interface World {
   waiting(): object;
   begin(from: Lifetime): Promise<unknown>;
   first(): Lifetime | undefined;
-}
-
-/** A daemon that refuses to release the worker until `free()`, and says of the worker's seat what `seat` returns. */
-function daemon(root: string, seat: () => Seat): Disposable & { free(): void } {
-  let isFree = false;
-  return Object.assign(
-    standIn(root, [...Object.values(MANAGED_CAPABILITY), SEAT_DONE_CAPABILITY], {
-      release: ({ bundle = "" }: JsonObject) => {
-        if (!isFree) {
-          return { ok: false, error: "BACKEND_DENIED", reason: "release refused" };
-        }
-        return { ok: true, result: { bundle, ids: ["any"], released: true } };
-      },
-      undefined: () => ({ ok: true, result: { seat: "worker", ...seat() } }),
-    }),
-    {
-      free: (): void => {
-        isFree = true;
-      },
-    },
-  );
 }
 
 /**
@@ -85,13 +53,37 @@ async function world(store: WorkflowStore, root: string): Promise<World> {
   };
 }
 
+/** A run that has ended and that had started the first run as a spawned program. */
+function startedBy(store: WorkflowStore, like: Lifetime): Lifetime {
+  const parent: Lifetime = { ...like, run: "parent", key: "parent", settled: true, isRetired: true };
+  new SpawnedLoopStore(store).register({
+    child: run,
+    parent: parent.run,
+    operation: "spawn",
+    kind: "run",
+    subject: "record",
+    isBatch: false,
+    batchJson: null,
+    escrow: { actions: 0, children: 0, proposals: 0 },
+    wakeScope: "scope",
+    wakeKey: "key",
+    wakeEvent: "event",
+    isWakePending: false,
+    deadline: 1,
+    state: "settled",
+    plan: parent.plan,
+  });
+  return parent;
+}
+
 test("a run that needs a workspace a running tool still holds starts nothing until take stops the tool", async () => {
   using dir = replayDirectory();
-  using tools = daemon(dir.path, () => ({ state: "running", episode: "seat_1" }));
+  using tools = heldDaemon(dir.path, () => ({ state: "running", episode: "seat_1" }));
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   const { holds, second, begin, waiting } = at;
-  expect(await holds.start(second, { choice: undefined, begin })).toMatchObject({
+  // A request from outside that names no choice is asked.
+  expect(await holds.start(second, { ...heldChoice({ onHeld: "ask" }), begin })).toMatchObject({
     id: "second",
     waitingOn: [{ ...waiting(), tools: [{ tool: "worker", seat: "worker", state: "alive" }] }],
   });
@@ -113,7 +105,7 @@ test("a run that needs a workspace a running tool still holds starts nothing unt
 
 test("a take that cannot stop the tool starts nothing and says why", async () => {
   using dir = replayDirectory();
-  using _tools = daemon(dir.path, () => ({ state: "running", episode: "seat_1" }));
+  using _tools = heldDaemon(dir.path, () => ({ state: "running", episode: "seat_1" }));
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   expect(await at.holds.start(at.second, { choice: "take", begin: at.begin })).toMatchObject({
@@ -126,7 +118,7 @@ test("a take that cannot stop the tool starts nothing and says why", async () =>
 
 test("a tool the daemon proves gone is cleaned up without a question, and the run says what it took", async () => {
   using dir = replayDirectory();
-  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_1", end: SEEN }));
+  using tools = heldDaemon(dir.path, () => ({ state: "exited", episode: "seat_1", end: SEEN }));
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   tools.free();
@@ -141,7 +133,7 @@ test("a tool the daemon proves gone is cleaned up without a question, and the ru
 test("a run the daemon lost sight of in a crash is not proven gone, so the run asks and says why", async () => {
   using dir = replayDirectory();
   const lost = { reason: "faultTruncated", at: 1, exitCode: null, signal: null } as const;
-  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_1", end: lost }));
+  using tools = heldDaemon(dir.path, () => ({ state: "exited", episode: "seat_1", end: lost }));
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   tools.free();
@@ -155,7 +147,7 @@ test("a run the daemon lost sight of in a crash is not proven gone, so the run a
 
 test("a later run of the same seat proves nothing about the tool, so the run asks", async () => {
   using dir = replayDirectory();
-  using tools = daemon(dir.path, () => ({ state: "exited", episode: "seat_2", end: SEEN }));
+  using tools = heldDaemon(dir.path, () => ({ state: "exited", episode: "seat_2", end: SEEN }));
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   tools.free();
@@ -166,10 +158,10 @@ test("a later run of the same seat proves nothing about the tool, so the run ask
   expect(at.first()?.isRetired).toBe(false);
 });
 
-test("a run that waits goes on by itself once the tool is gone", async () => {
+test("a run started from inside names no choice, waits, and goes on by itself once the tool is gone", async () => {
   let asked = 0;
   using dir = replayDirectory();
-  using tools = daemon(dir.path, () => {
+  using tools = heldDaemon(dir.path, () => {
     asked += 1;
     if (asked > 1) {
       return { state: "exited", episode: "seat_1", end: SEEN };
@@ -179,10 +171,38 @@ test("a run that waits goes on by itself once the tool is gone", async () => {
   using store = new WorkflowStore(":memory:");
   const at = await world(store, dir.path);
   tools.free();
-  expect(await at.holds.start(at.second, { choice: "wait", begin: at.begin })).toMatchObject({
+  expect(await at.holds.start(at.second, { ...heldChoice({}), begin: at.begin })).toMatchObject({
     cut: "closed",
     took: [at.waiting()],
   });
   expect(asked).toBeGreaterThan(1);
   expect(at.begun).toEqual(["second"]);
+});
+
+test("take on the run whose cleanup failed, or on the run that started it, stops its tools", async () => {
+  using dir = replayDirectory();
+  using tools = heldDaemon(dir.path, () => ({ state: "running", episode: "seat_1" }));
+  using store = new WorkflowStore(":memory:");
+  const at = await world(store, dir.path);
+  const kept = at.first();
+  if (!kept) {
+    throw new Error("Missing first run");
+  }
+  const take = { ...heldChoice({ onHeld: "take" }), begin: at.begin };
+  // The tool cannot be stopped yet: the run answers as before, and says what still holds.
+  expect(await at.holds.start(kept, take)).toMatchObject({
+    cut: "closed",
+    waitingOn: [{ run, reason: expect.stringContaining("release refused") }],
+  });
+  expect(at.first()?.isRetired).toBe(false);
+
+  const parent = startedBy(store, at.second);
+  const ctx = { store, rows: new Endpoints(store) };
+  expect(heldBelow(ctx, parent.run)).toMatchObject([{ run, cleanupFault: { held: [{ tool: "worker" }] } }]);
+  tools.free();
+  expect(await at.holds.start(parent, take)).toEqual({ cut: "closed" });
+  expect(at.first()).toMatchObject({ isRetired: true, cleanupFault: { recoveredAt: expect.any(Number) } });
+  expect(heldBelow(ctx, parent.run)).toEqual([]);
+  // A take on the run itself now finds nothing held.
+  expect(await at.holds.start(kept, take)).toEqual({ cut: "closed" });
 });

@@ -1,6 +1,6 @@
 import type { ProgramClient } from "@seatd/client/program-types";
 import { type Command, IDENTIFIER } from "../composition/program-router.ts";
-import { heldNotices, stillHeldMessage, waitingNotice } from "./cleanup-notice.policy.ts";
+import { freesItself, heldNotices, stillHeldMessage, waitingNotice } from "./cleanup-notice.policy.ts";
 import { fieldsOf } from "./client-remote.adapter.ts";
 
 /** What a suggested command needs after it to reach the same store. */
@@ -22,9 +22,10 @@ async function announceRun(id: string, path: string | undefined): Promise<void> 
 }
 
 /**
- * Sends one command. When it answers that failed cleanups hold what it needs and the person gave no
- * choice, says so with the choices and waits: waiting loses nothing. Says on stderr what the final
- * answer reports of failed cleanups. A `take` that could not free everything is an error.
+ * Sends one command. When it answers that something stands in its way and the person gave no
+ * choice, says so with the choices; if any of it comes free by itself, it then waits, which loses
+ * nothing. Says on stderr what the final answer reports of failed cleanups. A `take` that could not
+ * free everything is an error.
  */
 async function callThroughHolds(
   programs: ProgramClient,
@@ -36,16 +37,18 @@ async function callThroughHolds(
   const request = (onHeld: Command["onHeld"]): ReturnType<typeof fieldsOf> =>
     fieldsOf({ id, ...fields, ...(onHeld && { onHeld }), objective: command.plan?.objective });
   let reply = await programs.call(action, request(command.onHeld));
-  const waiting = waitingNotice(id, reply, suffix);
-  if (waiting !== "" && command.onHeld === undefined) {
-    await Bun.stderr.write(waiting);
+  if (command.onHeld === undefined && freesItself(reply)) {
+    await Bun.stderr.write(waitingNotice(id, reply, { suffix, isWaiting: true }));
     reply = await programs.call(action, request("wait"));
   }
-  const stillHeld = stillHeldMessage(id, reply);
-  if (stillHeld !== "") {
-    throw new Error(stillHeld);
+  if (command.onHeld === "take") {
+    const stillHeld = stillHeldMessage(id, reply);
+    if (stillHeld !== "") {
+      throw new Error(stillHeld);
+    }
   }
-  await Bun.stderr.write(heldNotices(id, reply, suffix));
+  const waiting = waitingNotice(id, reply, { suffix, isWaiting: false });
+  await Bun.stderr.write(`${waiting}${heldNotices(id, reply, suffix)}`);
   return reply;
 }
 

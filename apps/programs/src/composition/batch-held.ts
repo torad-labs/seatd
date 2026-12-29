@@ -159,10 +159,8 @@ class BatchHolds {
     if (this.takingNow.has(id)) {
       return "wait";
     }
-    if (this.taking.has(id)) {
-      if (this.tried.get(id) === keyOf(blocked)) {
-        return "answer";
-      }
+    // A take that already ended on exactly this is not tried again; a caller that waits still waits.
+    if (this.taking.has(id) && this.tried.get(id) !== keyOf(blocked)) {
       this.recover(id, true).catch((error: unknown) => this.ctx.failed(id, error));
       return "wait";
     }

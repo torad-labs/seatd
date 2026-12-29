@@ -165,8 +165,8 @@ test("a lost cluster member cannot turn an unconfirmed onExit into a successful 
     ctx.journal,
   );
   passInspection(ctx, "terminal.ok");
-  const said = "had closed with success, but its exit step term.waitExit failed: ";
-  await expect(settleRun(ctx, row, Date.now())).rejects.toThrow(said);
+  const said = "its exit step term.waitExit was not confirmed; its cleanup ended with: ";
+  await expect(settleRun(ctx, row, Date.now())).rejects.toThrow(`had closed with success, but ${said}`);
   expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "failed", disposition: "failure" });
   const exitFault = { result: "success", steps: ["term.waitExit"] };
   expect(causalInspection(store, run)).toMatchObject({

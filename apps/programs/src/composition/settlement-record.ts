@@ -105,19 +105,18 @@ function exitFaultOf(row: Lifetime, cut: Cut, error: unknown): ExitFault | undef
   }
 }
 
-/** What a run that lost its result ends with: the failed exit steps by name, when they are why. */
+/**
+ * What a run that lost its result ends with. When exit steps of its own were not confirmed, it names
+ * them and how the cleanup ended; that end may be the step's own error or a failed stop of its tools.
+ */
 function closingError(ctx: RecordContext, run: string, cleanupError: unknown): unknown {
   const exit = ctx.rows.read(run)?.exitFault;
   if (!exit) {
     return cleanupError;
   }
   const steps = exit.steps.join(", ");
-  return new Error(
-    `${run} had closed with ${exit.result}, but its exit step ${steps} failed: ${exit.reason}`,
-    {
-      cause: cleanupError,
-    },
-  );
+  const said = `${run} had closed with ${exit.result}, but its exit step ${steps} was not confirmed; its cleanup ended with: ${exit.reason}`;
+  return new Error(said, { cause: cleanupError });
 }
 
 function cleanupFaultOf(error: unknown, held: readonly HeldTool[]): CleanupFault {
