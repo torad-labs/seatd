@@ -29,7 +29,9 @@ function emitToolResultFrame(
   if (state.unansweredToolUses.has(toolCallId) && !state.answeredAtTurnEnd.has(toolCallId)) {
     app = state.apps.take(toolCallId, options);
   }
+  const uuid = state.deps.uuid();
   state.deps.onTurnOutput?.({
+    resultUuid: uuid,
     kind: "tool-result",
     call: toolCallId,
     ...options,
@@ -38,7 +40,6 @@ function emitToolResultFrame(
   });
   const toolResult = app && { content: app.content, ...app.mcpMeta };
   const content: readonly JsonValue[] = [toolResultBlockOf(toolCallId, options)];
-  const uuid = state.deps.uuid();
   state.deps.writeLine(toolResultFrame(state.deps.owner.sessionId, content, { uuid, toolResult }));
   state.unansweredToolUses.delete(toolCallId);
   if (!state.compactedToolUses.delete(toolCallId)) {

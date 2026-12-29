@@ -24,12 +24,8 @@ interface AgyPipeHooksEdges {
 
 class AgyPipeHooks {
   readonly edges: AgyPipeHooksEdges;
-  /** The turn was stopped: `agy` is told to go no further until it would stop. */
-  isStopping: boolean;
-
   constructor(edges: AgyPipeHooksEdges) {
     this.edges = edges;
-    this.isStopping = false;
   }
 
   async run(run: AgyHookRun): Promise<void> {
@@ -37,9 +33,9 @@ class AgyPipeHooks {
     if (run.event === "Stop") {
       await this.stopped(run);
     } else if (run.event === "PreInvocation" && intake.messages.length > 0) {
-      this.isStopping = false;
+      this.edges.turn.isStopping = false;
       run.answer(intake.take());
-    } else if (this.isStopping) {
+    } else if (this.edges.turn.isStopping) {
       run.answer(stoppedAnswerOf(run.event));
     } else if (run.event === "PreToolUse") {
       await this.asked(run);
@@ -51,7 +47,7 @@ class AgyPipeHooks {
   async asked(run: AgyHookRun): Promise<void> {
     const { asks, handOver, output } = this.edges;
     // The reply that made the call is in the transcript by now, with the thinking that is shown before it.
-    if (!(await this.edges.readOn()) || this.isStopping) {
+    if (!(await this.edges.readOn()) || this.edges.turn.isStopping) {
       run.answer(stoppedAnswerOf(run.event));
       return;
     }
@@ -69,7 +65,7 @@ class AgyPipeHooks {
       return;
     }
     if (!run.isIdle) {
-      this.isStopping = false;
+      this.edges.turn.isStopping = false;
     }
     const isMessageWaiting = intake.messages.length > 0;
     if (isMessageWaiting && !(run.isIdle && turn.runner.isOutdated())) {

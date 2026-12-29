@@ -66,6 +66,7 @@ class AgyWork {
     }
     this.#endCall(call, {
       result,
+      ...(isName(fact.resultUuid) && { resultUuid: fact.resultUuid }),
       ...(output !== undefined && { output }),
       ...(app !== undefined && { app }),
     });

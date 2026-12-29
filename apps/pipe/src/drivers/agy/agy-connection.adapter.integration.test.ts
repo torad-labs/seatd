@@ -149,6 +149,18 @@ test("an agy that reports a post-step quota error without exiting fails the turn
   ).toMatchObject({ kind: "result" });
 });
 
+test("a terminal quota record followed by EOF stays a failed turn and never becomes lost", async () => {
+  const connection = await connectedTo(
+    `${READY}; read -r first; echo 'AGY_ERROR: {"short_error":"Individual quota reached","retryable":false}' >&2; exit 1`,
+  );
+  expect((await connection.open(NEW_CONVERSATION)).kind).toBe("opened");
+  expect(await connection.prompt(PROMPT)).toEqual({
+    kind: "refused",
+    message: "Individual quota reached",
+    canRetry: false,
+  });
+});
+
 test("an idle warm agy process restarts on the next prompt when agy sign-in changes after quota exhaustion", async () => {
   const quota = "Individual quota reached. Resets in 55m9s.";
   const stepDone = `echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool"}}'`;

@@ -34,6 +34,13 @@ interface Place {
   state: State;
 }
 
+/** One waiting slot of a batch with a service: how many waiting slots of that service are due a place before it. */
+interface Waiting {
+  run: string;
+  service: string;
+  ahead: number;
+}
+
 /** One stored slot, as the queue reads it. */
 interface Row {
   id: string;
@@ -138,4 +145,5 @@ export {
   type State,
   slotOf,
   summary,
+  type Waiting,
 };

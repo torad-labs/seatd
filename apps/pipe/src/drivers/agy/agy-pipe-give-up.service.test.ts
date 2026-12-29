@@ -122,12 +122,15 @@ test("a turn agy began itself and gave up says why", async () => {
   expect(openWakeup.agy.losses).toBe(0);
 });
 
-test("a message sent as agy works on what it began itself is known not to be given when agy gives that up", async () => {
+test("a failed wakeup on exit cannot consume the first message queued behind it", async () => {
   const { agy } = await leftRunning();
   await agy.say(over(2));
   const turn = agy.pipe.send({ text: "what is 2+2?" });
   await giveUp(agy, true);
-  expect(await turn).toEqual({ kind: "failed", message: WHY, canRetry: true, isUngiven: true });
+  expect(agy.programs[1]?.conversation).toBe(ROOT);
+  expect(agy.programs[1]?.said).toEqual(["what is 2+2?"]);
+  await agy.say(DONE);
+  expect((await turn).kind).toBe("done");
   expect(agy.losses).toBe(0);
 });
 

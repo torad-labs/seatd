@@ -54,4 +54,19 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
   }
 }
 
-export { changed, checkTime, type Limit };
+/** Waits `ms`, or until the limit's signal aborts, and then holds the limit. */
+async function pause(limit: Limit, ms: number): Promise<void> {
+  const waited = Promise.withResolvers<void>();
+  const wake = (): void => waited.resolve();
+  const timer = setTimeout(wake, ms);
+  limit.signal.addEventListener("abort", wake);
+  try {
+    await waited.promise;
+  } finally {
+    clearTimeout(timer);
+    limit.signal.removeEventListener("abort", wake);
+  }
+  checkTime(limit);
+}
+
+export { changed, checkTime, type Limit, pause };

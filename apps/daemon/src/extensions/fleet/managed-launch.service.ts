@@ -5,7 +5,7 @@ import { type NewSeatNameRefusal, newSeatNameRefusalReason } from "#kernel/seat-
 import type { Registration } from "./managed.port.ts";
 import { controlledLaunch, failureName, type Pending } from "./managed-launcher.service.ts";
 import { isOfEarlierBoot } from "./managed-loss.service.ts";
-import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
+import { liveEpisode, observe, save, status, unstarted } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
 import { ended } from "./managed-restore.policy.ts";
 import { endingTerminal, endTerminal, hasTerminal } from "./managed-terminal.service.ts";
@@ -59,8 +59,11 @@ async function start(deps: LaunchDeps, store: TaskStore, asked: Registration): P
     hasGroupedTerminal: record.request.group !== undefined && hasTerminal(record),
     isRestored: record.request.restore === true,
   });
+  if (problem?.isCutOff === true) {
+    return unstarted(store, record, problem.reason);
+  }
   if (problem !== undefined) {
-    return status(store, record, "failed", problem);
+    return status(store, record, "failed", problem.reason);
   }
   try {
     deps.io.prepare(record);
@@ -106,7 +109,12 @@ async function spawn(
     }
     if (!launched.ok) {
       const { error } = launched;
-      return status(store, saved, "failed", `${error.kind}: ${spawnRefusalReason(error)}`);
+      const reason = `${error.kind}: ${spawnRefusalReason(error)}`;
+      // A daemon that is stopping takes no spawn, and the launcher was never asked to start anything.
+      if (error.kind === "shuttingDown" && saved.scope === undefined) {
+        return unstarted(store, saved, reason);
+      }
+      return status(store, saved, "failed", reason);
     }
     return status(store, saved, "failed", "missing episode");
   }
@@ -152,7 +160,8 @@ async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): 
   } = deps;
   const { receipt, scope, seat } = record;
   if (scope === undefined) {
-    return status(store, record, "failed", "interrupted before launch");
+    // No scope was made for it, so the daemon that reserved it ended before its launcher was started.
+    return unstarted(store, record, "interrupted before launch");
   }
   // A launcher PID file cannot prove that the daemon admitted a scoped launch.
   if (record.request.scoped === true && record.pid === undefined) {

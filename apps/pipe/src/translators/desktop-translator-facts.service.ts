@@ -82,9 +82,9 @@ function handleToolFact(
   }
   const isError = fact.payload.result === "error";
   const result = toolResultFrame(
-    host.sessionId,
+    host,
     { call: displayedCallOf(fact.payload), text, isError },
-    { uuid: host.nextUuid(), toolResult: appOf(fact.payload) },
+    { resultUuid: fact.payload.resultUuid, toolResult: appOf(fact.payload) },
   );
   return showToolResult(host, result, fact.payload.result === "lost");
 }

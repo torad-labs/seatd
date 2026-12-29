@@ -10,7 +10,7 @@ class Conversation {
   readonly source: Evidence;
   readonly trace: InteractionTrace;
   readonly facts: AdapterFact[] = [];
-  readonly inputs = new Map<string, string>();
+  readonly inputs = new Map<string, { id: string; pending: InputFact | undefined }>();
   readonly unread = new Set<string>();
   /** The inputs that joined the turn, and those given into it that nothing confirmed or took back by its end. */
   readonly absorbed = new Set<string>();
@@ -71,7 +71,7 @@ class Conversation {
     this.uncertain.clear();
     const { opener } = event;
     const turn = this.#idOf(event.turn);
-    const parent = this.inputs.get(opener ?? "");
+    const parent = this.inputs.get(opener ?? "")?.id;
     const id = this.emit(
       "turnOpened",
       { turn, opener },
@@ -81,7 +81,7 @@ class Conversation {
   }
   input(event: InputFact): void {
     const { input } = event;
-    const parent = this.inputs.get(input);
+    const parent = this.inputs.get(input)?.id;
     const parents: string[] = [];
     if (parent !== undefined) {
       parents.push(parent);
@@ -124,7 +124,24 @@ class Conversation {
     } else if (status === "uncertain" && turn !== undefined) {
       this.uncertain.add(input);
     }
-    this.inputs.set(input, id);
+    this.remember(event, id);
+  }
+
+  private remember(event: InputFact, id: string): void {
+    let pending: InputFact | undefined;
+    if (event.status === "admitted" || event.status === "dispatched" || event.status === "requeued") {
+      pending = event;
+    }
+    this.inputs.set(event.input, { id, pending });
+  }
+
+  /** Retirement reads the same evidence as dispatch. Settled inputs retain only their causal id. */
+  *pendingInputs(): IterableIterator<InputFact> {
+    for (const { pending } of this.inputs.values()) {
+      if (pending !== undefined) {
+        yield pending;
+      }
+    }
   }
   /** `detail` is what the program said of a turn that did not succeed. */
   end({ outcome, reply }: Pick<TurnEndedFact, "outcome" | "reply">, detail = ""): void {

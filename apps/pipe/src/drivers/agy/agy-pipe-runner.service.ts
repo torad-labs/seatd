@@ -10,7 +10,7 @@ import { startSignedIn } from "./agy-sign-in.service.ts";
  * and an interrupt ends it. The conversation goes on in the next process where it was.
  */
 
-/** How long `result` waits for a simultaneous `AGY_ERROR:` line on stderr when stdout arrives first. */
+/** Allow both streams to contribute detail. Expiry never authorizes reuse of a half-read pipe. */
 const GIVE_UP_STDERR_MS = 20;
 
 type RunnerDeps = Pick<
@@ -42,11 +42,12 @@ class AgyRunner {
   refusal: string | undefined;
   /** Whether `agy` says that what failed may work later. */
   canRetry: boolean;
-  /** Whether `agy` wrote its `AGY_ERROR:` record for the current failure. */
-  hasGaveUp: boolean;
+  /** One terminal event, reported on independent streams in either order. */
+  terminal:
+    | { stdout?: string; stderr?: string; settled?: true; readonly paired: PromiseWithResolvers<void> }
+    | undefined;
   /** Whether the running process already settled a person's failed turn without exiting. */
   hasGaveUpTurn: boolean;
-  #giveUpWait: PromiseWithResolvers<void> | undefined;
   isClosed: boolean;
 
   constructor(deps: RunnerDeps, settings: AgySettings) {
@@ -54,7 +55,7 @@ class AgyRunner {
     this.settings = settings;
     this.started = settings;
     this.canRetry = false;
-    this.hasGaveUp = false;
+    this.terminal = undefined;
     this.hasGaveUpTurn = false;
     this.isClosed = false;
   }
@@ -91,9 +92,8 @@ class AgyRunner {
     this.starting = starting;
     this.refusal = undefined;
     this.canRetry = false;
-    this.hasGaveUp = false;
+    this.terminal = undefined;
     this.hasGaveUpTurn = false;
-    this.#giveUpWait = undefined;
     this.started = this.settings;
     const program = this.deps.start({
       conversation: this.conversation,
@@ -117,26 +117,35 @@ class AgyRunner {
     this.starting = undefined;
   }
 
-  gaveUp(canRetry: boolean): void {
-    this.canRetry = canRetry;
-    this.hasGaveUp = true;
-    this.#giveUpWait?.resolve();
-    this.#giveUpWait = undefined;
+  /** Only the first half schedules settlement. Capture both synchronously, even just before EOF. */
+  failed(line: Extract<AgyLine, { kind: "gave_up" | "result" }>): boolean {
+    const first = this.terminal === undefined;
+    this.terminal ??= { paired: Promise.withResolvers<void>() };
+    const failure = this.terminal;
+    if (line.kind === "gave_up") {
+      failure.stderr = line.message;
+      this.canRetry = line.canRetry;
+    } else if (line.error !== undefined) {
+      failure.stdout = line.error;
+    }
+    this.refusal = failure.stdout ?? failure.stderr;
+    if (failure.stdout !== undefined && failure.stderr !== undefined) {
+      failure.paired.resolve();
+    }
+    return first;
   }
 
   async waitGiveUp(program: AgyProgram): Promise<void> {
-    if (this.hasGaveUp || program !== this.program || program.isOver()) {
-      return;
+    const pending = this.terminal;
+    if (pending !== undefined && program === this.program && !program.isOver()) {
+      await Promise.race([pending.paired.promise, program.exited, Bun.sleep(GIVE_UP_STDERR_MS)]);
     }
-    this.#giveUpWait ??= Promise.withResolvers<void>();
-    await Promise.race([this.#giveUpWait.promise, program.exited, Bun.sleep(GIVE_UP_STDERR_MS)]);
   }
 
   clearRefusal(hasTurn: boolean): void {
     this.refusal = undefined;
     this.canRetry = false;
-    this.hasGaveUp = false;
-    this.#giveUpWait = undefined;
+    this.terminal = undefined;
     this.hasGaveUpTurn = hasTurn;
   }
 
@@ -160,8 +169,7 @@ class AgyRunner {
     }
     this.program = undefined;
     this.hasGaveUpTurn = false;
-    this.#giveUpWait?.resolve();
-    this.#giveUpWait = undefined;
+    this.terminal?.paired.resolve();
     const { starting } = this;
     this.starting = undefined;
     if (this.refusal === undefined) {
