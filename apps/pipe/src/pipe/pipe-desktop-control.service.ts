@@ -199,7 +199,11 @@ async function runDesktopCall(state: DesktopCallState, call: DesktopCall): Promi
       errorKind: "uncertain",
     };
   }
-  return callOutcome(call, rpcId, reply);
+  const outcome = callOutcome(call, rpcId, reply);
+  if (outcome.ok && call.subject === "model" && waitsFor !== undefined) {
+    return { ...outcome, note: `Model switch pending while ${waitsFor}.` };
+  }
+  return outcome;
 }
 
 export type { DesktopCall, DesktopCallState, DesktopMcpChannel };

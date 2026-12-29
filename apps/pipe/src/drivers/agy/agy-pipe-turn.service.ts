@@ -1,4 +1,5 @@
 import { messageOf } from "@seatd/protocol/thrown-error";
+import type { PipeTimer } from "../../pipe/pipe-timer.service.ts";
 import type { AgyAnswer, AgyMessage, AgyMessageAnswer, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
 import { isUnknownConversation, messageLineOf } from "./agy-pipe-lines.policy.ts";
@@ -9,10 +10,15 @@ import type { AgyRunner } from "./agy-pipe-runner.service.ts";
  * turn's end, whether `agy` was given the message or not.
  */
 
-interface AgyTurnEdges extends Pick<AgyPipeDeps, "tell"> {
+const UNCLAIMED_MS = 15_000;
+
+interface AgyTurnEdges extends Pick<AgyPipeDeps, "tell" | "readTranscript"> {
   /** `agy` does not find the conversation from where it is started now, so no later message can go on with it. */
   lost(): void;
   canReplace(): boolean;
+  processOver(): void;
+  readonly timer: PipeTimer;
+  blocked(program: AgyProgram): void;
 }
 
 class AgyTurn {
@@ -20,6 +26,10 @@ class AgyTurn {
   readonly runner: AgyRunner;
   readonly edges: AgyTurnEdges;
   current: PromiseWithResolvers<AgyAnswer> | undefined;
+  /** Only a turn whose initial input still sits in the queue can be handed over unseen. */
+  private opener: AgyMessage | undefined;
+  private cancelCheck: (() => void) | undefined;
+  isStopping: boolean;
   private saying: AgyMessage | undefined;
   readonly waiting = new Set<() => void>();
   /**
@@ -35,6 +45,8 @@ class AgyTurn {
   set phase(next: "idle" | "saying" | "busy") {
     this.#phase = next;
     if (next === "idle") {
+      this.cancelCheck?.();
+      this.cancelCheck = undefined;
       this.saying = undefined;
       for (const apply of this.waiting) {
         apply();
@@ -48,6 +60,7 @@ class AgyTurn {
       apply();
     } else {
       this.waiting.add(apply);
+      this.watch();
     }
   }
 
@@ -55,12 +68,16 @@ class AgyTurn {
     this.intake = intake;
     this.runner = runner;
     this.edges = edges;
+    this.isStopping = false;
     this.phase = "idle";
   }
 
   /** The end of the turn the message goes in: the one under way, or a new one. */
   async endOf(message: AgyMessage): Promise<AgyMessageAnswer> {
-    this.current ??= Promise.withResolvers<AgyAnswer>();
+    if (this.current === undefined) {
+      this.current = Promise.withResolvers<AgyAnswer>();
+      this.opener = message;
+    }
     const answer = await this.current.promise;
     if (answer.kind === "done" || this.intake.given.has(message)) {
       return answer;
@@ -68,10 +85,42 @@ class AgyTurn {
     return { ...answer, isUngiven: true };
   }
 
+  unclaimed(): boolean {
+    return (
+      this.opener !== undefined && !this.intake.given.has(this.opener) && this.intake.messages.length > 0
+    );
+  }
+
+  needsBoundary(program: AgyProgram): boolean {
+    return (
+      program === this.runner.program &&
+      !this.runner.isClosed &&
+      !program.isOver() &&
+      this.phase === "busy" &&
+      (this.unclaimed() || (this.isStopping && this.waiting.size > 0))
+    );
+  }
+
+  /** One check per blocked boundary. Activity cannot keep postponing an unclaimed delivery. */
+  watch(): void {
+    const { program } = this.runner;
+    if (program === undefined || !this.needsBoundary(program) || this.cancelCheck !== undefined) {
+      return;
+    }
+    const cancel = this.edges.timer.after(UNCLAIMED_MS, (): void => {
+      if (this.cancelCheck === cancel) {
+        this.cancelCheck = undefined;
+        this.edges.blocked(program);
+      }
+    });
+    this.cancelCheck = cancel;
+  }
+
   /** The turn is over, and its end is told later. What comes from here on is another turn's. */
   close(): PromiseWithResolvers<AgyAnswer> | undefined {
     const { current } = this;
     this.current = undefined;
+    this.opener = undefined;
     // Whoever gave a message `agy` was not given still has it to give.
     this.intake.messages = [];
     return current;
@@ -167,24 +216,65 @@ class AgyTurn {
     }
   }
 
-  /** Settles a turn `agy` gave up while keeping its pipe open (`stream-json`, agy 1.6.4). */
-  gaveUp(refusal: string, options: { readonly canRetry: boolean; readonly isStopping: boolean }): void {
-    const hasTurn = this.current !== undefined;
-    this.runner.clearRefusal(hasTurn || options.isStopping);
-    if (options.isStopping) {
-      if (this.intake.messages.length > 0) {
-        this.follow(this.sayNext());
-      } else {
-        this.phase = "idle";
-      }
+  /** A missing half can arrive arbitrarily late. Only a completely read terminal can share a pipe with a successor. */
+  releaseFailed(): void {
+    const { runner } = this;
+    const event = runner.terminal;
+    if (!event?.settled || runner.program === undefined || runner.program.isOver()) {
       return;
     }
-    this.phase = "idle";
-    if (hasTurn) {
-      this.finish({ kind: "failed", message: refusal, canRetry: options.canRetry });
-    } else {
-      // It gave up what it began itself: nobody waits for an answer that says why.
-      this.edges.tell({ kind: "text", text: refusal });
+    if (event.stdout === undefined || event.stderr === undefined) {
+      if (!this.edges.canReplace()) {
+        return;
+      }
+      this.follow(runner.end());
+      this.edges.processOver();
+    }
+    runner.clearRefusal(true);
+    this.follow(this.sayNext());
+  }
+
+  /** No hook or pipe write took waiting input. Preserve it even across an unexpected exit. */
+  async exited(program: AgyProgram): Promise<void> {
+    const { runner, edges } = this;
+    const { refusal, canRetry } = runner;
+    const settled = runner.terminal?.settled === true;
+    const idle = runner.hasGaveUpTurn && edges.canReplace();
+    if (!runner.exited(program)) {
+      return;
+    }
+    if (idle && this.phase === "idle") {
+      edges.processOver();
+    }
+    await edges.readTranscript();
+    if (idle) {
+      return;
+    }
+    const waiting = this.unclaimed() && !runner.isClosed;
+    const lostWork = !edges.canReplace();
+    if (!settled) {
+      if (refusal !== undefined) {
+        this.failed(refusal, canRetry);
+      } else if (!waiting) {
+        this.finish({ kind: "lost" });
+      }
+    }
+    edges.processOver();
+    if (waiting) {
+      this.follow(this.sayNext());
+    } else if (lostWork || refusal === undefined) {
+      edges.lost();
+    }
+  }
+
+  /** A failed wakeup owns no later message. A claimed turn is never automatically replayed here. */
+  failed(message: string, canRetry: boolean): void {
+    if (!this.isStopping) {
+      if (this.current === undefined || this.unclaimed()) {
+        this.edges.tell({ kind: "text", text: message });
+      } else {
+        this.finish({ kind: "failed", message, canRetry });
+      }
     }
   }
 }

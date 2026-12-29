@@ -6,9 +6,8 @@ import { isSessionRequest, type SessionRequest } from "../../acp/acp-record-acti
 import type { Conversation } from "../acp/rpc-turns.service.ts";
 import { accepted, refused } from "../pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "../pipe-adapter.types.ts";
-import { framed } from "../pipe-lines.policy.ts";
 import { DESKTOP_CATALOG } from "./agy-catalog.policy.ts";
-import type { RecordAnswer } from "./agy-record.policy.ts";
+import { actionLineOf, type RecordAnswer } from "./agy-record.policy.ts";
 
 /** Operations answered by the session, and SDK calls it asks the client. Neither can answer an approval card. */
 class AgyRequests {
@@ -57,14 +56,14 @@ class AgyRequests {
     // These session-scoped controls are negotiated only by the embedded client. The session, not
     // a displayed row or an adapter guess, resolves carried records and checks their actual owner.
     if (name === "stop_carried_task") {
-      return accepted([framed({ action: id, name: "stop_task", payload: { task: payload.task } })]);
+      return accepted([actionLineOf(id, "stop_task", { task: payload.task })]);
     }
     if (name === "interrupt_session") {
-      return accepted([framed({ action: id, name: "interrupt", payload: {} })]);
+      return accepted([actionLineOf(id, "interrupt", {})]);
     }
     if (isSessionRequest(name)) {
       this.#asked.set(id, name);
-      return accepted([framed({ action: id, name, payload })]);
+      return accepted([actionLineOf(id, name, payload)]);
     }
     if (name !== "reply_mcp" && name !== "reply_hook") {
       return undefined;
@@ -76,7 +75,7 @@ class AgyRequests {
     if (!(isName(payload.id) && asked.delete(payload.id))) {
       return refused("no such SDK call");
     }
-    return accepted([framed({ action: id, name, payload })]);
+    return accepted([actionLineOf(id, name, payload)]);
   }
 
   answered({ action, refusal, result, code }: RecordAnswer): boolean {
