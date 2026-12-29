@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { message, queueWorld } from "./_turn-queue-world.ts";
+import { NOW_REPLY_MS } from "./pending-actions.service.ts";
 import type { TurnLook } from "./turn-entry.port.ts";
 
 describe("stop", () => {
@@ -93,7 +94,10 @@ describe("now while held or over", () => {
     world.entry.setBox("a draft");
     await world.tick();
 
-    expect(caller.actionAnswer("now")).toEqual({ now: "m1", receipt: "done" });
+    expect(caller.heard.some((answer) => "now" in answer)).toBe(false);
+    world.clock.advance(NOW_REPLY_MS);
+    await world.settle();
+    expect(caller.actionAnswer("now")).toEqual({ now: "m1", receipt: "queued" });
     expect(world.entry.interrupts()).toBe(0);
     const second = world.listener();
     await world.send({ kind: "now", id: "m1" }, second);
@@ -117,7 +121,7 @@ describe("now while held or over", () => {
     await world.send({ kind: "now", id: "m9" }, caller);
 
     expect(caller.heard.filter((answer) => "now" in answer)).toEqual([
-      expect.objectContaining({ now: "m1", receipt: "refused", reason: "already-entered" }),
+      expect.objectContaining({ now: "m1", receipt: "done" }),
       expect.objectContaining({ now: "m9", receipt: "refused", reason: "unknown-id" }),
     ]);
   });

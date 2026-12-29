@@ -83,6 +83,9 @@ function readIdRequest(request: JsonObject, key: "status" | "cancel" | "now"): I
   if (id === undefined) {
     return refused(undefined, "malformed", `${key} must name an id, a non-empty string`);
   }
+  if (key === "now" && request.acceptsQueued === true) {
+    return { kind: key, id, acceptsQueued: true };
+  }
   return { kind: key, id };
 }
 
@@ -143,9 +146,9 @@ const INBOX_PROTOCOL_VERSION = 1;
 
 /**
  * The inbox contract revision; the request version stays 1. From 3 on, a message may say a program wrote it. From 4
- * on, `stopTask` stops one background task.
+ * on, `stopTask` stops one background task. From 5, `now` with `acceptsQueued` can report `queued` while intake is outstanding.
  */
-const INBOX_REVISION = 4;
+const INBOX_REVISION = 5;
 
 /** A request line is at most this many UTF-8 bytes, its newline aside. Past it the daemon refuses the line, naming no id, and ends the connection, so no program holds an unbounded line in it. */
 const INBOX_MAX_LINE_BYTES = 65_536;
@@ -212,7 +215,8 @@ type InboxRequest =
       /** A program wrote it (`"program": true`): no person's words, and the seat's program is told so. */
       readonly isProgram?: boolean | undefined;
     }
-  | { readonly kind: "status" | "cancel" | "now"; readonly id: string }
+  | { readonly kind: "status" | "cancel"; readonly id: string }
+  | { readonly kind: "now"; readonly id: string; readonly acceptsQueued?: true }
   | { readonly kind: "stop" | "pending" }
   | { readonly kind: "stopTask"; readonly task: string }
   | { readonly kind: "hello" }
@@ -245,6 +249,14 @@ function readInboxLine(line: string): InboxRequest {
   return readRequest(parsed);
 }
 
+/** Original clients accept done/refused for the action and follow delivery separately by ID. */
+function originalActionAnswer(answer: InboxAnswer): InboxAnswer {
+  if (answer.receipt === "queued") {
+    return { now: answer.now, receipt: "done", delivery: "queued" };
+  }
+  return answer;
+}
+
 /** One answer as its line: JSON with every undefined field left out, then one LF. */
 function inboxAnswerLine(answer: InboxAnswer): string {
   return `${JSON.stringify(answer)}\n`;
@@ -260,5 +272,6 @@ export {
   INBOX_REFUSAL,
   INBOX_REVISION,
   inboxAnswerLine,
+  originalActionAnswer,
   readInboxLine,
 };

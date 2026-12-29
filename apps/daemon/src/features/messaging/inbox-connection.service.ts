@@ -3,6 +3,7 @@ import {
   INBOX_REVISION,
   type InboxAnswer,
   inboxAnswerLine,
+  originalActionAnswer,
   readInboxLine,
 } from "@seatd/protocol/inbox";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -167,6 +168,12 @@ function takeLine(connection: OpenConnection, follower: InboxFollower, text: str
       },
       follower,
     );
+    return;
+  }
+  if (request.kind === "now" && request.acceptsQueued !== true) {
+    connection.queue.receive(request, {
+      write: (answer: InboxAnswer): void => follower.write(originalActionAnswer(answer)),
+    });
     return;
   }
   connection.queue.receive(request, follower);

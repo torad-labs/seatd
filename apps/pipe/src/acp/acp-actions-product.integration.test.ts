@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { agyFixtureRootOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import { agysIn } from "./_acp-fake-agy-control.adapter.ts";
+import { agysIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import {
   answer,
@@ -70,8 +70,7 @@ test("an inbox steer can be taken back before the next model call and sent now e
     expect(await action(session, uuid, "cancel_async_message")).toMatchObject({ cancelled: true });
     expect(await action(session, uuid, "cancel_async_message")).toMatchObject({ cancelled: false });
     session.world.send({ ...message, priority: "now", uuid: crypto.randomUUID() });
-    // The model finishes thinking and reaches its next hook.
-    await (await session.world.agy()).cue({ cue: "endTurn" });
+    // The old turn never reaches a hook. The priority message must still be read.
     await held(session, text);
     await answer(session, "Finished");
     expect((await promptsOf(session)).filter((prompt) => prompt.includes(text))).toEqual([text]);
@@ -79,19 +78,19 @@ test("an inbox steer can be taken back before the next model call and sent now e
   });
 });
 
-test("Send Now reclaims an unsent steer once and keeps the owner through interruption", async () => {
+test("Send Now reclaims an unsent steer once in the same conversation without waiting for a tool", async () => {
   await inSession(async (session) => {
-    const owner = (await session.world.agy()).pid;
-    const step = await toolInFlight(session, "before-change");
+    const [first] = await messagesGivenIn(session.world.root);
+    await toolInFlight(session, "before-change");
     const urgent = crypto.randomUUID();
     steer(session, urgent, "Change course");
     await control(session, { subtype: "get_settings" });
     expect(await action(session, urgent, "update_queued_message")).toMatchObject({ outcome: "applied" });
-    await toolDone(session, step);
     await held(session, "Change course");
     expect(await action(session, urgent, "update_queued_message")).toMatchObject({ outcome: "too_late" });
     expect((await promptsOf(session)).filter((prompt) => prompt.includes("Change course"))).toHaveLength(1);
-    expect((await session.world.agy()).pid).toBe(owner);
+    const given = await messagesGivenIn(session.world.root);
+    expect(given.at(-1)?.conversation).toBe(first?.conversation);
     await answer(session, "Changed course");
     expect(await session.world.close()).toBe(0);
   });

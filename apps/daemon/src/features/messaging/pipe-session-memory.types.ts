@@ -34,6 +34,7 @@ interface Queued {
 interface SessionState {
   isWorking: boolean;
   /** The next message to an idle session shows its enqueue now and its turn's record only on `startDelayed`. */
+  isPriorityQueued: boolean;
   isStartDelayed: boolean;
   delayedStart: Queued | undefined;
   mode: LauncherMode;
@@ -71,6 +72,7 @@ interface PipeSessionMemoryControls {
    * record of a command it runs itself. The launcher says at once that the program began it.
    */
   delayNextStart(): void;
+  queuePriority(): void;
   startDelayed(): void;
   setLauncher(mode: LauncherMode): void;
   /** Whether a message leaving the queue shows in the transcript; a program that writes none shows nothing. */

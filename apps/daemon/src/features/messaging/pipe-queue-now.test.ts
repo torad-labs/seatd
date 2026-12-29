@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { pipeQueueWorld, queuedWorld } from "./_pipe-queue-world.ts";
 import { message } from "./_turn-queue-world.ts";
+import { NOW_REPLY_MS } from "./pending-actions.service.ts";
 import { CANCEL_LOOK_MS } from "./pipe-queue.service.ts";
 import { MEMORY_SETTLE_MS } from "./pipe-session-launcher.memory.ts";
 
@@ -146,12 +147,15 @@ test("when a program says nothing on cancel or nothing at all, now never writes 
     await silentWorld.send({ kind: "now", id: "m1" }, silentAsker);
     silentWorld.clock.advance(MEMORY_SETTLE_MS);
     await silentWorld.settle();
-    expect(silentAsker.heard).toEqual([{ now: "m1", receipt: "done" }]);
+    expect(silentAsker.heard).toEqual([]);
+    silentWorld.clock.advance(NOW_REPLY_MS);
+    await silentWorld.settle();
+    expect(silentAsker.heard).toEqual([{ now: "m1", receipt: "queued" }]);
     expect(silentWorld.session.written()).toEqual(expectedWritten);
   }
 });
 
-test("a message the transcript already shows taken is refused already-entered, and no cancel is written", async () => {
+test("a message the transcript already shows taken satisfies Send now, and no cancel is written", async () => {
   const { world, caller } = await queuedWorld();
   // The turn ended and the next one began on the message: a dequeue and its user record, before any cancel.
   world.session.endTurn();
@@ -161,7 +165,7 @@ test("a message the transcript already shows taken is refused already-entered, a
   world.clock.advance(MEMORY_SETTLE_MS);
   await world.settle();
 
-  expect(asker.heard).toEqual([{ now: "m1", receipt: "refused", reason: "already-entered" }]);
+  expect(asker.heard).toEqual([{ now: "m1", receipt: "done" }]);
   expect(world.session.written().map((line) => line.kind)).toEqual(["message"]);
   expect(caller.receiptsOf("m1").slice(-2)).toEqual(["entered", "settled"]);
   expect(world.session.ran()).toEqual(["Ship it after the docs"]);

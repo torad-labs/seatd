@@ -746,3 +746,24 @@ use the same private file store as the current user message. When the inline bud
 the incoming model receives a short view plus a path to the full ordered handoff. The retained
 conversation still belongs to the shared transcript. Only confirmed messages enter the handoff.
 The provider-specific reply tests consume the same sanitized acp-agy-reply-contract.json as Splice.
+
+### Turn inbox promotion receipts
+
+A repeat `now` for an entered ID succeeds without another write. The action replies
+`{"now":"id","receipt":"done"}` on intake, not on writing a priority line.
+With inbox revision 5, callers can include `"acceptsQueued":true` in the
+request. If intake still has not been observed after five seconds, they get
+`{"now":"id","receipt":"queued"}`. Original clients receive the action
+acknowledgment `{"now":"id","receipt":"done","delivery":"queued"}`: priority
+is recorded, not delivery. Only the separate message receipt `entered` confirms
+intake for those clients. Keep following the original ID or use
+`status`; do not submit another copy. A question or draft retains its place in
+the terminal. A native program that queues the priority line gets an interrupt
+after the daemon rechecks the original target and transcript. A scoped bridge
+decides its own turn boundary; late withdrawal or intake still counts.
+
+An admitted priority prompt need not wait for another hook from a stopped
+agent. With no background command or subagent to preserve, the pipe releases
+the stopped process and opens the same conversation for the new turn.
+Otherwise the existing owner keeps its work and takes the prompt at the next
+available hook. Stop alone does not force a process change.

@@ -102,8 +102,12 @@ function asWritten(text: string): string {
   return JSON.stringify(text).slice(1, -1);
 }
 
-function read(deps: PipeSessionBridgeDeps, seat: SeatName, watch: PipeWatch): PipeRead {
-  const inbox = inboxOf(deps, seat);
+function read(
+  deps: PipeSessionBridgeDeps,
+  seat: SeatName,
+  watch: PipeWatch,
+  inbox: PipeInbox | undefined,
+): PipeRead {
   let { path } = watch.from;
   if (watch.isPinnedToPath !== true) {
     path = deps.transcripts.locate(seat)?.path;
@@ -260,7 +264,11 @@ function createPipeSessionBridge(deps: PipeSessionBridgeDeps): PipeSession {
       options: { readonly target: PipeTarget | undefined },
     ): Promise<PipeWrite> => detachLine(deps, seat, toolUse, options),
     mark: (seat: SeatName): TranscriptMark => markFor(deps, seat),
-    read: (seat: SeatName, watch: PipeWatch): PipeRead => read(deps, seat, watch),
+    read: (seat: SeatName, watch: PipeWatch): PipeRead => read(deps, seat, watch, inboxOf(deps, seat)),
+    closingReader: (seat: SeatName) => {
+      const inbox = inboxOf(deps, seat);
+      return (watch: PipeWatch): PipeRead => read(deps, seat, watch, inbox);
+    },
   };
 }
 

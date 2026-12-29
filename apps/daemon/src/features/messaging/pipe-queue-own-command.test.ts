@@ -55,14 +55,18 @@ test("a message sent while the command runs is held until its own turn", async (
   expect(caller.receiptsOf("m2")).toEqual(["accepted", "entering", "held", "entered", "settled"]);
 });
 
-test("Send now or a cancel the moment the command began is refused and never reaches the program", async () => {
+test("a begun command satisfies Send now but cannot be withdrawn", async () => {
   for (const kind of ["now", "cancel"] as const) {
     const { world, caller } = await compacting();
     const asker = world.listener();
 
     await world.send({ kind, id: "m1" }, asker);
 
-    expect(asker.heard, kind).toEqual([{ [kind]: "m1", receipt: "refused", reason: "already-entered" }]);
+    const expected = {
+      now: { now: "m1", receipt: "done" },
+      cancel: { cancel: "m1", receipt: "refused", reason: "already-entered" },
+    } as const;
+    expect(asker.heard, kind).toEqual([expected[kind]]);
     expect(world.session.written(), kind).toHaveLength(1);
     expect(caller.receiptsOf("m1"), kind).toEqual(["accepted", "entering", "entered", "settled"]);
   }

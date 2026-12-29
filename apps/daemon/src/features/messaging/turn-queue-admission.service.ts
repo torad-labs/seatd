@@ -1,6 +1,7 @@
 import {
   INBOX_ACTION_REFUSAL,
   INBOX_REFUSAL,
+  type InboxActionAnswer,
   type InboxAnswer,
   type InboxMessageAnswer,
   type InboxRequest,
@@ -126,12 +127,22 @@ function statusFromStore(state: AnsweringState, id: string, follower: InboxFollo
   }
 }
 
-/** Why a `cancel` or `now` of an id this queue does not hold is refused: the store's message came too late, or none. */
-function unheldReason(
-  state: AnsweringState,
-  id: string,
-): (typeof INBOX_ACTION_REFUSAL)["unknownId" | "alreadyEntered" | "alreadyFinal"] | typeof STORE_FAILED {
+/** Only a recorded entry satisfies a repeat press; returned text is not a completed send. */
+function storedNow(state: AnsweringState, id: string): InboxActionAnswer {
   const found = lookUp(state, id);
+  if (found.kind === "found" && found.message.stage === "entered") {
+    return { now: id, receipt: "done" };
+  }
+  return { now: id, receipt: "refused", reason: reasonOfLookup(found) };
+}
+
+function unheldReason(state: AnsweringState, id: string): ReturnType<typeof reasonOfLookup> {
+  return reasonOfLookup(lookUp(state, id));
+}
+
+function reasonOfLookup(
+  found: StoredLookup,
+): (typeof INBOX_ACTION_REFUSAL)["unknownId" | "alreadyEntered" | "alreadyFinal"] | typeof STORE_FAILED {
   if (found.kind === "none") {
     return INBOX_ACTION_REFUSAL.unknownId;
   }
@@ -216,4 +227,4 @@ function admitLine<Message extends AnsweredMessage>(
   return admitNew(state, line, admission);
 }
 
-export { admitLine, replayFromStore, statusFromStore, unheldReason };
+export { admitLine, replayFromStore, statusFromStore, storedNow, unheldReason };
