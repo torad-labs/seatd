@@ -19,15 +19,24 @@ interface QueuePass<State> {
   run(state: State): Promise<void>;
 }
 
-/** One pass, again while something asked for another meanwhile. */
+/**
+ * One pass, again while something asked for another meanwhile. The last look for that and the end of `busy` are one
+ * step, so nothing asked for in between is missed.
+ */
 async function runUntilQuiet<State extends PassingState>(
   state: State,
   pass: QueuePass<State>,
 ): Promise<void> {
   state.isDirty = false;
-  await pass.run(state);
+  try {
+    await pass.run(state);
+  } catch (error) {
+    state.logger.error(pass.failure, { seat: state.seat, error });
+  }
   if (state.isDirty) {
     await runUntilQuiet(state, pass);
+  } else {
+    state.busy = undefined;
   }
 }
 
@@ -40,13 +49,7 @@ function startPass<State extends PassingState>(state: State, pass: QueuePass<Sta
     state.isDirty = true;
     return;
   }
-  state.busy = runUntilQuiet(state, pass)
-    .catch((error: unknown): void => {
-      state.logger.error(pass.failure, { seat: state.seat, error });
-    })
-    .finally((): void => {
-      state.busy = undefined;
-    });
+  state.busy = runUntilQuiet(state, pass);
 }
 
 /** What both queues do alike for the connections and the daemon that hold them; `kick` starts the queue's own pass. */

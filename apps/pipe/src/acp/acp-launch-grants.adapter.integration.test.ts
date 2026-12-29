@@ -15,7 +15,7 @@ import {
 } from "./_acp-start-approval.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * An approval given on a card funds one Desktop call: the one it was given for (`acp-desktop-grants.service.ts`). Each
@@ -72,13 +72,12 @@ async function failCall(world: ApprovalWorld): Promise<void> {
   await waitUntil(() => world.emitted.length > drawn);
 }
 
-/** Desktop changes the model inside the turn; answers how the session replied. */
-async function changeModel(world: ApprovalWorld): Promise<unknown> {
+/** Desktop changes the model inside the turn: `agy` is given it now, and Desktop its answer once the turn ends. */
+async function changeModel(world: ApprovalWorld): Promise<void> {
   world.stdin.push(
     controlLine("model", { subtype: "set_model", model: "claude-antigravity--gemini-4-argon" }),
   );
-  await waitUntil(() => findControlReply(world.emitted, "model") !== undefined);
-  return recordField(findControlReply(world.emitted, "model"), "response")?.subtype;
+  await waitUntil(() => world.agy.calls.some((call) => call.method === "configure"));
 }
 
 /** The launch numbered `index` runs to its end on the approval waiting for it. */
@@ -163,12 +162,11 @@ test("neither an end nor a model change lets an earlier approval fund a launch, 
     try {
       askAcpStart(world);
       await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-      const modelReplies: unknown[] = [];
       for (const step of order) {
         if (step === "end") {
           await failCall(world);
         } else if (step === "change") {
-          modelReplies.push(await changeModel(world));
+          await changeModel(world);
         } else if (step === "reapprove") {
           askAcpStart(world);
           await approveCard(world, 1);
@@ -176,7 +174,6 @@ test("neither an end nor a model change lets an earlier approval fund a launch, 
           await approveCard(world, 0);
         }
       }
-      expect(modelReplies, label).toEqual(order.filter((step) => step === "change").map(() => "success"));
       expect(await launchAgain(world), label).toMatchObject(ASKED_AGAIN);
       expect(requests(world.emitted, "mcp_message"), label).toEqual([]);
     } finally {
