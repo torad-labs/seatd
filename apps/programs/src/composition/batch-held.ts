@@ -230,12 +230,20 @@ class BatchHolds {
   /** Closes a quarantined slot as uncertain, once the original run that held it is verified retired. */
   abandon(group: BatchRecord, command: { readonly slotId?: string; readonly originalRun?: string }): void {
     const slot = group.slots.find((candidate) => candidate.id === command.slotId);
-    if (
-      slot?.state !== "quarantined" ||
-      slot.run !== command.originalRun ||
-      this.ctx.leases.read(slot.run)?.isRetired !== true
-    ) {
-      throw new Error("Expected the original quarantined run and verified endpoint retirement");
+    const said = `Slot ${command.slotId} of batch ${group.id}`;
+    if (slot?.state !== "quarantined") {
+      const state = slot?.state ?? "not one of its slots";
+      throw new Error(`${said} is ${state}: only a slot that ended uncertain is abandoned`);
+    }
+    if (slot.run !== command.originalRun) {
+      const now = `seatd abandon ${group.id} ${slot.id} ${slot.run}`;
+      throw new Error(`${said} is held by run ${slot.run}, not ${command.originalRun}. To close it: ${now}`);
+    }
+    if (this.ctx.leases.read(slot.run)?.isRetired !== true) {
+      const take = `seatd take ${group.id}`;
+      throw new Error(
+        `${said}: the tools of run ${slot.run} are not confirmed stopped. ${take} stops them and closes the slot`,
+      );
     }
     this.ctx.queue.finish(slot.run, { disposition: "uncertain", isQuarantined: false });
   }

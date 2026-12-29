@@ -224,3 +224,14 @@ test("offline runs cannot claim a batch, an internal item run or an invalid host
   expect(await client(["list", ...root])).toEqual([]);
   expect(await client([...start, "1.other-lot"])).toHaveProperty("dispatch");
 });
+
+test("a run this store never admitted says so, and how to see what is there or start it", async () => {
+  using dir = replayDirectory();
+  const root = ["--program-root", dir.path];
+  await client(["init", ...root]);
+  const said =
+    "No run ghost in this store: it was never admitted here, or it was archived, so there is nothing of it to read or recover. seatd list shows the runs this store has; seatd run with --id ghost starts it";
+  await expect(client(["reconcile", "ghost", ...root])).rejects.toThrow(said);
+  await expect(client(["show", "ghost", ...root])).rejects.toThrow(said);
+  expect(await client(["list", ...root])).toEqual([]);
+});

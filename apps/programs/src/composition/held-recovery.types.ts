@@ -25,6 +25,8 @@ interface RecoverOptions {
 interface HeldRecovery {
   /** Finishes the cleanup of `run`. Answers what still holds it, or nothing once it holds nothing. */
   recover(run: string, options: RecoverOptions): Promise<StillHeld | undefined>;
+  /** Finishes the cleanup of every such run whose tools the daemon has since seen end. Stops nothing. */
+  sweep(): Promise<void>;
 }
 
 export type { HeldRecovery, RecoverOptions, StandsBehind, StillHeld, WaitingOn };
