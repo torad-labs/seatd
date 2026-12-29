@@ -1,7 +1,13 @@
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { inboxSocketPathIn } from "./inbox-client.service.ts";
 
 const OWNER_BITS = 0o100n;
+const STICKY_BIT = 0o1000n;
+const STICKY_PARITY = 2n;
+const ROOT_UID = 0n;
 const MAX_RECORD = 4096n;
+const TRAILING_SLASHES = /\/+$/u;
+const SHORT_TARGET_LINK = ".target";
 
 interface Entry {
   readonly uid: bigint;
@@ -13,6 +19,7 @@ interface Entry {
   isFile(): boolean;
   isSocket(): boolean;
   isDirectory(): boolean;
+  isSymbolicLink?(): boolean;
 }
 
 /** Host-files adapters supply lstat: following a symlink or rounding a device/inode loses the binding. */
@@ -21,6 +28,8 @@ interface AddressFiles {
   canonical(path: string): string;
   read(path: string): string;
 }
+
+type InboxAddressFiles = Pick<AddressFiles, "entry" | "canonical">;
 
 function privateEntry(entry: Entry): boolean {
   const uid = process.getuid?.();
@@ -86,4 +95,89 @@ function resolveDaemonSocket(root: string, files: AddressFiles): string {
   return record.path;
 }
 
-export { type AddressFiles, addressFile, recordAt, resolveDaemonSocket, socketIdentity, socketPathIn };
+function parentDirOf(path: string): string {
+  const slash = path.lastIndexOf("/");
+  if (slash <= 0) {
+    return "/";
+  }
+  return path.slice(0, slash);
+}
+
+function isPrivateRealDirectory(entry: Entry | undefined): boolean {
+  return entry?.isDirectory() === true && entry.isSymbolicLink?.() !== true && privateEntry(entry);
+}
+
+function isSafeInboxParent(parentEntry: Entry | undefined): boolean {
+  if (parentEntry?.isDirectory() !== true || parentEntry.isSymbolicLink?.() === true) {
+    return false;
+  }
+  if (privateEntry(parentEntry)) {
+    return true;
+  }
+  const uid = process.getuid?.();
+  if (uid === undefined) {
+    return false;
+  }
+  const isRootOrOwner = parentEntry.uid === ROOT_UID || parentEntry.uid === BigInt(uid);
+  return isRootOrOwner && (parentEntry.mode / STICKY_BIT) % STICKY_PARITY === 1n;
+}
+
+function canonicalPointerTarget(files: InboxAddressFiles, pointerPath: string): string | undefined {
+  try {
+    return files.canonical(pointerPath);
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Resolves `<root>/inbox/<seat>.sock`. When `<root>/inbox/<seat>.sock` is a real socket (short root or rolled-back
+ * daemon), returns it directly; otherwise follows an owner-only `<root>/inbox/.target` symlink to the daemon's short
+ * `0700` runtime/tmp directory so 64-byte seat names fit `sun_path`.
+ */
+function resolveInboxSocketPath(
+  target: { readonly root: string; readonly seat: string },
+  files?: InboxAddressFiles,
+): string {
+  const direct = inboxSocketPathIn(target.root, target.seat);
+  if (files === undefined) {
+    return direct;
+  }
+  const uid = process.getuid?.();
+  const directEntry = files.entry(direct);
+  if (directEntry?.isSocket() === true) {
+    if (uid === undefined || directEntry.uid !== BigInt(uid)) {
+      throw new Error("Unsafe inbox socket; check the owner of the daemon root");
+    }
+    return direct;
+  }
+  const inboxDir = `${target.root.replace(TRAILING_SLASHES, "")}/inbox`;
+  const pointerPath = `${inboxDir}/${SHORT_TARGET_LINK}`;
+  const pointerEntry = files.entry(pointerPath);
+  if (pointerEntry?.isSymbolicLink?.() !== true) {
+    return direct;
+  }
+  if (uid === undefined || pointerEntry.uid !== BigInt(uid)) {
+    throw new Error("Unsafe inbox socket link; check the owner of the daemon root");
+  }
+  if (!isPrivateRealDirectory(files.entry(inboxDir))) {
+    throw new Error("Unsafe inbox socket folder; check the owner and permissions of the inbox directory");
+  }
+  const resolvedFolder = canonicalPointerTarget(files, pointerPath);
+  if (resolvedFolder === undefined) {
+    return direct;
+  }
+  const isSafeTarget =
+    isPrivateRealDirectory(files.entry(resolvedFolder)) &&
+    isSafeInboxParent(files.entry(parentDirOf(resolvedFolder)));
+  if (!isSafeTarget) {
+    throw new Error("Unsafe inbox socket folder; check the owner and permissions of the inbox directory");
+  }
+  return `${resolvedFolder}/${target.seat}.sock`;
+}
+
+export type { AddressFiles, InboxAddressFiles };
+export { addressFile, recordAt, resolveDaemonSocket, resolveInboxSocketPath, socketIdentity, socketPathIn };

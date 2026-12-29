@@ -286,6 +286,7 @@ function createInboxSockets(deps: InboxSocketsDeps): InboxSockets {
         ...live.map(([, socket]) => socket.queue.settled()),
         running,
       ]);
+      deps.folder.release?.();
     },
     pathOf: (name: string): string | undefined => {
       if (!isEntryInUse(state, name)) {

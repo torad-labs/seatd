@@ -2,7 +2,7 @@ import type { ServiceManager } from "@seatd/host/host-service.port";
 import type { LogLevel } from "@seatd/host/json-logger.adapter";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { longestSeatNameIn } from "#adapters/host-files/inbox-folder.adapter.ts";
+import { inboxNameMaxBytesOf } from "#adapters/host-files/inbox-short-folder.adapter.ts";
 import { DECLARATIONS_SETTINGS } from "#features/declarations/declarations-settings.policy.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import { HARNESS_SETTINGS } from "#features/harnesses/harness-settings.policy.ts";
@@ -14,7 +14,6 @@ import type { SubmitLimits } from "#features/submit/submit.types.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { RoleName } from "#kernel/principal.ts";
 import type { CapCeilings } from "#kernel/seat-caps.ts";
-import { SEAT_NAME_MAX_BYTES } from "#kernel/seat-name.ts";
 import type { Setting } from "#kernel/setting.ts";
 import { groupCapCeilingsOf, seatCapCeilingsOf, seatWeightsOf } from "./cap-ceilings.ts";
 import {
@@ -38,12 +37,19 @@ import {
 } from "./runtime-settings.ts";
 import { type UserBus, userRuntimeOf } from "./user-runtime.ts";
 
-/** The longest name a new seat may have under `rootDir`: what its inbox socket leaves, never past 64 bytes. */
-function nameMaxBytesOf(rootDir: string, socketPathBytes: number | undefined): number | undefined {
-  if (socketPathBytes === undefined) {
+function nameMaxBytesOf(options: {
+  readonly rootDir: string;
+  readonly socketPathBytes: number | undefined;
+  readonly runtimeDir: string | undefined;
+}): number | undefined {
+  if (options.socketPathBytes === undefined) {
     return undefined;
   }
-  return Math.min(SEAT_NAME_MAX_BYTES, longestSeatNameIn(rootDir, socketPathBytes));
+  return inboxNameMaxBytesOf({
+    root: options.rootDir,
+    socketPathBytes: options.socketPathBytes,
+    runtimeDir: options.runtimeDir,
+  });
 }
 
 /** No service manager: a daemon started by hand, or a test's. */
@@ -232,6 +238,8 @@ export interface DaemonConfig {
   readonly systemdCommandEnv: Readonly<Record<string, string>> | undefined;
   /** The daemon's ways to the user's systemd, which its scopes give each capped seat's `systemd-run`. */
   readonly userBus: UserBus;
+  /** The longest socket path this host binds (`socketPathBytesOf`), when known. */
+  readonly socketPathBytes?: number | undefined;
   /** Overrides the screen engine's library path; absent, the engine's own default is used. */
   readonly screenEngineLibrary: string | undefined;
   readonly scrollbackLines?: number;
@@ -307,8 +315,13 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
       scopeLimits,
       capCeilings: seatCapCeilingsOf(env, { scopeLimits, hostMemoryBytes }),
       envDenylist,
-      nameMaxBytes: nameMaxBytesOf(root.rootDir, options.socketPathBytes),
+      nameMaxBytes: nameMaxBytesOf({
+        rootDir: root.rootDir,
+        socketPathBytes: options.socketPathBytes,
+        runtimeDir: runtime.userBus.xdgRuntimeDir,
+      }),
     },
+    socketPathBytes: options.socketPathBytes,
     groupCapCeilings: groupCapCeilingsOf(env, { hostMemoryBytes }),
     isUncappedAllowed: uncappedAllowedOf(env),
     trustSettings: trustSettingsOf({ harnesses, localHarnessBin, providerBinDir, execPath, homeDir, env }),

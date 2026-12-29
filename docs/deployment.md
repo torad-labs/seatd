@@ -954,11 +954,14 @@ your shell.
 On Linux, the daemon, holder and program writer locks are abstract Unix sockets and leave no files.
 
 Unix socket paths are limited to 107 bytes on Linux and 103 on macOS, and the limit applies to each full socket
-path. Leave room for `/holder.sock`, and each seat's `/inbox/<name>.sock`:
-the root's bytes, plus 12, plus the seat name's UTF-8 bytes must fit. A daemon whose own sockets don't fit refuses to start, and a seat name whose inbox
-socket wouldn't fit is refused. A daemon on a root that leaves a name less than 64 bytes says so in its log at start:
-how long the root is, what it leaves a name, and how much shorter a root takes any name. A root of 95 bytes on Linux
-starts and leaves no name a byte, so every spawn under it is refused with that reason.
+path. Leave room in `<root>` for `/seatd.sock` and `/holder.sock`; a daemon whose own sockets don't fit refuses to
+start. When `<root>/inbox/<name>.sock` leaves less than 64 bytes for a seat name, `<root>/inbox` stays an `0700`
+directory and the daemon binds `0600` inbox sockets in an owner-only (`0700`) short directory under the user's private
+runtime folder (`$XDG_RUNTIME_DIR` / `/run/user/<uid>` on Linux) or sticky `/tmp` (`/private/tmp` on macOS), recording
+`<root>/inbox/.target` and mirroring per-seat `<root>/inbox/<name>.sock` symbolic links so open sessions keep finding
+their `<root>/inbox/<name>.sock` path across upgrades and rollbacks while full 64-byte seat names fit `sun_path`. If no
+verified short parent is available, the daemon logs the remaining seat-name budget at startup and refuses only seat
+names whose `<root>/inbox/<name>.sock` would exceed the host's socket path limit.
 
 ### Moving off the legacy root
 

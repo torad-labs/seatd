@@ -179,7 +179,13 @@ function buildInbox(deps: InboxWiringDeps): InboxRuntime {
         }
       }),
     listener: deps.inboxListener ?? defaultInboxListener(base),
-    folder: deps.inboxFolder ?? createInboxFolder({ root: config.rootDir }),
+    folder:
+      deps.inboxFolder ??
+      createInboxFolder({
+        root: config.rootDir,
+        socketPathBytes: config.socketPathBytes,
+        runtimeDir: config.userBus.xdgRuntimeDir,
+      }),
     entry: createTurnEntryBridge({
       seats: seatsGraph.seats,
       screens: seatsGraph.screens,

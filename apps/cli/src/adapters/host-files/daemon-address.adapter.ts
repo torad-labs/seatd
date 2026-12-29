@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { type AddressFiles, resolveDaemonSocket } from "@seatd/client/daemon-address";
+import { type AddressFiles, resolveDaemonSocket, resolveInboxSocketPath } from "@seatd/client/daemon-address";
 import { fileErrorCause } from "@seatd/client/root-finder";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 
@@ -15,4 +15,8 @@ export function daemonSocket(root: string): Result<string, string> {
   } catch (error) {
     return err(fileErrorCause(error));
   }
+}
+
+export function inboxSocket(root: string, seat: string): string {
+  return resolveInboxSocketPath({ root, seat }, addressFiles);
 }

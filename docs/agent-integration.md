@@ -777,9 +777,13 @@ seatd --json deliveryStatus "$message_id"
 ### Turn inbox
 
 Each eligible live seat has a local socket at `<root>/inbox/<seat>.sock` (directory 0700, socket 0600; no token, the
-file permissions are the access control). A non-shell PTY seat needs a profile with `inputBox`; a supported pipe seat
+file permissions are the access control; when `<root>` is too long for 64-byte seat names under `sun_path`, `<root>/inbox`
+stays an `0700` directory holding `<root>/inbox/.target` and per-seat `<root>/inbox/<seat>.sock` symbolic links into a
+short `0700` directory under `$XDG_RUNTIME_DIR` or sticky `/tmp`, so existing `<root>/inbox/<seat>.sock` paths stay
+reachable across upgrades and rollbacks while external clients starting from `<root>` can resolve `realpath <root>/inbox/.target`
+for 64-byte seat names). A non-shell PTY seat needs a profile with `inputBox`; a supported pipe seat
 needs `pipeInbox` and receives input through its program. Use `seatd --json resolve --seat NAME` to find the socket —
-it also handles renamed seats.
+it reports the bound short path directly and handles renamed seats.
 
 ```sh
 seatd inbox send worker-1 --id review-1 --from reviewer --wait - < prompt.md

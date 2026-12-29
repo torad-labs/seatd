@@ -31,4 +31,6 @@ export interface InboxFolder {
   entries(): Result<readonly string[], InboxFolderError>;
   /** Whether a listener accepts connections on an existing socket path. */
   isSocketAlive(path: string): Promise<boolean>;
+  /** Removes an empty external short inbox directory when the daemon shuts down cleanly. */
+  release?(): void;
 }

@@ -23,12 +23,12 @@
  * was refused otherwise).
  */
 import { describeFailure } from "@seatd/client/client-failure";
-import { inboxSocketPathIn, sendInboxTurn } from "@seatd/client/inbox";
+import { sendInboxTurn } from "@seatd/client/inbox";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { describeRootRefusal, pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { daemonSocket } from "../adapters/host-files/daemon-address.adapter.ts";
+import { daemonSocket, inboxSocket } from "../adapters/host-files/daemon-address.adapter.ts";
 import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
 import { noTokenFailure } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
@@ -137,7 +137,7 @@ async function sendThroughInbox(input: {
 }): Promise<typeof EXIT_TYPED | typeof EXIT_FAILED> {
   let socketPath: string;
   try {
-    socketPath = inboxSocketPathIn(input.root, input.seat);
+    socketPath = inboxSocket(input.root, input.seat);
   } catch (error) {
     if (error instanceof Error) {
       input.output.err(`seatd-send: ${error.message}`);

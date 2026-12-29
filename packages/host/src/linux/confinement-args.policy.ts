@@ -16,8 +16,25 @@ const ETC_RO_BINDS = [
  * What is really there at each denied path that exists, a symbolic link's target in place of the link: bwrap mounts
  * nothing on a link. A path inside another comes first, since nothing can be mounted inside one already covered.
  */
+function pushLinkedTarget(real: string[], candidateLink: string): void {
+  if (
+    lstatSync(candidateLink, { throwIfNoEntry: false })?.isSymbolicLink() === true &&
+    existsSync(candidateLink)
+  ) {
+    real.push(realpathSync(candidateLink));
+  }
+}
+
 function deniedTargets(denied: readonly string[]): readonly string[] {
-  const real = denied.filter((path) => existsSync(path)).map((path) => realpathSync(path));
+  const real: string[] = [];
+  for (const path of denied) {
+    if (existsSync(path)) {
+      const resolved = realpathSync(path);
+      real.push(resolved);
+      pushLinkedTarget(real, `${resolved}/inbox/.target`);
+      pushLinkedTarget(real, `${resolved}/inbox`);
+    }
+  }
   return [...new Set(real)].toSorted().toReversed();
 }
 

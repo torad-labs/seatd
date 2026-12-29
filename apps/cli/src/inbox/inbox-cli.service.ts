@@ -1,10 +1,6 @@
-import {
-  type InboxControlAction,
-  inboxSocketPathIn,
-  listInboxPending,
-  runInboxAction,
-} from "@seatd/client/inbox";
+import { type InboxControlAction, listInboxPending, runInboxAction } from "@seatd/client/inbox";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
+import { inboxSocket } from "../adapters/host-files/daemon-address.adapter.ts";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { EXIT_CODE, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { printFamilyHelp } from "../cli/help-run.service.ts";
@@ -132,7 +128,7 @@ async function runParsedInbox(command: InboxCommand, environment: CliEnvironment
   }
   let socketPath: string;
   try {
-    socketPath = inboxSocketPathIn(placed.value, command.seat);
+    socketPath = inboxSocket(placed.value, command.seat);
   } catch (error) {
     let reason = "invalid inbox seat name";
     if (error instanceof Error) {
