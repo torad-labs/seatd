@@ -323,6 +323,11 @@ While you work, run the scoped form of each tool on what you changed:
 # Biome: formatting and lint, on the files you touched
 bun --bun x --no-install biome check path/to/file.ts
 
+# Biome's fixes written to those files, or to every file the branch changed when none is named.
+# Use this, not `biome check --write`: Biome's --write never ends on some files that do not parse,
+# so this reads each file for syntax first, leaves a broken one as it is and says where it breaks.
+bun run fix path/to/file.ts
+
 # ast-grep: the structural rules Biome cannot express
 bun --bun x --no-install ast-grep scan path/to/file.ts
 bun --bun x --no-install ast-grep scan apps packages scripts
