@@ -57,6 +57,10 @@ function launcherPid(directory: string): number | undefined {
     return pid;
   }
 }
+/** Whether an earlier try of the same launch, cut off before anything of it was started, left its workspace there. */
+function isLeftEmpty(cwd: string): boolean {
+  return isPrivate(cwd, "directory") && readdirSync(cwd).length === 0;
+}
 function prepare(record: Registration): void {
   const { cwd, directory } = record.receipt;
   if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) {
@@ -66,7 +70,7 @@ function prepare(record: Registration): void {
   const isMade =
     record.run !== undefined ||
     (record.request.restore === true && lstatSync(cwd, { throwIfNoEntry: false }) !== undefined);
-  if (record.request.template.workspace === "isolated" && !isMade) {
+  if (record.request.template.workspace === "isolated" && !(isMade || isLeftEmpty(cwd))) {
     mkdirSync(cwd, { mode: OWNER_DIR });
   }
   if (!statSync(cwd).isDirectory()) {

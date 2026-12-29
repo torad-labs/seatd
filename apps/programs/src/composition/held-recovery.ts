@@ -95,23 +95,29 @@ async function recoverHeldRun(
   markRecovered(ctx, run);
 }
 
-/** One cleanup of a run at a time: a second request waits for the first to end, then looks again. */
+/**
+ * One cleanup of a run at a time: a second request waits for the first to end, then looks again.
+ * `sweep` is what the host does by itself while it lives, so what a tool held comes free once the
+ * daemon has seen the tool end, whether or not anyone asks for it.
+ */
 function createHeldRecovery(ctx: SettlementContext): HeldRecovery {
   const inFlight = new Map<string, Promise<unknown>>();
-  return {
-    recover(run: string, options: RecoverOptions): Promise<StillHeld | undefined> {
-      const prior = inFlight.get(run) ?? Promise.resolve();
-      const next = prior.then(() => recoverHeldRun(ctx, run, options));
-      // The caller gets what this cleanup answers or throws; the one after it only waits for its end.
-      const ended = Promise.allSettled([next]).then(() => {
-        if (inFlight.get(run) === ended) {
-          inFlight.delete(run);
-        }
-      });
-      inFlight.set(run, ended);
-      return next;
-    },
-  };
+  function recover(run: string, options: RecoverOptions): Promise<StillHeld | undefined> {
+    const prior = inFlight.get(run) ?? Promise.resolve();
+    const next = prior.then(() => recoverHeldRun(ctx, run, options));
+    // The caller gets what this cleanup answers or throws; the one after it only waits for its end.
+    const ended = Promise.allSettled([next]).then(() => {
+      if (inFlight.get(run) === ended) {
+        inFlight.delete(run);
+      }
+    });
+    inFlight.set(run, ended);
+    return next;
+  }
+  async function sweep(): Promise<void> {
+    await Promise.all(ctx.rows.held().map(async (row) => await recover(row.run, { isStopAllowed: false })));
+  }
+  return { recover, sweep };
 }
 
 export { createHeldRecovery };

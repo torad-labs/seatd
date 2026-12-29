@@ -256,7 +256,7 @@ function createHolds(ctx: SettlementContext): Holds {
   }
 
   const waitingOn = (row: Lifetime): readonly StandsBehind[] => standsBehind(ctx, row);
-  return { start, waitingOn, behind, recover: recovery.recover };
+  return { start, waitingOn, behind, recover: recovery.recover, sweep: recovery.sweep };
 }
 
 export type { HeldChoice, Holds, Took };

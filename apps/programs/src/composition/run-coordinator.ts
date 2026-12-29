@@ -291,6 +291,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
       restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
     wake: (id: string) => wake(ctx, id),
     recoverHeld: ctx.holds.recover,
+    sweepHeld: ctx.holds.sweep,
     standsBehind: ctx.holds.behind,
   };
 }
