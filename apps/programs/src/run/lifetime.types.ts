@@ -57,6 +57,40 @@ type CapabilityLive =
   | IsolateLive
   | SubprogramLive;
 
+/** One tool whose stop was not confirmed, and what it may still hold. */
+interface HeldTool {
+  readonly tool: string;
+  readonly seat?: string;
+  /** The one run of the seat that was this tool, so a later occupant of the name is never mistaken for it. */
+  readonly episode?: string;
+  /** The exclusive environment the tool's lease and workspace lock are on. */
+  readonly environmentId?: string;
+  readonly workspace?: string;
+}
+
+/**
+ * Stopping a run's tools failed after the run had closed. The run keeps its result; this says why
+ * the stop failed and which tools may still hold a process, a lease or a workspace.
+ */
+interface CleanupFault {
+  readonly reason: string;
+  readonly at: number;
+  readonly held: readonly HeldTool[];
+  /** When a later cleanup stopped the tools and gave back what they held. */
+  readonly recoveredAt?: number;
+}
+
+/**
+ * The run had closed with `result`. Then `steps` of its own `onExit` were not confirmed, which is
+ * the program's failure: the run ends as one, and this keeps what it had closed with. `reason` is
+ * how the cleanup ended: the step's own error, or a failed stop of the tools that hid it.
+ */
+interface ExitFault {
+  readonly result: "success" | "graduated";
+  readonly steps: readonly string[];
+  readonly reason: string;
+}
+
 interface LeaseFenceRecord {
   readonly environmentId: string;
   readonly leaseId: string;
@@ -80,11 +114,17 @@ interface Lifetime {
   settled?: true;
   isRetired?: boolean;
   isRetiring?: true;
+  /** The run itself broke. A failed stop of its tools after it closed is `cleanupFault`. */
   fault?: string;
+  cleanupFault?: CleanupFault;
+  exitFault?: ExitFault;
 }
 
 export type {
   CapabilityLive,
+  CleanupFault,
+  ExitFault,
+  HeldTool,
   IsolateLive,
   LeaseFenceRecord,
   Lifetime,

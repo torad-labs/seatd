@@ -5,6 +5,7 @@ import { missingPorts } from "../run/keyed-coverage.policy.ts";
 import { programStatus } from "../run/program-status.policy.ts";
 import type { Cut, Entry } from "../run/reactions.types.ts";
 import { pendingDispatches } from "./displaced-requests.ts";
+import { heldBelow } from "./held-below.ts";
 import { prebindInspection } from "./prebind-inspection.ts";
 import type { SettlementContext } from "./run-settlement.ts";
 
@@ -114,6 +115,23 @@ function recentEdges(
   return edges;
 }
 
+/**
+ * What the run's row records beside its cut: why stopping its tools failed and what they still
+ * hold, or what the run had closed with before its own exit steps failed.
+ */
+function faultsIn(store: WorkflowStore, id: string): { cleanupFault?: unknown; exitFault?: unknown } {
+  const found = store.db
+    .query<{ cleanup: string | null; exit: string | null }, [string]>(
+      `SELECT json_extract(record, '$.cleanupFault') AS cleanup, json_extract(record, '$.exitFault') AS exit
+       FROM endpoints WHERE run = ?`,
+    )
+    .get(id);
+  return {
+    ...(found?.cleanup && { cleanupFault: JSON.parse(found.cleanup) }),
+    ...(found?.exit && { exitFault: JSON.parse(found.exit) }),
+  };
+}
+
 // Inspection uses durable addresses only. Neither request payloads nor awakeable tokens are public.
 function causalInspection(store: WorkflowStore, id: string): unknown {
   return store.db.transaction(() => {
@@ -144,6 +162,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
       ...(cut.ruleFailure && { ruleFailure: cut.ruleFailure }),
       ...(cut.disposition !== undefined && { disposition: cut.disposition }),
       ...(cut.cleanup && { cleanup: cut.cleanup }),
+      ...faultsIn(store, id),
       event: cut.event,
       deadline: cut.deadline,
       owner: cut.owner ?? admission.principal,
@@ -164,15 +183,23 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
 function outcome(ctx: SettlementContext, row: Lifetime): unknown {
   if (row.live) {
     const { cut } = ctx.journal.read(row.run);
-    return { cut, ...(cut.mode && programStatus(cut)) };
+    const below = heldBelow(ctx, row.run);
+    return {
+      cut,
+      ...(row.cleanupFault && { cleanupFault: row.cleanupFault }),
+      ...(row.exitFault && { exitFault: row.exitFault }),
+      ...(below.length > 0 && { heldBelow: below }),
+      ...(cut.mode && programStatus(cut)),
+    };
   }
   return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
 }
 
-function showEndpoint(ctx: SettlementContext, row: Lifetime): unknown {
+/** `waitingOn`: what a run that has not started stands behind, when failed cleanups hold what it needs. */
+function showEndpoint(ctx: SettlementContext, row: Lifetime, waitingOn: readonly unknown[] = []): unknown {
   const { run: id } = row;
   if (!row.live) {
-    return { endpoint: row };
+    return { endpoint: row, ...(waitingOn.length > 0 && { waitingOn }) };
   }
   const artifacts = ctx.rows.broker.artifacts(id);
   const artifact = artifacts.at(-1) ?? ctx.rows.broker.grants.boundArtifact(id);

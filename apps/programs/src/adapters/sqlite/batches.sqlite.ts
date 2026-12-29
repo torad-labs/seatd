@@ -1,21 +1,31 @@
 import type { Batch, ProgramPlan } from "@seatd/program/reactions";
-import { admitClient, archive, complete, grant, schema, withdraw } from "./batch-queue.sqlite.ts";
-import { type BatchRecord, grade, type Item, type Replacement, type State } from "./batch-summary.sqlite.ts";
+import {
+  admitClient,
+  archive,
+  complete,
+  grant,
+  outstanding,
+  pending,
+  places,
+  schema,
+  withdraw,
+} from "./batch-queue.sqlite.ts";
+import {
+  type BatchRecord,
+  grade,
+  type Item,
+  type Place,
+  type Replacement,
+  type Row,
+  type State,
+  slotOf,
+} from "./batch-summary.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 interface Header {
   id: string;
   plan: string;
   batch: string;
-}
-
-interface Row {
-  id: string;
-  subject: string;
-  run: string;
-  state: State;
-  disposition: string | null;
-  supersedes: string | null;
 }
 
 interface Transition {
@@ -25,26 +35,6 @@ interface Transition {
   disposition: string | null;
   withdrawn: number;
 }
-
-function slotOf(client: string, { service }: Batch, row: Row): Item {
-  const { run, disposition, supersedes, ...details } = row;
-  return {
-    ...details,
-    run,
-    ...(supersedes !== null && { supersedes }),
-    ...(disposition !== null && { disposition }),
-    ...(service && { ticket: { id: run, provider: service.id, revision: service.revision, client } }),
-  };
-}
-
-const pending = `
-  SELECT id,plan,batch FROM batches WHERE id IN (
-    SELECT client FROM batch_items WHERE state NOT IN ('settled','cancelled')
-  ) ORDER BY rowid`;
-
-const outstanding = `
-  SELECT batch,count(*) AS total FROM batches b JOIN batch_items i ON b.id=i.client
-  WHERE provider=? AND state NOT IN ('settled','cancelled') GROUP BY b.id`;
 
 class Batches {
   private readonly db: WorkflowStore["db"];
@@ -169,19 +159,32 @@ class Batches {
     return this.db.transaction(() => this.open())();
   }
 
-  claim(): BatchRecord[] {
+  /** Starts every slot that has a place. `held` are finished slot runs whose failed cleanup keeps theirs. */
+  claim(held: readonly string[] = []): BatchRecord[] {
     return this.db
       .transaction(() => {
         const next = this.db.query(grant);
-        let granted = next.run().changes;
+        const kept = JSON.stringify(held);
+        let granted = next.run(kept).changes;
         while (granted > 0) {
-          granted = next.run().changes;
+          granted = next.run(kept).changes;
         }
         return this.open().filter(({ slots }) =>
           slots.some(({ state }) => state === "active" || state === "withdrawing"),
         );
       })
       .immediate();
+  }
+
+  /** The batch `run` is a slot of. */
+  clientOf(run: string): string | undefined {
+    return this.db.query<{ client: string }, [string]>("SELECT client FROM batch_items WHERE run=?").get(run)
+      ?.client;
+  }
+
+  /** The occupied places that count against batch `id`: slots at work, quarantined ones and `held` runs. */
+  places(id: string, held: readonly string[]): Place[] {
+    return this.db.query<Place, [string, string]>(places).all(JSON.stringify(held), id);
   }
 
   cancel(id: string, itemId?: string): void {

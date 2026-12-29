@@ -49,8 +49,13 @@ async function assertEnvironmentAvailable(
   );
 }
 
-/** Resets a quarantined daemon attempt-lease for `environmentId`, if present. */
-async function resetQuarantinedLease(root: string, environmentId: string, limit?: Limit): Promise<boolean> {
+/** Resets a quarantined daemon attempt-lease for `environmentId`, if present. With `runId`, only that run's. */
+async function resetQuarantinedLease(
+  root: string,
+  environmentId: string,
+  limit?: Limit,
+  runId?: string,
+): Promise<boolean> {
   return await withDaemon(
     root,
     async (client) => {
@@ -66,7 +71,8 @@ async function resetQuarantinedLease(root: string, environmentId: string, limit?
           isJsonObjectValue(entry) &&
           validBinding(entry) &&
           entry.environmentId === environmentId &&
-          entry.state === "quarantined",
+          entry.state === "quarantined" &&
+          (runId === undefined || entry.runId === runId),
       );
       if (held === undefined) {
         return false;

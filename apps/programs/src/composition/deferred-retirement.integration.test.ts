@@ -118,7 +118,7 @@ test("temporary cancelling and busy refusals retry deferred retirement until sto
   expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "proven", disposition: "success" });
 });
 
-test("real refusals and malformed daemon replies fail deferred cleanup immediately", async () => {
+test("real refusals and malformed daemon replies end deferred cleanup as failed and leave the run its result", async () => {
   for (const terminalReply of [
     { ok: false, error: "BACKEND_DENIED", reason: "archived task conflict" },
     { ok: true, result: {} },
@@ -141,9 +141,13 @@ test("real refusals and malformed daemon replies fail deferred cleanup immediate
     const row = buildIsolatedRow(ctx, dir.path);
     await settleRun(ctx, row, Date.now());
     expect(await retireDeferredOnce(ctx, run)).toBe("failed");
-    expect(ctx.rows.read(run)).toMatchObject({ settled: true, isRetired: false });
-    expect(ctx.rows.read(run)?.fault).toBeDefined();
+    expect(ctx.rows.read(run)).toMatchObject({
+      settled: true,
+      isRetired: false,
+      cleanupFault: { held: [{ tool: "worker", seat: "worker" }] },
+    });
+    expect(ctx.rows.read(run)?.fault).toBeUndefined();
     expect(ctx.rows.read(run)?.isRetiring).toBeUndefined();
-    expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "failed", disposition: "failure" });
+    expect(replay(ctx.journal.history(run))).toMatchObject({ cleanup: "failed", disposition: "success" });
   }
 });

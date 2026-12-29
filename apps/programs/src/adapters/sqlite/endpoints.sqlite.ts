@@ -15,6 +15,8 @@ import { readCursor, writeCursor } from "./stream-cursor.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 import {
   acquireWorkspaceLockRow,
+  conflictingLockRows,
+  type LockRow,
   releaseWorkspaceLockRow,
   resetWorkspaceLockRow,
 } from "./workspace-locks.sqlite.ts";
@@ -247,6 +249,30 @@ class Endpoints implements StreamCursorStore, ServiceTicketStore {
 
   resetWorkspaceLock(environmentId: string): boolean {
     return resetWorkspaceLockRow(this.db, environmentId);
+  }
+
+  /**
+   * Marks every workspace lock `run` still has as left by a failed cleanup. A Seatd that does not
+   * know `cleanupFault` then still refuses the workspace, and its `reset-workspace` can free it.
+   */
+  quarantineWorkspaceLocks(run: string): void {
+    this.db.run("UPDATE workspace_locks SET state='quarantined' WHERE run=?", [run]);
+  }
+
+  /** The locks of other runs that stand in the way of `run` taking this workspace. */
+  conflictingWorkspaceLocks(environmentId: string, workspacePath: string, run: string): LockRow[] {
+    return conflictingLockRows(this.db, { environmentId, workspacePath, run });
+  }
+
+  /** Settled runs whose tools were never confirmed stopped, so they still hold what the tools held. */
+  held(): Lifetime[] {
+    return this.db
+      .query<{ record: string }, []>(
+        `SELECT record FROM endpoints WHERE json_extract(record,'$.settled') = 1
+           AND json_extract(record,'$.isRetired') = 0 AND json_extract(record,'$.isRetiring') IS NULL`,
+      )
+      .all()
+      .map(({ record }): Lifetime => JSON.parse(record));
   }
 
   commitStreamBatch(run: string, options: StreamBatch): number {

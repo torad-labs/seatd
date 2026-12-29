@@ -181,11 +181,14 @@ async function retireOneCapability(
   });
 }
 
-/** Retires all capabilities in reverse-dependency `drainOrder` (dependents before providers). */
+/**
+ * Retires all capabilities in reverse-dependency `drainOrder` (dependents before providers).
+ * Every capability whose retirement failed is added to `unstopped`.
+ */
 async function retireClusterCapabilities(
   ctx: RetirementContext,
   row: Lifetime,
-  options: { readonly isClean: boolean; readonly minCleanupMs?: number },
+  options: { readonly isClean: boolean; readonly minCleanupMs?: number; readonly unstopped?: string[] },
 ): Promise<void> {
   const ordered = teardownOrder(row.plan.caps ?? [], row.plan.clusters);
   let firstError: unknown;
@@ -204,6 +207,7 @@ async function retireClusterCapabilities(
       });
     } catch (error) {
       firstError ??= error;
+      options.unstopped?.push(cap.id);
     }
     return await retireNext(index + 1);
   }

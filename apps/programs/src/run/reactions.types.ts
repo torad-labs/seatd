@@ -148,7 +148,12 @@ type Input =
       readonly fact?: Observation;
       readonly version: number;
     }
-  | { readonly kind: "settleCleanup"; readonly result: "proven" | "failed" }
+  | {
+      readonly kind: "settleCleanup";
+      readonly result: "proven" | "failed";
+      /** Written since 0.5.2 with a failed stop of the tools: the run keeps the result it closed with. */
+      readonly isResultKept?: true;
+    }
   | { readonly kind: "reduce" }
   | { readonly kind: "dispatch"; readonly binding: Binding; readonly turn?: string | null }
   | { readonly kind: "receipt"; readonly receipt: Receipt }

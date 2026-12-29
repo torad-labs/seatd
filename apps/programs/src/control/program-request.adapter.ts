@@ -16,7 +16,15 @@ function parse(payload: JsonObject): Command {
   if (typeof id !== "string" || !IDENTIFIER.test(id)) {
     throw new Error("invalid run id");
   }
-  return selected(payload, id);
+  const command = selected(payload, id);
+  const { onHeld } = payload;
+  if (onHeld === undefined) {
+    return { onHeld: "ask", ...command };
+  }
+  if (onHeld !== "take" && onHeld !== "wait") {
+    throw new Error('Expected onHeld to be "take" or "wait"');
+  }
+  return { ...command, onHeld };
 }
 
 /** The payload's plan, checked against the objective beside it or, without one, its own. */
@@ -142,6 +150,9 @@ function follow(id: string, payload: JsonObject): Command {
   }
   if ((action === "reconcile" || action === "recover") && payload.receipt === undefined) {
     return { action, id };
+  }
+  if (action === "take") {
+    return { action, id, onHeld: "take" };
   }
   const structured = parseAwakeableOrKeyed(id, payload);
   if (structured !== undefined) {
