@@ -12,6 +12,7 @@ import {
   type AgyRuleName,
   agyRootOf,
   BRAIN_DIR,
+  credentialScopePathOf,
   FULL_TRANSCRIPT_NAME,
   isSessionId,
   isWithinRoot,
@@ -22,6 +23,7 @@ import {
   SUMMARIES_DB,
   TRANSCRIPT_NAME,
   taskLogOf,
+  UNIFIED_SESSION_NOTE,
 } from "./agy-paths.policy.ts";
 import type {
   AgyState,
@@ -185,6 +187,31 @@ function transcriptOf(fileName: string, files: Files, options: StateOptions): Tr
   };
 }
 
+function stampPartOf(stat: TranscriptStat | undefined): string {
+  if (stat === undefined) {
+    return "-";
+  }
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+}
+
+async function signInStampOf(files: Files, options: StateOptions): Promise<string> {
+  const unified = await files.path(UNIFIED_SESSION_NOTE);
+  let unifiedStat: TranscriptStat | undefined;
+  if (unified !== undefined) {
+    unifiedStat = options.statFile(unified);
+  }
+  let realHome = options.home;
+  if (options.home !== undefined && options.home.length > 0) {
+    realHome = (await options.resolvePath(options.home)) ?? options.home;
+  }
+  const scopeCandidate = credentialScopePathOf(realHome);
+  let scopeStat: TranscriptStat | undefined;
+  if (scopeCandidate !== undefined && (await options.resolvePath(scopeCandidate)) === scopeCandidate) {
+    scopeStat = options.statFile(scopeCandidate);
+  }
+  return `u=${stampPartOf(unifiedStat)};c=${stampPartOf(scopeStat)}`;
+}
+
 function createAgyState(options: StateOptions): AgyState {
   const files = filesOf(options.home, options.resolvePath);
   return {
@@ -210,6 +237,7 @@ function createAgyState(options: StateOptions): AgyState {
     },
     resolveOutside: (path: string): Promise<string | undefined> => resolveOutside(files, options, path),
     retryPasswordStore: async (): Promise<boolean> => isRemoved(await files.path(STORE_SILENT_NOTE)),
+    readSignInStamp: (): Promise<string> => signInStampOf(files, options),
   };
 }
 

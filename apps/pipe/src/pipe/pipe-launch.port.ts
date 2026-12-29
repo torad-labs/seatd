@@ -1,6 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
+import type { LiveSessionRecord } from "../acp/acp-session-lookup.types.ts";
 
 interface PipeProcessBindings {
   appendRecordLine(filePath: string, text: string): void;
@@ -8,7 +9,7 @@ interface PipeProcessBindings {
     readonly env: Environment;
     readonly rootFlag: string | undefined;
   }): Promise<Result<SeatdClient, { readonly reason: string }>>;
-  sessionIdOfPid(env: Environment, pid: number): Promise<string | undefined>;
+  sessionRecordOfPid(env: Environment, pid: number): Promise<LiveSessionRecord | undefined>;
   hasTranscript(input: {
     readonly env: Environment;
     readonly cwd: string;

@@ -5,6 +5,7 @@ import {
   type PipeModelSwitch,
   type PipeSpawnResult,
 } from "@seatd/protocol/verb-pipe-seat-results";
+import { ADD_DIR_FLAG, collectFlagValues } from "../acp/acp-claude-flags.policy.ts";
 import { type LauncherIdentity, launcherFlagsOf } from "../acp/acp-launcher-identity.policy.ts";
 import {
   type InitialProgram,
@@ -15,6 +16,7 @@ import {
   translatorArgvOf,
 } from "./pipe-model-switch.policy.ts";
 import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
+import { effortFor, effortOfArgs, withEffort } from "./pipe-start-model.policy.ts";
 
 /*
  * Launch argv derivation for `seatd-pipe` model switches: splits the containment wrapper from the planned
@@ -175,6 +177,38 @@ function withoutEnding(args: readonly string[], ending: readonly string[]): read
   return args.slice(0, at);
 }
 
+/** `args` with the accepted effort (clamped for `model` when settings cap it) and still-valid added folders. */
+function withAcceptedLaunchState(
+  args: readonly string[],
+  plainArgs: readonly string[],
+  options: {
+    readonly model: string | undefined;
+    readonly effort: string | undefined;
+    readonly addedFolders: readonly string[] | undefined;
+  },
+): string[] {
+  let next = [...args];
+  if (options.effort !== undefined) {
+    let targetEffort = options.effort;
+    if (options.model !== undefined) {
+      targetEffort = effortFor(plainArgs, options.model, options.effort);
+    }
+    if (targetEffort !== effortOfArgs(next)) {
+      next = withEffort(next, targetEffort);
+    }
+  }
+  if (options.addedFolders !== undefined && options.addedFolders.length > 0) {
+    const present = new Set(collectFlagValues(next).get(ADD_DIR_FLAG) ?? []);
+    for (const folder of options.addedFolders) {
+      if (!present.has(folder)) {
+        next.push(`${ADD_DIR_FLAG}=${folder}`);
+        present.add(folder);
+      }
+    }
+  }
+  return next;
+}
+
 /** Build a replacement from the saved plain argv; only a translator route adds the translator prefix. */
 function replacementArgvOf(
   launch: {
@@ -185,6 +219,10 @@ function replacementArgvOf(
     readonly permissionMode: string | undefined;
     /** The one-time bypass arguments the first launch ended with, when it had any. */
     readonly firstLaunchSuffix: readonly string[];
+    /** The effort accepted most recently on the session, when set at launch or changed since. */
+    readonly effort?: string | undefined;
+    /** Folders added during the session whose bound real places have not moved. */
+    readonly addedFolders?: readonly string[] | undefined;
   },
   target: {
     /** The model it is started on; none leaves the one the saved argv names. */
@@ -204,6 +242,11 @@ function replacementArgvOf(
   if (launch.permissionMode !== undefined) {
     args = withPermissionMode(args, launch.permissionMode);
   }
+  args = withAcceptedLaunchState(args, plainArgs, {
+    model,
+    effort: launch.effort,
+    addedFolders: launch.addedFolders,
+  });
   if (nextSwitch !== undefined) {
     return translatorArgvOf({
       wrapper,

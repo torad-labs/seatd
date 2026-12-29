@@ -108,6 +108,8 @@ interface AgyPipeDeps {
   }): AgyProgram;
   /** Has the next `agy` read the password store again; false when none had given up on it. */
   retryPasswordStore(): Promise<boolean>;
+  /** Metadata-only stamp of `agy`'s sign-in files, read before starting or reusing an idle process. */
+  readonly readSignInStamp?: (() => Promise<string | undefined>) | undefined;
   /** Reads what the transcript holds by now, each step given to `step` before this resolves. */
   readTranscript(): Promise<void>;
   /** Ends the commands of the calls the turn waits on, and none left in the background. */

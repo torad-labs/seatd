@@ -11,6 +11,7 @@ import type { SeatKind } from "@seatd/protocol/seat-classification";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
+import type { LiveSessionRecord } from "../acp/acp-session-lookup.types.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
 import type { Insertion, Relay, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
 import type { UnnamedSeat } from "./pipe-seat-name.service.ts";
@@ -77,7 +78,7 @@ export type ModelSwitchDeps = Pick<
   | "launcher"
   | "membershipOf"
   | "releaseScope"
-  | "sessionIdOfPid"
+  | "sessionRecordOfPid"
   | "realPlaceOf"
 >;
 
@@ -187,8 +188,8 @@ export interface PipeRunDeps {
     command: PipeControlCommand,
     runner: { execute(command: PipeControlCommand): Promise<PipeControlOutcome> },
   ): Promise<PipeControlOutcome>;
-  /** The session id the running process recorded for `pid`, when the launch argv named no session to resume. */
-  sessionIdOfPid(pid: number): Promise<string | undefined>;
+  /** The session id and live working folder the running process recorded for `pid`. */
+  sessionRecordOfPid(pid: number): Promise<LiveSessionRecord | undefined>;
   /** Whether a non-empty Claude transcript file already exists on disk for `sessionId`, of a session in `at.cwd`. */
   hasTranscript?(
     sessionId: string,

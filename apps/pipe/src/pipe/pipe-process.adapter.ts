@@ -204,7 +204,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     openProcessEvents: (root: string | undefined) =>
       processEventsOf(host, { connect: () => bindings.connectToDaemon({ env, rootFlag: root }), err }),
     ...(host.pathLease !== undefined && { pathLease: host.pathLease }),
-    sessionIdOfPid: (pid: number) => bindings.sessionIdOfPid(env, pid),
+    sessionRecordOfPid: (pid: number) => bindings.sessionRecordOfPid(env, pid),
     realPlaceOf,
     hasTranscript: (
       sessionId: string,

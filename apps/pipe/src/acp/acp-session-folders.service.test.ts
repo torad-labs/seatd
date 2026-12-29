@@ -26,6 +26,7 @@ const FOLDERS: ReadonlySet<string> = new Set([
   LAUNCHED_IN,
   OTHER,
   UNTRUSTED,
+  "/data/launch",
   "/data/notes",
   "/workspace/other/notes",
 ]);
@@ -114,6 +115,10 @@ function moveOf(path: string, more: readonly (readonly [string, JsonValue])[] = 
 test("a folder added to the session is one agy is started with from the next message, asked for once or twice", async () => {
   await inSession(
     async (world) => {
+      expect(await world.ask("already-launched", addOf("/data/launch"))).toMatchObject({
+        subtype: "success",
+      });
+      expect(settingsAsked(world)).toEqual([]);
       expect(await world.ask("add", addOf("/data/notes"))).toMatchObject({ subtype: "success" });
       expect(await world.ask("again", addOf("/data/notes"))).toMatchObject({ subtype: "success" });
       expect(settingsAsked(world)).toEqual([

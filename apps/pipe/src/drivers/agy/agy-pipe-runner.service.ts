@@ -13,7 +13,10 @@ import { startSignedIn } from "./agy-sign-in.service.ts";
 /** Allow both streams to contribute detail. Expiry never authorizes reuse of a half-read pipe. */
 const GIVE_UP_STDERR_MS = 20;
 
-type RunnerDeps = Pick<AgyPipeDeps, "start" | "retryPasswordStore" | "onEffortRefused" | "log"> & {
+type RunnerDeps = Pick<
+  AgyPipeDeps,
+  "start" | "retryPasswordStore" | "readSignInStamp" | "onEffortRefused" | "log"
+> & {
   onLine(program: AgyProgram, line: AgyLine): void;
   onExit(program: AgyProgram): void;
 };
@@ -26,6 +29,8 @@ class AgyRunner {
   model: string | undefined;
   settings: AgySettings;
   started: AgySettings;
+  /** The sign-in file stamp observed when the running process started. */
+  startedSignIn: string | undefined;
   /** Settled once the newest process takes messages, or ended first; none once it is known which. */
   starting: PromiseWithResolvers<void> | undefined;
   /** A reconnect in progress. */
@@ -58,9 +63,12 @@ class AgyRunner {
   /** Starts a process on the conversation, or on a new one; rejects with `agy`'s own words when it ends first. */
   async start(): Promise<void> {
     const { generation } = this;
-    const run = (): Promise<void> => {
+    const run = async (): Promise<void> => {
       this.assertCurrent(generation);
-      return this.run();
+      const stamp = await this.deps.readSignInStamp?.();
+      this.assertCurrent(generation);
+      this.startedSignIn = stamp;
+      await this.run();
     };
     try {
       await startSignedIn(run, this.deps);
@@ -177,12 +185,12 @@ class AgyRunner {
     return this.program !== undefined && !Bun.deepEquals(this.started, this.settings);
   }
 
-  /** A process that takes messages under the settings asked for. */
-  async current(): Promise<void> {
+  /** A process that takes messages under the settings and sign-in asked for. */
+  async current(options?: { readonly canReplace?: boolean }): Promise<void> {
     if (this.reopening !== undefined) {
       await this.reopening;
     }
-    await this.acquire();
+    await this.acquire(options?.canReplace !== false);
   }
 
   /** Re-read agy's own MCP configuration, retaining its conversation. A racing prompt joins this start. */
@@ -214,9 +222,21 @@ class AgyRunner {
     }
   }
 
-  private async acquire(): Promise<void> {
+  private async acquire(canReplace = true): Promise<void> {
     if (this.isOutdated()) {
       await this.end();
+    } else if (this.program !== undefined) {
+      if (canReplace && this.deps.readSignInStamp !== undefined) {
+        const { generation } = this;
+        const stamp = await this.deps.readSignInStamp();
+        this.assertCurrent(generation);
+        if (stamp !== this.startedSignIn) {
+          await this.end();
+        }
+      }
+      if (this.program !== undefined) {
+        return;
+      }
     }
     const { generation } = this;
     await this.ending;

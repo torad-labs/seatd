@@ -61,6 +61,8 @@ interface AgyState extends TranscriptSource {
   resolveOutside(path: string): Promise<string | undefined>;
   /** Has the next `agy` read the password store again; false when none had given up on it. */
   retryPasswordStore(): Promise<boolean>;
+  /** Metadata-only stamp of `agy`'s sign-in files so an idle warm `agy` restarts after an account change. */
+  readSignInStamp?(): Promise<string>;
 }
 
 interface Files {
