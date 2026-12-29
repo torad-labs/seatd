@@ -84,7 +84,7 @@ test("a session at an effort the chosen model does not offer opens, takes the sw
   const waiting = recordField(findControlReply(harness.emitted, "while-busy"), "response");
   expect(waiting?.response).toMatchObject({
     effective: { model: ARGON },
-    pending: [`model ${NEON}`, "effort max"],
+    pending: ["model Gemini 4 Neon", "effort max"],
   });
   expect(findControlReply(harness.emitted, "effort")).toBeUndefined();
   for (const apply of pending) {

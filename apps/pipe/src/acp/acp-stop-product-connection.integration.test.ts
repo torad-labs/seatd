@@ -2,6 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { agyLogIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
+import { asideAnswerTo, standingCardsIn } from "./_acp-stop-cards.ts";
 import { accountCarried, falseEnds, runningRowFaults, toldOf, unaskedFaults } from "./_acp-stop-claims.ts";
 import { gone, startJob } from "./_acp-stop-commands.ts";
 import { isSuccess, replyTo, unmadeIn } from "./_acp-stop-frames.ts";
@@ -39,6 +40,8 @@ import { recordField } from "./acp-json.policy.ts";
 
 const TEST_TIMEOUT_MS = 180_000;
 const OTHER_MODEL = "claude-antigravity--gem-4-argon";
+/** That model by the name `agy` lists it under, which is what the card and the pending changes say. */
+const OTHER_SHOWN = "gemini-4-argon";
 const QUESTION = "Is it still running?";
 /**
  * How long the translator and its `agy` may outlive a launcher that was killed: twice the five seconds the
@@ -158,17 +161,29 @@ test("Wait preserves work, and a message sent after a model and effort change wa
     const modelRequest = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
     const eased = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
     const effortRequest = requestControl(session, eased);
-    expect(await pendingOf(session)).toEqual([`model ${OTHER_MODEL}`, "effort low"]);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`, "effort low"]);
     expect(replyTo(session.world.frames, modelRequest)).toBeUndefined();
     expect(replyTo(session.world.frames, effortRequest)).toBeUndefined();
 
     // Written for the model picked: the agy that runs the old one is not given it, and its work goes on.
     session.world.send(userLine(QUESTION));
-    expect(await pendingOf(session)).toEqual([`model ${OTHER_MODEL}`, "effort low"]);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`, "effort low"]);
     expect(await givenTexts(session)).not.toContain(QUESTION);
     expect(session.world.agyCount()).toBe(agys);
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(runningRowFaults(session, left)).toEqual([]);
+
+    // Desktop answers the card that stays with the person's words when they write on: it is shown once more, so
+    // the ways past the wait stay within reach.
+    const shown = (): JsonRecord[] => standingCardsIn(session.world.frames);
+    await session.world.until({ what: "the card for the held message", settled: () => shown().length > 1 });
+    const cards = shown();
+    session.world.send(asideAnswerTo(cards.at(-1) ?? {}));
+    await session.world.until({
+      what: "the card shown once more",
+      settled: () => shown().length > cards.length,
+    });
+    expect(await givenTexts(session)).not.toContain(QUESTION);
 
     // The person ends the work themself. agy is idle, takes both changes, and the message starts the next agy on them.
     expect(unmadeIn(await stop(session, left.row))).toBe("");
@@ -196,9 +211,9 @@ test("dropping the change sends a message that waited for the model on at once, 
     const agys = session.world.agyCount();
     session.changePick = "Wait";
     const modelRequest = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
-    expect(await pendingOf(session)).toEqual([`model ${OTHER_MODEL}`]);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
     session.world.send(userLine(QUESTION));
-    expect(await pendingOf(session)).toEqual([`model ${OTHER_MODEL}`]);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
     expect(await givenTexts(session)).not.toContain(QUESTION);
 
     // Picked again, the card comes back, and this time the person drops the change.
@@ -226,9 +241,9 @@ test("a Stop reaches a message that waits for the model: it is answered as stopp
 
     session.changePick = "Wait";
     const modelRequest = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
-    expect(await pendingOf(session)).toEqual([`model ${OTHER_MODEL}`]);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
     session.world.send(userLine(QUESTION));
-    expect(await pendingOf(session)).toEqual([`model ${OTHER_MODEL}`]);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
 
     await control(session, { subtype: "interrupt" });
     const result = await session.world.frame({
@@ -238,7 +253,7 @@ test("a Stop reaches a message that waits for the model: it is answered as stopp
     expect(result.duration_ms).toBe(0);
     // The message is the person's again: agy was never given it, and the model still waits for the work.
     expect(await givenTexts(session)).not.toContain(QUESTION);
-    expect(await pendingOf(session)).toEqual([`model ${OTHER_MODEL}`]);
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
     expect(replyTo(session.world.frames, modelRequest)).toBeUndefined();
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     // A second Stop finds nothing more to stop.

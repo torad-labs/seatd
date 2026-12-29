@@ -148,9 +148,19 @@ async function requestedModelOf(
   return undefined;
 }
 
+/** The model by the name the picker shows it under, or as it was asked for where the list has none for it. */
+function shownModelOf(state: AcpSessionState, model: string): string {
+  const roster = state.live?.roster;
+  if (roster === undefined) {
+    return model;
+  }
+  const upstream = upstreamModelOf(model, roster, state.deps.prefix);
+  return roster.models.find(({ id }) => id === upstream)?.label ?? model;
+}
+
 async function changeModel(state: AcpSessionState, reply: ChangeAnswer, model: string): Promise<void> {
   await makeChange(state, reply, {
-    label: `model ${model}`,
+    label: `model ${shownModelOf(state, model)}`,
     ask: (live: LiveSession): Promise<AgentAnswer> => askModel(state, live, model),
     take: (live: LiveSession): void => {
       const asked = askedModelOf(state.deps, model);

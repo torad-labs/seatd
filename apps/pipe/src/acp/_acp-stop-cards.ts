@@ -75,4 +75,27 @@ function answerToCard(frame: JsonRecord, choice = "Keep"): JsonRecord | undefine
   return { type: "control_response", response };
 }
 
-export { answerToCard };
+/** The cards that stay while a change waits, among `frames`, oldest first. */
+function standingCardsIn(frames: readonly JsonRecord[]): JsonRecord[] {
+  return frames.filter((frame) => {
+    const request = recordField(frame, "request");
+    const isCard = frame.type === "control_request" && request?.subtype === "can_use_tool";
+    return isCard && isStandingCard(recordField(request, "input") ?? {});
+  });
+}
+
+/** Desktop's answer to a card the person put aside by writing a message: their words, which are none of its choices. */
+function asideAnswerTo(card: JsonRecord): JsonRecord {
+  const input = recordField(recordField(card, "request"), "input") ?? {};
+  const answers = arrayField(input, "questions")
+    .filter(isJsonRecord)
+    .map((asked) => [stringField(asked, "question") ?? "", "What is it doing?"] as const);
+  const response = wireObject([
+    ["subtype", "success"],
+    ["request_id", stringField(card, "request_id") ?? ""],
+    ["response", { behavior: "allow", updatedInput: { ...input, answers: Object.fromEntries(answers) } }],
+  ]);
+  return { type: "control_response", response };
+}
+
+export { answerToCard, asideAnswerTo, standingCardsIn };

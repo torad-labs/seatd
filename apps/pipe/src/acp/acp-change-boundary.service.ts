@@ -35,7 +35,12 @@ interface Batch {
   asking?: { readonly signal: AbortSignal; readonly isForMessages: boolean } | undefined;
   /** The person chose to wait: the card stays, without that choice. */
   isWaitChosen?: boolean;
+  /** How many times in a row the card came back with none of its choices. */
+  putAside?: number;
 }
+
+/** How often a card that came back with none of its choices is shown again before a message or a change shows it. */
+const ASIDE_LIMIT = 3;
 
 const pending = new WeakMap<LiveSession, Batch>();
 
@@ -119,6 +124,19 @@ function switchNow(state: AcpSessionState, live: LiveSession, before: AgyWork | 
   }
 }
 
+/**
+ * Whether the card is shown once more after `choice`, which neither made nor dropped the changes. One of its own
+ * choices is a wait. Anything else put it aside, and a client that puts every card aside is not asked without end.
+ */
+function staysOpen(batch: Batch, card: ChangeCard, choice: string | undefined): boolean {
+  if (card.choices.some(({ label }) => label === choice)) {
+    batch.putAside = 0;
+    return true;
+  }
+  batch.putAside = (batch.putAside ?? 0) + 1;
+  return batch.putAside <= ASIDE_LIMIT;
+}
+
 async function offerChange(state: AcpSessionState, live: LiveSession, batch: Batch): Promise<void> {
   const { signal } = batch.question;
   const before = live.connection.workAtRisk?.();
@@ -135,8 +153,9 @@ async function offerChange(state: AcpSessionState, live: LiveSession, batch: Bat
     cancelChanges(live);
   } else if (choice === NOW) {
     switchNow(state, live, before);
-  } else if (choice !== undefined && batch.isWaitChosen !== true) {
-    // They wait: the card stays, with the two ways past the wait.
+  } else if (staysOpen(batch, card, choice)) {
+    // They wait, or put the card aside, as Desktop does for them when they write a message: it stays, with the two
+    // ways past the wait.
     batch.isWaitChosen = true;
     ask(state, live, batch);
   }
@@ -156,6 +175,7 @@ function ask(state: AcpSessionState, live: LiveSession, batch: Batch): void {
 function remindOfChanges(state: AcpSessionState, live: LiveSession): void {
   const batch = pending.get(live);
   if (batch !== undefined && batch.asking?.isForMessages !== true && heldMessages(state) > 0) {
+    batch.putAside = 0;
     ask(state, live, batch);
   }
 }
@@ -167,6 +187,7 @@ function awaitIdle(state: AcpSessionState, live: LiveSession, change: Change): B
   }
   const batch: Batch = pending.get(live) ?? { changes: [], question: new AbortController() };
   batch.isWaitChosen = false;
+  batch.putAside = 0;
   batch.changes.push({
     ...change,
     cancel: (): void => {
