@@ -18,7 +18,7 @@ import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, type QueuedAction, trackImmediate } from "./acp-session-mcp.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { isNativeEndTurn, isPromptOfTurn, omitPrompt } from "./acp-turn-end.service.ts";
-import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
+import { recordEnqueued, showSteered, takeUnshownSteer, wasPresented } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -138,10 +138,14 @@ function yieldPlaceOf(state: AcpSessionState, entry: QueuedUserAction): number {
   );
 }
 
-/** Records `enqueue` for any non-`now` user prompt already waiting when a turn starts so the inbox marks it `held`. */
+/**
+ * Records `enqueue` for any non-`now` user prompt already waiting when a turn starts so the inbox marks it `held`.
+ * One Desktop was already shown, as a choice typed on a card is, waits only for its answer and joins no queue.
+ */
 function markWaitingEnqueued(state: AcpSessionState, live: LiveSession): void {
   for (const action of [...state.queuedActions]) {
-    if (action.kind === "user" && !action.isQueued && stringField(action.line, "priority") !== "now") {
+    const isWaiting = action.kind === "user" && !action.isQueued && !wasPresented(action);
+    if (isWaiting && stringField(action.line, "priority") !== "now") {
       const enqueued = recordEnqueued(live, {
         parsed: action.line,
         uuid: action.uuid,

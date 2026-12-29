@@ -279,7 +279,7 @@ function atChangeBoundary(state: AcpSessionState, live: LiveSession, change: Cha
       }
     }
     if (state.isClosed || state.live !== live) {
-      change.cancel();
+      change.cancel(DROPPED_WITH_AGY);
     } else {
       change.apply();
     }

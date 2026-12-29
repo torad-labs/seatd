@@ -23,6 +23,8 @@ import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.po
 interface Job {
   readonly name: string;
   readonly callId: string;
+  /** The id Desktop was told the call under: `agy`'s, or another where that one was taken (`faceIdOf`). */
+  shownCall: string;
   readonly command: string;
   /** The step `agy` made the call at, which numbers the task it makes of it. */
   step: number;

@@ -189,8 +189,9 @@ peer's or a program's message with the same words waits like any other. A held m
 queued, as one sent during a turn is. When Desktop closes its input while a change still waits for work,
 the session closes at once: the work runs on, no turn is started that nobody is there to see, and the held
 message stays in Desktop's queue as the person's to send. A change the person dropped answers its request
-with "You cancelled the change."; one lost with its agy says so and to pick it again. Desktop puts its own
-words around both ("Couldn't switch to <model>: … Still using <model>."). A card that
+with "You cancelled the change.". A change whose agy ends while it waits is made, of the agy that starts
+next; one that could not be made says so and to pick it again. Desktop puts its own words around a refused
+pick ("Couldn't switch to <model>: … Still using <model>."). A card that
 comes back with none of its choices was put aside, as Desktop does with the person's words when they write
 a message while it is open: it is shown once more, three times in a row at most, so a client that puts every
 card aside is not asked without end. After that one line says what is held, what it waits for and which

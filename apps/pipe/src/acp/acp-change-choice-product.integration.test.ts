@@ -2,10 +2,10 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
   givenTexts,
   isShownAsSaid,
+  lastStartedWith,
   OTHER_MODEL,
   OTHER_SHOWN,
   pendingOf,
-  refusalOf,
 } from "./_acp-change-scene.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
@@ -20,6 +20,7 @@ import {
   inSession,
   openSession,
   requestControl,
+  say,
   userLine,
 } from "./_acp-stop-scene.ts";
 import { agyDies } from "./_acp-stop-session-scene.ts";
@@ -29,8 +30,8 @@ import { stringField } from "./acp-json.policy.ts";
 /*
  * The product check of what becomes of a model picked while `agy` has work running, for a Gemini session in Claude
  * Desktop, past the choices on the card themselves (`acp-stop-product-connection.integration.test.ts`): a choice typed
- * while a turn runs, Desktop closing its input while the change still waits, and the `agy` that was to take the
- * change ending first.
+ * while a turn runs, Desktop closing its input while the change still waits, and the `agy` whose work the change
+ * waited for ending first.
  */
 
 const TEST_TIMEOUT_MS = 180_000;
@@ -122,20 +123,24 @@ test("Desktop closing while a model waits for a command with no end closes the s
   }
 });
 
-test("a model that waits when its agy ends is answered at once, saying it was not made and to pick it again, and the command runs on", async () => {
+test("a model that waits when its agy ends is made: the pick is answered with success, the agy started next runs it, and the command runs on", async () => {
   await inSession(async (session) => {
     const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
     await answer(session, "It is running.");
 
+    const agys = session.world.agyCount();
     session.changePick = "Wait";
     const request = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
     expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
 
+    // The work the change waited for went with its agy: nothing is left to wait for, and nothing to pick again.
     await agyDies(session);
-    const reply = await controlReply(session, request);
-    expect(isSuccess(reply)).toBe(false);
-    expect(refusalOf(reply)).toBe("The change was cancelled: Gemini ended before it took it. Pick it again.");
+    expect(isSuccess(await controlReply(session, request))).toBe(true);
     expect(await pendingOf(session)).toBeUndefined();
+    await say(session, "Are you there?");
+    expect(session.world.agyCount()).toBe(agys + 1);
+    expect(await lastStartedWith(session)).toContain("argon");
+    await answer(session, "I am back.");
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
