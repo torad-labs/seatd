@@ -1,3 +1,4 @@
+import type { ProductWorld } from "./_acp-product-world.adapter.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -75,6 +76,13 @@ function answerToCard(frame: JsonRecord, choice = "Keep"): JsonRecord | undefine
   return { type: "control_response", response };
 }
 
+/** How many cards Desktop was sent in `frames`. */
+function cardsShown(frames: readonly JsonRecord[]): number {
+  return frames.filter(
+    (frame) => frame.type === "control_request" && recordField(frame, "request")?.subtype === "can_use_tool",
+  ).length;
+}
+
 /** The cards that stay while a change waits, among `frames`, oldest first. */
 function standingCardsIn(frames: readonly JsonRecord[]): JsonRecord[] {
   return frames.filter((frame) => {
@@ -98,4 +106,30 @@ function asideAnswerTo(card: JsonRecord): JsonRecord {
   return { type: "control_response", response };
 }
 
-export { answerToCard, asideAnswerTo, standingCardsIn };
+/** The times a card that was put aside is shown once more by itself. */
+const SHOWN_AGAIN = 3;
+
+/**
+ * The person puts the card that stays aside until it is no longer shown by itself, as Desktop does for them with
+ * their words when they write on: each time before, it came back, so the ways past the wait stayed within reach, and
+ * then a line says what waits and how to go on. How many times it came back.
+ */
+async function putAsideUntilTold(world: Pick<ProductWorld, "frames" | "send" | "until">): Promise<number> {
+  const shown = (): JsonRecord[] => standingCardsIn(world.frames);
+  await world.until({ what: "the card for the held message", settled: () => shown().length > 1 });
+  const before = shown().length;
+  for (const again of Array.from({ length: SHOWN_AGAIN }, (_, at) => at + 1)) {
+    world.send(asideAnswerTo(shown().at(-1) ?? {}));
+    await world.until({
+      what: `the card shown again (${again})`,
+      settled: () => shown().length === before + again,
+    });
+  }
+  world.send(asideAnswerTo(shown().at(-1) ?? {}));
+  const isToldTheWay = (): boolean =>
+    world.frames.some((frame) => JSON.stringify(frame).includes('To go on, send \\"switch now\\"'));
+  await world.until({ what: "the line that says how to go on", settled: isToldTheWay });
+  return shown().length - before;
+}
+
+export { answerToCard, cardsShown, putAsideUntilTold, SHOWN_AGAIN };

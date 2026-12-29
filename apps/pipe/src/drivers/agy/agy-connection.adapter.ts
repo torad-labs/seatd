@@ -1,8 +1,10 @@
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { witnessLaunchesOf } from "../../acp/acp-command-stop.adapter.ts";
+import { describeError } from "../../acp/acp-error.policy.ts";
 import { isToken } from "../../acp/acp-launch-identity.policy.ts";
 import type { LaunchWitness } from "../../acp/acp-launch-witness.adapter.ts";
+import type { CommandStopResult } from "../../acp/acp-session-deps.types.ts";
 import type { LaunchBindings } from "../../acp/acp-task-lifecycle.types.ts";
 import { createWakeupWatchPort } from "../../acp/acp-wakeup-watch.adapter.ts";
 import type { AgyConnection, AttachedFile } from "../../acp/agy-connection.types.ts";
@@ -52,6 +54,50 @@ function saveAttached(dir: string, { mediaType, base64 }: AttachedFile): string 
 async function marksHeldOf(agy: AgyState, conversation: string): Promise<readonly string[]> {
   const whole = await agy.readFullTranscriptTail(conversation, Number.MAX_SAFE_INTEGER);
   return marksHeldIn(new TextDecoder().decode(whole?.bytes));
+}
+
+/** Whether a stop saw its command's whole group gone: at once, or by the end of what it watches after its wait. */
+async function endSeenBy(stop: CommandStopResult): Promise<boolean> {
+  if (stop.outcome === "stopped") {
+    return true;
+  }
+  if (stop.outcome === "pending" || stop.outcome === "uncertain") {
+    return await stop.ended;
+  }
+  return false;
+}
+
+/**
+ * The stops of the connection's commands, and when each command is seen to have ended. A stop looks for the end often
+ * while it waits; the watch begun with the command's row, by then, only now and again. So a command that was stopped
+ * is known to have ended by its stop where that saw it, and by the watch otherwise.
+ */
+function commandStopsOf(
+  launches: ReturnType<typeof witnessLaunchesOf>,
+  { bindings, log }: Pick<AgyConnectionOptions, "bindings" | "log">,
+): Pick<AgyPipeDeps, "stopCommands" | "commandEnds"> {
+  const stopped = new Map<string, Promise<boolean>>();
+  const unseen = (error: unknown): boolean => {
+    log(describeError(error));
+    return false;
+  };
+  return {
+    stopCommands: (calls: readonly string[]): void => {
+      for (const call of calls) {
+        // A call that ran no command has no launch, and nothing is signalled for it.
+        const stop = launches.stopCommand({ taskId: call, token: bindings.tokenOf?.(call) });
+        stopped.set(call, stop.then(endSeenBy).catch(unseen));
+      }
+    },
+    commandEnds: async (call: string): Promise<boolean> => {
+      const token = bindings.tokenOf?.(call);
+      if (!isToken(token)) {
+        return false;
+      }
+      const watched = launches.commandEnds({ taskId: call, token });
+      return ((await stopped.get(call)) ?? false) || (await watched);
+    },
+  };
 }
 
 /** Hands each hook `agy` runs to its connection; one of an event the session has no part in is let go. */
@@ -109,16 +155,7 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
     log,
     start,
     retryPasswordStore: agy.retryPasswordStore,
-    stopCommands: (calls: readonly string[]): void => {
-      for (const call of calls) {
-        // A call that ran no command has no launch, and nothing is signalled for it.
-        launches.stopCommand({ taskId: call, token: bindings.tokenOf?.(call) }).catch(log);
-      }
-    },
-    commandEnds: async (call: string): Promise<boolean> => {
-      const token = bindings.tokenOf?.(call);
-      return isToken(token) && (await launches.commandEnds({ taskId: call, token }));
-    },
+    ...commandStopsOf(launches, options),
     watch: (agySessionId: string, onStep: (step: WakeupTranscriptStep) => void) =>
       transcripts.watch({ agySessionId, onStep }),
     marksHeld: (conversation: string) => marksHeldOf(agy, conversation),

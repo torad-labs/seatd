@@ -14,9 +14,10 @@ import type { Observation } from "./check-timeline.types.ts";
  * empty one or one without the model in force, is a picker that is broken.
  */
 
-/** A model as Desktop is offered it: its picker value, and the efforts it takes. */
+/** A model as Desktop is offered it: its picker value, the name the picker shows it under, and the efforts it takes. */
 interface OfferedModel {
   readonly model: string;
+  readonly shown: string;
   readonly efforts: readonly string[];
 }
 
@@ -58,7 +59,8 @@ function offeredModels(timeline: readonly Observation[]): readonly OfferedModel[
       if (model === undefined) {
         return [];
       }
-      return [{ model, efforts: textsOf(arrayField(entry, "supportedEffortLevels")) }];
+      const shown = stringField(entry, "displayName") ?? model;
+      return [{ model, shown, efforts: textsOf(arrayField(entry, "supportedEffortLevels")) }];
     });
 }
 
@@ -114,6 +116,11 @@ function nextPick(
   return { model: other.model, effort };
 }
 
+/** The name the person's picker shows `model` under, which is what a card says of it; its value where none is offered. */
+function shownModel(timeline: readonly Observation[], model: string): string {
+  return offeredModels(timeline)?.find((offered) => offered.model === model)?.shown ?? model;
+}
+
 /** Whether Desktop is offered the model in force, and no other that a change could go to. */
 function hasNoOther(timeline: readonly Observation[], check: AgentCheck): boolean {
   const inForce = settingsInForce(timeline, check).model;
@@ -136,4 +143,4 @@ function isRunBy(
 }
 
 export type { Pick };
-export { hasNoOther, isRunBy, nextPick, offeredModels, pickInForce };
+export { hasNoOther, isRunBy, nextPick, offeredModels, pickInForce, shownModel };

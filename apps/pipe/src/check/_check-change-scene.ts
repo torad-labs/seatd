@@ -13,6 +13,7 @@ import {
   looked,
   offered,
   PICKED,
+  PICKED_SHOWN,
   readAndAnswered,
   STEP,
   sent,
@@ -50,7 +51,7 @@ import type { Observation, SentRequest } from "./check-timeline.types.ts";
 /** What the translator answers a change with that the person dropped. */
 const CANCELLED = "The pending setting was cancelled. The current setting was kept.";
 /** The change of every scenario but the one that asks for an effort with it, as its card names it. */
-const MODEL_ONLY: readonly string[] = [`model ${PICKED}`];
+const MODEL_ONLY: readonly string[] = [`model ${PICKED_SHOWN}`];
 
 /** The parts of a run that works, by name. */
 type Parts = Readonly<Record<string, readonly Observation[]>>;
@@ -143,7 +144,7 @@ function stopped(): Parts {
     ...background("changeStopTask"),
     command: launched(CHECK.backgroundCommand),
     change: [asked(AT.change, MODEL), asked(AT.change, EFFORT)],
-    ...carding(undefined, [`model ${PICKED}`, "effort high"]),
+    ...carding(undefined, [`model ${PICKED_SHOWN}`, "effort high"]),
     made: [answered(at.made, MODEL), answered(at.made, EFFORT)],
     look: [looked(AT.stopLook, 1)],
     stop: [asked(AT.stop, STOP), answered(AT.stop, STOP)],

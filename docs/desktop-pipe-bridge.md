@@ -177,7 +177,10 @@ card is written anew when a message joins the wait, and says how many are held. 
 reaches a held message as it reaches any message agy was not given: it is answered as stopped and never sent.
 The card names a model by the name the picker shows. Its choices also work typed, in any case, as the card's
 free answer or as a message (`switch now`, `keep current settings`, `send with <model>`, `wait`): such a
-message is the person's answer, so it is answered as a stopped one is and never sent to agy. A card that
+message is the person's answer, so it is answered as a stopped one is and never sent to agy. It is shown as
+the person's own message, live and in the transcript, so a session opened again shows the words once and
+Desktop's queue holds nothing of them to send later. Only a message the person typed names a choice: a
+peer's or a program's message with the same words waits like any other. A card that
 comes back with none of its choices was put aside, as Desktop does with the person's words when they write
 a message while it is open: it is shown once more, three times in a row at most, so a client that puts every
 card aside is not asked without end. After that one line says what is held, what it waits for and which
