@@ -87,5 +87,4 @@ async function sessionRecordOfPid(env: Environment, pid: number): Promise<LiveSe
   }
 }
 
-export type { LiveSessionRecord } from "./acp-session-lookup.types.ts";
 export { hasTranscript, sessionRecordOfPid };

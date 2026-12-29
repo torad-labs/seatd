@@ -16,7 +16,14 @@ const EXCESS_BLANK_LINES = /\n{3,}/gu;
 
 /** Strips injected Desktop/CLI wrapper blocks from historical user text or compaction summaries. */
 function cleanHandoffUserText(text: string): string {
-  return text.replace(USER_NOISE_BLOCKS, "").replace(EXCESS_BLANK_LINES, "\n\n").trim();
+  const stripped = text.replace(USER_NOISE_BLOCKS, "");
+  if (stripped === text) {
+    return text;
+  }
+  if (stripped.trim().length === 0) {
+    return "";
+  }
+  return stripped.replace(EXCESS_BLANK_LINES, "\n\n").replace(/^(?:\r?\n)+|(?:\r?\n)+$/gu, "");
 }
 
 /**

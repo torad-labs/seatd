@@ -172,15 +172,6 @@ class AgyRunner {
     return starting === undefined;
   }
 
-  /** Whether `agy`'s sign-in files on disk changed since the running process read its account into memory. */
-  private async hasSignInChanged(canReplace: boolean): Promise<boolean> {
-    if (!canReplace || this.program === undefined || this.deps.readSignInStamp === undefined) {
-      return false;
-    }
-    const current = await this.deps.readSignInStamp();
-    return current !== this.startedSignIn;
-  }
-
   /** Whether the running process started under other settings than those asked for. */
   isOutdated(): boolean {
     return this.program !== undefined && !Bun.deepEquals(this.started, this.settings);
@@ -224,7 +215,14 @@ class AgyRunner {
   }
 
   private async acquire(canReplace = true): Promise<void> {
-    if (this.isOutdated() || (await this.hasSignInChanged(canReplace))) {
+    if (this.isOutdated()) {
+      await this.end();
+    } else if (
+      canReplace &&
+      this.program !== undefined &&
+      this.deps.readSignInStamp !== undefined &&
+      (await this.deps.readSignInStamp()) !== this.startedSignIn
+    ) {
       await this.end();
     }
     const { generation } = this;
