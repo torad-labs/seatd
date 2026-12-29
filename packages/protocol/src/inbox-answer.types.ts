@@ -106,7 +106,8 @@ interface InboxHelloAnswer {
 /** An action is keyed by its own name: a refused cancel is no refused message. */
 type InboxActionAnswer =
   | { readonly cancel: string; readonly receipt: "done" }
-  | { readonly now: string; readonly receipt: "done" | "queued" }
+  | { readonly now: string; readonly receipt: "done"; readonly delivery?: "queued" }
+  | { readonly now: string; readonly receipt: "queued" }
   | { readonly stop: true; readonly receipt: "done" }
   /** The program answered that it stopped the task, or that it runs no such task. Its own output tells of the end. */
   | { readonly stopTask: string; readonly receipt: "done" }

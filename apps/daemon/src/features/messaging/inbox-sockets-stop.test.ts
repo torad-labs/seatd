@@ -119,7 +119,12 @@ test("a scoped late intake settles the same message after its queued answer", as
   await send({ now: "m1" });
   clock.advance(NOW_REPLY_MS);
   await settle();
-  expect(lines()).toContainEqual({ now: "m1", receipt: "queued" });
+  expect(lines()).toContainEqual({ now: "m1", receipt: "done", delivery: "queued" });
+  expect(lines()).not.toContainEqual(expect.objectContaining({ id: "m1", receipt: "entered" }));
+  await send({ now: "m1" });
+  clock.advance(NOW_REPLY_MS);
+  await settle();
+  expect(lines().at(-1)).toEqual({ now: "m1", receipt: "done", delivery: "queued" });
   pipeSession.endTurn();
   await tick();
   await send({ now: "m1" });
@@ -137,7 +142,7 @@ test("withdrawal ends a waiting promotion, while a begun command satisfies one",
   clock.advance(NOW_REPLY_MS);
   await settle();
   expect(lines()).toContainEqual({ now: "m1", receipt: "refused", reason: "already-final" });
-  expect(lines()).not.toContainEqual({ now: "m1", receipt: "queued" });
+  expect(lines()).not.toContainEqual(expect.objectContaining({ now: "m1", delivery: "queued" }));
   await send({ id: "m2", text: "/compact" });
   await send({ now: "m2" });
   pipeSession.delayNextStart();

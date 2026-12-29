@@ -751,8 +751,12 @@ The provider-specific reply tests consume the same sanitized acp-agy-reply-contr
 
 A repeat `now` for an entered ID succeeds without another write. The action replies
 `{"now":"id","receipt":"done"}` on intake, not on writing a priority line.
-If intake still hasn't been observed after five seconds the reply is
-`{"now":"id","receipt":"queued"}`. Keep following the original ID or use
+With inbox revision 5, callers can include `"acceptsQueued":true` in the
+request. If intake still has not been observed after five seconds, they get
+`{"now":"id","receipt":"queued"}`. Original clients receive the action
+acknowledgment `{"now":"id","receipt":"done","delivery":"queued"}`: priority
+is recorded, not delivery. Only the separate message receipt `entered` confirms
+intake for those clients. Keep following the original ID or use
 `status`; do not submit another copy. A question or draft retains its place in
 the terminal. A native program that queues the priority line gets an interrupt
 after the daemon rechecks the original target and transcript. A scoped bridge

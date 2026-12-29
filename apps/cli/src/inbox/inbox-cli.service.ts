@@ -83,11 +83,14 @@ async function executeControl(input: InboxControlInput): Promise<number> {
   if (command.action === "pending") {
     return await executePending(input);
   }
-  let actionPayload: { readonly cancel: string } | { readonly now: string } | { readonly stop: true };
+  let actionPayload:
+    | { readonly cancel: string }
+    | { readonly now: string; readonly acceptsQueued: true }
+    | { readonly stop: true };
   if (command.action === "cancel") {
     actionPayload = { cancel: command.messageId ?? "" };
   } else if (command.action === "now") {
-    actionPayload = { now: command.messageId ?? "" };
+    actionPayload = { now: command.messageId ?? "", acceptsQueued: true };
   } else {
     actionPayload = { stop: true };
   }

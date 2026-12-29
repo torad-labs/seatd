@@ -44,7 +44,7 @@ test(
     scene.inbox.send({ id, text: WORDS, from: "chat-app" });
     await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "held", clockSliceMs: 1 });
 
-    scene.inbox.send({ now: id });
+    scene.inbox.send({ now: id, acceptsQueued: true });
     const answered = await awaitValue(
       scene.daemon,
       () => scene.inbox.heard().find((answer) => answer.now === id),
@@ -83,7 +83,7 @@ test(
     scene.inbox.send({ id, text: WORDS, from: "chat-app" });
     await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "entering" });
 
-    scene.inbox.send({ now: id });
+    scene.inbox.send({ now: id, acceptsQueued: true });
     const answered = await awaitValue(
       scene.daemon,
       () => scene.inbox.heard().find((answer) => answer.now === id),
